@@ -8,8 +8,7 @@ const Stream = @import("../std/io/stream.zig").Stream;
 const Listener = @import("../std/net/tcp.zig").Listener;
 const OpenRequest = @import("../std/net/tcp.zig").OpenRequest;
 const ServerCertificate = @import("../std/net/tls_layer.zig").ServerCertificate;
-const CompressionStream = @import("../std/compression/compression.zig").CompressionStream;
-const CompressionJob = @import("../std/compression/compression_job.zig").CompressionJob;
+const Compressions = @import("../std/compression/compression.zig").Compressions;
 const HostSlots = @import("../std/http/host_slots.zig").HostSlots;
 const ResourceRegistry = @import("loop/resource_registry.zig").ResourceRegistry;
 const SlotTable = @import("loop/slot_table.zig").SlotTable;
@@ -47,8 +46,7 @@ pub const EventLoop = struct {
     trust_store: TrustStore = .{},
     connection_pool: ConnectionPool = .{},
     http_servers: SlotTable(ServerState) = .{},
-    compression_streams: SlotTable(CompressionStream) = .{},
-    compression_workers: ?*WorkerDispatch = null,
+    compression: Compressions = .{},
     host_slots: HostSlots = .{},
     resources: ResourceRegistry = .{},
     stdin_stream_id: ?i64 = null,
@@ -98,7 +96,7 @@ pub const EventLoop = struct {
         defer self.freeCertificates();
         defer self.connection_pool.deinit(self.allocator);
         defer self.freeHttpServers();
-        defer self.freeCompressionStreams();
+        defer self.compression.deinit(self.allocator);
         defer self.host_slots.deinit(self.allocator);
         defer self.resources.deinit(self.allocator);
         defer self.local_timezone.deinit(self.allocator);
@@ -190,19 +188,6 @@ pub const EventLoop = struct {
         self.pending_operations += 1;
     }
 
-    pub fn startCompressionJob(self: *Self, scheduler: *Scheduler, task: *TaskState, settings: CompressionJob.Settings, input: []const u8) !void {
-        const dispatch = self.compression_workers orelse blk: {
-            const started = try self.startWorkerDispatch(.{ .thread_count = 2, .max_outstanding = 128 });
-            self.compression_workers = started;
-            break :blk started;
-        };
-        const entry = try CompressionJob.create(self.allocator, settings, input);
-        errdefer entry.destroy();
-        entry.scheduler = scheduler;
-        entry.task = task;
-        try dispatch.submit(&entry.job);
-    }
-
     pub fn parkForHostSlot(self: *Self, scheduler: *Scheduler, task: *TaskState, key: []const u8, timeout_ms: ?u64) !void {
         const loop = try self.ensureLoopStarted();
         const waiter = try self.allocator.create(SlotWaiter);
@@ -256,7 +241,7 @@ pub const EventLoop = struct {
                 self.closeStream(slot.table_id);
             },
             .listener => self.closeListener(slot.table_id),
-            .compression => self.closeCompressionStream(slot.table_id),
+            .compression => self.compression.closeStream(self.allocator, slot.table_id),
             .process => {
                 const process = self.processAt(slot.table_id) orelse return;
                 process.releaseOnceExited();
@@ -397,28 +382,6 @@ pub const EventLoop = struct {
     pub fn closeStream(self: *Self, stream_id: i64) void {
         const stream = self.streams.remove(stream_id) orelse return;
         stream.close();
-    }
-
-    pub fn addCompressionStream(self: *Self, stream: *CompressionStream) !i64 {
-        try self.compression_streams.reserve(self.allocator);
-        return self.compression_streams.addAssumeCapacity(stream);
-    }
-
-    pub fn compressionStreamAt(self: *Self, compression_id: i64) ?*CompressionStream {
-        return self.compression_streams.get(compression_id);
-    }
-
-    pub fn closeCompressionStream(self: *Self, compression_id: i64) void {
-        const stream = self.compression_streams.remove(compression_id) orelse return;
-        stream.destroy(self.allocator);
-    }
-
-    fn freeCompressionStreams(self: *Self) void {
-        for (self.compression_streams.entries.items) |entry| {
-            const stream = entry orelse continue;
-            stream.destroy(self.allocator);
-        }
-        self.compression_streams.deinit(self.allocator);
     }
 
     pub fn addHttpServer(self: *Self) !i64 {

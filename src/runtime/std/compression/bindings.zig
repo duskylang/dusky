@@ -75,7 +75,7 @@ fn maxArg(value: v.Value) ?usize {
 
 fn startJob(vm: *VM, settings: CompressionJob.Settings, input: []const u8) anyerror!NativeResult {
     const current = vm.running_task.?;
-    vm.event_loop.startCompressionJob(&vm.scheduler, current, settings, input) catch |err| switch (err) {
+    vm.event_loop.compression.startJob(&vm.event_loop, &vm.scheduler, current, settings, input) catch |err| switch (err) {
         error.QueueFull, error.ShuttingDown => return fail(CompressionError.Other),
         else => return err,
     };
@@ -107,35 +107,35 @@ fn openStream(vm: *VM, zip: *compression.Zip, format: compression.Format, max: ?
     };
     stream.* = .{ .zip = zip, .format = format, .max = max };
     errdefer stream.destroy(allocator);
-    const compression_id = try vm.event_loop.addCompressionStream(stream);
+    const compression_id = try vm.event_loop.compression.addStream(allocator, stream);
     return ok(.{ .int64 = compression_id });
 }
 
 fn compressPart(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const compression_id = args[0].int64;
-    const stream = vm.event_loop.compressionStreamAt(compression_id) orelse return fail(CompressionError.Finished);
+    const stream = vm.event_loop.compression.streamAt(compression_id) orelse return fail(CompressionError.Finished);
     const mode: compression.FlushMode = @enumFromInt(args[2].int64);
     const allocator = std.heap.smp_allocator;
     const output = compression.compressPart(allocator, stream.zip, bytesArg(args, 1), mode) catch |err| {
         if (err == error.InvalidData) {
-            vm.event_loop.closeCompressionStream(compression_id);
+            vm.event_loop.compression.closeStream(vm.event_loop.allocator, compression_id);
         }
         return streamFailure(err);
     };
     defer allocator.free(output);
     if (mode == .finish) {
-        vm.event_loop.closeCompressionStream(compression_id);
+        vm.event_loop.compression.closeStream(vm.event_loop.allocator, compression_id);
     }
     return ok(try vm.allocBytesValue(output, .buffer));
 }
 
 fn decompressPart(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const compression_id = args[0].int64;
-    const stream = vm.event_loop.compressionStreamAt(compression_id) orelse return fail(CompressionError.Finished);
+    const stream = vm.event_loop.compression.streamAt(compression_id) orelse return fail(CompressionError.Finished);
     const allocator = std.heap.smp_allocator;
     const output = compression.decompressPart(allocator, stream, bytesArg(args, 1)) catch |err| {
         if (err == error.TooLarge or err == error.InvalidData) {
-            vm.event_loop.closeCompressionStream(compression_id);
+            vm.event_loop.compression.closeStream(vm.event_loop.allocator, compression_id);
         }
         return streamFailure(err);
     };
@@ -145,12 +145,12 @@ fn decompressPart(vm: *VM, args: []v.Value) anyerror!NativeResult {
 
 fn decompressChunk(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const compression_id = args[0].int64;
-    const stream = vm.event_loop.compressionStreamAt(compression_id) orelse return fail(CompressionError.Finished);
+    const stream = vm.event_loop.compression.streamAt(compression_id) orelse return fail(CompressionError.Finished);
     const max_output: usize = if (args[2].int64 < 0) 0 else @intCast(args[2].int64);
     const allocator = std.heap.smp_allocator;
     const output = compression.decompressChunk(allocator, vm.event_loop.allocator, stream, bytesArg(args, 1), max_output) catch |err| {
         if (err == error.TooLarge or err == error.InvalidData) {
-            vm.event_loop.closeCompressionStream(compression_id);
+            vm.event_loop.compression.closeStream(vm.event_loop.allocator, compression_id);
         }
         return streamFailure(err);
     };
@@ -160,9 +160,9 @@ fn decompressChunk(vm: *VM, args: []v.Value) anyerror!NativeResult {
 
 fn decompressFinish(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const compression_id = args[0].int64;
-    const stream = vm.event_loop.compressionStreamAt(compression_id) orelse return fail(CompressionError.Finished);
+    const stream = vm.event_loop.compression.streamAt(compression_id) orelse return fail(CompressionError.Finished);
     const is_complete = stream.is_at_end and !stream.hasBufferedInput();
-    vm.event_loop.closeCompressionStream(compression_id);
+    vm.event_loop.compression.closeStream(vm.event_loop.allocator, compression_id);
     if (!is_complete) {
         return fail(CompressionError.InvalidData);
     }
@@ -170,17 +170,17 @@ fn decompressFinish(vm: *VM, args: []v.Value) anyerror!NativeResult {
 }
 
 fn isStreamAtEnd(vm: *VM, args: []v.Value) anyerror!NativeResult {
-    const stream = vm.event_loop.compressionStreamAt(args[0].int64) orelse return ok(.{ .bool = false });
+    const stream = vm.event_loop.compression.streamAt(args[0].int64) orelse return ok(.{ .bool = false });
     return ok(.{ .bool = stream.is_at_end });
 }
 
 fn hasBufferedInput(vm: *VM, args: []v.Value) anyerror!NativeResult {
-    const stream = vm.event_loop.compressionStreamAt(args[0].int64) orelse return ok(.{ .bool = false });
+    const stream = vm.event_loop.compression.streamAt(args[0].int64) orelse return ok(.{ .bool = false });
     return ok(.{ .bool = stream.hasBufferedInput() });
 }
 
 fn closeStream(vm: *VM, args: []v.Value) anyerror!NativeResult {
-    vm.event_loop.closeCompressionStream(args[0].int64);
+    vm.event_loop.compression.closeStream(vm.event_loop.allocator, args[0].int64);
     return ok(.{ .null = {} });
 }
 

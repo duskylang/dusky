@@ -1228,26 +1228,26 @@ test "compression: the stream table reuses slots and rejects stale ids" {
     defer event_loop.deinit();
     const first_stream = try testing.allocator.create(compression.CompressionStream);
     first_stream.* = .{ .zip = compression.dusky_zip_compressor_new(.gzip, 6).?, .format = .gzip };
-    const first = try event_loop.addCompressionStream(first_stream);
+    const first = try event_loop.compression.addStream(testing.allocator, first_stream);
     const second_stream = try testing.allocator.create(compression.CompressionStream);
     second_stream.* = .{ .zip = compression.dusky_zip_decompressor_new(.zlib).?, .format = .zlib, .max = 10 };
-    const second = try event_loop.addCompressionStream(second_stream);
+    const second = try event_loop.compression.addStream(testing.allocator, second_stream);
     try testing.expect(first != second);
-    try testing.expect(event_loop.compressionStreamAt(first) != null);
-    try testing.expectEqual(@as(?usize, 10), event_loop.compressionStreamAt(second).?.max);
-    event_loop.closeCompressionStream(first);
-    try testing.expect(event_loop.compressionStreamAt(first) == null);
-    event_loop.closeCompressionStream(first);
+    try testing.expect(event_loop.compression.streamAt(first) != null);
+    try testing.expectEqual(@as(?usize, 10), event_loop.compression.streamAt(second).?.max);
+    event_loop.compression.closeStream(testing.allocator, first);
+    try testing.expect(event_loop.compression.streamAt(first) == null);
+    event_loop.compression.closeStream(testing.allocator, first);
     const third_stream = try testing.allocator.create(compression.CompressionStream);
     third_stream.* = .{ .zip = compression.dusky_zip_compressor_new(.deflate, 1).?, .format = .deflate };
-    const third = try event_loop.addCompressionStream(third_stream);
+    const third = try event_loop.compression.addStream(testing.allocator, third_stream);
     try testing.expectEqual(first & 0xffff_ffff, third & 0xffff_ffff);
     try testing.expect(third != first);
-    try testing.expect(event_loop.compressionStreamAt(first) == null);
-    try testing.expectEqual(compression.Format.deflate, event_loop.compressionStreamAt(third).?.format);
-    try testing.expect(event_loop.compressionStreamAt(-1) == null);
-    try testing.expect(event_loop.compressionStreamAt(12345) == null);
-    try testing.expectEqual(@as(usize, 2), event_loop.compression_streams.entries.items.len);
+    try testing.expect(event_loop.compression.streamAt(first) == null);
+    try testing.expectEqual(compression.Format.deflate, event_loop.compression.streamAt(third).?.format);
+    try testing.expect(event_loop.compression.streamAt(-1) == null);
+    try testing.expect(event_loop.compression.streamAt(12345) == null);
+    try testing.expectEqual(@as(usize, 2), event_loop.compression.streams.entries.items.len);
 }
 
 test "http server: server table reuses slots, rejects stale ids and closes on resource sweep" {

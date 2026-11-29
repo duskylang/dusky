@@ -41,6 +41,7 @@ pub const SemaAnalyzer = struct {
     deferred_depth: usize = 0,
     deferred_loop_floor: usize = 0,
     is_in_default: bool = false,
+    can_take_inferred_errors: bool = false,
     is_in_prelude: bool = false,
     module: *ModuleScope = undefined,
     prelude_module: *ModuleScope = undefined,
@@ -2168,7 +2169,7 @@ pub const SemaAnalyzer = struct {
                 has_lambda_args = true;
                 continue;
             }
-            const value = try self.evalExpExpecting(arg_exp, null);
+            const value = try self.evalSlotArgument(annotation, slots, arg_exp);
             try inferred_values.put(self.allocator, arg_exp, value);
             try self.inferSlots(annotation, value.type_id, slots, bindings, arg_exp.loc);
         }
@@ -2196,6 +2197,25 @@ pub const SemaAnalyzer = struct {
             }
         }
         return self.instantiateGenericFunction(index, args, loc);
+    }
+
+    fn evalSlotArgument(self: *Self, annotation: *const ast.TypeAnnotation, slots: []const ast.Slot, arg_exp: *const ast.ExpNode) CompileError!*ir.Value {
+        const could_take_inferred_errors = self.can_take_inferred_errors;
+        self.can_take_inferred_errors = fillsErrorSlot(annotation, slots) and isFunctionName(arg_exp);
+        defer self.can_take_inferred_errors = could_take_inferred_errors;
+        return self.evalExpExpecting(arg_exp, null);
+    }
+
+    fn fillsErrorSlot(annotation: *const ast.TypeAnnotation, slots: []const ast.Slot) bool {
+        if (annotation.type != .function) return false;
+        return slotIndex(annotation.type.function.error_set, slots) != null;
+    }
+
+    fn isFunctionName(exp: *const ast.ExpNode) bool {
+        return switch (exp.data) {
+            .identifier, .indexed, .type_application => true,
+            else => false,
+        };
     }
 
     fn bindExplicitTypeArguments(self: *Self, identifier: []const u8, slots: []const ast.Slot, arguments: []const *ast.TypeAnnotation, bindings: []?tt.TypeId, loc: err.Loc) CompileError!void {
@@ -2551,7 +2571,7 @@ pub const SemaAnalyzer = struct {
                         has_lambda_args = true;
                         continue;
                     }
-                    const value = try self.evalExpExpecting(arg_exp, null);
+                    const value = try self.evalSlotArgument(annotation, generic.slots, arg_exp);
                     try inferred_values.put(self.allocator, arg_exp, value);
                     try self.inferSlots(annotation, value.type_id, generic.slots, bindings, arg_exp.loc);
                 }
@@ -2569,7 +2589,8 @@ pub const SemaAnalyzer = struct {
                     for (union_def.variants) |variant| {
                         const needs_inference = std.mem.eql(u8, variant.identifier, name) and mentionsSlot(variant.type, generic.slots) and !areMentionedSlotsBound(variant.type, generic.slots, bindings);
                         if (!needs_inference) continue;
-                        const value = try self.evalExpExpecting(arg.exp, null);
+                        const value = try self.evalSlotArgument(variant.type, generic.slots, arg.exp);
+                        try inferred_values.put(self.allocator, arg.exp, value);
                         try self.inferSlots(variant.type, value.type_id, generic.slots, bindings, arg.exp.loc);
                     }
                 }
@@ -4897,7 +4918,7 @@ pub const SemaAnalyzer = struct {
             const base_kind = self.type_table.getTypePtrById(base_type_id).kind;
 
             if (isAnonymousInit(exp) and base_kind == .@"union") {
-                return self.evalUnionInit(exp, exp.data.anonymous_init.arguments, base_type_id);
+                return self.evalUnionInit(exp, exp.data.anonymous_init.arguments, base_type_id, null);
             }
             if (isAnonymousInit(exp) and base_kind == .@"struct") {
                 return self.evalExpectedStructInit(exp, base_type_id);
@@ -5329,7 +5350,7 @@ pub const SemaAnalyzer = struct {
                                 is_struct_init = true;
                             },
                             .@"union" => {
-                                return self.evalUnionInit(exp, fn_call.arguments, dt.blueprint_type_id);
+                                return self.evalUnionInit(exp, fn_call.arguments, dt.blueprint_type_id, null);
                             },
                             .@"enum" => {
                                 return self.err_reporter.invalidType(
@@ -5357,7 +5378,7 @@ pub const SemaAnalyzer = struct {
                                 uid = copy_symbol.uid;
                                 is_struct_init = true;
                             },
-                            .@"union" => return self.evalUnionInit(exp, fn_call.arguments, blueprint_type_id),
+                            .@"union" => return self.evalUnionInit(exp, fn_call.arguments, blueprint_type_id, &inferred_values),
                             else => @panic("evalFnCall: called generic type isn't a struct or union"),
                         }
                     },
@@ -7167,7 +7188,13 @@ pub const SemaAnalyzer = struct {
         });
     }
 
-    fn evalUnionInit(self: *Self, exp: *const ast.ExpNode, arguments: []const ast.FnCallArg, blueprint_type_id: tt.TypeId) !*ir.Value {
+    fn evalUnionInit(
+        self: *Self,
+        exp: *const ast.ExpNode,
+        arguments: []const ast.FnCallArg,
+        blueprint_type_id: tt.TypeId,
+        inferred_values: ?*const std.AutoHashMapUnmanaged(*const ast.ExpNode, *ir.Value),
+    ) !*ir.Value {
         const union_def = self.type_table.getTypePtrById(blueprint_type_id).kind.@"union";
 
         if (arguments.len != 1 or arguments[0].identifier == null) {
@@ -7185,7 +7212,8 @@ pub const SemaAnalyzer = struct {
             return self.err_reporter.invalidUnionVariant(union_def.identifier, variant_name, exp.loc);
         };
 
-        const raw_value = try self.evalExpExpecting(arg.exp, variant_type_id);
+        const inferred_value = if (inferred_values) |values| values.get(arg.exp) else null;
+        const raw_value = inferred_value orelse try self.evalExpExpecting(arg.exp, variant_type_id);
         const value = try self.coerceValue(raw_value, variant_type_id, arg.exp.loc);
 
         return ir.Value.init(self.allocator, .{
@@ -7710,6 +7738,11 @@ pub const SemaAnalyzer = struct {
         const func = self.type_table.getTypePtrById(func_type_id).kind.function;
         if (self.extern_uids.contains(func.uid)) {
             return self.err_reporter.builtinAsValue(func.identifier, loc);
+        }
+        const return_type = self.type_table.getTypePtrById(func.return_type_id);
+        const infers_errors = return_type.kind == .error_union and self.errorSetOf(return_type.kind.error_union.error_set).kind == .inferred;
+        if (infers_errors and !self.can_take_inferred_errors) {
+            return self.err_reporter.inferredErrorsAsValue(func.identifier, try self.type_table.syntaxName(return_type.kind.error_union.payload, self.allocator), loc);
         }
         return ir.Value.init(self.allocator, .{
             .data = .{ .func_ref = .{ .fn_uid = func.uid, .name = func.identifier } },

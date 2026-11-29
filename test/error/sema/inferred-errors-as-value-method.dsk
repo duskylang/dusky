@@ -1,0 +1,9 @@
+struct Parser
+    func parse_one() -> !int
+        return 1
+    end
+end
+
+func main() -> void
+    let f = Parser.parse_one
+end

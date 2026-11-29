@@ -3509,6 +3509,10 @@ test "endless loop returns" {
     try runCase("endless-loop-returns.dsk");
 }
 
+test "inferred errors fill error slots" {
+    try runCase("inferred-errors-fill-error-slots.dsk");
+}
+
 test "sema error: type mismatch" {
     try runCaseError("sema/type-mismatch.dsk", error.InvalidType);
 }
@@ -4457,6 +4461,22 @@ test "sema error: unreachable code after endless loop" {
 
 test "sema error: unreachable code in conditional expression" {
     try runCaseError("sema/unreachable-in-conditional-expression.dsk", error.UnreachableCode);
+}
+
+test "sema error: inferred errors as value let" {
+    try runCaseError("sema/inferred-errors-as-value-let.dsk", error.InferredErrorsAsValue);
+}
+
+test "sema error: inferred errors as value param" {
+    try runCaseError("sema/inferred-errors-as-value-param.dsk", error.InferredErrorsAsValue);
+}
+
+test "sema error: inferred errors as value method" {
+    try runCaseError("sema/inferred-errors-as-value-method.dsk", error.InferredErrorsAsValue);
+}
+
+test "sema error: inferred errors as value explicit slot" {
+    try runCaseError("sema/inferred-errors-as-value-explicit-slot.dsk", error.InferredErrorsAsValue);
 }
 
 test "for-capture" {

@@ -1,0 +1,47 @@
+error ParseError
+    Bad
+end
+
+struct Job[T, E: error]
+    run: func() -> E!T
+
+    func go(self: @) -> E!T
+        return try self.run()
+    end
+end
+
+union Step[E: error]
+    run: func() -> E!int
+    done: int
+end
+
+struct Parser
+    func parse_one() -> !int
+        return 1
+    end
+end
+
+func eight() -> !int
+    return 8
+end
+
+func failing() -> !int
+    return ParseError.Bad
+end
+
+func apply[E: error](f: func() -> E!int) -> E!int
+    return try f()
+end
+
+func main() -> !void
+    assert(try apply(eight) == 8)
+    assert(try apply(Parser.parse_one) == 1)
+    assert((apply(failing) catch 0) == 0)
+    let later = Job(run = eight)
+    assert(try later.go() == 8)
+    let step = Step(run = eight)
+    when step
+        run: f then assert(try f() == 8) end
+        done: _ then assert(false) end
+    end
+end

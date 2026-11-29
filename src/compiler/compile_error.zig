@@ -792,6 +792,11 @@ pub const CompileErrorReporter = struct {
         return error.BuiltinAsValue;
     }
 
+    pub fn inferredErrorsAsValue(self: *Self, identifier: []const u8, payload: []const u8, loc: Loc) CompileError {
+        self.log(try allocPrint(self.allocator, "'{s}' infers its errors ('-> !{s}'), so it can't be used as a value: name its error set ('-> SomeError!{s}')", .{ identifier, payload, payload }), loc);
+        return error.InferredErrorsAsValue;
+    }
+
     pub fn namedArgumentsOnValue(self: *Self, loc: Loc) CompileError {
         self.log(try allocPrint(self.allocator, "A call through a function value can't use named arguments: pass them in order", .{}), loc);
         return error.NamedArgumentsOnValue;
@@ -1285,6 +1290,7 @@ pub const CompileError = error{
     SlotHasNoMethod,
     GenericNeedsCall,
     BuiltinAsValue,
+    InferredErrorsAsValue,
     MethodAsValue,
     LambdaParamCantHaveDefault,
     TooManyCaptures,

@@ -1130,6 +1130,8 @@ A struct field that holds a function is called like a method: `button.on_click()
 
 A type's method without parentheses (`Type.method` or `mod::Type.method`, on structs, enums and unions) is also a function value with the method's full signature — taking the receiver first when the method has `self: @` or `mut self: @` (`Counter.add` has type `func(mut Counter, int) -> void`), or just its parameters when it has no `self`. File-only `~` methods stay `NotVisible` outside their file. Generic types and methods take their slots from the expected function type (`let push: func(mut Stack[int], int) -> void = Stack.push`) or explicit type arguments (`Stack[int].push`, `Stack[int].map_first[string]`). Bound methods on an instance (`counter.add`) still can't be used as values: use `Type.method` or wrap the call in a lambda.
 
+A function that infers its errors (`-> !T`) can't be used as a value (`InferredErrorsAsValue`): name its error set (`-> ParseError!T`) instead. The one exception is passing it straight to a parameter or field whose function type has an [error slot](#error-slots) (`server.serve(route)`, `map(items, parse)`), which takes the function's errors as they are. Lambdas that infer their errors are values as usual.
+
 A generic function becomes a value when a function type fills its slots: `let same: func(int) -> int = id` makes `id[int]`. Without one, `let f = id` is an error. Builtins can't be used as values: call the builtin from a lambda or a function and use that instead.
 
 Functions can't be compared with `==` or `!=`. Interpolating a named function gives `<func add>`, a type method gives `<func Counter.get>`, and a lambda gives `<func>`.

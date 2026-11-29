@@ -1,5 +1,5 @@
 const std = @import("std");
-const uv = @import("uv.zig");
+const uv = @import("libuv.zig");
 const EventLoop = @import("../event_loop.zig").EventLoop;
 const HandleOwner = @import("handle_owner.zig").HandleOwner;
 const WorkerPool = @import("worker_pool.zig").WorkerPool;

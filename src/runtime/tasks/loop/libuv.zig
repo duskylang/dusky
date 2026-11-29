@@ -2,6 +2,9 @@
 // translate-c of uv.h breaks on macOS, so libuv structs stay opaque here
 // and their sizes come from uv_loop_size / uv_handle_size / uv_req_size at runtime.
 
+const std = @import("std");
+const builtin = @import("builtin");
+
 // ---- Types ----
 
 pub const Loop = opaque {};
@@ -12,12 +15,12 @@ pub const RunMode = enum(c_int) { default = 0, once = 1, nowait = 2 };
 pub const HandleType = enum(c_int) { unknown = 0, async = 1, named_pipe = 7, process = 10, tcp = 12, timer = 13, tty = 14, signal = 16, file = 17, _ };
 pub const RequestType = enum(c_int) { connect = 2, write = 3, fs = 6, work = 7, getaddrinfo = 8 };
 pub const DirEntryType = enum(c_int) { unknown = 0, file = 1, dir = 2, link = 3, _ };
-pub const OsFile = if (@import("builtin").os.tag == .windows) ?*anyopaque else c_int;
-pub const OsSocket = if (@import("builtin").os.tag == .windows) usize else c_int;
+pub const OsFile = if (builtin.os.tag == .windows) ?*anyopaque else c_int;
+pub const OsSocket = if (builtin.os.tag == .windows) usize else c_int;
 
 // ---- Structs mirrored from uv.h (layouts must match) ----
 
-pub const Buffer = if (@import("builtin").os.tag == .windows) extern struct {
+pub const Buffer = if (builtin.os.tag == .windows) extern struct {
     len: c_ulong,
     base: [*]u8,
 } else extern struct {
@@ -35,16 +38,16 @@ pub const DirEntries = extern struct {
     entry_count: usize,
 };
 
-pub const AddressInfo = if (@import("builtin").os.tag == .windows) extern struct {
+pub const AddressInfo = if (builtin.os.tag == .windows) extern struct {
     flags: c_int,
     family: c_int,
     socktype: c_int,
     protocol: c_int,
     addrlen: usize,
     canonname: ?[*:0]u8,
-    addr: ?*@import("std").c.sockaddr,
+    addr: ?*std.c.sockaddr,
     next: ?*@This(),
-} else @import("std").c.addrinfo;
+} else std.c.addrinfo;
 
 pub const SocketAddress = extern struct {
     bytes: [128]u8 align(8) = @splat(0),

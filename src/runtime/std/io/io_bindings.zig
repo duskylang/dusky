@@ -6,7 +6,7 @@ const NativeResult = native.NativeResult;
 const ok = native.ok;
 const bytesArg = native.bytesArg;
 const fail = native.fail;
-const uv = @import("../../tasks/loop/uv.zig");
+const uv = @import("../../tasks/loop/libuv.zig");
 const RuntimeErrorReporter = @import("../../runtime_error.zig").RuntimeErrorReporter;
 
 pub const IoError = @import("stream.zig").IoError;

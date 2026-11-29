@@ -1,21 +1,17 @@
 const std = @import("std");
 const v = @import("value.zig");
 const native = @import("native.zig");
+const serialization_plan = @import("std/serialization/serialization_plan.zig");
 
-pub const UnionDescriptor = struct {
-    heap_bitmap: u256,
-    box_bitmap: u256,
-    variant_kinds: []const v.ValueType,
-};
-
-pub const StructDescriptor = struct {
-    field_count: u8,
-    heap_bitmap: u256,
-};
-
-pub const HeapMap = struct {
-    pc: u16,
-    bitmap: u256,
+pub const Program = struct {
+    string_pool: StringPool,
+    main_func_index: usize,
+    functions: []const Function,
+    static_closures: []const v.Closure,
+    struct_descriptors: []const StructDescriptor,
+    union_descriptors: []const UnionDescriptor,
+    error_names: []const []const u8,
+    serialization_plans: []const serialization_plan.Plan = &.{},
 };
 
 pub const StringPool = struct {
@@ -55,15 +51,20 @@ pub const StringPool = struct {
     }
 };
 
-pub const Program = struct {
-    string_pool: StringPool,
-    main_func_index: usize,
-    functions: []const Function,
-    static_closures: []const v.Closure,
-    struct_descriptors: []const StructDescriptor,
-    union_descriptors: []const UnionDescriptor,
-    error_names: []const []const u8,
-    serialization_plans: []const @import("std/serialization/serialization_plan.zig").Plan = &.{},
+pub const UnionDescriptor = struct {
+    heap_bitmap: u256,
+    box_bitmap: u256,
+    variant_kinds: []const v.ValueType,
+};
+
+pub const StructDescriptor = struct {
+    field_count: u8,
+    heap_bitmap: u256,
+};
+
+pub const HeapMap = struct {
+    pc: u16,
+    bitmap: u256,
 };
 
 pub const NativeFn = struct {

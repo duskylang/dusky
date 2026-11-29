@@ -1,5 +1,5 @@
 const std = @import("std");
-const uv = @import("../../tasks/loop/uv.zig");
+const uv = @import("../../tasks/loop/libuv.zig");
 const v = @import("../../value.zig");
 const WakeResult = @import("../../tasks/scheduler.zig").WakeResult;
 const NetError = @import("../net/tcp.zig").NetError;

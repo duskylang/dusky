@@ -1,4 +1,4 @@
-const uv = @import("uv.zig");
+const uv = @import("libuv.zig");
 
 pub const HandleOwner = struct {
     on_close: *const fn (*HandleOwner) void,

@@ -1,6 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
-const uv = @import("../../tasks/loop/uv.zig");
+const uv = @import("../../tasks/loop/libuv.zig");
 const fs_job = @import("fs_job.zig");
 const FsJob = fs_job.FsJob;
 const FsError = fs_job.FsError;

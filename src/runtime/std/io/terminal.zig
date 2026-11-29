@@ -1,5 +1,5 @@
 const std = @import("std");
-const uv = @import("../../tasks/loop/uv.zig");
+const uv = @import("../../tasks/loop/libuv.zig");
 const HandleOwner = @import("../../tasks/loop/handle_owner.zig").HandleOwner;
 
 const handle_alignment = std.mem.Alignment.@"16";

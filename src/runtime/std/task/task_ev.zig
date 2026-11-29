@@ -1,5 +1,5 @@
 const std = @import("std");
-const uv = @import("../../tasks/loop/uv.zig");
+const uv = @import("../../tasks/loop/libuv.zig");
 const EventLoop = @import("../../tasks/event_loop.zig").EventLoop;
 const HandleOwner = @import("../../tasks/loop/handle_owner.zig").HandleOwner;
 const Scheduler = @import("../../tasks/scheduler.zig").Scheduler;

@@ -1,3 +1,7 @@
+const std = @import("std");
+const builtin = @import("builtin");
+const allocPrint = std.fmt.allocPrint;
+const Token = @import("lexer.zig").Token;
 pub const Loc = @import("lexer.zig").Loc;
 
 pub const CompileErrorReporter = struct {
@@ -1065,13 +1069,13 @@ pub const CompileErrorReporter = struct {
 
     fn logAt(self: *Self, message: []const u8, loc: ?Loc) void {
         if (loc) |known| return self.log(message, known);
-        if (@import("builtin").is_test) return;
+        if (builtin.is_test) return;
         has_reported_error = true;
         std.debug.print("error: {s}\n", .{self.withCopyContext(message)});
     }
 
     pub fn log(self: *Self, message: []const u8, loc: Loc) void {
-        if (@import("builtin").is_test) return;
+        if (builtin.is_test) return;
         has_reported_error = true;
         const msg = self.withCopyContext(message);
 
@@ -1309,7 +1313,3 @@ pub const CompileError = error{
     CantInferNullType,
     SelfTypeOutsideType,
 };
-
-const std = @import("std");
-const allocPrint = std.fmt.allocPrint;
-const Token = @import("lexer.zig").Token;

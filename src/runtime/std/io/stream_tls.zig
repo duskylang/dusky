@@ -1,4 +1,4 @@
-const uv = @import("../../tasks/loop/uv.zig");
+const uv = @import("../../tasks/loop/libuv.zig");
 const HandleOwner = @import("../../tasks/loop/handle_owner.zig").HandleOwner;
 const TaskState = @import("../../tasks/scheduler.zig").TaskState;
 const WakeResult = @import("../../tasks/scheduler.zig").WakeResult;

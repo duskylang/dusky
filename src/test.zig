@@ -5,7 +5,7 @@ const EntryFile = Dusky.EntryFile;
 const Stdio = @import("dusky.zig").Stdio;
 const ModuleLoader = @import("compiler/modules.zig").ModuleLoader;
 const Lexer = @import("compiler/lexer.zig").Lexer;
-const uv = @import("runtime/tasks/loop/uv.zig");
+const uv = @import("runtime/tasks/loop/libuv.zig");
 const WorkerPool = @import("runtime/tasks/loop/worker_pool.zig").WorkerPool;
 const PoolJob = @import("runtime/tasks/loop/worker_pool.zig").Job;
 

@@ -1,5 +1,5 @@
 const std = @import("std");
-const uv = @import("../../tasks/loop/uv.zig");
+const uv = @import("../../tasks/loop/libuv.zig");
 const HandleOwner = @import("../../tasks/loop/handle_owner.zig").HandleOwner;
 const Stream = @import("stream.zig").Stream;
 const stream_read = @import("stream_read.zig");

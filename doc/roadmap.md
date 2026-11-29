@@ -2,17 +2,6 @@
 
 > This is a moving target and can change anytime
 
-## Version 0.17 - Fujiwara
-- Expand std::time
-- Expand std::buffer
-- std::serialization
-- std::json
-- std::os
-- std::path
-- std::random
-- std::process
-- std::sqlite
-
 ## Version 0.18 - Toji
 - Type lists take any type (`[T: int | Color]`, structs, arrays, unions; unlocks `array::index_of` / `array::contains` on enums)
 - Payload-less union variants (`union Token eof; number: int end`)

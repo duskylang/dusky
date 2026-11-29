@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 
 pub const RuntimeError = error{
     OutOfMemory,
@@ -139,8 +140,8 @@ pub const RuntimeErrorReporter = struct {
         print("error: out of memory\n", .{});
     }
 
-    pub fn where(function: ?[]const u8, builtin: ?[]const u8) void {
-        if (builtin) |name| {
+    pub fn where(function: ?[]const u8, builtin_name: ?[]const u8) void {
+        if (builtin_name) |name| {
             if (function) |caller| {
                 return print("  in builtin '{s}', called from function '{s}'\n", .{ name, caller });
             }
@@ -167,7 +168,7 @@ pub const RuntimeErrorReporter = struct {
     }
 
     fn print(comptime fmt: []const u8, args: anytype) void {
-        if (@import("builtin").is_test) return;
+        if (builtin.is_test) return;
         has_reported_error = true;
         if (stdout_to_flush_first) |stdout| {
             stdout.flush() catch {};

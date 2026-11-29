@@ -1,6 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
-const uv = @import("../../tasks/loop/uv.zig");
+const uv = @import("../../tasks/loop/libuv.zig");
 const tls = @import("tls.zig");
 const tls_layer = @import("tls_layer.zig");
 const EventLoop = @import("../../tasks/event_loop.zig").EventLoop;

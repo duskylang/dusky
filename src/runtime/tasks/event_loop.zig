@@ -1,5 +1,5 @@
 const std = @import("std");
-const uv = @import("loop/uv.zig");
+const uv = @import("loop/libuv.zig");
 const HandleOwner = @import("loop/handle_owner.zig").HandleOwner;
 const v = @import("../value.zig");
 const Stream = @import("../std/io/stream.zig").Stream;
@@ -69,7 +69,7 @@ pub const EventLoop = struct {
         defer self.resources.deinit(self.allocator);
         defer self.local_timezone.deinit(self.allocator);
         const loop = self.loop orelse return;
-        uv.uv_walk(loop, closeLeftoverHandle, null);
+        uv.uv_walk(loop, self.closeLeftoverHandle, null);
         _ = uv.uv_run(loop, .default);
         _ = uv.uv_loop_close(loop);
         self.allocator.free(loopMemory(loop));
@@ -159,9 +159,9 @@ pub const EventLoop = struct {
     pub fn hasPendingOperations(self: *const Self) bool {
         return self.pending_operations > 0 or self.processes.hasLive();
     }
-};
 
-fn closeLeftoverHandle(handle: *uv.Handle, _: ?*anyopaque) callconv(.c) void {
-    if (uv.uv_is_closing(handle) != 0) return;
-    uv.uv_close(handle, HandleOwner.onClosed);
-}
+    fn closeLeftoverHandle(_: Self, handle: *uv.Handle, _: ?*anyopaque) callconv(.c) void {
+        if (uv.uv_is_closing(handle) != 0) return;
+        uv.uv_close(handle, HandleOwner.onClosed);
+    }
+};

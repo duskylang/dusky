@@ -10,7 +10,7 @@ func main() -> void
     io::print("no ")
     io::print("newline")
     io::println("")
-    let name = "Dusk"
+    let name = "Dusky"
     io::println(name)
     let numbers = [1, 2, 3]
     let maybe: ?int = null

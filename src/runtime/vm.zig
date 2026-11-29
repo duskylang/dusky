@@ -8,9 +8,11 @@ const CallFrame = @import("tasks/scheduler.zig").CallFrame;
 const WakeResult = @import("tasks/scheduler.zig").WakeResult;
 const Scheduler = @import("tasks/scheduler.zig").Scheduler;
 const EventLoop = @import("tasks/event_loop.zig").EventLoop;
-const Stdio = @import("io/stdio.zig").Stdio;
+const Stdio = @import("std/io/stdio.zig").Stdio;
+const RandomEngine = @import("std/random/random.zig").Engine;
 const gc = @import("gc.zig");
 const Heap = gc.Heap;
+const TimeZones = @import("std/time/timezone.zig").Registry;
 
 pub const VM = struct {
     const Self = @This();
@@ -23,17 +25,22 @@ pub const VM = struct {
     allocator: std.mem.Allocator,
     scratch: std.Io.Writer.Allocating,
     stdio: Stdio,
-    io: std.Io,
     stdin_fd: c_int = 0,
+    io: ?std.Io = null,
+    program_args: []const []const u8 = &.{},
+    environment: ?*const std.process.Environ.Map = null,
+    exit_code: u8 = 0,
+    random_engine: ?RandomEngine = null,
     stack: []v.Value,
     heap: Heap,
     scheduler: Scheduler,
     event_loop: EventLoop,
+    timezones: TimeZones = .{},
     frames: []CallFrame,
     frame_count: usize,
     failed_builtin: ?[]const u8 = null,
 
-    pub fn init(program: *const bc.Program, stdio: Stdio, io: std.Io) VM {
+    pub fn init(program: *const bc.Program, stdio: Stdio, io: ?std.Io) VM {
         return .{
             .allocator = std.heap.c_allocator,
             .scheduler = .{ .allocator = std.heap.c_allocator },
@@ -53,6 +60,7 @@ pub const VM = struct {
         self.scratch.deinit();
         self.event_loop.deinit();
         self.scheduler.deinit();
+        self.timezones.deinit(self.allocator);
         self.heap.deinit();
     }
 
@@ -65,6 +73,7 @@ pub const VM = struct {
             self.saveCurrentTask();
             self.stdio.tryFlush(.stdout) catch {};
             if (failure == error.BrokenPipe) return failure;
+            self.event_loop.console.restoreTerminal();
             self.reportErrorLocation(failure);
             return failure;
         };
@@ -88,6 +97,9 @@ pub const VM = struct {
             }
 
             if (self.event_loop.hasPendingOperations()) {
+                if (!self.scheduler.hasUnfinishedTasks()) {
+                    self.event_loop.processes.closeChildPipes();
+                }
                 try self.stdio.flushStdout();
                 try self.event_loop.waitForEvent();
                 continue;
@@ -126,7 +138,7 @@ pub const VM = struct {
         task.wake_result = null;
         var result = try self.buildWakeValue(wake_result);
         const frame = &task.frames[task.frame_count - 1];
-        const call = frame.function.kind.dusk.instructions[frame.cur_inst - 1];
+        const call = frame.function.kind.dusky.instructions[frame.cur_inst - 1];
         if (wake_result.has_failed) {
             if (wake_result.error_is_relative) {
                 result.int64 += self.program.functions[call.bEx()].kind.native.error_base;
@@ -137,8 +149,9 @@ pub const VM = struct {
     }
 
     fn buildWakeValue(self: *Self, wake_result: WakeResult) !v.Value {
-        defer wake_result.payload.free(self.scheduler.allocator);
-        return switch (wake_result.payload) {
+        var payload = wake_result.payload;
+        defer payload.free(self.scheduler.allocator);
+        return switch (payload) {
             .none => wake_result.value,
             .ints => |ints| try self.allocIntArray(ints),
             .bytes => |bytes| try self.allocBytesValue(bytes, wake_result.kind),
@@ -189,7 +202,7 @@ pub const VM = struct {
         var stack = self.stack;
         var current_frame = &self.frames[self.frame_count - 1];
         var cur_instruction: usize = current_frame.cur_inst;
-        var instructions = current_frame.function.kind.dusk.instructions;
+        var instructions = current_frame.function.kind.dusky.instructions;
         var stack_base: usize = current_frame.stack_offset;
 
         if (instructions.len == 0) {
@@ -202,7 +215,7 @@ pub const VM = struct {
 
             switch (inst.op) {
                 .LOAD_CONST => {
-                    stack[stack_base + inst.a] = current_frame.function.kind.dusk.constants[inst.bEx()];
+                    stack[stack_base + inst.a] = current_frame.function.kind.dusky.constants[inst.bEx()];
                 },
 
                 .LOAD_STRING => {
@@ -216,7 +229,7 @@ pub const VM = struct {
 
                 .STR_BUILD => {
                     current_frame.cur_inst = cur_instruction;
-                    const kinds = current_frame.function.kind.dusk.build_recipes[inst.bEx()];
+                    const kinds = current_frame.function.kind.dusky.build_recipes[inst.bEx()];
                     stack[stack_base + inst.a] = try self.buildString(stack[stack_base + inst.a + 1 ..][0..kinds.len], kinds);
                 },
 
@@ -650,12 +663,12 @@ pub const VM = struct {
                 .CALL => {
                     const func = &self.program.functions[inst.bEx()];
                     switch (func.kind) {
-                        .dusk => {
+                        .dusky => {
                             current_frame.cur_inst = cur_instruction;
                             const new_offset = stack_base + inst.a + 1;
                             current_frame = try self.pushFrame(func, new_offset, &stack);
                             cur_instruction = 0;
-                            instructions = func.kind.dusk.instructions;
+                            instructions = func.kind.dusky.instructions;
                             stack_base = new_offset;
                         },
                         .native => |n| {
@@ -714,13 +727,13 @@ pub const VM = struct {
                     const new_offset = stack_base + inst.a + 1;
                     current_frame = try self.pushFrame(func, new_offset, &stack);
                     cur_instruction = 0;
-                    instructions = func.kind.dusk.instructions;
+                    instructions = func.kind.dusky.instructions;
                     stack_base = new_offset;
                 },
 
                 .TAIL_CALL => {
                     const func = &self.program.functions[inst.bEx()];
-                    const chunk = &func.kind.dusk;
+                    const chunk = &func.kind.dusky;
                     const args_start = stack_base + inst.a + 1;
                     std.mem.copyForwards(v.Value, stack[stack_base..][0..chunk.num_params], stack[args_start..][0..chunk.num_params]);
                     current_frame.function = func;
@@ -739,7 +752,7 @@ pub const VM = struct {
                 },
 
                 .JUMP_TABLE => {
-                    const table = current_frame.function.kind.dusk.jump_tables[inst.bEx()];
+                    const table = current_frame.function.kind.dusky.jump_tables[inst.bEx()];
                     const value = stack[stack_base + inst.a].int64;
                     cur_instruction = table.default;
                     if (value < table.min) continue;
@@ -755,7 +768,7 @@ pub const VM = struct {
                     if (self.frame_count == 0) break;
                     current_frame = &self.frames[self.frame_count - 1];
                     cur_instruction = current_frame.cur_inst;
-                    instructions = current_frame.function.kind.dusk.instructions;
+                    instructions = current_frame.function.kind.dusky.instructions;
                     stack_base = current_frame.stack_offset;
                 },
 
@@ -768,7 +781,7 @@ pub const VM = struct {
                     }
                     current_frame = &self.frames[self.frame_count - 1];
                     cur_instruction = current_frame.cur_inst + 1;
-                    instructions = current_frame.function.kind.dusk.instructions;
+                    instructions = current_frame.function.kind.dusky.instructions;
                     stack_base = current_frame.stack_offset;
                 },
 
@@ -871,7 +884,7 @@ pub const VM = struct {
         return array;
     }
 
-    fn newMap(self: *Self, key_type: v.ValueType, value_type: v.ValueType) !v.Value {
+    pub fn newMap(self: *Self, key_type: v.ValueType, value_type: v.ValueType) !v.Value {
         const size = v.Map.calc_size();
         try self.maybeCollectGarbage(size);
         const map = try v.Map.init(self.getCurrentHeapAllocator(), key_type, value_type);
@@ -886,7 +899,7 @@ pub const VM = struct {
         return self.allocNullBox(value, map.value_type);
     }
 
-    fn setMapEntry(self: *Self, map_slot: *const v.Value, key_slot: *const v.Value, value_slot: *const v.Value) !void {
+    pub fn setMapEntry(self: *Self, map_slot: *const v.Value, key_slot: *const v.Value, value_slot: *const v.Value) !void {
         const hash = mapInSlot(map_slot).hashKey(key_slot.*);
         if (mapInSlot(map_slot).find(key_slot.*, hash)) |entry| {
             entry.value = value_slot.*;
@@ -1093,7 +1106,7 @@ pub const VM = struct {
 
     noinline fn makeClosure(self: *Self, target_index: usize, fn_index: u16) !void {
         const function = &self.program.functions[fn_index];
-        const capture_count = function.kind.dusk.capture_kinds.len;
+        const capture_count = function.kind.dusky.capture_kinds.len;
         const size = v.Closure.calc_size(capture_count);
         try self.maybeCollectGarbage(size);
         const closure = try v.Closure.init(self.getCurrentHeapAllocator(), function, capture_count);
@@ -1120,6 +1133,7 @@ pub const VM = struct {
         var failure: ?anyerror = null;
         for (self.scheduler.tasks.items) |task| {
             if (!task.hasUnhandledFailure()) continue;
+            self.event_loop.console.restoreTerminal();
             failure = RuntimeErrorReporter.unhandledTaskError(self.program.error_names[@intCast(task.result.int64)]);
         }
         if (failure) |found| return found;

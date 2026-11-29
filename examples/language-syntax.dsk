@@ -1,6 +1,6 @@
-# Learn Dusk in Y minutes
+# Learn dusky in Y minutes
 # A quick tour of the current language. See doc/language-ref.md for details.
-# Run a Dusk program with: dusk path/to/file.dsk
+# Run a dusky program with: dusk path/to/file.dsk
 
 # A hash starts a comment that continues to the end of the line.
 #= Multiline comments use these delimiters.
@@ -17,59 +17,59 @@ func main() -> !void
     # 1. Variables and basic types
     # ------------------------------------------------------------
 
-    let count = 3                  # int: a signed 64-bit integer
-    let ratio: float = 1.5         # float: a 64-bit floating-point number
-    let letter: byte = 'a'         # byte: a value from 0 to 255
-    let is_ready = true           # bool: true or false
-    let name: string = "Dusk"      # string: UTF-8 text in double quotes
+    let count = 3 # int: a signed 64-bit integer
+    let ratio: float = 1.5 # float: a 64-bit floating-point number
+    let letter: byte = 'a' # byte: a value from 0 to 255
+    let is_ready = true # bool: true or false
+    let name: string = "dusky" # string: UTF-8 text in double quotes
 
     # Types are inferred unless you write an annotation after the name.
     # Variables need an initial value and cannot change by default.
     let mut score = 10
-    score = score + 5              # 15; reassignment needs `let mut`
-    echo(ANSWER)                  # 42
-    echo(score)                   # 15
+    score = score + 5 # 15; reassignment needs `let mut`
+    echo(ANSWER) # 42
+    echo(score) # 15
 
     # ------------------------------------------------------------
     # 2. Operators and strings
     # ------------------------------------------------------------
 
-    echo(7 + 2)                   # 9
-    echo(7 - 2)                   # 5
-    echo(7 * 2)                   # 14
-    echo(7 / 2)                   # 3.5; / always produces a float
-    echo(7 // 2)                  # 3; // truncates toward zero
-    echo(7 % 2)                   # 1; % takes the divisor's sign
-    echo(count + ratio)           # 4.5; int promotes to float
-    echo(letter)                  # 97; bytes print as numbers
+    echo(7 + 2) # 9
+    echo(7 - 2) # 5
+    echo(7 * 2) # 14
+    echo(7 / 2) # 3.5; / always produces a float
+    echo(7 // 2) # 3; // truncates toward zero
+    echo(7 % 2) # 1; % takes the divisor's sign
+    echo(count + ratio) # 4.5; int promotes to float
+    echo(letter) # 97; bytes print as numbers
 
-    echo(count == 3)              # true
-    echo(count != 0)              # true
-    echo(count >= 2)              # true
-    echo(!is_ready)               # false
+    echo(count == 3) # true
+    echo(count != 0) # true
+    echo(count >= 2) # true
+    echo(!is_ready) # false
     let can_start = is_ready and score > 0
     echo(can_start or count == 0) # true; and/or short-circuit
 
     # `$name` inserts a variable; `${...}` inserts an expression.
-    echo("Hello, $name!")         # Hello, Dusk!
+    echo("Hello, $name!") # Hello, dusky!
     echo("Next score: ${score + 1}") # Next score: 16
-    echo("line one\nline two")    # Escapes include \n, \t, \" and \\.
-    echo("Moon: \u{1F319}")       # Unicode escapes use hexadecimal digits.
-    echo("Price: \$5")            # Escape a dollar sign to keep it literal.
+    echo("line one\nline two") # Escapes include \n, \t, \" and \\.
+    echo("Moon: \u{1F319}") # Unicode escapes use hexadecimal digits.
+    echo("Price: \$5") # Escape a dollar sign to keep it literal.
 
     # Triple quotes allow several lines. Closing indentation is stripped.
     let message = """
-        Welcome to Dusk.
+        Welcome to dusky.
         Enjoy the tour!
         """
     echo(message)
 
     # Strings are immutable. Use interpolation or string functions to join text.
     echo(str_concat("good", " morning")) # good morning
-    echo(str_upper(name))         # DUSK
-    echo(str_equal(name, "Dusk")) # true; string equality uses str_equal
-    echo(str_len("olá"))          # 4 bytes
-    echo(str_char_count("olá"))   # 3 characters
+    echo(str_upper(name)) # dusky
+    echo(str_equal(name, "dusky")) # true; string equality uses str_equal
+    echo(str_len("olá")) # 4 bytes
+    echo(str_char_count("olá")) # 3 characters
 
     # ------------------------------------------------------------
     # 3. Arrays, sharing and buffers
@@ -77,31 +77,31 @@ func main() -> !void
 
     # Arrays grow and hold items of one type. Indexes start at zero.
     let mut numbers: []int = [10, 20, 30]
-    let mut empty: []string = []   # Empty arrays need a type from context.
+    let mut empty: []string = [] # Empty arrays need a type from context.
     numbers[0] = 5
     append(numbers, 40)
     append(empty, "first")
-    echo(numbers)                 # [5, 20, 30, 40]
-    echo(len(numbers))            # 4
+    echo(numbers) # [5, 20, 30, 40]
+    echo(len(numbers)) # 4
 
     # Assignment shares arrays, structs, unions and buffers.
     # `let` prevents changes through that name, but can observe other changes.
     let view = numbers
-    let snapshot = copy(numbers)  # An independent, deep copy.
+    let snapshot = copy(numbers) # An independent, deep copy.
     append(numbers, 50)
-    echo(view)                    # [5, 20, 30, 40, 50]
-    echo(snapshot)                # [5, 20, 30, 40]
-    echo(view == numbers)         # true; arrays compare identity
-    echo(snapshot == numbers)     # false
+    echo(view) # [5, 20, 30, 40, 50]
+    echo(snapshot) # [5, 20, 30, 40]
+    echo(view == numbers) # true; arrays compare identity
+    echo(snapshot == numbers) # false
 
     # A buffer holds a fixed number of packed bytes.
     # `try` passes a failed call's error to the caller; more on errors below.
     let mut bytes = try new_buffer(2)
     bytes[0] = 'h'
     bytes[1] = 'i'
-    echo(buffer_len(bytes))       # 2
-    echo(try string_from(bytes))  # hi
-    echo(buffer_from("hi"))       # [104, 105]
+    echo(buffer_len(bytes)) # 2
+    echo(try string_from(bytes)) # hi
+    echo(buffer_from("hi")) # [104, 105]
 
     # ------------------------------------------------------------
     # 4. Conditions and loops
@@ -118,12 +118,12 @@ func main() -> !void
 
     # `if` can also produce a value. Only the chosen branch runs.
     let label = if is_ready then "ready" else "waiting" end
-    echo(label)                   # ready
+    echo(label) # ready
 
     # A condition loop repeats while its condition is true.
     let mut remaining = 3
     for remaining > 0 do
-        echo(remaining)           # 3, then 2, then 1
+        echo(remaining) # 3, then 2, then 1
         remaining = remaining - 1
     end
 
@@ -140,7 +140,7 @@ func main() -> !void
         if value == 4 then
             break
         end
-        echo(value)               # 1, then 3
+        echo(value) # 1, then 3
     end
 
     # `when` matches values or ranges. Every case has its own `end`.
@@ -155,24 +155,24 @@ func main() -> !void
             "on a roll"
         end
     end
-    echo(category)                # on a roll
+    echo(category) # on a roll
 
     # ------------------------------------------------------------
     # 5. Functions and function values
     # ------------------------------------------------------------
 
-    echo(add(2, 3))               # 5; declarations are below main
-    echo(scale(5))                # 10; uses the default factor
+    echo(add(2, 3)) # 5; declarations are below main
+    echo(scale(5)) # 10; uses the default factor
     echo(scale(factor = 3, value = 5)) # 15; all arguments are named
     echo(5 |> add(1) |> scale(3)) # 18; pipes pass the first argument
 
     # Functions are values. A function type lists parameter and return types.
     let operation: func(int, int) -> int = add
-    echo(operation(4, 5))         # 9
+    echo(operation(4, 5)) # 9
 
     # Lambdas use `func` without a name. Context can supply parameter types.
     let twice: func(int) -> int = func(value) -> return value * 2
-    echo(twice(6))                # 12
+    echo(twice(6)) # 12
 
     # Closures remember surrounding variables, including later changes.
     let mut total = 0
@@ -181,17 +181,17 @@ func main() -> !void
     end
     accumulate(3)
     accumulate(4)
-    echo(total)                   # 7
+    echo(total) # 7
 
     # ------------------------------------------------------------
     # 6. Structs, enums and unions
     # ------------------------------------------------------------
 
     let mut player = Player(name = "Ada")
-    player.add_points(5)          # A mut self method can change fields.
-    echo(player.describe())       # Ada: 5
+    player.add_points(5) # A mut self method can change fields.
+    echo(player.describe()) # Ada: 5
     let guest: Player = @(name = "Guest") # @ uses the expected struct type.
-    echo(guest.points)            # 0; a field default
+    echo(guest.points) # 0; a field default
 
     let direction = Direction.North
     when direction
@@ -207,7 +207,7 @@ func main() -> !void
     let response = Response(success = "saved")
     when response
         success: text then
-            echo(text)            # saved
+            echo(text) # saved
         end
         failure: reason then
             echo(reason)
@@ -220,11 +220,11 @@ func main() -> !void
 
     # Prefix a type with ? to allow null. Unwrap before using its value.
     let maybe_count: ?int = null
-    echo(maybe_count orelse 10)    # 10; fallback only runs for null
+    echo(maybe_count orelse 10) # 10; fallback only runs for null
 
     let maybe_player: ?Player = player
     if maybe_player: found then
-        echo(found.name)          # Ada; found has type Player
+        echo(found.name) # Ada; found has type Player
     else
         echo("no player")
     end
@@ -234,7 +234,7 @@ func main() -> !void
 
     # Reading a union variant also returns a nullable payload.
     if response.success: text then
-        echo(text)                # saved
+        echo(text) # saved
     end
 
     # ------------------------------------------------------------
@@ -242,26 +242,26 @@ func main() -> !void
     # ------------------------------------------------------------
 
     # Type slots are filled from arguments or the expected result type.
-    echo(first([10, 20]))          # 10; T is int
-    echo(first(["a", "b"]))       # a; T is string
-    let box = Box(value = 42)      # Box[int]
-    echo(box.value)               # 42
+    echo(first([10, 20])) # 10; T is int
+    echo(first(["a", "b"])) # a; T is string
+    let box = Box(value = 42) # Box[int]
+    echo(box.value) # 42
 
     # A trait requires methods; a type fits by providing those methods.
-    echo(describe_value(player))  # Ada: 5
-    echo(sum([1, 2, 3]))           # 6; Number limits T to int or float
+    echo(describe_value(player)) # Ada: 5
+    echo(sum([1, 2, 3])) # 6; Number limits T to int or float
 
     # ------------------------------------------------------------
     # 9. Errors
     # ------------------------------------------------------------
 
     # A failing call must use try or catch immediately.
-    echo(try positive(4))         # 4; failure would leave main with its error
-    echo(positive(-1) catch 0)    # 0; a fallback handles the failure
+    echo(try positive(4)) # 4; failure would leave main with its error
+    echo(positive(-1) catch 0) # 0; a fallback handles the failure
     echo(str_to_int("42") catch 0) # 42; builtins can fail too
 
     # A catch block can inspect the error and leave the enclosing function.
-    echo(read_positive(-1))       # missing positive value
+    echo(read_positive(-1)) # missing positive value
 
     # ------------------------------------------------------------
     # 10. Tasks
@@ -269,15 +269,15 @@ func main() -> !void
 
     # spawn schedules a closure and returns a Task holding its future result.
     let task: Task[int] = spawn(func() -> int
-        sleep(1)                  # Wait for one millisecond.
+        sleep(1) # Wait for one millisecond.
         return 42
     end)
-    echo(await(task))             # 42; waits until the task finishes
+    echo(await(task)) # 42; waits until the task finishes
 
     # Tasks share one thread and give way when they wait.
     # Awaiting a task that can fail needs try or catch.
     let checked = spawn(func() -> return try positive(7))
-    echo(try await(checked))      # 7
+    echo(try await(checked)) # 7
 end
 
 # ------------------------------------------------------------
@@ -295,8 +295,8 @@ func scale(value: int, factor = 2) -> return value * factor
 
 
 struct Player
-     name: string
-     points = 0
+    hidden name: string
+    points = 0
 
     # @ means the type being defined. self receives the instance.
     func add_points(mut self: @, amount: int) -> void

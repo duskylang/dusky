@@ -2,12 +2,12 @@ import "std/array": append
 import "std/string"
 import "std/io"
 
-let name = "Dusk"
+let name = "Dusky"
 
 func main() -> void
     let greeting = string::concat("Hello, ", name)
     io::println("${greeting}")
-    assert(greeting == "Hello, Dusk")
+    assert(greeting == "Hello, Dusky")
     assert(string::concat("", "") == "")
     assert(string::concat("a", "") == "a")
     assert(string::concat("", "b") == "b")

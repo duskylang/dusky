@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dusk-only benchmark runner, for checking if a change made Dusk faster or slower.
+"""Dusky-only benchmark runner, for checking if a change made Dusky faster or slower.
 
 Usage:
   python3 bench.py                  # run every benchmark on the current tree
@@ -31,7 +31,39 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from run_benchmarks import BENCH_DIR, BENCHMARKS, ROOT, machine_info, matches
+from run_benchmarks import BENCH_DIR, BENCHMARKS as SHARED_BENCHMARKS, ROOT, machine_info, matches
+
+
+BENCHMARKS = SHARED_BENCHMARKS + [
+    {
+        "key": "json_decode",
+        "title": "JSON Small Decode",
+        "desc": "Decode 100,000 nested records with strings, arrays, maps and nullables.",
+        "expected": "5200000",
+        "numeric": False,
+    },
+    {
+        "key": "json_decode_bulk",
+        "title": "JSON Bulk Decode",
+        "desc": "Decode a 256-record document 1,000 times.",
+        "expected": "15104000",
+        "numeric": False,
+    },
+    {
+        "key": "json_encode",
+        "title": "JSON Bulk Encode",
+        "desc": "Encode a 256-record document 1,000 times, checking every output.",
+        "expected": "1000",
+        "numeric": False,
+    },
+    {
+        "key": "json_defaults",
+        "title": "JSON Defaults Decode",
+        "desc": "Decode 100,000 records with three omitted fields and mutable defaults.",
+        "expected": "4700000",
+        "numeric": False,
+    },
+]
 
 RESULTS_DIR = BENCH_DIR / "results"
 HISTORY_DIR = BENCH_DIR / "history"
@@ -60,7 +92,7 @@ def build(src_dir: Path, out_bin: Path) -> None:
     if res.returncode != 0:
         raise SystemExit(f"[build] failed in {src_dir}:\n{res.stdout}{res.stderr}")
     # copied out so later builds of the tree can't change the binary under test
-    shutil.copy2(src_dir / "zig-out" / "bin" / "dusk", out_bin)
+    shutil.copy2(src_dir / "zig-out" / "bin" / "dusky", out_bin)
 
 
 def run_once(binary: Path, bench_file: Path) -> tuple[float, int, str, int]:
@@ -145,7 +177,7 @@ def print_table(result: dict) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Dusk-only benchmark runner")
+    parser = argparse.ArgumentParser(description="Dusky-only benchmark runner")
     parser.add_argument("names", nargs="*", help="benchmarks to run (default: all)")
     parser.add_argument("--compare", metavar="REF", help="git ref to compare against")
     parser.add_argument("--runs", type=int, default=10, help="measured runs per binary (default: 10)")
@@ -175,10 +207,10 @@ def main() -> None:
         "benchmarks": {},
     }
 
-    with tempfile.TemporaryDirectory(prefix="dusk-bench-") as tmp_str:
+    with tempfile.TemporaryDirectory(prefix="dusky-bench-") as tmp_str:
         tmp = Path(tmp_str)
-        binaries = {"current": tmp / "dusk-current"}
-        bench_dirs = {"current": BENCH_DIR / "dusk"}
+        binaries = {"current": tmp / "dusky-current"}
+        bench_dirs = {"current": BENCH_DIR / "dusky"}
         build(ROOT, binaries["current"])
 
         if args.compare:
@@ -186,10 +218,10 @@ def main() -> None:
             worktree = tmp / "base"
             git("worktree", "add", "--detach", str(worktree), args.compare)
             try:
-                binaries["base"] = tmp / "dusk-base"
+                binaries["base"] = tmp / "dusky-base"
                 build(worktree, binaries["base"])
                 bench_dirs["base"] = tmp / "base-benchmarks"
-                shutil.copytree(worktree / "benchmarks" / "dusk", bench_dirs["base"])
+                shutil.copytree(worktree / "benchmarks" / "dusky", bench_dirs["base"])
             finally:
                 git("worktree", "remove", "--force", str(worktree))
             result["compare"] = {"against": f"{args.compare}@{base_commit}", "benchmarks": {}}

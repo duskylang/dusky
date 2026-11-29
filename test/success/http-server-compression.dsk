@@ -6,6 +6,7 @@ import "std/io"
 import "std/net"
 import "std/string"
 import "std/task"
+import "std/time"
 
 struct Progress
     seen: int = 0
@@ -72,7 +73,7 @@ func route(req: http::Request, progress: Progress, random: buffer) -> !http::Res
                     try writer.flush()
                     let mut waited = 0
                     for progress.seen <= n and waited < 3000 do
-                        task::sleep(1)
+                        task::sleep(time::milliseconds(1))
                         waited = waited + 1
                     end
                     if waited >= 3000 then
@@ -88,7 +89,7 @@ end
 func raw_exchange(port: int, text: string) -> !string
     let conn = try net::tcp_connect("127.0.0.1", port)
     try conn.write(text)
-    let answer = try conn.read_all(timeout_ms = 3000)
+    let answer = try conn.read_all(timeout = time::seconds(3))
     conn.close()
     return answer
 end

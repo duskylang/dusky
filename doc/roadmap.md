@@ -2,17 +2,6 @@
 
 > This is a moving target and can change anytime
 
-## Version 0.17 - Fujiwara
-- Expand std::time
-- Expand std::buffer
-- std::serialization
-- std::json
-- std::os
-- std::path
-- std::random
-- std::process
-- std::sqlite
-
 ## Version 0.18 - Toji
 - Type lists take any type (`[T: int | Color]`, structs, arrays, unions; unlocks `array::index_of` / `array::contains` on enums)
 - Payload-less union variants (`union Token eof; number: int end`)
@@ -38,19 +27,28 @@
 - Allow `json::decode[T]` and `json::decode[ApiResponse[T]]` inside generic functions by checking serializability when the concrete type is known
 - Support `orelse return`, `orelse break`, and `orelse continue` to unwrap nullable values and exit early when they are `null`
 
-## Version 0.19
-- std::dusk (compiler front-end expose read-only apis)
-- Code Formatter
+## Version 0.19 - Kageyama
+- Bytecode file generation + caching (Each compilation step)
 - Building a single binary
+- std::dusky (compiler front-end expose read-only apis)
+- Code Formatter
 - Package Manager
+
+## Version 0.20 - Shouyou
+- Native SQL Support:
+  - Plan: Postgres, Mysql, Mariadb
+- Worker Threads
+- Improve VM Performance
+- Improve memory usage
+  - Special look at compiler phase
+
+## Version 0.21 - Gon Freecs
+- Test suite platform
+- Auto gen docs
 
 ## Backlog
 
-- Bytecode file generation + caching (Each compilation step)
 - Language Server
 - Fuzz testing
-- Improve memory usage
-- Improve VM Performance
 - Channels between tasks, cancelling a task, timeouts
-- Worker Threads
 

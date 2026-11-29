@@ -1,6 +1,7 @@
 import "std/io"
 import "std/net"
 import "std/fs"
+import "std/time"
 
 func write_error(conn: net::TcpConn, text: string) -> ?io::IoError
     conn.write(text) catch e then
@@ -10,7 +11,7 @@ func write_error(conn: net::TcpConn, text: string) -> ?io::IoError
 end
 
 func read_error(conn: net::TcpConn) -> ?io::IoError
-    conn.read_line(timeout_ms = 50) catch e then
+    conn.read_line(timeout = time::milliseconds(50)) catch e then
         return e
     end
     return null

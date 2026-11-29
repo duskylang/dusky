@@ -1,6 +1,7 @@
 import "std/net"
 import "std/string"
 import "std/task"
+import "std/time"
 
 func send_number(port: int, number: int) -> !void
     let conn = try net::tcp_connect("127.0.0.1", port)
@@ -26,8 +27,8 @@ func main() -> !void
     let mut sum = 0
     let mut accepted = 0
     for accepted < total do
-        let conn = try listener.accept(timeout_ms = 5000)
-        let line = try conn.read_line(timeout_ms = 5000)
+        let conn = try listener.accept(timeout = time::seconds(5))
+        let line = try conn.read_line(timeout = time::seconds(5))
         conn.close()
         if line: text then
             sum = sum + try string::to_int(text)
@@ -37,7 +38,7 @@ func main() -> !void
     assert(sum == total * (total - 1) // 2)
 
     let held = try net::tcp_connect("127.0.0.1", port)
-    task::sleep(10)
+    task::sleep(time::milliseconds(10))
     listener.close()
     held.close()
 end

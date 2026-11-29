@@ -4,6 +4,7 @@ import "std/io"
 import "std/net"
 import "std/string"
 import "std/task"
+import "std/time"
 
 func fill_until_failure(conn: net::TcpConn) -> io::IoError!void
     let piece = string::repeat("x", 65536) catch ""
@@ -16,7 +17,7 @@ func check_plain_tcp() -> !void
     let listener = try net::tcp_listen("127.0.0.1", 0)
     let silent = try net::tcp_connect("127.0.0.1", listener.port())
     let conn = try listener.accept()
-    conn.set_write_timeout(100)
+    conn.set_write_timeout(time::milliseconds(100))
     let mut failure: ?io::IoError = null
     fill_until_failure(conn) catch e then
         failure = e
@@ -32,7 +33,7 @@ func check_plain_tcp() -> !void
 end
 
 func check_http_stream() -> !void
-    let server = try http::listen("127.0.0.1", 0, write_timeout_ms = 100)
+    let server = try http::listen("127.0.0.1", 0, write_timeout = time::milliseconds(100))
     let mut stream_failure: ?io::IoError = null
     let running = spawn(func() -> void
         server.serve(func(req: http::Request) -> !http::Response
@@ -51,7 +52,7 @@ func check_http_stream() -> !void
     try silent.write("GET / HTTP/1.1\r\nHost: x\r\n\r\n")
     let mut waited = 0
     for stream_failure == null and waited < 300 do
-        task::sleep(10)
+        task::sleep(time::milliseconds(10))
         waited = waited + 1
     end
     assert(stream_failure == io::IoError.TimedOut)
@@ -62,7 +63,7 @@ end
 
 func check_slow_reader() -> !void
     let total = 4194304
-    let server = try http::listen("127.0.0.1", 0, write_timeout_ms = 300)
+    let server = try http::listen("127.0.0.1", 0, write_timeout = time::milliseconds(300))
     let running = spawn(func() -> void
         server.serve(func(req: http::Request) -> !http::Response
             return http::stream(func(mut writer: http::BodyWriter) -> io::IoError!void
@@ -81,7 +82,7 @@ func check_slow_reader() -> !void
         let piece = try body.read_bytes(262144)
         if piece: data then
             received = received + buffer::len(data)
-            task::sleep(20)
+            task::sleep(time::milliseconds(20))
         else
             break
         end

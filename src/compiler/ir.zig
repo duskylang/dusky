@@ -2,7 +2,7 @@ const std = @import("std");
 const TypeId = @import("type_table.zig").TypeId;
 const TypedIdentifier = @import("type_table.zig").TypedIdentifier;
 const err = @import("compile_error.zig");
-const Binding = @import("../runtime/builtins/native.zig").Binding;
+const Binding = @import("../runtime/native.zig").Binding;
 
 pub const Program = struct {
     instructions: Block,
@@ -11,6 +11,73 @@ pub const Program = struct {
     defined_types: []const DefinedType,
     error_names: []const []const u8,
     cell_var_uids: std.AutoHashMapUnmanaged(usize, void) = .empty,
+    serialization_plans: []const Plan = &.{},
+};
+
+pub const Plan = struct {
+    type_id: TypeId,
+    shape: PlanShape,
+    item_proxy_site: ?PlanProxySite = null,
+    root_proxy_site: ?PlanProxySite = null,
+};
+
+pub const PlanProxySite = struct {
+    proxy_plan: usize,
+    is_nullable_target: bool,
+    decode: ProxySiteFunction,
+    encode: ProxySiteFunction,
+};
+
+pub const ProxySiteFunction = struct {
+    uid: usize,
+    captures: []const TypeId,
+    arg_count: usize,
+    return_type: TypeId,
+};
+
+pub const PlanShape = union(enum) {
+    scalar,
+    nullable: usize,
+    array: usize,
+    map: usize,
+    structure: PlanStructure,
+    enumeration: []const PlanVariant,
+    tagged_union: []const PlanVariant,
+    proxy: PlanProxy,
+};
+
+pub const PlanProxy = struct {
+    proxy: usize,
+    plan: usize,
+};
+
+pub const PlanStructure = struct {
+    fields: []const PlanField,
+    skipped: []const PlanSkip,
+};
+
+pub const PlanField = struct {
+    name: []const u8,
+    aliases: []const []const u8,
+    omits_null: bool,
+    field_index: u8,
+    plan: usize,
+    default_value: ?*Value,
+    proxy: ?usize = null,
+    proxy_site: ?PlanProxySite = null,
+};
+
+pub const PlanSkip = struct {
+    field_index: u8,
+    default_value: *Value,
+};
+
+pub const PlanVariant = struct {
+    name: []const u8,
+    aliases: []const []const u8,
+    declared_name: []const u8,
+    plan: ?usize,
+    proxy_site: ?PlanProxySite = null,
 };
 
 pub const Block = []const Instruction;

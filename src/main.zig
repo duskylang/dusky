@@ -1,15 +1,16 @@
 const std = @import("std");
 const builtin = @import("builtin");
-const dusk = @import("dusk.zig");
-const Dusk = dusk.Dusk;
-const Stdio = dusk.Stdio;
+const dusky = @import("dusky.zig");
+const Dusky = dusky.Dusky;
+const Stdio = dusky.Stdio;
 
 const build_zon = @import("build_zon");
 const CliErrorReporter = @import("cli_error.zig").CliErrorReporter;
+const CompileErrorReporter = @import("compiler/compile_error.zig").CompileErrorReporter;
+const RuntimeErrorReporter = @import("runtime/runtime_error.zig").RuntimeErrorReporter;
 
-pub fn main(init: std.process.Init) !void {
-    openMissingStandardFiles();
-    raiseOpenFileLimit();
+pub fn main(init: std.process.Init) !u8 {
+    dusky.prepareProcess(init.io);
     const allocator = init.arena.allocator();
     const args = try init.minimal.args.toSlice(allocator);
 
@@ -24,21 +25,15 @@ pub fn main(init: std.process.Init) !void {
         .is_stdout_terminal = std.Io.File.stdout().isTty(init.io) catch false,
     };
 
-    const isVersionCmdFlag = args.len >= 2 and std.mem.eql(u8, args[1], "--version");
-    if (isVersionCmdFlag) {
-        stdio.writeLine(.stdout, build_zon.version) catch |failure| {
+    const is_version_request = args.len >= 2 and std.mem.eql(u8, args[1], "--version");
+    if (is_version_request) {
+        writeVersion(&stdio) catch |failure| {
             if (failure == error.BrokenPipe) {
                 exitAfterBrokenPipe();
             }
             std.process.exit(1);
         };
-        stdio.flushStdout() catch |failure| {
-            if (failure == error.BrokenPipe) {
-                exitAfterBrokenPipe();
-            }
-            std.process.exit(1);
-        };
-        return;
+        return 0;
     }
 
     if (args.len < 2) {
@@ -47,32 +42,21 @@ pub fn main(init: std.process.Init) !void {
     }
 
     const file_name = args[1];
-    var dusk_c = Dusk{ .allocator = allocator, .stdio = stdio, .io = init.io };
-    dusk_c.runFile(file_name) catch |failure| {
+    var dusky_c = Dusky{ .allocator = allocator, .stdio = stdio, .io = init.io, .program_args = args[2..], .environment = init.environ_map };
+    dusky_c.runFile(file_name) catch |failure| {
         if (failure == error.BrokenPipe) {
             exitAfterBrokenPipe();
         }
+        reportUnreportedFailure(failure);
         std.process.exit(1);
     };
+    try stderr_file_writer.interface.flush();
+    return dusky_c.exit_code;
 }
 
-fn openMissingStandardFiles() void {
-    if (builtin.os.tag == .windows) return;
-    for (0..3) |fd| {
-        const is_closed = std.posix.errno(std.c.fcntl(@intCast(fd), std.posix.F.GETFD)) == .BADF;
-        if (is_closed) {
-            _ = std.c.open("/dev/null", .{ .ACCMODE = .RDWR });
-        }
-    }
-}
-
-fn raiseOpenFileLimit() void {
-    if (builtin.os.tag == .windows) return;
-    var limits = std.posix.getrlimit(.NOFILE) catch return;
-    const wanted = if (builtin.os.tag.isDarwin()) @min(limits.max, std.c.OPEN_MAX) else limits.max;
-    if (limits.cur >= wanted) return;
-    limits.cur = wanted;
-    std.posix.setrlimit(.NOFILE, limits) catch return;
+fn writeVersion(stdio: *Stdio) !void {
+    try stdio.writeLine(.stdout, build_zon.version);
+    try stdio.flushStdout();
 }
 
 fn exitAfterBrokenPipe() noreturn {
@@ -86,4 +70,10 @@ fn exitAfterBrokenPipe() noreturn {
         std.posix.raise(.PIPE) catch {};
     }
     std.process.exit(1);
+}
+
+fn reportUnreportedFailure(failure: anyerror) void {
+    const is_reported = CompileErrorReporter.has_reported_error or RuntimeErrorReporter.has_reported_error or CliErrorReporter.has_reported_error;
+    if (is_reported) return;
+    std.debug.print("error: {s}\n", .{@errorName(failure)});
 }

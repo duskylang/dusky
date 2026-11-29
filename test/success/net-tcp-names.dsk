@@ -2,6 +2,7 @@ import "std/io"
 import "std/net"
 import "std/task"
 import "std/array"
+import "std/time"
 
 func net_error_name(e: net::NetError) -> string
     return when e
@@ -37,7 +38,7 @@ func main() -> !void
 
     let named = try net::tcp_listen("localhost", 0)
     let named_server = spawn(func() -> return try read_one_line(named))
-    let to_named = try net::tcp_connect("localhost", named.port(), timeout_ms = 5000)
+    let to_named = try net::tcp_connect("localhost", named.port(), timeout = time::seconds(5))
     try to_named.write("listening by name\n")
     to_named.close()
     assert(try await(named_server) == "listening by name")
@@ -55,12 +56,12 @@ func main() -> !void
     assert(listen_not_found == "not found")
 
     let mut accept_error = ""
-    named.accept(timeout_ms = 20) catch e then
+    named.accept(timeout = time::milliseconds(20)) catch e then
         accept_error = io_error_name(e)
     end
     assert(accept_error == "timed out")
     let after_timeout = spawn(func() -> return try read_one_line(named))
-    task::sleep(0)
+    task::sleep(time::milliseconds(0))
     let late = try net::tcp_connect("localhost", named.port())
     try late.write("still accepting\n")
     late.close()
@@ -72,7 +73,7 @@ func main() -> !void
     let mut connect_error = ""
     let mut attempts = 0
     for connect_error == "" and attempts < 64 do
-        let mut conn = net::tcp_connect("127.0.0.1", full.port(), timeout_ms = 50) catch e then
+        let mut conn = net::tcp_connect("127.0.0.1", full.port(), timeout = time::milliseconds(50)) catch e then
             connect_error = net_error_name(e)
             break
         end

@@ -6,12 +6,14 @@
 
 ## Building
 
-- Clone the project: `git clone https://github.com/guilhermeg2k/dusk-lang.git <dir>`
+- Clone the project: `git clone https://github.com/duskylang/dusky.git <dir>`
 - Navigate to the cloned directory: `cd <dir>`
 - If you want the latest stable version, check out the `release` branch
 - Run the build command: `zig build -Doptimize=ReleaseFast`
 - A binary file should be generated at `./zig-out/bin`
-- Execute a Dusk file using the generated binary: `./zig-out/bin/dusk <your-file.dsk>`
+- Execute a Dusky file using the generated binary: `./zig-out/bin/dusky <your-file.dsk>`
+
+Named timezone rules are fetched from [`duskylang/dusky-timezone-data`](https://github.com/duskylang/dusky-timezone-data) through `build.zig.zon`. Normal builds embed the pre-built data directly without regenerating it.
 
 ## Running
 
@@ -21,7 +23,12 @@ After cloning the project you can also run a file directly:
 
 ## Tests
 
-Run the test suite with:
+The suite compiles and runs assertion cases, checks expected diagnostics, and exercises native helpers and task/I/O integration. It also builds the `dusky` binary and a small helper program, and runs `dusky` as a separate process for what only the command line shows: arguments and exit codes, signals, child processes, and the local time zone under different `TZ` settings. Run it in both modes:
 
-- `zig build test --summary all`
+```sh
+zig build test --summary all
+zig build test -Doptimize=ReleaseFast --summary all
+```
+
+Cross-builds check compilation and linking; runtime behavior, particularly system-local discovery, must also be tested on the target operating system.
 

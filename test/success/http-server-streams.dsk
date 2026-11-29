@@ -6,6 +6,7 @@ import "std/io"
 import "std/net"
 import "std/string"
 import "std/task"
+import "std/time"
 
 func pieces(mut writer: http::BodyWriter, words: []string) -> io::IoError!void
     for words: word do
@@ -29,7 +30,7 @@ func events(mut writer: http::BodyWriter) -> io::IoError!void
         try writer.write("data: $n\n\n")
         try writer.flush()
         n = n + 1
-        task::sleep(5)
+        task::sleep(time::milliseconds(5))
     end
 end
 
@@ -81,13 +82,13 @@ end
 func raw_exchange(port: int, text: string) -> !string
     let conn = try net::tcp_connect("127.0.0.1", port)
     try conn.write(text)
-    let answer = try conn.read_all(timeout_ms = 3000)
+    let answer = try conn.read_all(timeout = time::seconds(3))
     conn.close()
     return answer
 end
 
 func fails(url: string) -> bool
-    http::request(url, timeout_ms = 3000) catch e then
+    http::request(url, timeout = time::seconds(3)) catch e then
         return true
     end
     return false

@@ -5,6 +5,7 @@ const Scheduler = @import("tasks/scheduler.zig").Scheduler;
 const TaskState = @import("tasks/scheduler.zig").TaskState;
 
 const MIN_GC_THRESHOLD = 1000000; //1MB
+const kept_temporary_roots_capacity = 4096;
 
 pub const Heap = struct {
     const Self = @This();
@@ -16,6 +17,7 @@ pub const Heap = struct {
     object_count: usize = 0,
     allocated: usize = 0,
     threshold: usize = MIN_GC_THRESHOLD,
+    temporary_roots: std.ArrayList(NativeRoot) = .empty,
     resources: std.ArrayList(*v.HeapValue) = .empty,
     dead_resource_ids: std.ArrayList(v.ResourceId) = .empty,
 
@@ -31,6 +33,7 @@ pub const Heap = struct {
 
     pub fn deinit(self: *Self) void {
         self.gc_queue.deinit(self.queue_allocator);
+        self.temporary_roots.deinit(self.queue_allocator);
         self.resources.deinit(self.queue_allocator);
         self.dead_resource_ids.deinit(self.queue_allocator);
         for (&self.arenas) |*arena| arena.deinit();
@@ -46,6 +49,11 @@ pub const Heap = struct {
 
         var collector = Collector{ .heap = self, .program = program, .to_space = self.arenas[inactive].allocator() };
 
+        for (self.temporary_roots.items) |*root| {
+            if (root.kind.isHeapType()) {
+                try collector.copyHeapValue(&root.value);
+            }
+        }
         scheduler.clearReachable();
         for (scheduler.tasks.items) |task| {
             try collector.copyTaskRoots(task);
@@ -79,6 +87,24 @@ pub const Heap = struct {
         try self.resources.append(self.queue_allocator, owner);
     }
 
+    pub fn protectValue(self: *Self, value: v.Value, kind: v.ValueType) !usize {
+        const index = self.temporary_roots.items.len;
+        try self.temporary_roots.append(self.queue_allocator, .{ .value = value, .kind = kind });
+        return index;
+    }
+
+    pub fn protectedValue(self: *Self, index: usize) v.Value {
+        return self.temporary_roots.items[index].value;
+    }
+
+    pub fn restoreRootCount(self: *Self, count: usize) void {
+        if (count == 0 and self.temporary_roots.capacity > kept_temporary_roots_capacity) {
+            self.temporary_roots.clearAndFree(self.queue_allocator);
+            return;
+        }
+        self.temporary_roots.shrinkRetainingCapacity(count);
+    }
+
     fn shrinkOldArena(self: *Self) !void {
         const old_idx: u1 = self.active ^ 1;
         if (self.arenas[old_idx].queryCapacity() <= self.threshold) return;
@@ -101,6 +127,11 @@ pub const Heap = struct {
     }
 };
 
+pub const NativeRoot = struct {
+    value: v.Value,
+    kind: v.ValueType,
+};
+
 const Collector = struct {
     const Self = @This();
 
@@ -119,7 +150,7 @@ const Collector = struct {
         const active_frames = task.frames[0..task.frame_count];
         for (active_frames, 0..) |frame, frame_index| {
             if (frame.cur_inst == 0) continue;
-            const chunk = frame.function.kind.dusk;
+            const chunk = frame.function.kind.dusky;
             const cur_pc: u16 = @intCast(frame.cur_inst - 1);
             const heap_map = binarySearch(bc.HeapMap, "pc", chunk.heap_maps, cur_pc) orelse @panic("GC: missing heap map");
             const bitmap = heap_map.bitmap;
@@ -178,7 +209,7 @@ const Collector = struct {
             },
             .closure => {
                 const closure = v.HeapValue.getParentPtr(v.Closure, obj);
-                const kinds = closure.function.kind.dusk.capture_kinds;
+                const kinds = closure.function.kind.dusky.capture_kinds;
                 for (closure.captures(), kinds) |*capture, kind| {
                     if (!kind.isHeapType()) continue;
                     try self.copyHeapValue(capture);

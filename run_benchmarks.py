@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Cross-language benchmark runner for Dusk.
+"""Cross-language benchmark runner for Dusky.
 
 Pipeline:
   1. Bootstrap matplotlib into a local .venv_bench (re-exec into it).
   2. Capture machine + toolchain information.
-  3. Build the optimized Dusk binary (zig build -Doptimize=ReleaseFast).
+  3. Build the optimized Dusky binary (zig build -Doptimize=ReleaseFast).
   4. Run a correctness pass (every program must print the expected result).
   5. Benchmark every language with hyperfine (JSON export).
   6. Render matplotlib charts (one per benchmark + a summary).
@@ -31,7 +31,8 @@ ROOT = Path(__file__).resolve().parent
 BENCH_DIR = ROOT / "benchmarks"
 ASSETS_DIR = BENCH_DIR / "assets"
 RESULTS_DIR = BENCH_DIR / "results"
-DUSK_BIN = ROOT / "zig-out" / "bin" / "dusk"
+DUSKY_BIN = ROOT / "zig-out" / "bin" / "dusky"
+DUSKY_BENCH_BIN = BENCH_DIR / "build" / "dusky"
 VENV_DIR = BENCH_DIR / ".venv_bench"
 JAVA_BUILD = BENCH_DIR / "build" / "java"
 ZIG_BUILD = BENCH_DIR / "build" / "zig"
@@ -57,8 +58,8 @@ BASELINE = "Zig (native)"
 LANGUAGES = [
     {"key": "zig", "label": "Zig (native)", "tool": "zig", "ext": "zig",
      "cmd": ["{file}"]},
-    {"key": "dusk", "label": "Dusk", "tool": str(DUSK_BIN), "ext": "dsk",
-     "cmd": [str(DUSK_BIN), "{file}"]},
+    {"key": "dusky", "label": "Dusky", "tool": str(DUSKY_BENCH_BIN), "ext": "dsk",
+     "cmd": [str(DUSKY_BENCH_BIN), "{file}"]},
     {"key": "java", "label": "Java", "tool": "java", "ext": "java",
      "cmd": ["java", "{file}"]},
     {"key": "node", "label": "Node.js", "tool": "node", "ext": "js",
@@ -143,6 +144,15 @@ BENCHMARKS = [
                 "parse the first two fields as ints; print their sum plus the "
                 "row count.",
         "expected": "125250000000",
+        "numeric": False,
+    },
+    {
+        "key": "json_codec",
+        "title": "JSON Encode/Decode",
+        "desc": "Decode a 256-record JSON document (strings, arrays, maps, "
+                "nullables and nested structs) and re-encode it 1,000 times; "
+                "print the field checksum plus encoded byte lengths.",
+        "expected": "56833000",
         "numeric": False,
     },
 ]
@@ -237,10 +247,10 @@ def toolchain_info() -> dict[str, str]:
 
     zon = read_file(str(ROOT / "build.zig.zon"))
     mver = re.search(r'\.version\s*=\s*"([^"]+)"', zon)
-    dusk_ver = mver.group(1) if mver else "unknown"
+    dusky_ver = mver.group(1) if mver else "unknown"
     commit = sh(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"]) or "?"
     zig_ver = sh(["zig", "version"]) or "?"
-    info["Dusk"] = (f"{dusk_ver} (git {commit}) — built with Zig {zig_ver}, "
+    info["Dusky"] = (f"{dusky_ver} (git {commit}) — built with Zig {zig_ver}, "
                     f"ReleaseFast")
     if shutil.which("zig"):
         info["Zig (native)"] = f"{zig_ver} — native baseline, build-exe -OReleaseFast"
@@ -261,7 +271,7 @@ def toolchain_info() -> dict[str, str]:
 # --------------------------------------------------------------------------- #
 # Build / file resolution
 # --------------------------------------------------------------------------- #
-def build_dusk() -> None:
+def build_dusky() -> None:
     print("[build] zig build -Doptimize=ReleaseFast ...")
     res = subprocess.run(
         ["zig", "build", "-Doptimize=ReleaseFast"], cwd=str(ROOT),
@@ -270,8 +280,10 @@ def build_dusk() -> None:
     if res.returncode != 0:
         print(res.stdout)
         print(res.stderr)
-        raise SystemExit("[build] Dusk build failed.")
-    print("[build] ok ->", DUSK_BIN)
+        raise SystemExit("[build] Dusky build failed.")
+    DUSKY_BENCH_BIN.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(DUSKY_BIN, DUSKY_BENCH_BIN)
+    print("[build] ok ->", DUSKY_BENCH_BIN)
 
 
 def prepare_java() -> None:
@@ -312,6 +324,8 @@ def prepare_zig() -> None:
     print("[zig] zig build-exe -OReleaseFast ...")
     for bench in BENCHMARKS:
         src = BENCH_DIR / "zig" / f"{bench['key']}.zig"
+        if not src.exists():
+            continue
         out = ZIG_BUILD / bench["key"]
         res = subprocess.run(
             ["zig", "build-exe", "-OReleaseFast",
@@ -333,10 +347,16 @@ def bench_file(lang: dict, bench_key: str) -> Path:
     return BENCH_DIR / lang["key"] / name
 
 
+def has_bench(lang: dict, bench_key: str) -> bool:
+    if lang["key"] == "java" and bench_key not in JAVA_CLASS:
+        return False
+    return bench_file(lang, bench_key).exists()
+
+
 def available_languages() -> list[dict]:
     langs = []
     for lang in LANGUAGES:
-        if lang["key"] == "dusk":
+        if lang["key"] == "dusky":
             langs.append(lang)
             continue
         if lang["key"] == "zig":
@@ -379,6 +399,8 @@ def correctness_pass(langs: list[dict]) -> bool:
     ok = True
     for bench in BENCHMARKS:
         for lang in langs:
+            if not has_bench(lang, bench["key"]):
+                continue
             cmd = build_command(lang, bench["key"])
             res = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True)
             out = res.stdout.strip()
@@ -399,6 +421,8 @@ def run_hyperfine(bench_key: str, langs: list[dict]) -> dict:
            "--min-runs", str(MIN_RUNS),
            "--export-json", str(json_path)]
     for lang in langs:
+        if not has_bench(lang, bench_key):
+            continue
         cmd += ["-n", lang["label"], " ".join(build_command(lang, bench_key))]
     print(f"\n[bench] {bench_key}")
     subprocess.run(cmd, cwd=str(ROOT), check=True)
@@ -431,6 +455,8 @@ def measure_memory(langs: list[dict]) -> dict:
     for bench in BENCHMARKS:
         data[bench["key"]] = {}
         for lang in langs:
+            if not has_bench(lang, bench["key"]):
+                continue
             cmd = build_command(lang, bench["key"])
             samples = [peak_rss_kb(cmd) for _ in range(MEM_RUNS)]
             samples = sorted(s for s in samples if s is not None)
@@ -472,7 +498,7 @@ def chart_benchmark(bench: dict, data: dict) -> str:
     names = [r["command"] for r in rows]
     means = [r["mean"] for r in rows]
     errs = [r.get("stddev") or 0.0 for r in rows]
-    colors = ["#7c4dff" if n == "Dusk" else "#4a90d9" for n in names]
+    colors = ["#7c4dff" if n == "Dusky" else "#4a90d9" for n in names]
 
     fig, ax = plt.subplots(figsize=(8, 4.2))
     bars = ax.barh(names, means, xerr=errs, color=colors,
@@ -519,12 +545,12 @@ def chart_summary(all_data: dict) -> str:
                "#e53935", "#00acc1"]
     for i, l in enumerate(langs_present):
         offsets = [x + (i - (n - 1) / 2) * width for x in xs]
-        is_dusk = l == "Dusk"
+        is_dusky = l == "Dusky"
         ax.bar(offsets, rel[l], width=width, label=l,
                color=palette[i % len(palette)],
-               edgecolor="black" if is_dusk else "none",
-               linewidth=1.5 if is_dusk else 0,
-               zorder=3 if is_dusk else 2)
+               edgecolor="black" if is_dusky else "none",
+               linewidth=1.5 if is_dusky else 0,
+               zorder=3 if is_dusky else 2)
     ax.set_yscale("log")
     ax.set_ylabel(f"slowdown vs {BASELINE} (×, log scale)")
     ax.set_title(f"Relative performance per benchmark (1× = {BASELINE})")
@@ -547,7 +573,7 @@ def chart_memory(bench: dict, mem: dict) -> str:
     items = sorted(mem.items(), key=lambda kv: kv[1]["peak_mib"])
     names = [k for k, _ in items]
     vals = [v["peak_mib"] for _, v in items]
-    colors = ["#7c4dff" if n == "Dusk" else "#26a69a" for n in names]
+    colors = ["#7c4dff" if n == "Dusky" else "#26a69a" for n in names]
 
     fig, ax = plt.subplots(figsize=(8, 4.2))
     bars = ax.barh(names, vals, color=colors)
@@ -588,12 +614,12 @@ def chart_summary_mem(mem_data: dict) -> str:
         vals = [mem_data.get(b["key"], {}).get(l, {}).get("peak_mib", float("nan"))
                 for b in BENCHMARKS]
         offsets = [x + (i - (n - 1) / 2) * width for x in xs]
-        is_dusk = l == "Dusk"
+        is_dusky = l == "Dusky"
         ax.bar(offsets, vals, width=width, label=l,
                color=palette[i % len(palette)],
-               edgecolor="black" if is_dusk else "none",
-               linewidth=1.5 if is_dusk else 0,
-               zorder=3 if is_dusk else 2)
+               edgecolor="black" if is_dusky else "none",
+               linewidth=1.5 if is_dusky else 0,
+               zorder=3 if is_dusky else 2)
     ax.set_yscale("log")
     ax.set_ylabel("peak memory (MiB, log scale)")
     ax.set_title("Peak memory per benchmark (lower is better)")
@@ -624,13 +650,13 @@ def write_markdown(machine: dict, tools: dict, all_data: dict,
                    mem_data: dict, mem_imgs: dict, summary_mem_img: str) -> None:
     has_mem = bool(mem_data)
     out = ["# Benchmark\n",
-           "Cross-language micro-benchmarks tracking **Dusk** against a native "
+           "Cross-language micro-benchmarks tracking **Dusky** against a native "
            "**Zig** baseline and five mainstream runtimes. Wall time is "
            "measured externally with "
            "[`hyperfine`](https://github.com/sharkdp/hyperfine) and peak memory "
            "with GNU `/usr/bin/time`; the benchmark programs contain **no "
            "timing or instrumentation code**.\n"
-           "> This benchmark is not evidence that X is faster than Y, its main purpose is to track Dusk performance "
+           "> This benchmark is not evidence that X is faster than Y, its main purpose is to track Dusky performance "
            "specially on versions change, so we can notice performance problems/gains.\n",
            "Regenerate this file with:\n",
            "```bash\npython3 run_benchmarks.py\n```\n",
@@ -641,7 +667,7 @@ def write_markdown(machine: dict, tools: dict, all_data: dict,
            md_table(["Field", "Value"], [[k, v] for k, v in machine.items()]),
            "## Language toolchains\n",
            md_table(["Language", "Version / mode"],
-                    [[f"**{k}**", f"**{v}**"] if k == "Dusk" else [k, v]
+                    [[f"**{k}**", f"**{v}**"] if k == "Dusky" else [k, v]
                      for k, v in tools.items()]),
            "## Methodology\n",
            f"- Wall time is sampled by hyperfine with `--warmup {WARMUP} "
@@ -649,7 +675,7 @@ def write_markdown(machine: dict, tools: dict, all_data: dict,
            f"- Peak memory is the resident-set high-water mark from "
            f"`/usr/bin/time -f %M`, reported as the **median of {MEM_RUNS} "
            f"runs**. It includes the runtime/interpreter footprint (JVM, V8, "
-           f"CPython, the Dusk VM, …) plus the workload.\n"
+           f"CPython, the Dusky VM, …) plus the workload.\n"
            "- **Zig (native)** is the baseline: compiled with `zig build-exe "
            "-OReleaseFast`. The **Relative** column and the summary charts are "
            "normalised to it (Zig = 1.00×, i.e. \"× slower than native\").\n"
@@ -681,7 +707,7 @@ def write_markdown(machine: dict, tools: dict, all_data: dict,
             if has_mem:
                 m = bmem.get(r["command"])
                 row.append(fmt_mem(m["peak_mib"]) if m else "—")
-            if r["command"] == "Dusk":
+            if r["command"] == "Dusky":
                 row = [f"**{c}**" for c in row]
             table_rows.append(row)
         out.append(f"### {bench['title']} (`{bench['key']}`)\n")
@@ -731,13 +757,16 @@ def render_report(all_data: dict, mem_data: dict) -> None:
 
 def main() -> None:
     global JAVA_MODE
-    parser = argparse.ArgumentParser(description="Dusk benchmark runner")
+    parser = argparse.ArgumentParser(description="Dusky benchmark runner")
     parser.add_argument("--no-build", action="store_true",
-                        help="skip building the Dusk binary")
+                        help="skip building the Dusky binary")
     parser.add_argument("--no-run", action="store_true",
                         help="skip everything (build/compile/verify/benchmark) "
                              "and only re-render charts + benchmark.md from the "
                              "cached results/*.json")
+    parser.add_argument("--only-dusky", action="store_true",
+                        help="re-run only Dusky, merging into cached results/*.json "
+                             "and memory.json, then re-render charts + benchmark.md")
     parser.add_argument("--no-mem", action="store_true",
                         help="skip the peak-memory pass")
     parser.add_argument("--no-verify", action="store_true",
@@ -768,9 +797,50 @@ def main() -> None:
         return
 
     if not args.no_build:
-        build_dusk()
-    elif not DUSK_BIN.exists():
-        build_dusk()
+        build_dusky()
+    elif not DUSKY_BENCH_BIN.exists():
+        if DUSKY_BIN.exists():
+            DUSKY_BENCH_BIN.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(DUSKY_BIN, DUSKY_BENCH_BIN)
+        else:
+            build_dusky()
+
+    if args.only_dusky:
+        if JAVA_BUILD.exists() and any(JAVA_BUILD.glob("*.class")):
+            JAVA_MODE = "precompiled"
+        dusky_langs = [l for l in LANGUAGES if l["key"] == "dusky"]
+        if not args.no_verify and not correctness_pass(dusky_langs):
+            raise SystemExit("[verify] correctness pass failed — aborting.")
+        all_data = {}
+        for bench in BENCHMARKS:
+            jp = RESULTS_DIR / f"{bench['key']}.json"
+            if not jp.exists():
+                raise SystemExit(
+                    f"[only-dusky] missing {jp} — run once without --only-dusky first.")
+            cached = json.loads(jp.read_text())
+            tmp_path = RESULTS_DIR / f".{bench['key']}.dusky.json"
+            cmd = ["hyperfine", "-N", "--warmup", str(WARMUP),
+                   "--min-runs", str(MIN_RUNS),
+                   "--export-json", str(tmp_path),
+                   "-n", "Dusky", " ".join(build_command(dusky_langs[0], bench["key"]))]
+            print(f"\n[bench] {bench['key']} (Dusky only)")
+            subprocess.run(cmd, cwd=str(ROOT), check=True)
+            fresh = json.loads(tmp_path.read_text())["results"][0]
+            tmp_path.unlink(missing_ok=True)
+            cached["results"] = [r for r in cached["results"] if r["command"] != "Dusky"] + [fresh]
+            jp.write_text(json.dumps(cached, indent=2))
+            all_data[bench["key"]] = cached
+        mem_data = {}
+        mem_path = RESULTS_DIR / "memory.json"
+        if not args.no_mem:
+            if mem_path.exists():
+                mem_data = json.loads(mem_path.read_text())
+            fresh_mem = measure_memory(dusky_langs)
+            for key, entry in fresh_mem.items():
+                mem_data.setdefault(key, {}).update(entry)
+            mem_path.write_text(json.dumps(mem_data, indent=2))
+        render_report(all_data, mem_data)
+        return
 
     prepare_java()
     prepare_zig()

@@ -4,7 +4,10 @@
     .fingerprint = 0xf16dbc37e1e0dc5,
     .minimum_zig_version = "0.16.0",
     .dependencies = .{
-        .timezone_data = .{ .path = "vendor/timezone-data" },
+        .timezone_data = .{
+            .url = "https://github.com/duskylang/timezone-data/archive/refs/tags/v2026f.tar.gz",
+            .hash = "dusky_timezone_data-2026.6.0-x6ST00K_BQAQa5a3gBwS0Dpr1hAIOIVwPvkVNoMb_fWk",
+        },
         .libuv = .{
             .url = "https://github.com/duskylang/libuv/archive/refs/tags/v1.53.0-dusk.tar.gz",
             .hash = "libuv-1.53.0-QDiZxwLiGwA6a2ix6PbZDYBFPIkzrogxPaagys6M1KV9",
@@ -30,7 +33,6 @@
         "build.zig",
         "build.zig.zon",
         "src",
-        "vendor/timezone-data",
         "LICENSE.md",
         "README.md",
     },

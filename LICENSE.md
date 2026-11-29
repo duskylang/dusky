@@ -33,3 +33,4 @@ a build.zig.
 | [llhttp](https://github.com/duskylang/llhttp/tree/v9.4.3-dusk) | 9.4.3 | [MIT](https://github.com/duskylang/llhttp/blob/v9.4.3-dusk/LICENSE) |
 | [zlib-ng](https://github.com/duskylang/zlib-ng/tree/v2.3.3-dusk) | 2.3.3 | [zlib](https://github.com/duskylang/zlib-ng/blob/v2.3.3-dusk/LICENSE.md) |
 | [SQLite](https://github.com/duskylang/sqlite/tree/v3.54.1-dusk) | 3.54.1 | [Public Domain](https://github.com/duskylang/sqlite/blob/v3.54.1-dusk/LICENSE.md) |
+| [timezone-data](https://github.com/duskylang/timezone-data/tree/v2026f) (IANA tzdb + Unicode CLDR) | 2026f | [Public Domain](https://github.com/duskylang/timezone-data/blob/v2026f/LICENSE.tzdb) (IANA tzdb), [Unicode-3.0](https://github.com/duskylang/timezone-data/blob/v2026f/LICENSE.unicode) (CLDR) |

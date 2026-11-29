@@ -13,7 +13,7 @@
 - A binary file should be generated at `./zig-out/bin`
 - Execute a Dusky file using the generated binary: `./zig-out/bin/dusky <your-file.dsk>`
 
-Named timezone rules are included in the local `vendor/timezone-data` dependency. Normal builds do not regenerate them or require the sibling tooling repository. See the [timezone data update procedure](../vendor/timezone-data/README.md) for provenance and maintenance.
+Named timezone rules are fetched from [`duskylang/timezone-data`](https://github.com/duskylang/timezone-data) through `build.zig.zon`. Normal builds embed the pre-built data directly without regenerating it.
 
 ## Running
 

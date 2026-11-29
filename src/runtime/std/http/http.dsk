@@ -1428,11 +1428,31 @@ func ~open_listener(host: string, port: int, cert: ?net::Certificate, backlog: i
 end
 
 func ~print_failure[E: error](request: Request, failure: Failure[E]) -> void
+    let path = safe_log_text(request.path)
     when failure
-        handler: e then io::eprintln("http: ${request.method} ${request.path} failed: $e") end
-        invalid_response: why then io::eprintln("http: ${request.method} ${request.path} failed: $why") end
-        streaming: e then io::eprintln("http: ${request.method} ${request.path} failed while streaming: $e") end
+        handler: e then io::eprintln("http: ${request.method} $path failed: $e") end
+        invalid_response: why then io::eprintln("http: ${request.method} $path failed: $why") end
+        streaming: e then io::eprintln("http: ${request.method} $path failed while streaming: $e") end
     end
+end
+
+func ~safe_log_text(text: string) -> string
+    let mut bytes = buffer::from_string(text)
+    let mut has_control = false
+    let mut i = 0
+    for i < buffer::len(bytes) do
+        let b = bytes[i]
+        let is_control = b < 32 or b == 127
+        if is_control then
+            bytes[i] = '?'
+            has_control = true
+        end
+        i = i + 1
+    end
+    if !has_control then
+        return text
+    end
+    return string::from_bytes(bytes) catch text
 end
 
 func ~serve_connection[E: error](server: Server, conn: net::TcpConn, handler: func(Request) -> E!Response, report: func(Request, Failure[E]) -> void) -> void
@@ -1570,7 +1590,7 @@ func ~drain_request(server: Server, request: Request) -> bool
 end
 
 func ~checked_response[E: error](request: Request, response: Response, report: func(Request, Failure[E]) -> void) -> Response
-    let is_valid_status = response.status >= 100 and response.status <= 599
+    let is_valid_status = response.status >= 200 and response.status <= 599
     if !is_valid_status then
         report(request, @(invalid_response = "invalid response status '${response.status}'"))
         return status(500)

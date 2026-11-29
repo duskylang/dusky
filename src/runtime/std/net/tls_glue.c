@@ -267,7 +267,7 @@ DuskyTlsSession *dusky_tls_session_new(DuskyTlsConfig *config, const char *host,
         return NULL;
     }
     if (host != NULL) {
-        if (memchr(host, 0, host_length) != NULL) {
+        if (host_length == 0 || memchr(host, 0, host_length) != NULL) {
             dusky_tls_session_free(session);
             return NULL;
         }

@@ -1472,7 +1472,7 @@ Here Ctrl+C lets the requests in flight finish, then `log.close()` writes what's
 | `query_param(name: string)` | `?string` | The first value of a query parameter, decoded, with `+` read as a space. |
 | `text(timeout: ?time::Duration = null)` | `HttpError!string` | The body as text (`InvalidUtf8` when it isn't valid UTF-8). With `null`, the whole body must arrive within the server's `body_timeout` (`TimedOut` otherwise). |
 | `bytes(timeout: ?time::Duration = null)` | `HttpError!buffer` | The body as bytes, with the same timeout. |
-| `read_bytes(max: int)` | `io::IoError!?buffer` | The next piece of the body, up to `max` bytes; `null` at its end. For bodies too big to hold at once: it isn't limited by `max_body`. Each read waits at most the timeout from `set_read_timeout`. |
+| `read_bytes(max: int)` | `io::IoError!?buffer` | The next piece of the body, up to `max` bytes; `null` at its end. Rejects a declared `Content-Length` above `max_body`; chunked bodies aren't limited by `max_body`. Each read waits at most the timeout from `set_read_timeout`. |
 | `set_read_timeout(timeout: ?time::Duration)` | `void` | Sets the timeout that `read_bytes`, `text` and `bytes` use for this request (the server's `body_timeout` until then; `null`: wait forever). |
 
 The body is read only when the handler asks for it. `text` and `bytes` fail with `BodyTooLarge` past `max_body` bytes, and with `InvalidRequest` when the client sends a broken body.

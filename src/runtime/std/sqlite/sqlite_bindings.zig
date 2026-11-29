@@ -63,8 +63,8 @@ fn dbExecute(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const task = vm.running_task.?;
     vm.event_loop.sqlite.clearFailure(task);
     const sql = bytesArg(args, 1);
-    if (std.mem.indexOfScalar(u8, sql, 0) != null) {
-        return native.fail(SqliteError.InvalidSql);
+    if (validateSql(sql)) |failure| {
+        return native.fail(failure);
     }
     const is_queued = try vm.event_loop.sqlite.execute(&vm.event_loop, &vm.scheduler, task, args[0].int64, sql, args[2].bool, args[3].int64);
     if (!is_queued) {
@@ -78,8 +78,8 @@ fn dbExecuteWith(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const task = vm.running_task.?;
     vm.event_loop.sqlite.clearFailure(task);
     const sql = bytesArg(args, 1);
-    if (std.mem.indexOfScalar(u8, sql, 0) != null) {
-        return native.fail(SqliteError.InvalidSql);
+    if (validateSql(sql)) |failure| {
+        return native.fail(failure);
     }
     const allocator = vm.event_loop.allocator;
     const params = try copyParams(allocator, args[2..7], null);
@@ -99,8 +99,8 @@ fn dbExecuteMany(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const task = vm.running_task.?;
     vm.event_loop.sqlite.clearFailure(task);
     const sql = bytesArg(args, 1);
-    if (std.mem.indexOfScalar(u8, sql, 0) != null) {
-        return native.fail(SqliteError.InvalidSql);
+    if (validateSql(sql)) |failure| {
+        return native.fail(failure);
     }
     const allocator = vm.event_loop.allocator;
     const params = try copyParams(allocator, args[2..7], args[7]);
@@ -120,8 +120,8 @@ fn dbQuery(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const task = vm.running_task.?;
     vm.event_loop.sqlite.clearFailure(task);
     const sql = bytesArg(args, 1);
-    if (std.mem.indexOfScalar(u8, sql, 0) != null) {
-        return native.fail(SqliteError.InvalidSql);
+    if (validateSql(sql)) |failure| {
+        return native.fail(failure);
     }
     const allocator = vm.event_loop.allocator;
     const params = try copyParams(allocator, args[2..7], null);
@@ -135,6 +135,16 @@ fn dbQuery(vm: *VM, args: []v.Value) anyerror!NativeResult {
     }
     task.park();
     return native.parked();
+}
+
+fn validateSql(sql: []const u8) ?SqliteError {
+    if (sql.len > std.math.maxInt(c_int)) {
+        return .TooLarge;
+    }
+    if (std.mem.indexOfScalar(u8, sql, 0) != null) {
+        return .InvalidSql;
+    }
+    return null;
 }
 
 fn dbBegin(vm: *VM, args: []v.Value) anyerror!NativeResult {

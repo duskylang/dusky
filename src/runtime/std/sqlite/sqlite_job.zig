@@ -267,13 +267,14 @@ pub const Operation = struct {
             }
             column = 0;
             while (column < column_count) : (column += 1) {
-                const cell = try copyCell(statement, column, result);
-                size += @sizeOf(ResultSet.Cell) + cell.len;
-                const is_too_large = self.max_bytes >= 0 and size > @as(usize, @intCast(self.max_bytes));
+                const next_size = std.math.add(usize, size, sqlite.cellSize(statement, column)) catch std.math.maxInt(usize);
+                const is_too_large = self.max_bytes >= 0 and next_size > @as(usize, @intCast(self.max_bytes));
                 if (is_too_large) {
                     self.recordFixedFailure(.TooLarge, "the result is larger than max_bytes ({d} bytes)", .{self.max_bytes});
                     return;
                 }
+                const cell = try copyCell(statement, column, result);
+                size = next_size;
                 try result.cells.append(allocator, cell);
             }
         }

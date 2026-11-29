@@ -1,5 +1,5 @@
 <div align="center">
-<img src="https://github.com/guilhermeg2k/dusk-lang/blob/dev/assets/logo.png" height="128px" alt="Dusky Logo">
+<img src="https://github.com/duskylang/dusky/blob/dev/assets/logo.png" height="128px" alt="Dusky Logo">
 </div>
 
 # Dusky Programming Language
@@ -22,8 +22,8 @@ A general-purpose, statically typed language with its own runtime: a bytecode VM
 
 [AI Usage](doc/ai-disclaimer.md)
 
-[Contributing](https://github.com/guilhermeg2k/dusk-lang/blob/dev/doc/contributing.md)
+[Contributing](https://github.com/duskylang/dusky/blob/dev/doc/contributing.md)
 
-[License](https://github.com/guilhermeg2k/dusk-lang/blob/dev/LICENSE.md)
+[License](https://github.com/duskylang/dusky/blob/dev/LICENSE.md)
 
 Made by Guilherme (~\_^)

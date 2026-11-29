@@ -1,6 +1,6 @@
 # AI Usage
 
-Up to commit [`5107f82`](https://github.com/guilhermeg2k/dusk-lang/commit/5107f82f4d2a873a75f0c8d83054d3fdb7577254)
+Up to commit [`5107f82`](https://github.com/duskylang/dusky/commit/5107f82f4d2a873a75f0c8d83054d3fdb7577254)
 (2026-10-14), Dusky was written by hand, with AI only used for small things
 (e.g. the benchmark script, which is marked as such).
 

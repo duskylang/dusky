@@ -6,7 +6,7 @@
 
 ## Building
 
-- Clone the project: `git clone https://github.com/guilhermeg2k/dusk-lang.git <dir>`
+- Clone the project: `git clone https://github.com/duskylang/dusky.git <dir>`
 - Navigate to the cloned directory: `cd <dir>`
 - If you want the latest stable version, check out the `release` branch
 - Run the build command: `zig build -Doptimize=ReleaseFast`

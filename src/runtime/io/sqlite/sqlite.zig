@@ -167,12 +167,12 @@ pub const Databases = struct {
         errdefer allocator.destroy(connection);
         const operation = try Operation.create(event_loop, scheduler, task, connection, .open, path);
         operation.settings = settings;
-        connection.handle = self.connections.addAssumeCapacity(connection);
+        connection.id = self.connections.addAssumeCapacity(connection);
         self.enqueue(connection, operation);
     }
 
-    pub fn execute(self: *Self, event_loop: *EventLoop, scheduler: *Scheduler, task: *TaskState, handle: i64, sql: []const u8, is_in_transaction: bool, timeout_ms: i64) !bool {
-        const connection = try self.usableConnection(handle, task, is_in_transaction) orelse return false;
+    pub fn execute(self: *Self, event_loop: *EventLoop, scheduler: *Scheduler, task: *TaskState, database_id: i64, sql: []const u8, is_in_transaction: bool, timeout_ms: i64) !bool {
+        const connection = try self.usableConnection(database_id, task, is_in_transaction) orelse return false;
         const operation = try Operation.create(event_loop, scheduler, task, connection, .execute, sql);
         errdefer operation.destroy();
         try operation.startTimeout(timeout_ms);
@@ -180,8 +180,8 @@ pub const Databases = struct {
         return true;
     }
 
-    pub fn executeWith(self: *Self, event_loop: *EventLoop, scheduler: *Scheduler, task: *TaskState, handle: i64, sql: []const u8, params: ParamBatch, is_in_transaction: bool, timeout_ms: i64) !bool {
-        const connection = try self.usableConnection(handle, task, is_in_transaction) orelse return false;
+    pub fn executeWith(self: *Self, event_loop: *EventLoop, scheduler: *Scheduler, task: *TaskState, database_id: i64, sql: []const u8, params: ParamBatch, is_in_transaction: bool, timeout_ms: i64) !bool {
+        const connection = try self.usableConnection(database_id, task, is_in_transaction) orelse return false;
         const operation = try Operation.create(event_loop, scheduler, task, connection, .execute_one, sql);
         errdefer operation.destroy();
         try operation.startTimeout(timeout_ms);
@@ -190,8 +190,8 @@ pub const Databases = struct {
         return true;
     }
 
-    pub fn executeMany(self: *Self, event_loop: *EventLoop, scheduler: *Scheduler, task: *TaskState, handle: i64, sql: []const u8, params: ParamBatch, is_in_transaction: bool, timeout_ms: i64) !bool {
-        const connection = try self.usableConnection(handle, task, is_in_transaction) orelse return false;
+    pub fn executeMany(self: *Self, event_loop: *EventLoop, scheduler: *Scheduler, task: *TaskState, database_id: i64, sql: []const u8, params: ParamBatch, is_in_transaction: bool, timeout_ms: i64) !bool {
+        const connection = try self.usableConnection(database_id, task, is_in_transaction) orelse return false;
         const operation = try Operation.create(event_loop, scheduler, task, connection, .execute_many, sql);
         errdefer operation.destroy();
         try operation.startTimeout(timeout_ms);
@@ -200,8 +200,8 @@ pub const Databases = struct {
         return true;
     }
 
-    pub fn query(self: *Self, event_loop: *EventLoop, scheduler: *Scheduler, task: *TaskState, handle: i64, sql: []const u8, params: ParamBatch, max_bytes: i64, is_in_transaction: bool, timeout_ms: i64) !bool {
-        const connection = try self.usableConnection(handle, task, is_in_transaction) orelse return false;
+    pub fn query(self: *Self, event_loop: *EventLoop, scheduler: *Scheduler, task: *TaskState, database_id: i64, sql: []const u8, params: ParamBatch, max_bytes: i64, is_in_transaction: bool, timeout_ms: i64) !bool {
+        const connection = try self.usableConnection(database_id, task, is_in_transaction) orelse return false;
         const operation = try Operation.create(event_loop, scheduler, task, connection, .query, sql);
         errdefer operation.destroy();
         try operation.startTimeout(timeout_ms);
@@ -211,22 +211,22 @@ pub const Databases = struct {
         return true;
     }
 
-    pub fn begin(self: *Self, event_loop: *EventLoop, scheduler: *Scheduler, task: *TaskState, handle: i64) !bool {
-        const connection = try self.usableConnection(handle, task, false) orelse return false;
+    pub fn begin(self: *Self, event_loop: *EventLoop, scheduler: *Scheduler, task: *TaskState, database_id: i64) !bool {
+        const connection = try self.usableConnection(database_id, task, false) orelse return false;
         const operation = try Operation.create(event_loop, scheduler, task, connection, .begin, "BEGIN IMMEDIATE");
         self.enqueue(connection, operation);
         return true;
     }
 
-    pub fn commit(self: *Self, event_loop: *EventLoop, scheduler: *Scheduler, task: *TaskState, handle: i64) !bool {
-        const connection = try self.usableConnection(handle, task, true) orelse return false;
+    pub fn commit(self: *Self, event_loop: *EventLoop, scheduler: *Scheduler, task: *TaskState, database_id: i64) !bool {
+        const connection = try self.usableConnection(database_id, task, true) orelse return false;
         const operation = try Operation.create(event_loop, scheduler, task, connection, .commit, "COMMIT");
         self.enqueue(connection, operation);
         return true;
     }
 
-    pub fn rollback(self: *Self, event_loop: *EventLoop, scheduler: *Scheduler, task: *TaskState, handle: i64) !bool {
-        const connection = self.connections.get(handle) orelse {
+    pub fn rollback(self: *Self, event_loop: *EventLoop, scheduler: *Scheduler, task: *TaskState, database_id: i64) !bool {
+        const connection = self.connections.get(database_id) orelse {
             return false;
         };
         if (connection.transaction_owner != task) {
@@ -237,17 +237,17 @@ pub const Databases = struct {
         return true;
     }
 
-    pub fn resultAt(self: *Self, handle: i64) ?*ResultSet {
-        return self.results.get(handle);
+    pub fn resultAt(self: *Self, result_id: i64) ?*ResultSet {
+        return self.results.get(result_id);
     }
 
-    pub fn freeResult(self: *Self, handle: i64) void {
-        const result = self.results.remove(handle) orelse return;
+    pub fn freeResult(self: *Self, result_id: i64) void {
+        const result = self.results.remove(result_id) orelse return;
         result.destroy();
     }
 
-    pub fn close(self: *Self, event_loop: *EventLoop, scheduler: ?*Scheduler, task: ?*TaskState, handle: i64) !bool {
-        const connection = self.openConnection(handle) orelse return false;
+    pub fn close(self: *Self, event_loop: *EventLoop, scheduler: ?*Scheduler, task: ?*TaskState, database_id: i64) !bool {
+        const connection = self.openConnection(database_id) orelse return false;
         if (task != null and connection.transaction_owner == task) {
             return RuntimeErrorReporter.sqliteDatabaseInTransaction();
         }
@@ -276,23 +276,23 @@ pub const Databases = struct {
         self.dispatch = try event_loop.startWorkerDispatch(pool_options);
     }
 
-    fn openConnection(self: *Self, handle: i64) ?*Connection {
-        const connection = self.connections.get(handle) orelse return null;
+    fn openConnection(self: *Self, database_id: i64) ?*Connection {
+        const connection = self.connections.get(database_id) orelse return null;
         if (connection.is_closing) {
             return null;
         }
         return connection;
     }
 
-    fn usableConnection(self: *Self, handle: i64, task: *TaskState, is_in_transaction: bool) !?*Connection {
+    fn usableConnection(self: *Self, database_id: i64, task: *TaskState, is_in_transaction: bool) !?*Connection {
         if (!is_in_transaction) {
-            const connection = self.openConnection(handle) orelse return null;
+            const connection = self.openConnection(database_id) orelse return null;
             if (connection.transaction_owner == task) {
                 return RuntimeErrorReporter.sqliteDatabaseInTransaction();
             }
             return connection;
         }
-        const connection = self.connections.get(handle) orelse return RuntimeErrorReporter.sqliteTransactionClosed();
+        const connection = self.connections.get(database_id) orelse return RuntimeErrorReporter.sqliteTransactionClosed();
         if (connection.transaction_owner != task) {
             return RuntimeErrorReporter.sqliteTransactionClosed();
         }
@@ -338,7 +338,7 @@ pub const Databases = struct {
     }
 
     fn forgetConnection(self: *Self, connection: *Connection) void {
-        _ = self.connections.remove(connection.handle);
+        _ = self.connections.remove(connection.id);
         for (self.blocked.items, 0..) |blocked, index| {
             if (blocked != connection) continue;
             _ = self.blocked.swapRemove(index);
@@ -365,7 +365,7 @@ pub const Databases = struct {
 
 pub const Connection = struct {
     database: ?*api.Database = null,
-    handle: i64 = 0,
+    id: i64 = 0,
     queued: OperationQueue = .{},
     transaction_owner: ?*TaskState = null,
     running_operation: ?*Operation = null,
@@ -883,7 +883,7 @@ const Operation = struct {
             return failed(self.fixed_error orelse errorOf(self.code));
         }
         return switch (self.kind) {
-            .open => .{ .value = .{ .int64 = self.connection.handle }, .kind = .int64 },
+            .open => .{ .value = .{ .int64 = self.connection.id }, .kind = .int64 },
             .execute, .execute_one, .execute_many => result: {
                 const numbers = try self.event_loop.allocator.alloc(i64, 2);
                 numbers[0] = self.rows;

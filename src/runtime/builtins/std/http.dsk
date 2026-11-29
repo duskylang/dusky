@@ -231,12 +231,12 @@ struct Server
                 task::sleep(time::milliseconds(10))
                 continue
             end
-            let handle = conn_stream_id(conn)
-            open_connections[handle] = true
+            let stream_id = conn_stream_id(conn)
+            open_connections[stream_id] = true
             active = active + 1
             spawn(func() -> void
                 serve_connection(self, conn, handler, report)
-                map::remove(open_connections, handle)
+                map::remove(open_connections, stream_id)
                 active = active - 1
             end)
         end
@@ -245,8 +245,8 @@ struct Server
             let waited_ms = (time::monotonic_ns() - closed_ns) // 1000000
             let has_waited_enough = self.shutdown_timeout_ms >= 0 and waited_ms >= self.shutdown_timeout_ms
             if has_waited_enough then
-                for open_connections: _, handle do
-                    stream_close(handle)
+                for open_connections: _, stream_id do
+                    stream_close(stream_id)
                 end
                 break
             end
@@ -1386,11 +1386,11 @@ func content_type_of(path: string) -> string
     end
 end
 
-func ~send_file(handle: int, size: int, mut writer: BodyWriter) -> io::IoError!void
+func ~send_file(stream_id: int, size: int, mut writer: BodyWriter) -> io::IoError!void
     let mut remaining = size
     for remaining > 0 do
         let wanted = if remaining < FILE_PIECE_SIZE then remaining else FILE_PIECE_SIZE end
-        let piece = try stream_read_bytes(handle, wanted, -1)
+        let piece = try stream_read_bytes(stream_id, wanted, -1)
         if piece: data then
             try writer.write_bytes(data)
             remaining = remaining - buffer::len(data)
@@ -1400,8 +1400,8 @@ func ~send_file(handle: int, size: int, mut writer: BodyWriter) -> io::IoError!v
     end
 end
 
-func ~close_file(handle: int, owner: resource) -> void
-    stream_close(handle)
+func ~close_file(stream_id: int, owner: resource) -> void
+    stream_close(stream_id)
     release(owner)
 end
 

@@ -11,14 +11,14 @@ const SqliteError = sqlite.SqliteError;
 
 pub const bindings = native.BindingMap.initComptime(.{
     .{ "version", Binding{ .native = &version } },
-    .{ "open_handle", Binding{ .native = &openHandle } },
-    .{ "execute_handle", Binding{ .native = &executeHandle } },
-    .{ "execute_with_handle", Binding{ .native = &executeWithHandle } },
-    .{ "execute_many_handle", Binding{ .native = &executeManyHandle } },
-    .{ "query_handle", Binding{ .native = &queryHandle } },
-    .{ "begin_handle", Binding{ .native = &beginHandle } },
-    .{ "commit_handle", Binding{ .native = &commitHandle } },
-    .{ "rollback_handle", Binding{ .native = &rollbackHandle } },
+    .{ "db_open", Binding{ .native = &dbOpen } },
+    .{ "db_execute", Binding{ .native = &dbExecute } },
+    .{ "db_execute_with", Binding{ .native = &dbExecuteWith } },
+    .{ "db_execute_many", Binding{ .native = &dbExecuteMany } },
+    .{ "db_query", Binding{ .native = &dbQuery } },
+    .{ "db_begin", Binding{ .native = &dbBegin } },
+    .{ "db_commit", Binding{ .native = &dbCommit } },
+    .{ "db_rollback", Binding{ .native = &dbRollback } },
     .{ "result_rows", Binding{ .native = &resultRows } },
     .{ "result_columns", Binding{ .native = &resultColumns } },
     .{ "result_free", Binding{ .native = &resultFree } },
@@ -26,7 +26,7 @@ pub const bindings = native.BindingMap.initComptime(.{
     .{ "cell_int", Binding{ .native = &cellInt } },
     .{ "cell_float", Binding{ .native = &cellFloat } },
     .{ "cell_text", Binding{ .native = &cellText } },
-    .{ "close_handle", Binding{ .native = &closeHandle } },
+    .{ "db_close", Binding{ .native = &dbClose } },
     .{ "has_failure", Binding{ .native = &hasFailure } },
     .{ "error_offset", Binding{ .native = &errorOffset } },
     .{ "take_error_message", Binding{ .native = &takeErrorMessage } },
@@ -40,7 +40,7 @@ fn version(vm: *VM, _: []v.Value) anyerror!NativeResult {
     return native.ok(try vm.allocBytesValue(std.mem.span(api.sqlite3_libversion()), .string));
 }
 
-fn openHandle(vm: *VM, args: []v.Value) anyerror!NativeResult {
+fn dbOpen(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const task = vm.running_task.?;
     vm.event_loop.sqlite.clearFailure(task);
     const path = bytesArg(args, 0);
@@ -59,7 +59,7 @@ fn openHandle(vm: *VM, args: []v.Value) anyerror!NativeResult {
     return native.parked();
 }
 
-fn executeHandle(vm: *VM, args: []v.Value) anyerror!NativeResult {
+fn dbExecute(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const task = vm.running_task.?;
     vm.event_loop.sqlite.clearFailure(task);
     const sql = bytesArg(args, 1);
@@ -74,7 +74,7 @@ fn executeHandle(vm: *VM, args: []v.Value) anyerror!NativeResult {
     return native.parked();
 }
 
-fn executeWithHandle(vm: *VM, args: []v.Value) anyerror!NativeResult {
+fn dbExecuteWith(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const task = vm.running_task.?;
     vm.event_loop.sqlite.clearFailure(task);
     const sql = bytesArg(args, 1);
@@ -95,7 +95,7 @@ fn executeWithHandle(vm: *VM, args: []v.Value) anyerror!NativeResult {
     return native.parked();
 }
 
-fn executeManyHandle(vm: *VM, args: []v.Value) anyerror!NativeResult {
+fn dbExecuteMany(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const task = vm.running_task.?;
     vm.event_loop.sqlite.clearFailure(task);
     const sql = bytesArg(args, 1);
@@ -116,7 +116,7 @@ fn executeManyHandle(vm: *VM, args: []v.Value) anyerror!NativeResult {
     return native.parked();
 }
 
-fn queryHandle(vm: *VM, args: []v.Value) anyerror!NativeResult {
+fn dbQuery(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const task = vm.running_task.?;
     vm.event_loop.sqlite.clearFailure(task);
     const sql = bytesArg(args, 1);
@@ -137,7 +137,7 @@ fn queryHandle(vm: *VM, args: []v.Value) anyerror!NativeResult {
     return native.parked();
 }
 
-fn beginHandle(vm: *VM, args: []v.Value) anyerror!NativeResult {
+fn dbBegin(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const task = vm.running_task.?;
     vm.event_loop.sqlite.clearFailure(task);
     const is_queued = try vm.event_loop.sqlite.begin(&vm.event_loop, &vm.scheduler, task, args[0].int64);
@@ -148,7 +148,7 @@ fn beginHandle(vm: *VM, args: []v.Value) anyerror!NativeResult {
     return native.parked();
 }
 
-fn commitHandle(vm: *VM, args: []v.Value) anyerror!NativeResult {
+fn dbCommit(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const task = vm.running_task.?;
     vm.event_loop.sqlite.clearFailure(task);
     const is_queued = try vm.event_loop.sqlite.commit(&vm.event_loop, &vm.scheduler, task, args[0].int64);
@@ -159,7 +159,7 @@ fn commitHandle(vm: *VM, args: []v.Value) anyerror!NativeResult {
     return native.parked();
 }
 
-fn rollbackHandle(vm: *VM, args: []v.Value) anyerror!NativeResult {
+fn dbRollback(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const task = vm.running_task.?;
     const is_queued = try vm.event_loop.sqlite.rollback(&vm.event_loop, &vm.scheduler, task, args[0].int64);
     if (!is_queued) {
@@ -290,7 +290,7 @@ fn textOf(value: v.Value) []const u8 {
     return v.HeapValue.getParentPtr(v.Bytes, value.heap_obj.followRelocated()).slice();
 }
 
-fn closeHandle(vm: *VM, args: []v.Value) anyerror!NativeResult {
+fn dbClose(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const task = vm.running_task.?;
     const is_queued = try vm.event_loop.sqlite.close(&vm.event_loop, &vm.scheduler, task, args[0].int64);
     if (!is_queued) {

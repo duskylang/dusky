@@ -76,13 +76,13 @@ fn setExitCode(vm: *VM, args: []v.Value) anyerror!NativeResult {
 }
 
 fn watchSignal(vm: *VM, args: []v.Value) anyerror!NativeResult {
-    const index = vm.event_loop.watchSignal(&vm.scheduler, args[0].int64) catch |failure| {
+    const signal_id = vm.event_loop.watchSignal(&vm.scheduler, args[0].int64) catch |failure| {
         if (failure == error.OutOfMemory) {
             return error.OutOfMemory;
         }
         return native.fail(if (failure == error.Unsupported) OsError.Unsupported else OsError.Other);
     };
-    return native.ok(.{ .int64 = @intCast(index) });
+    return native.ok(.{ .int64 = signal_id });
 }
 
 fn waitSignal(vm: *VM, args: []v.Value) anyerror!NativeResult {

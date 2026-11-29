@@ -11,8 +11,8 @@ const NativeResult = native.NativeResult;
 const ProcessError = process.ProcessError;
 
 pub const bindings = native.BindingMap.initComptime(.{
-    .{ "run_handle", Binding{ .native = &runHandle } },
-    .{ "start_handle", Binding{ .native = &startHandle } },
+    .{ "run_process", Binding{ .native = &runProcess } },
+    .{ "start_process", Binding{ .native = &startProcess } },
     .{ "capture_bytes", Binding{ .native = &captureBytes } },
     .{ "child_status", Binding{ .native = &childStatus } },
     .{ "release_run", Binding{ .native = &releaseRun } },
@@ -37,7 +37,7 @@ pub const bindings = native.BindingMap.initComptime(.{
 
 pub const error_sets = .{ProcessError};
 
-fn runHandle(vm: *VM, args: []v.Value) anyerror!NativeResult {
+fn runProcess(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const host_io = vm.io orelse return native.fail(ProcessError.Unsupported);
     const started = std.Io.Clock.awake.now(host_io);
     const timeout_ms = args[3].int64;
@@ -216,7 +216,7 @@ fn launchFailure(failure: anyerror) !NativeResult {
     return native.fail(process.processErrorOf(failure));
 }
 
-fn startHandle(vm: *VM, args: []v.Value) anyerror!NativeResult {
+fn startProcess(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const host_io = vm.io orelse return native.fail(ProcessError.Unsupported);
     const started = std.Io.Clock.awake.now(host_io);
     const timeout_ms = args[6].int64;
@@ -262,7 +262,7 @@ fn startHandle(vm: *VM, args: []v.Value) anyerror!NativeResult {
         return native.parked();
     }
     const child = launchChild(vm, prepared.launch) catch |failure| return launchFailure(failure);
-    return native.ok(.{ .int64 = @intCast(child.table_index) });
+    return native.ok(.{ .int64 = child.id });
 }
 
 fn captureBytes(vm: *VM, args: []v.Value) anyerror!NativeResult {
@@ -318,11 +318,11 @@ fn childKill(vm: *VM, args: []v.Value) anyerror!NativeResult {
 
 fn childPipe(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const child = vm.event_loop.processAt(args[0].int64) orelse return native.fail(ProcessError.Closed);
-    const index = child.pipe_handles[@intCast(args[1].int64)] orelse return native.fail(ProcessError.NotPiped);
-    if (vm.event_loop.streamAt(index) == null) {
+    const stream_id = child.pipe_stream_ids[@intCast(args[1].int64)] orelse return native.fail(ProcessError.NotPiped);
+    if (vm.event_loop.streamAt(stream_id) == null) {
         return native.fail(ProcessError.Closed);
     }
-    return native.ok(.{ .int64 = index });
+    return native.ok(.{ .int64 = stream_id });
 }
 
 fn childClose(vm: *VM, args: []v.Value) anyerror!NativeResult {

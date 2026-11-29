@@ -264,7 +264,7 @@ test "process: failed launches release native records before returning" {
     const argv = try vm.allocStringArray(&.{"/dusk/missing/executable"});
     var args = [_]value.Value{ argv, value.NULL_VALUE, value.NULL_VALUE, .{ .int64 = -1 }, .{ .int64 = 16777216 } };
     for (0..50) |_| {
-        const result = try native.bindings.get("run_handle").?.native(&vm, &args);
+        const result = try native.bindings.get("run_process").?.native(&vm, &args);
         try testing.expect(result.has_failed);
         try testing.expectEqual(@as(i64, @intFromEnum(ProcessError.NotFound)), result.value.int64);
         try testing.expectEqual(@as(usize, 0), vm.event_loop.live_processes);

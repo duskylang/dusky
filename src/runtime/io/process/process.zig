@@ -37,13 +37,13 @@ pub const Process = struct {
     wait_timer_owner: HandleOwner = .{ .kind = .process_wait_timer },
     event_loop: *EventLoop,
     scheduler: *Scheduler,
-    table_index: i64,
+    id: i64,
     process_memory: []align(16) u8 = &.{},
     lifetime_timer_memory: []align(16) u8 = &.{},
     wait_timer_memory: []align(16) u8 = &.{},
     captures: [2]CapturePipe = undefined,
     outputs: [2]std.ArrayList(u8) = .{ .empty, .empty },
-    pipe_handles: [3]?i64 = .{ null, null, null },
+    pipe_stream_ids: [3]?i64 = .{ null, null, null },
     open_handles: usize = 0,
     max_output: usize = 0,
     output_size: usize = 0,
@@ -64,9 +64,9 @@ pub const Process = struct {
         const allocator = event_loop.allocator;
         try event_loop.processes.reserve(allocator);
         const self = try allocator.create(Process);
-        self.* = .{ .event_loop = event_loop, .scheduler = scheduler, .table_index = 0, .is_captured = options.is_captured, .max_output = options.max_output };
+        self.* = .{ .event_loop = event_loop, .scheduler = scheduler, .id = 0, .is_captured = options.is_captured, .max_output = options.max_output };
         self.captures = .{ .{ .process = self, .channel = 0 }, .{ .process = self, .channel = 1 } };
-        self.table_index = event_loop.processes.addAssumeCapacity(self);
+        self.id = event_loop.processes.addAssumeCapacity(self);
         errdefer self.release();
         var pipes: [3]?*uv.Handle = .{ null, null, null };
         for (options.modes, 0..) |mode, channel| {
@@ -75,9 +75,9 @@ pub const Process = struct {
                 try self.captures[channel - 1].init(loop);
                 pipes[channel] = self.captures[channel - 1].handle();
             } else {
-                const index = try event_loop.openProcessPipe(scheduler);
-                self.pipe_handles[channel] = index;
-                pipes[channel] = event_loop.streamAt(index).?.uvHandle();
+                const stream_id = try event_loop.openProcessPipe(scheduler);
+                self.pipe_stream_ids[channel] = stream_id;
+                pipes[channel] = event_loop.streamAt(stream_id).?.uvHandle();
             }
         }
         self.process_memory = try allocator.alignedAlloc(u8, .@"16", uv.uv_handle_size(.process));
@@ -188,9 +188,9 @@ pub const Process = struct {
     }
 
     pub fn closePipes(self: *Process) void {
-        for (&self.pipe_handles) |*entry| {
-            const stream_handle = entry.* orelse continue;
-            self.event_loop.closeStream(stream_handle);
+        for (&self.pipe_stream_ids) |*entry| {
+            const stream_id = entry.* orelse continue;
+            self.event_loop.closeStream(stream_id);
             entry.* = null;
         }
     }
@@ -220,7 +220,7 @@ pub const Process = struct {
         const can_free = self.is_released and self.open_handles == 0;
         if (!can_free) return;
         const allocator = self.event_loop.allocator;
-        _ = self.event_loop.processes.remove(self.table_index);
+        _ = self.event_loop.processes.remove(self.id);
         for (&self.outputs) |*output| {
             output.deinit(allocator);
         }
@@ -264,7 +264,7 @@ pub const Process = struct {
             return;
         }
         if (self.is_captured) {
-            self.wake(task, .{ .value = .{ .int64 = self.table_index }, .kind = .int64 });
+            self.wake(task, .{ .value = .{ .int64 = self.id }, .kind = .int64 });
             return;
         }
         const values = self.event_loop.allocator.dupe(i64, &.{ self.exit_status, self.term_signal }) catch {
@@ -377,7 +377,7 @@ pub const ExecutableLookup = struct {
             return;
         };
         if (!launch.is_captured) {
-            self.wake(.{ .value = .{ .int64 = child.table_index }, .kind = .int64 });
+            self.wake(.{ .value = .{ .int64 = child.id }, .kind = .int64 });
             return;
         }
         child.park(self.task, null) catch |failure| {

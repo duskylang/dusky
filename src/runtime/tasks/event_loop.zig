@@ -144,12 +144,12 @@ pub const EventLoop = struct {
         return self.signal_subscriptions.addAssumeCapacity(subscription);
     }
 
-    pub fn signalAt(self: *Self, handle: i64) ?*Subscription {
-        return self.signal_subscriptions.get(handle);
+    pub fn signalAt(self: *Self, signal_id: i64) ?*Subscription {
+        return self.signal_subscriptions.get(signal_id);
     }
 
-    pub fn closeSignal(self: *Self, handle: i64) void {
-        const subscription = self.signal_subscriptions.remove(handle) orelse return;
+    pub fn closeSignal(self: *Self, signal_id: i64) void {
+        const subscription = self.signal_subscriptions.remove(signal_id) orelse return;
         subscription.close();
     }
 
@@ -346,8 +346,8 @@ pub const EventLoop = struct {
         }
     }
 
-    pub fn processAt(self: *Self, handle: i64) ?*Process {
-        const process = self.processes.get(handle) orelse return null;
+    pub fn processAt(self: *Self, process_id: i64) ?*Process {
+        const process = self.processes.get(process_id) orelse return null;
         if (process.is_released) {
             return null;
         }

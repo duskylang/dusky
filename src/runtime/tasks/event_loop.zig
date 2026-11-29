@@ -37,17 +37,16 @@ pub const EventLoop = struct {
     is_shutting_down: bool = false,
     callback_failure: ?anyerror = null,
 
-    processes: Processes = .{},
     streams: SlotTable(Stream) = .{},
-    signals: Signals = .{},
+    resources: ResourceRegistry = .{},
+    worker_dispatches: std.ArrayList(*WorkerDispatch) = .empty,
 
+    console: Console = .{},
     net: Network = .{},
     http: HttpConnections = .{},
-    resources: ResourceRegistry = .{},
+    processes: Processes = .{},
+    signals: Signals = .{},
     compression: Compressions = .{},
-    console: Console = .{},
-
-    worker_dispatches: std.ArrayList(*WorkerDispatch) = .empty,
     sqlite: Databases = .{},
     local_timezone: LocalTimezoneLookup = .{},
 

@@ -24,8 +24,8 @@ const TerminalOutput = @import("../std/io/terminal.zig").TerminalOutput;
 const TerminalSize = @import("../std/io/terminal.zig").TerminalSize;
 const WorkerDispatch = @import("loop/worker_dispatch.zig").WorkerDispatch;
 const WorkerPool = @import("loop/worker_pool.zig").WorkerPool;
-const Databases = @import("../std/sqlite/sqlite.zig").Databases;
-const SqliteTimer = @import("../std/sqlite/sqlite.zig").OperationTimer;
+const Databases = @import("../std/sqlite/sqlite_ev.zig").Databases;
+const SqliteTimer = @import("../std/sqlite/sqlite_ev.zig").OperationTimer;
 const LocalTimezoneLookup = @import("../std/time/timezone_job.zig").LocalLookup;
 
 const handle_alignment = std.mem.Alignment.@"16";

@@ -3505,6 +3505,10 @@ test "break continue" {
     try runCase("break-continue.dsk");
 }
 
+test "endless loop returns" {
+    try runCase("endless-loop-returns.dsk");
+}
+
 test "sema error: type mismatch" {
     try runCaseError("sema/type-mismatch.dsk", error.InvalidType);
 }
@@ -4409,6 +4413,10 @@ test "if-expression-nullable-to-plain" {
 
 test "conditional break is not a function return" {
     try runCaseError("sema/conditional-break-is-not-return.dsk", error.InvalidReturnType);
+}
+
+test "endless loop with break is not a function return" {
+    try runCaseError("sema/endless-loop-with-break-is-not-return.dsk", error.InvalidReturnType);
 }
 
 test "for-capture" {

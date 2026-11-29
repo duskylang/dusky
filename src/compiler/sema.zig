@@ -37,7 +37,7 @@ pub const SemaAnalyzer = struct {
     pending_error_sets: std.AutoHashMapUnmanaged(tt.TypeId, PendingErrorSet) = .empty,
     defer_scopes: std.ArrayList(DeferScope) = .empty,
     defer_base: usize = 0,
-    loop_starts: std.ArrayList(usize) = .empty,
+    loop_starts: std.ArrayList(LoopStart) = .empty,
     deferred_depth: usize = 0,
     deferred_loop_floor: usize = 0,
     is_in_default: bool = false,
@@ -1660,7 +1660,10 @@ pub const SemaAnalyzer = struct {
             return self.err_reporter.exitInsideDefer(keyword, loc);
         }
         const loop_start = self.loop_starts.getLastOrNull() orelse return exit;
-        const cleanup = try self.deferredCleanup(loop_start, false);
+        if (exit == .break_stmt) {
+            self.loop_starts.items[self.loop_starts.items.len - 1].has_break = true;
+        }
+        const cleanup = try self.deferredCleanup(loop_start.defer_scope_index, false);
         if (cleanup.len == 0) {
             return exit;
         }
@@ -1742,6 +1745,7 @@ pub const SemaAnalyzer = struct {
                     if (doesValueExit(update.target, query) or doesValueExit(update.value, query)) return true;
                 },
                 .loop => |loop| {
+                    if (loop.is_endless) return true;
                     if (loop.condition) |condition| {
                         if (doesValueExit(condition, query)) return true;
                     }
@@ -4166,18 +4170,20 @@ pub const SemaAnalyzer = struct {
         }
 
         const before_loop = try self.snapshotInitStates();
-        try self.loop_starts.append(self.allocator, self.defer_scopes.items.len);
+        try self.loop_starts.append(self.allocator, .{ .defer_scope_index = self.defer_scopes.items.len });
         const block = try self.visitBlock(&for_stmt.do_block);
-        _ = self.loop_starts.pop();
+        const loop_start = self.loop_starts.pop().?;
         const body_states = self.var_init_states;
         try self.mergeInitStates(&before_loop, &.{
             .{ .states = before_loop, .is_leaving = false },
             .{ .states = body_states, .is_leaving = false },
         });
 
+        const is_condition_always_true = condition_value.data == .i_bool and condition_value.data.i_bool;
         return ir.Instruction{ .loop = .{
             .condition = condition_value,
             .do_block = block.block,
+            .is_endless = is_condition_always_true and !loop_start.has_break,
         } };
     }
 
@@ -4207,7 +4213,7 @@ pub const SemaAnalyzer = struct {
         _ = try self.bindLoopCapture(&body, capture.item, item, capture.is_item_mut, loc);
         if (capture.index) |name| _ = try self.bindLoopCapture(&body, name, index, false, loc);
         const before_loop = try self.snapshotInitStates();
-        try self.loop_starts.append(self.allocator, self.defer_scopes.items.len);
+        try self.loop_starts.append(self.allocator, .{ .defer_scope_index = self.defer_scopes.items.len });
         defer _ = self.loop_starts.pop();
         try body.appendSlice(self.allocator, (try self.visitBlock(&capture.do_block)).block);
         const body_states = self.var_init_states;
@@ -8884,6 +8890,11 @@ const DeferScope = struct {
 const Deferred = struct {
     block: ir.Block,
     is_error_only: bool,
+};
+
+const LoopStart = struct {
+    defer_scope_index: usize,
+    has_break: bool = false,
 };
 
 const VisitedBlock = struct {

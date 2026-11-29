@@ -235,6 +235,7 @@ pub const Loop = struct {
     advancement: Block = &.{},
     condition: ?*Value,
     do_block: Block,
+    is_endless: bool = false,
 };
 
 pub const ReturnStmt = struct {

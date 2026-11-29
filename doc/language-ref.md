@@ -954,7 +954,7 @@ end
 
 Parameter types and the return type are required. A function that returns nothing uses `-> void`.
 
-A function with a return type must return on every path. A path returns if it has a `return`, an `if` whose branches all return (including `else`), or a `when` whose cases all return and that has an `else` or covers every variant.
+A function with a return type must return on every path. A path returns if it has a `return`, an `if` whose branches all return (including `else`), a `when` whose cases all return and that has an `else` or covers every variant, or a `for true` loop without a `break` (it can only be left by returning).
 
 ```nim
 func sign(x: int) -> int
@@ -968,7 +968,19 @@ func sign(x: int) -> int
 end
 ```
 
-Loops don't count, even `for true`: add a `return` after the loop.
+Other loops don't count, and neither does a `for true` with a `break` (a `break` inside a nested loop leaves only that loop, so it doesn't count): add a `return` after the loop.
+
+```nim
+func first_even(values: []int) -> int
+    let mut i = 0
+    for true do
+        if values[i] % 2 == 0 then
+            return values[i]
+        end
+        i = i + 1
+    end
+end
+```
 
 ### Inline return
 

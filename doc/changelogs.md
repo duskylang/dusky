@@ -2,6 +2,10 @@
 
 ## v0.18 - Toji
 
+### Features
+
+- A `for true` loop without a `break` counts as returning, so a function whose last statement is such a loop no longer needs a `return` after it
+
 ### Fixes
 
 - HTTP server handlers returning an informational status (`100–199`) are now rejected as invalid responses (`500`) instead of being sent as final responses on a kept-alive connection, and the default failure logger replaces control characters in `request.path` with `?`

@@ -16,19 +16,19 @@ python3 run_benchmarks.py
 | Field | Value |
 | --- | --- |
 | OS | Fedora Linux 44 (Workstation Edition) |
-| Kernel | Linux 7.3.4-200.fc44.x86_64 |
+| Kernel | Linux 7.3.6-200.fc44.x86_64 |
 | Architecture | x86_64 |
 | CPU | AMD Ryzen 5 5600X 6-Core Processor |
 | Cores / Threads | 6 cores / 12 threads |
 | CPU max | 4.65 GHz |
 | Memory | 31.2 GiB total |
-| Date | 2026-11-29 07:07 UTC |
+| Date | 2026-11-29 19:40 UTC |
 
 ## Language toolchains
 
 | Language | Version / mode |
 | --- | --- |
-| **Dusky** | **0.17.0-devel (git c3de9e7) — built with Zig 0.16.0, ReleaseFast** |
+| **Dusky** | **0.17.0 (git 967724c) — built with Zig 0.16.0, ReleaseFast** |
 | Zig (native) | 0.16.0 — native baseline, build-exe -OReleaseFast |
 | Java | openjdk version 25.0.5 2026-10-20 — precompiled with javac, JVM startup included |
 | Node.js | v22.23.1 |
@@ -55,13 +55,13 @@ Expected output: `9227465`
 
 | Language | Mean | Std dev | Min | Max | Relative | Peak mem |
 | --- | --- | --- | --- | --- | --- | --- |
-| Zig (native) | 19.6 ms | 395.7 µs | 19.2 ms | 21.9 ms | 1.00× | 0.7 MiB |
-| Java | 44.2 ms | 867.1 µs | 41.4 ms | 46.9 ms | 2.25× | 38.1 MiB |
-| Node.js | 151.1 ms | 2.6 ms | 147.0 ms | 156.2 ms | 7.70× | 58.7 MiB |
-| Lua | 469.0 ms | 7.2 ms | 458.8 ms | 477.0 ms | 23.89× | 2.7 MiB |
-| **Dusky** | **561.1 ms** | **30.3 ms** | **525.3 ms** | **602.7 ms** | **28.59×** | **4.9 MiB** |
-| Ruby | 707.8 ms | 9.9 ms | 695.9 ms | 721.5 ms | 36.06× | 14.2 MiB |
-| Python 3 | 925.5 ms | 27.6 ms | 894.1 ms | 955.0 ms | 47.15× | 9.2 MiB |
+| Zig (native) | 19.8 ms | 359.1 µs | 19.2 ms | 20.9 ms | 1.00× | 0.5 MiB |
+| Java | 43.8 ms | 850.8 µs | 41.1 ms | 47.4 ms | 2.22× | 38.1 MiB |
+| Node.js | 149.3 ms | 1.9 ms | 145.7 ms | 152.8 ms | 7.55× | 58.4 MiB |
+| Lua | 471.1 ms | 8.7 ms | 462.4 ms | 482.5 ms | 23.81× | 2.8 MiB |
+| **Dusky** | **552.2 ms** | **12.5 ms** | **533.8 ms** | **568.1 ms** | **27.91×** | **4.7 MiB** |
+| Ruby | 707.8 ms | 12.8 ms | 695.9 ms | 725.1 ms | 35.77× | 14.4 MiB |
+| Python 3 | 921.4 ms | 25.7 ms | 897.2 ms | 962.8 ms | 46.57× | 9.1 MiB |
 
 ![Recursive Fibonacci](assets/fib.png)
 
@@ -75,13 +75,13 @@ Expected output: `50049`
 
 | Language | Mean | Std dev | Min | Max | Relative | Peak mem |
 | --- | --- | --- | --- | --- | --- | --- |
-| Zig (native) | 6.3 ms | 332.8 µs | 5.7 ms | 7.7 ms | 1.00× | 3.8 MiB |
-| Java | 32.6 ms | 1.4 ms | 30.7 ms | 35.7 ms | 5.20× | 44.1 MiB |
-| Node.js | 153.1 ms | 3.1 ms | 147.6 ms | 162.5 ms | 24.40× | 85.7 MiB |
-| Lua | 263.9 ms | 5.4 ms | 250.6 ms | 269.1 ms | 42.07× | 21.6 MiB |
-| **Dusky** | **603.0 ms** | **43.9 ms** | **546.8 ms** | **666.8 ms** | **96.13×** | **18.0 MiB** |
-| Ruby | 1.501 s | 19.5 ms | 1.469 s | 1.516 s | 239.25× | 30.7 MiB |
-| Python 3 | 1.579 s | 31.9 ms | 1.540 s | 1.612 s | 251.78× | 34.9 MiB |
+| Zig (native) | 6.3 ms | 328.8 µs | 5.7 ms | 7.5 ms | 1.00× | 3.8 MiB |
+| Java | 33.2 ms | 1.7 ms | 31.3 ms | 38.5 ms | 5.24× | 44.0 MiB |
+| Node.js | 154.8 ms | 8.1 ms | 149.2 ms | 185.4 ms | 24.40× | 85.6 MiB |
+| Lua | 265.3 ms | 6.5 ms | 254.9 ms | 276.2 ms | 41.83× | 21.6 MiB |
+| **Dusky** | **612.4 ms** | **13.5 ms** | **592.4 ms** | **622.3 ms** | **96.55×** | **18.0 MiB** |
+| Ruby | 1.471 s | 13.1 ms | 1.456 s | 1.489 s | 231.88× | 30.8 MiB |
+| Python 3 | 1.631 s | 43.5 ms | 1.563 s | 1.673 s | 257.21× | 34.9 MiB |
 
 ![Particle System](assets/particles.png)
 
@@ -95,13 +95,13 @@ Expected output: `9592`
 
 | Language | Mean | Std dev | Min | Max | Relative | Peak mem |
 | --- | --- | --- | --- | --- | --- | --- |
-| Zig (native) | 739.2 µs | 64.2 µs | 609.2 µs | 1.1 ms | 1.00× | 0.8 MiB |
-| Lua | 5.3 ms | 222.5 µs | 4.8 ms | 7.4 ms | 7.15× | 4.7 MiB |
-| **Dusky** | **12.9 ms** | **390.4 µs** | **11.9 ms** | **16.2 ms** | **17.48×** | **6.4 MiB** |
-| Java | 16.7 ms | 561.2 µs | 15.9 ms | 21.2 ms | 22.66× | 37.8 MiB |
-| Python 3 | 23.4 ms | 704.8 µs | 22.1 ms | 26.1 ms | 31.60× | 10.0 MiB |
-| Ruby | 45.7 ms | 996.2 µs | 44.3 ms | 49.8 ms | 61.89× | 15.1 MiB |
-| Node.js | 76.4 ms | 1.4 ms | 74.2 ms | 80.5 ms | 103.37× | 59.9 MiB |
+| Zig (native) | 750.2 µs | 66.5 µs | 606.6 µs | 1.1 ms | 1.00× | 0.8 MiB |
+| Lua | 5.3 ms | 178.7 µs | 4.8 ms | 5.9 ms | 7.02× | 4.8 MiB |
+| **Dusky** | **12.9 ms** | **334.2 µs** | **12.0 ms** | **14.8 ms** | **17.19×** | **6.3 MiB** |
+| Java | 17.1 ms | 886.1 µs | 16.0 ms | 24.2 ms | 22.80× | 38.2 MiB |
+| Python 3 | 23.3 ms | 665.4 µs | 22.2 ms | 27.1 ms | 31.06× | 9.9 MiB |
+| Ruby | 47.8 ms | 3.0 ms | 44.2 ms | 59.0 ms | 63.67× | 15.1 MiB |
+| Node.js | 78.6 ms | 2.9 ms | 74.5 ms | 85.8 ms | 104.77× | 59.8 MiB |
 
 ![Sieve of Eratosthenes](assets/primes.png)
 
@@ -115,13 +115,13 @@ Expected output: `5001`
 
 | Language | Mean | Std dev | Min | Max | Relative | Peak mem |
 | --- | --- | --- | --- | --- | --- | --- |
-| Zig (native) | 682.6 µs | 62.6 µs | 562.8 µs | 1.1 ms | 1.00× | 0.7 MiB |
-| Lua | 3.0 ms | 96.2 µs | 2.8 ms | 4.5 ms | 4.40× | 3.1 MiB |
-| **Dusky** | **6.5 ms** | **270.6 µs** | **6.1 ms** | **9.6 ms** | **9.50×** | **5.1 MiB** |
-| Python 3 | 15.2 ms | 663.7 µs | 14.2 ms | 18.2 ms | 22.23× | 9.7 MiB |
-| Java | 16.7 ms | 655.2 µs | 15.6 ms | 18.8 ms | 24.47× | 38.2 MiB |
-| Ruby | 43.3 ms | 1.8 ms | 40.5 ms | 48.7 ms | 63.41× | 14.4 MiB |
-| Node.js | 78.1 ms | 3.3 ms | 74.5 ms | 90.8 ms | 114.38× | 59.1 MiB |
+| Zig (native) | 695.5 µs | 75.9 µs | 565.2 µs | 3.1 ms | 1.00× | 0.8 MiB |
+| Lua | 3.0 ms | 115.9 µs | 2.7 ms | 3.5 ms | 4.35× | 3.0 MiB |
+| **Dusky** | **6.5 ms** | **150.6 µs** | **6.1 ms** | **7.7 ms** | **9.34×** | **5.1 MiB** |
+| Python 3 | 14.8 ms | 460.9 µs | 14.0 ms | 16.0 ms | 21.27× | 9.6 MiB |
+| Java | 16.3 ms | 604.3 µs | 15.2 ms | 19.3 ms | 23.49× | 38.1 MiB |
+| Ruby | 40.9 ms | 648.4 µs | 40.2 ms | 43.4 ms | 58.84× | 14.5 MiB |
+| Node.js | 75.0 ms | 1.4 ms | 72.1 ms | 78.1 ms | 107.79× | 58.8 MiB |
 
 ![QuickSort](assets/quicksort.png)
 
@@ -135,13 +135,13 @@ Expected output: `141554306`
 
 | Language | Mean | Std dev | Min | Max | Relative | Peak mem |
 | --- | --- | --- | --- | --- | --- | --- |
-| Zig (native) | 310.1 ms | 734.1 µs | 309.3 ms | 311.1 ms | 1.00× | 0.7 MiB |
-| Java | 335.1 ms | 2.2 ms | 333.2 ms | 339.6 ms | 1.08× | 38.7 MiB |
-| Node.js | 387.6 ms | 1.8 ms | 385.9 ms | 390.1 ms | 1.25× | 60.8 MiB |
-| Lua | 4.451 s | 53.7 ms | 4.398 s | 4.537 s | 14.35× | 2.8 MiB |
-| Ruby | 9.901 s | 94.2 ms | 9.759 s | 10.022 s | 31.93× | 14.4 MiB |
-| **Dusky** | **16.128 s** | **146.7 ms** | **15.957 s** | **16.361 s** | **52.01×** | **4.7 MiB** |
-| Python 3 | 39.449 s | 654.9 ms | 38.667 s | 40.136 s | 127.22× | 9.4 MiB |
+| Zig (native) | 309.9 ms | 2.0 ms | 307.1 ms | 313.0 ms | 1.00× | 0.7 MiB |
+| Java | 332.1 ms | 750.2 µs | 330.5 ms | 332.8 ms | 1.07× | 38.7 MiB |
+| Node.js | 384.5 ms | 2.1 ms | 381.9 ms | 387.5 ms | 1.24× | 60.8 MiB |
+| Lua | 4.481 s | 134.1 ms | 4.342 s | 4.705 s | 14.46× | 2.9 MiB |
+| Ruby | 9.980 s | 325.3 ms | 9.662 s | 10.505 s | 32.21× | 14.5 MiB |
+| **Dusky** | **16.458 s** | **141.3 ms** | **16.303 s** | **16.607 s** | **53.12×** | **4.8 MiB** |
+| Python 3 | 39.548 s | 1.564 s | 38.030 s | 41.936 s | 127.63× | 9.2 MiB |
 
 ![Mandelbrot](assets/mandelbrot.png)
 
@@ -155,13 +155,13 @@ Expected output: `73037032`
 
 | Language | Mean | Std dev | Min | Max | Relative | Peak mem |
 | --- | --- | --- | --- | --- | --- | --- |
-| Zig (native) | 88.9 ms | 2.6 ms | 86.0 ms | 94.7 ms | 1.00× | 0.7 MiB |
-| **Dusky** | **283.4 ms** | **5.0 ms** | **277.0 ms** | **290.8 ms** | **3.19×** | **5.9 MiB** |
-| Java | 314.2 ms | 5.1 ms | 307.9 ms | 321.9 ms | 3.53× | 286.3 MiB |
-| Node.js | 438.6 ms | 7.6 ms | 425.9 ms | 448.8 ms | 4.93× | 91.1 MiB |
-| Python 3 | 576.4 ms | 9.5 ms | 567.4 ms | 590.6 ms | 6.48× | 9.2 MiB |
-| Ruby | 922.4 ms | 7.3 ms | 915.5 ms | 931.3 ms | 10.38× | 14.4 MiB |
-| Lua | 1.141 s | 17.3 ms | 1.121 s | 1.161 s | 12.84× | 2.7 MiB |
+| Zig (native) | 87.3 ms | 3.3 ms | 84.7 ms | 101.9 ms | 1.00× | 0.7 MiB |
+| **Dusky** | **285.3 ms** | **2.7 ms** | **280.9 ms** | **288.9 ms** | **3.27×** | **6.0 MiB** |
+| Java | 313.2 ms | 6.5 ms | 307.2 ms | 325.1 ms | 3.59× | 286.2 MiB |
+| Node.js | 432.2 ms | 3.8 ms | 426.9 ms | 436.6 ms | 4.95× | 91.2 MiB |
+| Python 3 | 576.6 ms | 27.8 ms | 552.2 ms | 622.1 ms | 6.61× | 9.1 MiB |
+| Ruby | 914.0 ms | 7.4 ms | 901.9 ms | 919.8 ms | 10.47× | 14.4 MiB |
+| Lua | 1.122 s | 13.8 ms | 1.112 s | 1.145 s | 12.86× | 2.7 MiB |
 
 ![Strings](assets/strings.png)
 
@@ -175,13 +175,13 @@ Expected output: `400000`
 
 | Language | Mean | Std dev | Min | Max | Relative | Peak mem |
 | --- | --- | --- | --- | --- | --- | --- |
-| Node.js | 90.7 ms | 1.5 ms | 87.7 ms | 94.2 ms | 0.14× | 70.7 MiB |
-| Zig (native) | 643.0 ms | 17.1 ms | 628.3 ms | 671.9 ms | 1.00× | 1.4 MiB |
-| **Dusky** | **1.159 s** | **29.0 ms** | **1.135 s** | **1.207 s** | **1.80×** | **6.2 MiB** |
-| Java | 3.291 s | 36.3 ms | 3.253 s | 3.352 s | 5.12× | 569.1 MiB |
-| Python 3 | 3.321 s | 11.1 ms | 3.306 s | 3.333 s | 5.16× | 10.2 MiB |
-| Ruby | 3.487 s | 46.2 ms | 3.450 s | 3.540 s | 5.42× | 78.4 MiB |
-| Lua | 4.776 s | 17.8 ms | 4.748 s | 4.795 s | 7.43× | 5.5 MiB |
+| Node.js | 88.5 ms | 1.2 ms | 86.6 ms | 90.8 ms | 0.14× | 70.8 MiB |
+| Zig (native) | 644.9 ms | 7.4 ms | 639.1 ms | 655.4 ms | 1.00× | 1.4 MiB |
+| **Dusky** | **1.108 s** | **3.7 ms** | **1.103 s** | **1.112 s** | **1.72×** | **6.3 MiB** |
+| Java | 3.297 s | 7.7 ms | 3.284 s | 3.303 s | 5.11× | 717.1 MiB |
+| Python 3 | 3.326 s | 20.2 ms | 3.307 s | 3.359 s | 5.16× | 10.3 MiB |
+| Ruby | 3.327 s | 16.4 ms | 3.304 s | 3.346 s | 5.16× | 78.5 MiB |
+| Lua | 4.802 s | 55.9 ms | 4.757 s | 4.892 s | 7.45× | 5.1 MiB |
 
 ![String Concatenation](assets/concat.png)
 
@@ -195,13 +195,13 @@ Expected output: `125250000000`
 
 | Language | Mean | Std dev | Min | Max | Relative | Peak mem |
 | --- | --- | --- | --- | --- | --- | --- |
-| Zig (native) | 52.6 ms | 1.2 ms | 51.0 ms | 56.5 ms | 1.00× | 49.7 MiB |
-| Java | 231.0 ms | 2.9 ms | 226.1 ms | 235.4 ms | 4.39× | 259.5 MiB |
-| Node.js | 332.9 ms | 3.7 ms | 326.6 ms | 338.7 ms | 6.33× | 209.4 MiB |
-| Python 3 | 351.6 ms | 8.8 ms | 338.6 ms | 366.3 ms | 6.69× | 88.5 MiB |
-| **Dusky** | **415.2 ms** | **5.5 ms** | **411.8 ms** | **427.3 ms** | **7.89×** | **212.7 MiB** |
-| Lua | 517.0 ms | 3.9 ms | 511.2 ms | 521.4 ms | 9.83× | 82.2 MiB |
-| Ruby | 545.1 ms | 4.4 ms | 540.2 ms | 551.9 ms | 10.36× | 124.6 MiB |
+| Zig (native) | 52.6 ms | 1.3 ms | 51.2 ms | 58.7 ms | 1.00× | 49.5 MiB |
+| Java | 231.4 ms | 2.7 ms | 227.6 ms | 237.0 ms | 4.40× | 259.6 MiB |
+| Node.js | 340.7 ms | 23.2 ms | 330.4 ms | 402.0 ms | 6.48× | 206.0 MiB |
+| Python 3 | 352.8 ms | 5.9 ms | 343.4 ms | 359.6 ms | 6.71× | 88.2 MiB |
+| **Dusky** | **421.2 ms** | **5.9 ms** | **415.1 ms** | **433.2 ms** | **8.01×** | **212.7 MiB** |
+| Ruby | 554.9 ms | 1.0 ms | 553.2 ms | 556.0 ms | 10.55× | 124.6 MiB |
+| Lua | 585.2 ms | 51.9 ms | 531.6 ms | 665.8 ms | 11.13× | 82.4 MiB |
 
 ![CSV Parsing](assets/parse.png)
 
@@ -215,11 +215,11 @@ Expected output: `56833000`
 
 | Language | Mean | Std dev | Min | Max | Relative | Peak mem |
 | --- | --- | --- | --- | --- | --- | --- |
-| Zig (native) | 279.2 ms | 2.7 ms | 275.3 ms | 284.0 ms | 1.00× | 1.0 MiB |
-| **Dusky** | **285.9 ms** | **2.0 ms** | **282.5 ms** | **288.4 ms** | **1.02×** | **6.2 MiB** |
-| Node.js | 409.3 ms | 8.5 ms | 394.3 ms | 422.2 ms | 1.47× | 64.3 MiB |
-| Ruby | 422.2 ms | 4.8 ms | 414.9 ms | 428.7 ms | 1.51× | 15.2 MiB |
-| Python 3 | 732.3 ms | 8.9 ms | 723.7 ms | 747.0 ms | 2.62× | 11.5 MiB |
+| **Dusky** | **287.0 ms** | **2.0 ms** | **284.8 ms** | **290.0 ms** | **0.98×** | **6.2 MiB** |
+| Zig (native) | 292.2 ms | 5.9 ms | 285.2 ms | 304.4 ms | 1.00× | 0.9 MiB |
+| Node.js | 403.0 ms | 7.2 ms | 394.5 ms | 410.2 ms | 1.38× | 64.2 MiB |
+| Ruby | 413.3 ms | 5.0 ms | 405.6 ms | 422.0 ms | 1.41× | 15.4 MiB |
+| Python 3 | 722.2 ms | 19.8 ms | 708.6 ms | 757.1 ms | 2.47× | 11.3 MiB |
 
 ![JSON Encode/Decode](assets/json_codec.png)
 

@@ -145,6 +145,15 @@ BENCHMARKS = [
         "expected": "125250000000",
         "numeric": False,
     },
+    {
+        "key": "json_codec",
+        "title": "JSON Encode/Decode",
+        "desc": "Decode a 256-record JSON document (strings, arrays, maps, "
+                "nullables and nested structs) and re-encode it 1,000 times; "
+                "print the field checksum plus encoded byte lengths.",
+        "expected": "56833000",
+        "numeric": False,
+    },
 ]
 
 
@@ -312,6 +321,8 @@ def prepare_zig() -> None:
     print("[zig] zig build-exe -OReleaseFast ...")
     for bench in BENCHMARKS:
         src = BENCH_DIR / "zig" / f"{bench['key']}.zig"
+        if not src.exists():
+            continue
         out = ZIG_BUILD / bench["key"]
         res = subprocess.run(
             ["zig", "build-exe", "-OReleaseFast",
@@ -331,6 +342,12 @@ def bench_file(lang: dict, bench_key: str) -> Path:
     else:
         name = f"{bench_key}.{lang['ext']}"
     return BENCH_DIR / lang["key"] / name
+
+
+def has_bench(lang: dict, bench_key: str) -> bool:
+    if lang["key"] == "java" and bench_key not in JAVA_CLASS:
+        return False
+    return bench_file(lang, bench_key).exists()
 
 
 def available_languages() -> list[dict]:
@@ -379,6 +396,8 @@ def correctness_pass(langs: list[dict]) -> bool:
     ok = True
     for bench in BENCHMARKS:
         for lang in langs:
+            if not has_bench(lang, bench["key"]):
+                continue
             cmd = build_command(lang, bench["key"])
             res = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True)
             out = res.stdout.strip()
@@ -399,6 +418,8 @@ def run_hyperfine(bench_key: str, langs: list[dict]) -> dict:
            "--min-runs", str(MIN_RUNS),
            "--export-json", str(json_path)]
     for lang in langs:
+        if not has_bench(lang, bench_key):
+            continue
         cmd += ["-n", lang["label"], " ".join(build_command(lang, bench_key))]
     print(f"\n[bench] {bench_key}")
     subprocess.run(cmd, cwd=str(ROOT), check=True)
@@ -431,6 +452,8 @@ def measure_memory(langs: list[dict]) -> dict:
     for bench in BENCHMARKS:
         data[bench["key"]] = {}
         for lang in langs:
+            if not has_bench(lang, bench["key"]):
+                continue
             cmd = build_command(lang, bench["key"])
             samples = [peak_rss_kb(cmd) for _ in range(MEM_RUNS)]
             samples = sorted(s for s in samples if s is not None)

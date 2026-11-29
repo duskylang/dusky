@@ -1,0 +1,39 @@
+import "std/array"
+import "std/io"
+import "std/json"
+import "std/string"
+
+struct Profile
+    city: string
+    score: float
+end
+
+struct Record
+    id: int
+    name: string
+    is_active: bool
+    email: ?string
+    tags: []string
+    counts: map[string, int]
+    profile: Profile
+end
+
+func main() -> !void
+    let record_text = "{\"id\":42,\"name\":\"Ada\\nLovelace\",\"is_active\":true,\"email\":null,\"tags\":[\"compiler\",\"runtime\"],\"counts\":{\"views\":7,\"likes\":3},\"profile\":{\"city\":\"Porto\",\"score\":1.5}}"
+    let mut rows: []string = []
+    for 0..255: i do
+        array::append(rows, record_text)
+    end
+    let text = "[${string::join(rows, ",")}]"
+
+    let mut total = 0
+    for 0..999: i do
+        let records = try json::decode[[]Record](text)
+        for records: record do
+            total = total + record.id + string::len(record.name) + array::len(record.tags) + (record.counts["likes"] orelse 0)
+        end
+        let encoded = try json::encode(records)
+        total = total + string::len(encoded)
+    end
+    io::println("$total")
+end

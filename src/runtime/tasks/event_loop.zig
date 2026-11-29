@@ -1,7 +1,5 @@
 const std = @import("std");
 const uv = @import("loop/uv.zig");
-const Scheduler = @import("scheduler.zig").Scheduler;
-const TaskState = @import("scheduler.zig").TaskState;
 const v = @import("../value.zig");
 const Stream = @import("../std/io/stream.zig").Stream;
 const Network = @import("../std/net/net_ev.zig").Network;
@@ -105,29 +103,6 @@ pub const EventLoop = struct {
         return dispatch;
     }
 
-    pub fn startTimer(self: *Self, scheduler: *Scheduler, ms: u64, task: *TaskState) !void {
-        const loop = try self.ensureLoopStarted();
-        const request = try self.allocator.create(TimerRequest);
-        const timer_memory = self.allocator.alignedAlloc(u8, handle_alignment, uv.uv_handle_size(.timer)) catch |failure| {
-            self.allocator.destroy(request);
-            return failure;
-        };
-        request.* = .{ .event_loop = self, .scheduler = scheduler, .task = task, .timer_memory = timer_memory };
-        const timer = request.timer();
-        if (uv.uv_timer_init(loop, timer) != 0) {
-            self.allocator.free(timer_memory);
-            self.allocator.destroy(request);
-            return error.TimerFailed;
-        }
-        uv.uv_handle_set_data(timer, &request.owner);
-        uv.uv_update_time(loop);
-        if (uv.uv_timer_start(timer, onTimer, ms, 0) != 0) {
-            uv.uv_close(timer, onHandleClosed);
-            return error.TimerFailed;
-        }
-        self.pending_operations += 1;
-    }
-
     pub fn closeResource(self: *Self, id: v.ResourceId) void {
         const slot = self.resources.take(id) orelse return;
         switch (slot.kind) {
@@ -212,36 +187,4 @@ fn closeLeftoverHandle(handle: *uv.Handle, _: ?*anyopaque) callconv(.c) void {
 pub fn onHandleClosed(handle: *uv.Handle) callconv(.c) void {
     const owner = HandleOwner.of(handle);
     owner.on_close(owner);
-}
-
-fn timerRequestOf(handle: *uv.Handle) *TimerRequest {
-    return @alignCast(@fieldParentPtr("owner", HandleOwner.of(handle)));
-}
-
-const TimerRequest = struct {
-    owner: HandleOwner = HandleOwner.init(TimerRequest, "owner", destroy),
-    event_loop: *EventLoop,
-    scheduler: *Scheduler,
-    task: *TaskState,
-    timer_memory: []align(16) u8,
-
-    fn timer(self: *TimerRequest) *uv.Handle {
-        return @ptrCast(self.timer_memory.ptr);
-    }
-
-    fn destroy(self: *TimerRequest) void {
-        const allocator = self.event_loop.allocator;
-        allocator.free(self.timer_memory);
-        allocator.destroy(self);
-    }
-};
-
-fn onTimer(handle: *uv.Handle) callconv(.c) void {
-    const request = timerRequestOf(handle);
-    const event_loop = request.event_loop;
-    event_loop.pending_operations -= 1;
-    request.scheduler.wake(request.task, .{ .value = v.NULL_VALUE, .kind = .null }) catch |failure| {
-        event_loop.callback_failure = failure;
-    };
-    uv.uv_close(handle, onHandleClosed);
 }

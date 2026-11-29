@@ -17,7 +17,7 @@ func check_plain_tcp() -> !void
     let listener = try net::tcp_listen("127.0.0.1", 0)
     let silent = try net::tcp_connect("127.0.0.1", listener.port())
     let conn = try listener.accept()
-    conn.set_write_timeout(100)
+    conn.set_write_timeout(time::milliseconds(100))
     let mut failure: ?io::IoError = null
     fill_until_failure(conn) catch e then
         failure = e
@@ -33,7 +33,7 @@ func check_plain_tcp() -> !void
 end
 
 func check_http_stream() -> !void
-    let server = try http::listen("127.0.0.1", 0, write_timeout_ms = 100)
+    let server = try http::listen("127.0.0.1", 0, write_timeout = time::milliseconds(100))
     let mut stream_failure: ?io::IoError = null
     let running = spawn(func() -> void
         server.serve(func(req: http::Request) -> !http::Response
@@ -63,7 +63,7 @@ end
 
 func check_slow_reader() -> !void
     let total = 4194304
-    let server = try http::listen("127.0.0.1", 0, write_timeout_ms = 300)
+    let server = try http::listen("127.0.0.1", 0, write_timeout = time::milliseconds(300))
     let running = spawn(func() -> void
         server.serve(func(req: http::Request) -> !http::Response
             return http::stream(func(mut writer: http::BodyWriter) -> io::IoError!void

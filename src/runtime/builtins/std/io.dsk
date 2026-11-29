@@ -1,4 +1,5 @@
 import "std/buffer"
+import "std/time"
 
 error IoError
     Closed
@@ -52,28 +53,28 @@ end
 struct Stdin
     ~stream_id: int
 
-    func read_line(self: @, max: int = -1, timeout_ms: int = -1) -> IoError!?string
-        return try stream_read_line(self.stream_id, max, timeout_ms)
+    func read_line(self: @, max: int = -1, timeout: ?time::Duration = null) -> IoError!?string
+        return try stream_read_line(self.stream_id, max, timeout_ms(timeout))
     end
 
     func read_bytes(self: @, max: int) -> IoError!?buffer
         return try stream_read_bytes(self.stream_id, max, -1)
     end
 
-    func read_exact(self: @, count: int, timeout_ms: int = -1) -> IoError!?buffer
-        return try stream_read_exact(self.stream_id, count, timeout_ms)
+    func read_exact(self: @, count: int, timeout: ?time::Duration = null) -> IoError!?buffer
+        return try stream_read_exact(self.stream_id, count, timeout_ms(timeout))
     end
 
-    func read_all(self: @, max_bytes: int = -1, timeout_ms: int = -1) -> IoError!string
-        return try stream_read_all(self.stream_id, max_bytes, timeout_ms)
+    func read_all(self: @, max_bytes: int = -1, timeout: ?time::Duration = null) -> IoError!string
+        return try stream_read_all(self.stream_id, max_bytes, timeout_ms(timeout))
     end
 
-    func read_all_bytes(self: @, max_bytes: int = -1, timeout_ms: int = -1) -> IoError!buffer
-        return try stream_read_all_bytes(self.stream_id, max_bytes, timeout_ms)
+    func read_all_bytes(self: @, max_bytes: int = -1, timeout: ?time::Duration = null) -> IoError!buffer
+        return try stream_read_all_bytes(self.stream_id, max_bytes, timeout_ms(timeout))
     end
 
-    func set_read_timeout(self: @, timeout_ms: int) -> void
-        stream_set_read_timeout(self.stream_id, timeout_ms)
+    func set_read_timeout(self: @, timeout: ?time::Duration) -> void
+        stream_set_read_timeout(self.stream_id, timeout_ms(timeout))
     end
 
     func is_terminal(self: @) -> bool
@@ -142,6 +143,21 @@ func ~terminal_size_of(fd: int) -> ?TerminalSize
         return TerminalSize(columns = numbers[0], rows = numbers[1])
     end
     return null
+end
+
+func ~timeout_ms(timeout: ?time::Duration) -> int
+    if timeout: duration then
+        let nanoseconds = duration.nanoseconds()
+        if nanoseconds <= 0 then
+            return 0
+        end
+        let mut milliseconds = nanoseconds // 1000000
+        if nanoseconds % 1000000 > 0 then
+            milliseconds = milliseconds + 1
+        end
+        return milliseconds
+    end
+    return -1
 end
 
 func stdin() -> Stdin

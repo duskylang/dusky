@@ -1,13 +1,14 @@
 import "std/io"
 import "std/net"
 import "std/fs"
+import "std/time"
 
 func fixture(name: string) -> fs::FsError!string
     return try fs::read("test/fixtures/tls/${name}")
 end
 
-func accept_error(conn: net::TcpConn, cert: net::Certificate, timeout_ms: int) -> ?net::NetError
-    conn.accept_tls(cert, timeout_ms = timeout_ms) catch e then
+func accept_error(conn: net::TcpConn, cert: net::Certificate, timeout: time::Duration) -> ?net::NetError
+    conn.accept_tls(cert, timeout = timeout) catch e then
         return e
     end
     return null
@@ -56,7 +57,7 @@ func main() -> !void
         let conn = try listener.accept()
         let command = try conn.read_line() orelse ""
         assert(command == "STARTTLS")
-        try conn.accept_tls(cert, timeout_ms = 3000)
+        try conn.accept_tls(cert, timeout = time::seconds(3))
         let line = try conn.read_line() orelse ""
         conn.close()
         return line
@@ -72,7 +73,7 @@ func main() -> !void
         let conn = listener.accept() catch e then
             return net::NetError.Other
         end
-        let failure = accept_error(conn, cert, 3000)
+        let failure = accept_error(conn, cert, time::seconds(3))
         conn.close()
         return failure
     end)
@@ -85,7 +86,7 @@ func main() -> !void
         let conn = listener.accept() catch e then
             return net::NetError.Other
         end
-        let failure = accept_error(conn, cert, 100)
+        let failure = accept_error(conn, cert, time::milliseconds(100))
         conn.close()
         return failure
     end)

@@ -1993,6 +1993,7 @@ test "net: set_read_timeout times out read_bytes" {
     const script =
         \\import "std/net"
         \\import "std/io"
+        \\import "std/time"
         \\func read_err(conn: net::TcpConn) -> ?io::IoError
         \\    let _ = conn.read_bytes(64) catch e then
         \\        return e
@@ -2010,8 +2011,11 @@ test "net: set_read_timeout times out read_bytes" {
         \\    end)
         \\    let conn = try net::tcp_connect("127.0.0.1", port)
         \\    defer conn.close()
-        \\    conn.set_read_timeout(30)
+        \\    conn.set_read_timeout(time::milliseconds(30))
         \\    assert(read_err(conn) == io::IoError.TimedOut)
+        \\    conn.set_read_timeout(time::microseconds(500))
+        \\    assert(read_err(conn) == io::IoError.TimedOut)
+        \\    conn.set_read_timeout(null)
         \\    conn.close()
         \\    try await(server)
         \\end
@@ -2494,9 +2498,10 @@ test "io: a read that times out loses nothing and the stream stays usable" {
     defer late_thread.join();
     const late =
         \\import "std/io"
+        \\import "std/time"
         \\func main() -> !void
         \\    let input = io::stdin()
-        \\    input.read_line(timeout_ms = 15) catch e then
+        \\    input.read_line(timeout = time::milliseconds(15)) catch e then
         \\        io::println("${e == io::IoError.TimedOut}")
         \\    end
         \\    io::println("${try input.read_line()}")
@@ -2510,9 +2515,10 @@ test "io: a read that times out loses nothing and the stream stays usable" {
     defer split_thread.join();
     const partial =
         \\import "std/io"
+        \\import "std/time"
         \\func main() -> !void
         \\    let input = io::stdin()
-        \\    input.read_line(timeout_ms = 60) catch e then
+        \\    input.read_line(timeout = time::milliseconds(60)) catch e then
         \\        io::println("${e == io::IoError.TimedOut}")
         \\    end
         \\    io::println("${try input.read_line()}")
@@ -2528,7 +2534,7 @@ test "io: a timer that doesn't fire doesn't delay the program, and close beats i
     var writer = DelayedWriter{ .fd = in_time[1], .parts = &.{"quick\n"} };
     const thread = try std.Thread.spawn(.{}, DelayedWriter.run, .{&writer});
     defer thread.join();
-    try expectStdinOutput("import \"std/io\"\nfunc main() -> !void\n    io::println(\"${try io::stdin().read_line(timeout_ms = 5000)}\")\nend\n", in_time[0], "quick\n");
+    try expectStdinOutput("import \"std/io\"\nimport \"std/time\"\nfunc main() -> !void\n    io::println(\"${try io::stdin().read_line(timeout = time::seconds(5))}\")\nend\n", in_time[0], "quick\n");
 
     const silent = try std.Io.Threaded.pipe2(.{});
     defer closeFd(silent[1]);
@@ -2538,7 +2544,7 @@ test "io: a timer that doesn't fire doesn't delay the program, and close beats i
         \\import "std/time"
         \\func main() -> !void
         \\    let reader = spawn(func() -> bool
-        \\        io::stdin().read_all(timeout_ms = 5000) catch e then
+        \\        io::stdin().read_all(timeout = time::seconds(5)) catch e then
         \\            return e == io::IoError.Closed
         \\        end
         \\        return false
@@ -2728,7 +2734,7 @@ test "string interpolation" {
         "Escaped: $name ${a + b} $name $ $5\n" ++
         "Backslash: \\Dusk; Unicode: 🌙 🌙\n#= } =#\n" ++
         "Controls: a\x00b\n\t\nold!\n1 2 3\n[1, 2] 7 [9, 2]\nHello, World!\ndefault\n" ++
-        "true 1.5 null 7 1.5 true text null\n3 19 [1, 2] { 9 }\n<union>\n");
+        "true 1.5 null 7 1.5 true text null\n3 26 [1, 2] { 9 }\n<union>\n");
 }
 
 test "string interpolation in batches" {

@@ -116,7 +116,7 @@ func main() -> !void
     end) catch _ then end
     assert((try await(rolled_back_reader)) == 205)
 
-    let second = try sqlite::open(path, busy_timeout_ms = 20)
+    let second = try sqlite::open(path, busy_timeout = time::milliseconds(20))
     defer second.close()
     let mut busy_failure = false
     let mut busy_diagnostic = sqlite::Diagnostic()

@@ -1,5 +1,6 @@
 import "std/array": append, len
 import "std/serialization"
+import "std/time"
 
 let ~DEFAULT_MAX_BYTES = 67108864
 let ~CELL_NULL = 0
@@ -43,37 +44,37 @@ end
 struct Tx
     ~handle: int
 
-    func execute(self: @, sql: string, timeout_ms: int = -1, mut diagnostic: ?Diagnostic = null) -> SqliteError!Changes
-        return try run_execute(self.handle, sql, true, timeout_ms, diagnostic)
+    func execute(self: @, sql: string, timeout: ?time::Duration = null, mut diagnostic: ?Diagnostic = null) -> SqliteError!Changes
+        return try run_execute(self.handle, sql, true, timeout_ms(timeout), diagnostic)
     end
 
-    func execute_with[P, S: schema](self: @, sql: string, params: P, timeout_ms: int = -1, mut diagnostic: ?Diagnostic = null) -> SqliteError!Changes
-        return try run_execute_with[P, S](self.handle, sql, params, true, timeout_ms, diagnostic)
+    func execute_with[P, S: schema](self: @, sql: string, params: P, timeout: ?time::Duration = null, mut diagnostic: ?Diagnostic = null) -> SqliteError!Changes
+        return try run_execute_with[P, S](self.handle, sql, params, true, timeout_ms(timeout), diagnostic)
     end
 
-    func execute_many[P, S: schema](self: @, sql: string, rows: []P, timeout_ms: int = -1, mut diagnostic: ?Diagnostic = null) -> SqliteError!Changes
-        return try run_execute_many[P, S](self.handle, sql, rows, true, timeout_ms, diagnostic)
+    func execute_many[P, S: schema](self: @, sql: string, rows: []P, timeout: ?time::Duration = null, mut diagnostic: ?Diagnostic = null) -> SqliteError!Changes
+        return try run_execute_many[P, S](self.handle, sql, rows, true, timeout_ms(timeout), diagnostic)
     end
 
-    func query[T, S: schema](self: @, sql: string, timeout_ms: int = -1, max_bytes: int = DEFAULT_MAX_BYTES, mut diagnostic: ?Diagnostic = null) -> SqliteError![]T
-        let result = try run_query(self.handle, sql, ParamWriter(), max_bytes, true, timeout_ms, diagnostic)
+    func query[T, S: schema](self: @, sql: string, timeout: ?time::Duration = null, max_bytes: int = DEFAULT_MAX_BYTES, mut diagnostic: ?Diagnostic = null) -> SqliteError![]T
+        let result = try run_query(self.handle, sql, ParamWriter(), max_bytes, true, timeout_ms(timeout), diagnostic)
         return try decode_rows[T, S](result, -1, diagnostic)
     end
 
-    func query_with[T, S: schema, P](self: @, sql: string, params: P, timeout_ms: int = -1, max_bytes: int = DEFAULT_MAX_BYTES, mut diagnostic: ?Diagnostic = null) -> SqliteError![]T
+    func query_with[T, S: schema, P](self: @, sql: string, params: P, timeout: ?time::Duration = null, max_bytes: int = DEFAULT_MAX_BYTES, mut diagnostic: ?Diagnostic = null) -> SqliteError![]T
         let writer = try params_of[P, S](params, diagnostic)
-        let result = try run_query(self.handle, sql, writer, max_bytes, true, timeout_ms, diagnostic)
+        let result = try run_query(self.handle, sql, writer, max_bytes, true, timeout_ms(timeout), diagnostic)
         return try decode_rows[T, S](result, -1, diagnostic)
     end
 
-    func query_one[T, S: schema](self: @, sql: string, timeout_ms: int = -1, max_bytes: int = DEFAULT_MAX_BYTES, mut diagnostic: ?Diagnostic = null) -> SqliteError!?T
-        let result = try run_query(self.handle, sql, ParamWriter(), max_bytes, true, timeout_ms, diagnostic)
+    func query_one[T, S: schema](self: @, sql: string, timeout: ?time::Duration = null, max_bytes: int = DEFAULT_MAX_BYTES, mut diagnostic: ?Diagnostic = null) -> SqliteError!?T
+        let result = try run_query(self.handle, sql, ParamWriter(), max_bytes, true, timeout_ms(timeout), diagnostic)
         return try decode_first_row[T, S](result, diagnostic)
     end
 
-    func query_one_with[T, S: schema, P](self: @, sql: string, params: P, timeout_ms: int = -1, max_bytes: int = DEFAULT_MAX_BYTES, mut diagnostic: ?Diagnostic = null) -> SqliteError!?T
+    func query_one_with[T, S: schema, P](self: @, sql: string, params: P, timeout: ?time::Duration = null, max_bytes: int = DEFAULT_MAX_BYTES, mut diagnostic: ?Diagnostic = null) -> SqliteError!?T
         let writer = try params_of[P, S](params, diagnostic)
-        let result = try run_query(self.handle, sql, writer, max_bytes, true, timeout_ms, diagnostic)
+        let result = try run_query(self.handle, sql, writer, max_bytes, true, timeout_ms(timeout), diagnostic)
         return try decode_first_row[T, S](result, diagnostic)
     end
 end
@@ -82,37 +83,37 @@ struct Database
     ~handle: int
     ~owner: resource
 
-    func execute(self: @, sql: string, timeout_ms: int = -1, mut diagnostic: ?Diagnostic = null) -> SqliteError!Changes
-        return try run_execute(self.handle, sql, false, timeout_ms, diagnostic)
+    func execute(self: @, sql: string, timeout: ?time::Duration = null, mut diagnostic: ?Diagnostic = null) -> SqliteError!Changes
+        return try run_execute(self.handle, sql, false, timeout_ms(timeout), diagnostic)
     end
 
-    func execute_with[P, S: schema](self: @, sql: string, params: P, timeout_ms: int = -1, mut diagnostic: ?Diagnostic = null) -> SqliteError!Changes
-        return try run_execute_with[P, S](self.handle, sql, params, false, timeout_ms, diagnostic)
+    func execute_with[P, S: schema](self: @, sql: string, params: P, timeout: ?time::Duration = null, mut diagnostic: ?Diagnostic = null) -> SqliteError!Changes
+        return try run_execute_with[P, S](self.handle, sql, params, false, timeout_ms(timeout), diagnostic)
     end
 
-    func execute_many[P, S: schema](self: @, sql: string, rows: []P, timeout_ms: int = -1, mut diagnostic: ?Diagnostic = null) -> SqliteError!Changes
-        return try run_execute_many[P, S](self.handle, sql, rows, false, timeout_ms, diagnostic)
+    func execute_many[P, S: schema](self: @, sql: string, rows: []P, timeout: ?time::Duration = null, mut diagnostic: ?Diagnostic = null) -> SqliteError!Changes
+        return try run_execute_many[P, S](self.handle, sql, rows, false, timeout_ms(timeout), diagnostic)
     end
 
-    func query[T, S: schema](self: @, sql: string, timeout_ms: int = -1, max_bytes: int = DEFAULT_MAX_BYTES, mut diagnostic: ?Diagnostic = null) -> SqliteError![]T
-        let result = try run_query(self.handle, sql, ParamWriter(), max_bytes, false, timeout_ms, diagnostic)
+    func query[T, S: schema](self: @, sql: string, timeout: ?time::Duration = null, max_bytes: int = DEFAULT_MAX_BYTES, mut diagnostic: ?Diagnostic = null) -> SqliteError![]T
+        let result = try run_query(self.handle, sql, ParamWriter(), max_bytes, false, timeout_ms(timeout), diagnostic)
         return try decode_rows[T, S](result, -1, diagnostic)
     end
 
-    func query_with[T, S: schema, P](self: @, sql: string, params: P, timeout_ms: int = -1, max_bytes: int = DEFAULT_MAX_BYTES, mut diagnostic: ?Diagnostic = null) -> SqliteError![]T
+    func query_with[T, S: schema, P](self: @, sql: string, params: P, timeout: ?time::Duration = null, max_bytes: int = DEFAULT_MAX_BYTES, mut diagnostic: ?Diagnostic = null) -> SqliteError![]T
         let writer = try params_of[P, S](params, diagnostic)
-        let result = try run_query(self.handle, sql, writer, max_bytes, false, timeout_ms, diagnostic)
+        let result = try run_query(self.handle, sql, writer, max_bytes, false, timeout_ms(timeout), diagnostic)
         return try decode_rows[T, S](result, -1, diagnostic)
     end
 
-    func query_one[T, S: schema](self: @, sql: string, timeout_ms: int = -1, max_bytes: int = DEFAULT_MAX_BYTES, mut diagnostic: ?Diagnostic = null) -> SqliteError!?T
-        let result = try run_query(self.handle, sql, ParamWriter(), max_bytes, false, timeout_ms, diagnostic)
+    func query_one[T, S: schema](self: @, sql: string, timeout: ?time::Duration = null, max_bytes: int = DEFAULT_MAX_BYTES, mut diagnostic: ?Diagnostic = null) -> SqliteError!?T
+        let result = try run_query(self.handle, sql, ParamWriter(), max_bytes, false, timeout_ms(timeout), diagnostic)
         return try decode_first_row[T, S](result, diagnostic)
     end
 
-    func query_one_with[T, S: schema, P](self: @, sql: string, params: P, timeout_ms: int = -1, max_bytes: int = DEFAULT_MAX_BYTES, mut diagnostic: ?Diagnostic = null) -> SqliteError!?T
+    func query_one_with[T, S: schema, P](self: @, sql: string, params: P, timeout: ?time::Duration = null, max_bytes: int = DEFAULT_MAX_BYTES, mut diagnostic: ?Diagnostic = null) -> SqliteError!?T
         let writer = try params_of[P, S](params, diagnostic)
-        let result = try run_query(self.handle, sql, writer, max_bytes, false, timeout_ms, diagnostic)
+        let result = try run_query(self.handle, sql, writer, max_bytes, false, timeout_ms(timeout), diagnostic)
         return try decode_first_row[T, S](result, diagnostic)
     end
 
@@ -201,12 +202,27 @@ struct ~ParamWriter
     end
 end
 
-func open(path: string, journal: Journal = Journal.Wal, foreign_keys: bool = true, busy_timeout_ms: int = 5000, read_only: bool = false, create: bool = true, mut diagnostic: ?Diagnostic = null) -> SqliteError!Database
-    let handle = open_handle(path, journal, foreign_keys, busy_timeout_ms, read_only, create) catch e then
+func open(path: string, journal: Journal = Journal.Wal, foreign_keys: bool = true, busy_timeout: ?time::Duration = time::seconds(5), read_only: bool = false, create: bool = true, mut diagnostic: ?Diagnostic = null) -> SqliteError!Database
+    let handle = open_handle(path, journal, foreign_keys, timeout_ms(busy_timeout), read_only, create) catch e then
         describe_failure(diagnostic)
         return e
     end
     return Database(handle = handle, owner = own(6, handle))
+end
+
+func ~timeout_ms(timeout: ?time::Duration) -> int
+    if timeout: duration then
+        let nanoseconds = duration.nanoseconds()
+        if nanoseconds <= 0 then
+            return 0
+        end
+        let mut milliseconds = nanoseconds // 1000000
+        if nanoseconds % 1000000 > 0 then
+            milliseconds = milliseconds + 1
+        end
+        return milliseconds
+    end
+    return -1
 end
 
 struct ~Rows

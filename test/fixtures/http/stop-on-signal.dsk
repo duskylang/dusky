@@ -15,8 +15,8 @@ func main() -> !void
     let mode = (try os::args())[0]
     let is_timeout = mode == "timeout"
     let handler_ms = if is_timeout then 30000 else 300 end
-    let shutdown_ms = if is_timeout then 200 else 10000 end
-    let server = try http::listen("127.0.0.1", 0, stop_on_signal = mode != "off", shutdown_timeout_ms = shutdown_ms)
+    let shutdown_timeout = if is_timeout then time::milliseconds(200) else time::seconds(10) end
+    let server = try http::listen("127.0.0.1", 0, stop_on_signal = mode != "off", shutdown_timeout = shutdown_timeout)
     defer say("stopped")
     let port = server.port()
     spawn(func() -> void

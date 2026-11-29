@@ -156,20 +156,20 @@ struct ResponseStream
         return try stream_body_bytes(self.stream_id, max, -1)
     end
 
-    func read_line(mut self: @, max: int = -1, timeout_ms: int = -1) -> io::IoError!?string
-        return try stream_body_line(self.stream_id, max, timeout_ms)
+    func read_line(mut self: @, max: int = -1, timeout: ?time::Duration = null) -> io::IoError!?string
+        return try stream_body_line(self.stream_id, max, timeout_ms(timeout))
     end
 
-    func read_all(mut self: @, max_bytes: int = -1, timeout_ms: int = -1) -> io::IoError!string
-        return try stream_body_all(self.stream_id, max_bytes, timeout_ms)
+    func read_all(mut self: @, max_bytes: int = -1, timeout: ?time::Duration = null) -> io::IoError!string
+        return try stream_body_all(self.stream_id, max_bytes, timeout_ms(timeout))
     end
 
-    func read_all_bytes(mut self: @, max_bytes: int = -1, timeout_ms: int = -1) -> io::IoError!buffer
-        return try stream_body_all_bytes(self.stream_id, max_bytes, timeout_ms)
+    func read_all_bytes(mut self: @, max_bytes: int = -1, timeout: ?time::Duration = null) -> io::IoError!buffer
+        return try stream_body_all_bytes(self.stream_id, max_bytes, timeout_ms(timeout))
     end
 
-    func set_read_timeout(self: @, timeout_ms: int) -> void
-        stream_set_read_timeout(self.stream_id, timeout_ms)
+    func set_read_timeout(self: @, timeout: ?time::Duration) -> void
+        stream_set_read_timeout(self.stream_id, timeout_ms(timeout))
     end
 
     func close(mut self: @) -> void
@@ -437,14 +437,14 @@ struct Request
         return null
     end
 
-    func text(self: @, timeout_ms: int = -1) -> HttpError!string
-        let data = try self.bytes(timeout_ms)
+    func text(self: @, timeout: ?time::Duration = null) -> HttpError!string
+        let data = try self.bytes(timeout)
         return string::from_bytes(data) catch e then
             return HttpError.InvalidUtf8
         end
     end
 
-    func bytes(self: @, timeout_ms: int = -1) -> HttpError!buffer
+    func bytes(self: @, timeout: ?time::Duration = null) -> HttpError!buffer
         if self.is_declared_too_large() then
             mark_request_body_too_large(self.stream_id)
             return HttpError.BodyTooLarge
@@ -452,7 +452,7 @@ struct Request
         self.send_continue() catch e then
             return from_io(e)
         end
-        return try stream_read_whole_body(self.stream_id, self.max_body, timeout_ms)
+        return try stream_read_whole_body(self.stream_id, self.max_body, timeout_ms(timeout))
     end
 
     func read_bytes(self: @, max: int) -> io::IoError!?buffer
@@ -464,8 +464,8 @@ struct Request
         return try stream_body_bytes(self.stream_id, max, -1)
     end
 
-    func set_read_timeout(self: @, timeout_ms: int) -> void
-        stream_set_read_timeout(self.stream_id, timeout_ms)
+    func set_read_timeout(self: @, timeout: ?time::Duration) -> void
+        stream_set_read_timeout(self.stream_id, timeout_ms(timeout))
     end
 
     func ~is_declared_too_large(self: @) -> bool
@@ -592,7 +592,7 @@ end
 struct Client
     base_url: string = ""
     headers: map[string, string] = {}
-    timeout_ms: int = -1
+    timeout: ?time::Duration = null
     max_redirects: int = 10
     max_body: int = 67108864
     ca: ?string = null
@@ -600,16 +600,16 @@ struct Client
     proxy: ?string = null
     max_connections_per_host: int = -1
 
-    func request(self: @, url: string, method: string = "GET", headers: map[string, string] = {}, body: ?Body = null, query: map[string, string] = {}, timeout_ms: ?int = null, max_redirects: ?int = null, max_body: ?int = null, ca: ?string = null, verify: ?bool = null) -> HttpError!Response
+    func request(self: @, url: string, method: string = "GET", headers: map[string, string] = {}, body: ?Body = null, query: map[string, string] = {}, timeout: ?time::Duration = null, max_redirects: ?int = null, max_body: ?int = null, ca: ?string = null, verify: ?bool = null) -> HttpError!Response
         let redirects = max_redirects orelse self.max_redirects
-        let exchange = Exchange(method = method, headers = merged_headers(self.headers, headers), body = body, max_body = max_body orelse self.max_body, timeout_ms = timeout_ms orelse self.timeout_ms, started_ns = time::monotonic_ns(), ca = ca orelse self.ca, verify = verify orelse self.verify, follows_redirects = redirects > 0, reads_body = true, proxy = try proxy_of(self.proxy), max_connections_per_host = self.max_connections_per_host)
+        let exchange = Exchange(method = method, headers = merged_headers(self.headers, headers), body = body, max_body = max_body orelse self.max_body, timeout_ms = timeout_ms(timeout orelse self.timeout), started_ns = time::monotonic_ns(), ca = ca orelse self.ca, verify = verify orelse self.verify, follows_redirects = redirects > 0, reads_body = true, proxy = try proxy_of(self.proxy), max_connections_per_host = self.max_connections_per_host)
         let opened = try start(joined_url(self.base_url, url), query, exchange, redirects)
         return opened.response
     end
 
-    func open(self: @, url: string, method: string = "GET", headers: map[string, string] = {}, body: ?Body = null, query: map[string, string] = {}, timeout_ms: ?int = null, max_redirects: ?int = null, ca: ?string = null, verify: ?bool = null) -> HttpError!ResponseStream
+    func open(self: @, url: string, method: string = "GET", headers: map[string, string] = {}, body: ?Body = null, query: map[string, string] = {}, timeout: ?time::Duration = null, max_redirects: ?int = null, ca: ?string = null, verify: ?bool = null) -> HttpError!ResponseStream
         let redirects = max_redirects orelse self.max_redirects
-        let exchange = Exchange(method = method, headers = merged_headers(self.headers, headers), body = body, max_body = 0, timeout_ms = timeout_ms orelse self.timeout_ms, started_ns = time::monotonic_ns(), ca = ca orelse self.ca, verify = verify orelse self.verify, follows_redirects = redirects > 0, reads_body = false, proxy = try proxy_of(self.proxy), max_connections_per_host = self.max_connections_per_host)
+        let exchange = Exchange(method = method, headers = merged_headers(self.headers, headers), body = body, max_body = 0, timeout_ms = timeout_ms(timeout orelse self.timeout), started_ns = time::monotonic_ns(), ca = ca orelse self.ca, verify = verify orelse self.verify, follows_redirects = redirects > 0, reads_body = false, proxy = try proxy_of(self.proxy), max_connections_per_host = self.max_connections_per_host)
         let opened = try start(joined_url(self.base_url, url), query, exchange, redirects)
         let response = opened.response
         if body_format(response.status, response.headers, exchange): format then
@@ -619,13 +619,13 @@ struct Client
     end
 end
 
-func request(url: string, method: string = "GET", headers: map[string, string] = {}, body: ?Body = null, query: map[string, string] = {}, timeout_ms: int = -1, max_redirects: int = 10, max_body: int = 67108864, ca: ?string = null, verify: bool = true) -> HttpError!Response
-    let client = Client(timeout_ms = timeout_ms, max_redirects = max_redirects, max_body = max_body, ca = ca, verify = verify)
+func request(url: string, method: string = "GET", headers: map[string, string] = {}, body: ?Body = null, query: map[string, string] = {}, timeout: ?time::Duration = null, max_redirects: int = 10, max_body: int = 67108864, ca: ?string = null, verify: bool = true) -> HttpError!Response
+    let client = Client(timeout = timeout, max_redirects = max_redirects, max_body = max_body, ca = ca, verify = verify)
     return try client.request(url, method = method, headers = headers, body = body, query = query)
 end
 
-func open(url: string, method: string = "GET", headers: map[string, string] = {}, body: ?Body = null, query: map[string, string] = {}, timeout_ms: int = -1, max_redirects: int = 10, ca: ?string = null, verify: bool = true) -> HttpError!ResponseStream
-    let client = Client(timeout_ms = timeout_ms, max_redirects = max_redirects, ca = ca, verify = verify)
+func open(url: string, method: string = "GET", headers: map[string, string] = {}, body: ?Body = null, query: map[string, string] = {}, timeout: ?time::Duration = null, max_redirects: int = 10, ca: ?string = null, verify: bool = true) -> HttpError!ResponseStream
+    let client = Client(timeout = timeout, max_redirects = max_redirects, ca = ca, verify = verify)
     return try client.open(url, method = method, headers = headers, body = body, query = query)
 end
 
@@ -1256,6 +1256,21 @@ func ~remaining_ms(exchange: Exchange) -> int
     return if left > 0 then left else 0 end
 end
 
+func ~timeout_ms(timeout: ?time::Duration) -> int
+    if timeout: duration then
+        let nanoseconds = duration.nanoseconds()
+        if nanoseconds <= 0 then
+            return 0
+        end
+        let mut milliseconds = nanoseconds // 1000000
+        if nanoseconds % 1000000 > 0 then
+            milliseconds = milliseconds + 1
+        end
+        return milliseconds
+    end
+    return -1
+end
+
 func ~from_net(failure: net::NetError) -> HttpError
     return when failure
         net::NetError.HostNotFound then HttpError.HostNotFound end
@@ -1394,7 +1409,7 @@ func ~response_with(code: int, content_type: string, body: buffer) -> Response
     return Response(status = code, reason = "", headers = Headers(items = [Header(name = "Content-Type", value = content_type)], lowered = ["content-type"]), body = body, url = "")
 end
 
-func listen(host: string, port: int, cert: ?net::Certificate = null, max_body: int = 1048576, head_timeout_ms: int = 10000, body_timeout_ms: int = 30000, idle_timeout_ms: int = 30000, backlog: int = 1024, max_connections: int = -1, write_timeout_ms: int = 30000, compress: bool = true, compression_level: int = 6, stop_on_signal: bool = true, shutdown_timeout_ms: int = 10000, reuse_port: bool = false) -> HttpError!Server
+func listen(host: string, port: int, cert: ?net::Certificate = null, max_body: int = 1048576, head_timeout: ?time::Duration = time::seconds(10), body_timeout: ?time::Duration = time::seconds(30), idle_timeout: ?time::Duration = time::seconds(30), backlog: int = 1024, max_connections: int = -1, write_timeout: ?time::Duration = time::seconds(30), compress: bool = true, compression_level: int = 6, stop_on_signal: bool = true, shutdown_timeout: ?time::Duration = time::seconds(10), reuse_port: bool = false) -> HttpError!Server
     if compression_level < 0 or compression_level > 9 then
         invalid_compression_level(compression_level)
     end
@@ -1402,7 +1417,7 @@ func listen(host: string, port: int, cert: ?net::Certificate = null, max_body: i
         return from_net(e)
     end
     let server_id = server_state_new()
-    return Server(listener = listener, server_id = server_id, owner = own(7, server_id), max_body = max_body, head_timeout_ms = head_timeout_ms, body_timeout_ms = body_timeout_ms, idle_timeout_ms = idle_timeout_ms, write_timeout_ms = write_timeout_ms, max_connections = max_connections, compress = compress, compression_level = compression_level, stop_on_signal = stop_on_signal, shutdown_timeout_ms = shutdown_timeout_ms)
+    return Server(listener = listener, server_id = server_id, owner = own(7, server_id), max_body = max_body, head_timeout_ms = timeout_ms(head_timeout), body_timeout_ms = timeout_ms(body_timeout), idle_timeout_ms = timeout_ms(idle_timeout), write_timeout_ms = timeout_ms(write_timeout), max_connections = max_connections, compress = compress, compression_level = compression_level, stop_on_signal = stop_on_signal, shutdown_timeout_ms = timeout_ms(shutdown_timeout))
 end
 
 func ~open_listener(host: string, port: int, cert: ?net::Certificate, backlog: int, reuse_port: bool) -> net::NetError!net::TcpListener

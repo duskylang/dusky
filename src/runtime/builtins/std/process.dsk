@@ -1,4 +1,5 @@
 import "std/io"
+import "std/time"
 
 error ProcessError
     InvalidArgument
@@ -49,8 +50,8 @@ struct Result
     end
 end
 
-func run(args: []string, cwd: ?string = null, env: ?map[string, string] = null, timeout_ms: int = -1, max_output: int = 16777216) -> ProcessError!Result
-    let handle = try run_handle(args, cwd, env, timeout_ms, max_output)
+func run(args: []string, cwd: ?string = null, env: ?map[string, string] = null, timeout: ?time::Duration = null, max_output: int = 16777216) -> ProcessError!Result
+    let handle = try run_handle(args, cwd, env, timeout_ms(timeout), max_output)
     let termination = make_termination(child_status(handle))
     let stdout = capture_bytes(handle, 0)
     let stderr = capture_bytes(handle, 1)
@@ -62,8 +63,8 @@ struct Child
     ~handle: int
     ~owner: resource
 
-    func wait(self: @, timeout_ms: int = -1) -> ProcessError!Termination
-        return make_termination(try child_wait(self.handle, timeout_ms))
+    func wait(self: @, timeout: ?time::Duration = null) -> ProcessError!Termination
+        return make_termination(try child_wait(self.handle, timeout_ms(timeout)))
     end
 
     func kill(self: @) -> ProcessError!void
@@ -88,8 +89,8 @@ struct Child
     end
 end
 
-func start(args: []string, cwd: ?string = null, env: ?map[string, string] = null, stdin_mode: Stdio = Stdio.Ignore, stdout_mode: Stdio = Stdio.Inherit, stderr_mode: Stdio = Stdio.Inherit, timeout_ms: int = -1) -> ProcessError!Child
-    let handle = try start_handle(args, cwd, env, stdin_mode, stdout_mode, stderr_mode, timeout_ms)
+func start(args: []string, cwd: ?string = null, env: ?map[string, string] = null, stdin_mode: Stdio = Stdio.Ignore, stdout_mode: Stdio = Stdio.Inherit, stderr_mode: Stdio = Stdio.Inherit, timeout: ?time::Duration = null) -> ProcessError!Child
+    let handle = try start_handle(args, cwd, env, stdin_mode, stdout_mode, stderr_mode, timeout_ms(timeout))
     return Child(handle = handle, owner = own(3, handle))
 end
 
@@ -100,32 +101,47 @@ func ~make_termination(values: []int) -> Termination
     return Termination(Exited = values[0])
 end
 
+func ~timeout_ms(timeout: ?time::Duration) -> int
+    if timeout: duration then
+        let nanoseconds = duration.nanoseconds()
+        if nanoseconds <= 0 then
+            return 0
+        end
+        let mut milliseconds = nanoseconds // 1000000
+        if nanoseconds % 1000000 > 0 then
+            milliseconds = milliseconds + 1
+        end
+        return milliseconds
+    end
+    return -1
+end
+
 struct PipeReader
     ~handle: int
     ~owner: resource
 
-    func read_line(self: @, max: int = -1, timeout_ms: int = -1) -> io::IoError!?string
-        return try stream_read_line(self.handle, max, timeout_ms)
+    func read_line(self: @, max: int = -1, timeout: ?time::Duration = null) -> io::IoError!?string
+        return try stream_read_line(self.handle, max, timeout_ms(timeout))
     end
 
     func read_bytes(self: @, max: int) -> io::IoError!?buffer
         return try stream_read_bytes(self.handle, max, -1)
     end
 
-    func read_exact(self: @, count: int, timeout_ms: int = -1) -> io::IoError!?buffer
-        return try stream_read_exact(self.handle, count, timeout_ms)
+    func read_exact(self: @, count: int, timeout: ?time::Duration = null) -> io::IoError!?buffer
+        return try stream_read_exact(self.handle, count, timeout_ms(timeout))
     end
 
-    func read_all(self: @, max_bytes: int = -1, timeout_ms: int = -1) -> io::IoError!string
-        return try stream_read_all(self.handle, max_bytes, timeout_ms)
+    func read_all(self: @, max_bytes: int = -1, timeout: ?time::Duration = null) -> io::IoError!string
+        return try stream_read_all(self.handle, max_bytes, timeout_ms(timeout))
     end
 
-    func read_all_bytes(self: @, max_bytes: int = -1, timeout_ms: int = -1) -> io::IoError!buffer
-        return try stream_read_all_bytes(self.handle, max_bytes, timeout_ms)
+    func read_all_bytes(self: @, max_bytes: int = -1, timeout: ?time::Duration = null) -> io::IoError!buffer
+        return try stream_read_all_bytes(self.handle, max_bytes, timeout_ms(timeout))
     end
 
-    func set_read_timeout(self: @, timeout_ms: int) -> void
-        stream_set_read_timeout(self.handle, timeout_ms)
+    func set_read_timeout(self: @, timeout: ?time::Duration) -> void
+        stream_set_read_timeout(self.handle, timeout_ms(timeout))
     end
 
     func close(self: @) -> void

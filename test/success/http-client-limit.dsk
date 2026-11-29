@@ -35,7 +35,7 @@ func fire(api: http::Client, base: string, count: int, path: string) -> int
 end
 
 func timeout_error(api: http::Client, url: string) -> ?http::HttpError
-    let answer = api.request(url, timeout_ms = 100) catch e then
+    let answer = api.request(url, timeout = time::milliseconds(100)) catch e then
         return e
     end
     return null

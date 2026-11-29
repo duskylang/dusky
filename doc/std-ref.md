@@ -319,12 +319,12 @@ Functions that can fail return an error union with the module's error set `Proce
 
 | Variant | When |
 | :------ | :--- |
-| `InvalidArgument` | An empty argument list or program name, a zero byte in an argument, path or variable, a bad variable name, or a negative `timeout_ms` (other than `-1`) or `max_output` |
+| `InvalidArgument` | An empty argument list or program name, a zero byte in an argument, path or variable, a bad variable name, or a negative `max_output` |
 | `NotFound` | The program isn't on `PATH`, the path doesn't exist, or `cwd` doesn't exist |
 | `PermissionDenied` | The program exists but can't be run |
 | `InvalidExecutable` | The file can't be run as a program (on Windows, a `.bat` or `.cmd` file, also when its name ends in dots or spaces: run it through its interpreter) |
 | `ResourceLimit` | The system won't start another process |
-| `TimedOut` | `timeout_ms` ran out |
+| `TimedOut` | `timeout` ran out |
 | `OutputTooLarge` | `run` received more than `max_output` bytes |
 | `InvalidUtf8` | An argument, path or variable isn't valid UTF-8, or `stdout_text` / `stderr_text` on output that isn't text |
 | `Unsupported` | Not available here (a program embedding Dusk without a host, or inheriting an output that the embedding program redirected) |
@@ -336,8 +336,8 @@ Functions that can fail return an error union with the module's error set `Proce
 
 | Function | Returns | Description |
 | :------- | :------ | :---------- |
-| `run(args: []string, cwd: ?string = null, env: ?map[string, string] = null, timeout_ms: int = -1, max_output: int = 16777216)` | `ProcessError!Result` | Runs a program and waits for it, collecting its stdout and stderr. |
-| `start(args: []string, cwd: ?string = null, env: ?map[string, string] = null, stdin_mode: Stdio = Stdio.Ignore, stdout_mode: Stdio = Stdio.Inherit, stderr_mode: Stdio = Stdio.Inherit, timeout_ms: int = -1)` | `ProcessError!Child` | Starts a program and returns right away. |
+| `run(args: []string, cwd: ?string = null, env: ?map[string, string] = null, timeout: ?time::Duration = null, max_output: int = 16777216)` | `ProcessError!Result` | Runs a program and waits for it, collecting its stdout and stderr. |
+| `start(args: []string, cwd: ?string = null, env: ?map[string, string] = null, stdin_mode: Stdio = Stdio.Ignore, stdout_mode: Stdio = Stdio.Inherit, stderr_mode: Stdio = Stdio.Inherit, timeout: ?time::Duration = null)` | `ProcessError!Child` | Starts a program and returns right away. |
 
 **Arguments.** `args[0]` is the program and the rest are passed exactly as written: spaces, quotes and empty strings stay as they are. Nothing goes through a shell, so `*`, `>` and `|` are plain characters. A program name with a `/` (or on Windows a `\` or `:`) is a path, relative to the child's folder; a bare name is looked up in the folders of `PATH`, from the program's own environment even when `env` gives the child a different one. Empty or relative `PATH` entries (such as `.`) would point into the child's folder, so a name found through one fails with `RelativePath` instead of running: a file placed in that folder can't take the place of a system program. The search still goes on past such entries when they don't hold the name, and a path such as `./tool` runs a program from the child's folder on purpose. On Windows the lookup also tries the `.exe` and `.com` endings.
 
@@ -345,7 +345,7 @@ Functions that can fail return an error union with the module's error set `Proce
 
 **Results.** `Result` holds `stdout: buffer`, `stderr: buffer` and `termination: Termination`, a union of `Exited: int` (the exit code) and `Signaled: int` (the signal number, which differs between systems). A program that exits with a code other than 0 isn't an error: check `is_success()`, true only for `Exited = 0`. `stdout_text()` and `stderr_text()` give the output as a string, failing with `InvalidUtf8` when it isn't text; the buffers stay available either way.
 
-**Limits.** `max_output` caps the bytes of stdout and stderr together (16 MiB by default; `0` allows no output at all). Going over kills the child and fails with `OutputTooLarge`: the output is never cut short quietly. `timeout_ms = -1` waits forever and `0` fails at once. The time covers starting the program, reading its output and its exit, so it still runs while a child that closed its output keeps going, or while a program it started keeps the output open. When it runs out, the child is killed and `run` fails with `TimedOut` once the child is really gone, which can take a moment past the deadline. Programs the child started itself aren't killed.
+**Limits.** `max_output` caps the bytes of stdout and stderr together (16 MiB by default; `0` allows no output at all). Going over kills the child and fails with `OutputTooLarge`: the output is never cut short quietly. `timeout = null` waits forever, zero or negative durations fail at once, and positive sub-millisecond durations round up to 1 ms. The time covers starting the program, reading its output and its exit, so it still runs while a child that closed its output keeps going, or while a program it started keeps the output open. When it runs out, the child is killed and `run` fails with `TimedOut` once the child is really gone, which can take a moment past the deadline. Programs the child started itself aren't killed.
 
 ### Children
 
@@ -353,19 +353,19 @@ Functions that can fail return an error union with the module's error set `Proce
 
 | Method | Returns | Description |
 | :----- | :------ | :---------- |
-| `wait(timeout_ms: int = -1)` | `ProcessError!Termination` | Waits for the child to exit. Calling it again gives the same answer. Running out of time fails with `TimedOut` and leaves the child running; call `kill()` and `wait()` to stop it. |
+| `wait(timeout: ?time::Duration = null)` | `ProcessError!Termination` | Waits for the child to exit. Calling it again gives the same answer. Running out of time fails with `TimedOut` and leaves the child running; call `kill()` and `wait()` to stop it. |
 | `kill()` | `ProcessError!void` | Asks the system to stop the child, without waiting; `wait` tells when it's gone. Does nothing once it has exited. |
 | `stdin()` | `ProcessError!PipeWriter` | Writes to the child's stdin. |
 | `stdout()` / `stderr()` | `ProcessError!PipeReader` | Reads the child's output. |
 | `close()` | `ProcessError!void` | Frees the child once it has exited, closing its pipes and dropping unread output. Fails with `Busy` while it runs; closing again does nothing. |
 
-**Timeouts.** `start` and `wait` both take `timeout_ms`, and they do different things:
-- `start`'s `timeout_ms` (`-1` for no limit, `0` fails at once with `TimedOut`) caps the child's whole lifetime, starting from the `start` call. When time runs out, the child is killed automatically; `wait` then returns its `Termination` (not `TimedOut`). Use this when you want a hard deadline so a child can't outlive its budget.
-- `wait`'s `timeout_ms` (`-1` waits forever, `0` checks without waiting) only limits how long that `wait` call waits. When time runs out, `wait` fails with `TimedOut` and leaves the child running, so you can decide what to do next—for example, close its stdin, wait again, or call `kill()` followed by `wait()` to stop and reap it.
+**Timeouts.** `start` and `wait` both take `timeout: ?time::Duration = null`, and they do different things:
+- `start`'s `timeout` (`null` for no limit, zero or negative fails at once with `TimedOut`) caps the child's whole lifetime, starting from the `start` call. When time runs out, the child is killed automatically; `wait` then returns its `Termination` (not `TimedOut`). Use this when you want a hard deadline so a child can't outlive its budget.
+- `wait`'s `timeout` (`null` waits forever, zero or negative checks without waiting) only limits how long that `wait` call waits. When time runs out, `wait` fails with `TimedOut` and leaves the child running, so you can decide what to do next—for example, close its stdin, wait again, or call `kill()` followed by `wait()` to stop and reap it.
 
 Only one task at a time can wait for a child. Copies of a `Child` (including `copy`) all refer to the same process, so closing one closes them all.
 
-`PipeReader` has `read_line(max: int = -1, timeout_ms: int = -1)`, `read_bytes(max: int)`, `read_exact(count: int, timeout_ms: int = -1)`, `read_all(max_bytes: int = -1, timeout_ms: int = -1)`, `read_all_bytes(max_bytes: int = -1, timeout_ms: int = -1)`, `set_read_timeout(timeout_ms: int)` and `close()`; `PipeWriter` has `write(text: string)`, `write_bytes(data: buffer)`, `flush()` and `close()`. They fail with `io::IoError`, read and write like the other streams (see [std/io](#stdio)), and fit the `io::Reader` and `io::Writer` traits, so `io::copy` works with them.
+`PipeReader` has `read_line(max: int = -1, timeout: ?time::Duration = null)`, `read_bytes(max: int)`, `read_exact(count: int, timeout: ?time::Duration = null)`, `read_all(max_bytes: int = -1, timeout: ?time::Duration = null)`, `read_all_bytes(max_bytes: int = -1, timeout: ?time::Duration = null)`, `set_read_timeout(timeout: ?time::Duration)` and `close()`; `PipeWriter` has `write(text: string)`, `write_bytes(data: buffer)`, `flush()` and `close()`. They fail with `io::IoError`, read and write like the other streams (see [std/io](#stdio)), and fit the `io::Reader` and `io::Writer` traits, so `io::copy` works with them.
 
 Closing the stdin writer sends the end of input; closing a pipe doesn't stop the child, and output the child wrote before exiting can still be read. Read stdout and stderr in their own tasks while waiting (a child blocks once a pipe it writes to is full), or let `run` collect them.
 
@@ -713,12 +713,12 @@ Interpolation formats primitives, arrays and nullables as their values. It forma
 
 | Method | Returns | Description |
 | :----- | :------ | :---------- |
-| `read_line(max: int = -1, timeout_ms: int = -1)` | `IoError!?string` | The next line, without its `\n` or `\r\n`; the last line is returned even without a newline. `null` at the end of the input. |
+| `read_line(max: int = -1, timeout: ?time::Duration = null)` | `IoError!?string` | The next line, without its `\n` or `\r\n`; the last line is returned even without a newline. `null` at the end of the input. |
 | `read_bytes(max: int)` | `IoError!?buffer` | Up to `max` bytes (at least 1), as soon as some are there: it doesn't wait for `max` of them. `null` at the end of the input. Uses the timeout from `set_read_timeout`. |
-| `read_exact(count: int, timeout_ms: int = -1)` | `IoError!?buffer` | Exactly `count` bytes (at least 1), waiting until they're all there. `null` at the end of the input; `UnexpectedEnd` when the input ends partway, and the bytes that did arrive stay for the next read. |
-| `read_all(max_bytes: int = -1, timeout_ms: int = -1)` | `IoError!string` | Everything until the end of the input, as text (fails with `TooLarge` past `max_bytes`). |
-| `read_all_bytes(max_bytes: int = -1, timeout_ms: int = -1)` | `IoError!buffer` | Everything until the end of the input, as bytes (fails with `TooLarge` past `max_bytes`). |
-| `set_read_timeout(timeout_ms: int)` | `void` | Sets the default timeout in milliseconds for `read_bytes` (`-1`, the default: wait forever). |
+| `read_exact(count: int, timeout: ?time::Duration = null)` | `IoError!?buffer` | Exactly `count` bytes (at least 1), waiting until they're all there. `null` at the end of the input; `UnexpectedEnd` when the input ends partway, and the bytes that did arrive stay for the next read. |
+| `read_all(max_bytes: int = -1, timeout: ?time::Duration = null)` | `IoError!string` | Everything until the end of the input, as text (fails with `TooLarge` past `max_bytes`). |
+| `read_all_bytes(max_bytes: int = -1, timeout: ?time::Duration = null)` | `IoError!buffer` | Everything until the end of the input, as bytes (fails with `TooLarge` past `max_bytes`). |
+| `set_read_timeout(timeout: ?time::Duration)` | `void` | Sets the default timeout for `read_bytes` (`null`, the default: wait forever). |
 | `is_terminal()` | `bool` | Whether the input is a terminal (a person typing) rather than a pipe or a file. |
 | `set_raw(is_raw: bool)` | `IoError!void` | Turns the terminal's raw mode on or off (see [Terminal programs](#terminal-programs)). |
 | `close()` | `void` | Stops reading. Reading afterwards fails with `Closed`; closing twice does nothing. |
@@ -749,7 +749,7 @@ end
 - Reading from stdin first sends what's waiting in stdout's buffer when the read has to wait, so a prompt printed with `io::print` shows before the user types.
 - `read_line(max = n)` fails with `LineTooLong` when a line is longer than `n` bytes. The line stays unread: drain it with `read_bytes` or stop reading. Without `max`, lines can be of any length.
 - `read_line` and `read_all` fail with `InvalidUtf8` on text that isn't valid UTF-8 (`read_line` skips that line). Use `read_bytes` or `read_all_bytes` for binary data.
-- `timeout_ms` makes a read fail with `TimedOut` when nothing complete arrives in time. Nothing is lost: what arrived stays for the next read, and the input stays usable.
+- `timeout` makes a read fail with `TimedOut` when nothing complete arrives in time (`null` waits forever, zero or negative expires at once, positive sub-millisecond durations round up to 1 ms). Nothing is lost: what arrived stays for the next read, and the input stays usable.
 - Two tasks reading stdin at the same time: the second one fails with `Busy`. A task waiting for input when another task calls `close()` fails with `Closed`.
 - When the program has no input at all (started with stdin closed), reads return the end of the input.
 
@@ -779,7 +779,9 @@ The terminal goes back to how it was when the program ends, even if it ends with
 
 ```nim
 func is_escape_key(input: io::Stdin) -> io::IoError!bool
-    input.read_bytes(8, timeout_ms = 50) catch e then
+    input.set_read_timeout(time::milliseconds(50))
+    defer input.set_read_timeout(null)
+    input.read_bytes(8) catch e then
         if e == io::IoError.TimedOut then
             return true
         end
@@ -832,7 +834,7 @@ end
 | `ConnectionReset` | The other side dropped the connection |
 | `LineTooLong` | A line longer than `read_line`'s `max` |
 | `InvalidUtf8` | `read_line` or `read_all` on text that isn't valid UTF-8 |
-| `TimedOut` | A read with `timeout_ms` didn't complete in time |
+| `TimedOut` | A read with `timeout` didn't complete in time |
 | `UnexpectedEnd` | `read_exact` reached the end of the input before `count` bytes |
 | `HandshakeFailed` | Reading or writing a TLS connection whose handshake failed |
 | `TooLarge` | `read_all` / `read_all_bytes` exceeded `max_bytes` |
@@ -1026,19 +1028,19 @@ TCP connections over the network, plain or encrypted with TLS (see [TLS](#tls) b
 
 | Function | Returns | Description |
 | :------- | :------ | :---------- |
-| `tcp_connect(host: string, port: int, timeout_ms: int = -1)` | `NetError!TcpConn` | Connects to `host` (a name like `"example.com"` or `"localhost"`, or an IP address like `"127.0.0.1"` or `"::1"`) on `port`. |
+| `tcp_connect(host: string, port: int, timeout: ?time::Duration = null)` | `NetError!TcpConn` | Connects to `host` (a name like `"example.com"` or `"localhost"`, or an IP address like `"127.0.0.1"` or `"::1"`) on `port`. |
 | `tcp_listen(host: string, port: int, backlog: int = 128, reuse_port: bool = false)` | `NetError!TcpListener` | Listens on a local address: `"0.0.0.0"` for every IPv4 interface, `"::"` for IPv6, `"127.0.0.1"` or `"localhost"` for this machine only. Port `0` picks a free port. `backlog` is how many connections can wait for `accept`. With `reuse_port = true`, several listeners or processes can bind the same address and port (supported on Linux and FreeBSD; fails with `Other` on unsupported systems). |
-| `tls_connect(host: string, port: int, timeout_ms: int = -1, ca: ?string = null, verify: bool = true)` | `NetError!TcpConn` | Like `tcp_connect`, then a TLS handshake that checks the server's certificate against `host`. `timeout_ms` covers both. |
+| `tls_connect(host: string, port: int, timeout: ?time::Duration = null, ca: ?string = null, verify: bool = true)` | `NetError!TcpConn` | Like `tcp_connect`, then a TLS handshake that checks the server's certificate against `host`. `timeout` covers both. |
 | `tls_listen(host: string, port: int, cert: Certificate, backlog: int = 128, reuse_port: bool = false)` | `NetError!TcpListener` | Like `tcp_listen`, but every accepted connection uses TLS with the `Certificate` `cert`. |
 | `certificate(cert_pem: string, key_pem: string)` | `NetError!Certificate` | A server certificate and its private key, from PEM text. |
 
-A name is looked up first, and each of its addresses is tried in order until one works (`"localhost"` is usually `::1` and then `127.0.0.1`); IP addresses skip the lookup. `timeout_ms` on `tcp_connect` covers the lookup and every attempt.
+A name is looked up first, and each of its addresses is tried in order until one works (`"localhost"` is usually `::1` and then `127.0.0.1`); IP addresses skip the lookup. `timeout` on `tcp_connect` covers the lookup and every attempt.
 
 **`TcpListener`**
 
 | Method | Returns | Description |
 | :----- | :------ | :---------- |
-| `accept(timeout_ms: int = -1)` | `io::IoError!TcpConn` | Waits for the next connection. |
+| `accept(timeout: ?time::Duration = null)` | `io::IoError!TcpConn` | Waits for the next connection. |
 | `port()` | `int` | The port it listens on, useful after listening on port `0`. Still returns it after `close()`. |
 | `close()` | `void` | Stops listening. A task waiting in `accept` fails with `Closed`; closing twice does nothing. |
 
@@ -1046,20 +1048,20 @@ A name is looked up first, and each of its addresses is tried in order until one
 
 | Method | Returns | Description |
 | :----- | :------ | :---------- |
-| `read_line(max: int = -1, timeout_ms: int = -1)` | `io::IoError!?string` | The next line, without its `\n` or `\r\n`. `null` when the other side closed the connection. |
+| `read_line(max: int = -1, timeout: ?time::Duration = null)` | `io::IoError!?string` | The next line, without its `\n` or `\r\n`. `null` when the other side closed the connection. |
 | `read_bytes(max: int)` | `io::IoError!?buffer` | Up to `max` bytes, as soon as some are there. Uses the timeout from `set_read_timeout`. |
-| `read_exact(count: int, timeout_ms: int = -1)` | `io::IoError!?buffer` | Exactly `count` bytes. |
-| `read_all(max_bytes: int = -1, timeout_ms: int = -1)` | `io::IoError!string` | Everything until the other side closes the connection, as text (fails with `TooLarge` past `max_bytes`). |
-| `read_all_bytes(max_bytes: int = -1, timeout_ms: int = -1)` | `io::IoError!buffer` | Same, as bytes. |
-| `set_read_timeout(timeout_ms: int)` | `void` | Sets the default timeout in milliseconds for `read_bytes` (`-1`, the default: wait forever). |
+| `read_exact(count: int, timeout: ?time::Duration = null)` | `io::IoError!?buffer` | Exactly `count` bytes. |
+| `read_all(max_bytes: int = -1, timeout: ?time::Duration = null)` | `io::IoError!string` | Everything until the other side closes the connection, as text (fails with `TooLarge` past `max_bytes`). |
+| `read_all_bytes(max_bytes: int = -1, timeout: ?time::Duration = null)` | `io::IoError!buffer` | Same, as bytes. |
+| `set_read_timeout(timeout: ?time::Duration)` | `void` | Sets the default timeout for `read_bytes` (`null`, the default: wait forever). |
 | `write(text: string)` | `io::IoError!void` | Sends `text`. |
 | `write_bytes(data: buffer)` | `io::IoError!void` | Sends the bytes of a `buffer`. |
 | `flush()` | `io::IoError!void` | Writes on a connection are never buffered, so there's nothing to send: it only fails with `Closed` after `close()`, like `write`. It's there so a connection fits `io::Writer`. |
-| `set_write_timeout(timeout_ms: int)` | `void` | How long a write may wait for the other side to take its bytes (`-1`, the default: forever). A write only waits when the other side reads slower than it's written to; when it waits past `timeout_ms`, it fails with `TimedOut`, every other waiting write too, and the connection closes, since part of the bytes may have been sent. Each write that finishes restarts the clock, so a slow but steady reader never hits it. |
+| `set_write_timeout(timeout: ?time::Duration)` | `void` | How long a write may wait for the other side to take its bytes (`null`, the default: forever). A write only waits when the other side reads slower than it's written to; when it waits past `timeout`, it fails with `TimedOut`, every other waiting write too, and the connection closes, since part of the bytes may have been sent. Each write that finishes restarts the clock, so a slow but steady reader never hits it. |
 | `remote_address()` | `Address` | The other side's address, saved when the connection opened. |
-| `start_tls(host: string, timeout_ms: int = -1, ca: ?string = null, verify: bool = true)` | `NetError!void` | Switches a plain connection to TLS as a client, for protocols that start in plain text. Calling it on a connection that already uses TLS is a runtime error. The first one in a program may wait for the system's certificate authorities to load; until they have, reads and writes from other tasks on the connection fail with `Busy` and their `handshake()` with `HandshakeFailed`, so nothing goes out unencrypted. |
-| `accept_tls(cert: Certificate, timeout_ms: int = -1)` | `NetError!void` | The server side of the same switch: turns an accepted plain connection into a TLS connection with `cert` (a `net::Certificate`) and waits for the handshake, for protocols with a `STARTTLS` command. Bytes the client already sent for the handshake aren't lost. Fails like a TLS listener's handshake (`HandshakeFailed`, `TimedOut`); on a connection that already uses TLS it's a runtime error. |
-| `handshake(timeout_ms: int = -1)` | `NetError!void` | Waits for the TLS handshake to finish. Does nothing on a plain connection or one whose handshake is done. |
+| `start_tls(host: string, timeout: ?time::Duration = null, ca: ?string = null, verify: bool = true)` | `NetError!void` | Switches a plain connection to TLS as a client, for protocols that start in plain text. Calling it on a connection that already uses TLS is a runtime error. The first one in a program may wait for the system's certificate authorities to load; until they have, reads and writes from other tasks on the connection fail with `Busy` and their `handshake()` with `HandshakeFailed`, so nothing goes out unencrypted. |
+| `accept_tls(cert: Certificate, timeout: ?time::Duration = null)` | `NetError!void` | The server side of the same switch: turns an accepted plain connection into a TLS connection with `cert` (a `net::Certificate`) and waits for the handshake, for protocols with a `STARTTLS` command. Bytes the client already sent for the handshake aren't lost. Fails like a TLS listener's handshake (`HandshakeFailed`, `TimedOut`); on a connection that already uses TLS it's a runtime error. |
+| `handshake(timeout: ?time::Duration = null)` | `NetError!void` | Waits for the TLS handshake to finish. Does nothing on a plain connection or one whose handshake is done. |
 | `is_tls()` | `bool` | Whether the connection uses TLS. |
 | `close()` | `void` | Closes the connection. On a TLS connection, it first tells the other side it's closing. |
 
@@ -1103,9 +1105,10 @@ end
 ```nim
 import "std/io"
 import "std/net"
+import "std/time"
 
 func main() -> !void
-    let conn = try net::tcp_connect("localhost", 8080, timeout_ms = 5000)
+    let conn = try net::tcp_connect("localhost", 8080, timeout = time::seconds(5))
     try conn.write("hello\n")
     io::println(try conn.read_line() orelse "closed")   # you said: hello
     conn.close()
@@ -1114,7 +1117,7 @@ end
 
 - A write returns once the system has taken all the bytes. When the other side reads slowly, the writing task waits, so a fast writer can't fill memory.
 - Writes from several tasks to the same connection are sent whole, one after the other, in the order they were called: they never mix.
-- Reads follow the stdin rules: `null` means the other side closed the connection, `timeout_ms` loses nothing, and a second task reading the same connection at the same time fails with `Busy`. The same goes for two tasks in `accept` on one listener.
+- Reads follow the stdin rules: `null` means the other side closed the connection, `timeout` loses nothing, and a second task reading the same connection at the same time fails with `Busy`. The same goes for two tasks in `accept` on one listener.
 - Writing to a connection the other side has closed fails with `BrokenPipe` or `ConnectionReset`. The first write after that may still succeed, since the system only finds out on a later one.
 - Closing a connection with writes still waiting (from other tasks) makes them fail with `Closed`. A connection or listener the program no longer reaches (no variable, field or copy holds it) is closed after a garbage collection finds it; one still reachable stays open until `close()` or the end of the program. Collections only run when the program allocates enough, so close connections explicitly (`defer conn.close()`); the collector is a safety net.
 - `remote_address()` never fails: it keeps working after the other side leaves and after `close()`, so a server can log who it served. Each call returns a new `Address`.
@@ -1126,9 +1129,10 @@ A TLS connection is a `TcpConn` like any other: it has the same methods and rule
 ```nim
 import "std/io"
 import "std/net"
+import "std/time"
 
 func main() -> !void
-    let conn = try net::tls_connect("example.com", 443, timeout_ms = 10000)
+    let conn = try net::tls_connect("example.com", 443, timeout = time::seconds(10))
     try conn.write("GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n")
     io::println(try conn.read_line() orelse "no answer")   # HTTP/1.1 200 OK
     conn.close()
@@ -1163,7 +1167,7 @@ end
 
 `serve` is the same function as in the plain server above.
 
-**When the handshake happens.** `tls_connect` and `start_tls` return once it's done. On the server, `accept` returns right away, and the handshake runs in the connection's own task on its first read or write, so a slow or hostile client can't hold up the others. A server that writes first (a greeting) waits for the handshake before its bytes go out. Reads and writes on a connection whose handshake failed fail with `io::IoError.HandshakeFailed`. `conn.handshake()` waits for it explicitly and reports why it failed as a `NetError`; with `timeout_ms`, a handshake that takes too long fails with `TimedOut`, and the connection can't be used anymore.
+**When the handshake happens.** `tls_connect` and `start_tls` return once it's done. On the server, `accept` returns right away, and the handshake runs in the connection's own task on its first read or write, so a slow or hostile client can't hold up the others. A server that writes first (a greeting) waits for the handshake before its bytes go out. Reads and writes on a connection whose handshake failed fail with `io::IoError.HandshakeFailed`. `conn.handshake()` waits for it explicitly and reports why it failed as a `NetError`; with `timeout`, a handshake that takes too long fails with `TimedOut`, and the connection can't be used anymore.
 
 #### Errors
 
@@ -1177,7 +1181,7 @@ Opening (`tcp_connect`, `tcp_listen`, `tls_connect`, `tls_listen`, `certificate`
 | `NetworkUnreachable` | No route to the address |
 | `PermissionDenied` | The system doesn't allow it (a port below 1024 without the rights, for example) |
 | `InvalidAddress` | An empty host, a port outside `0..65535`, or an address that isn't on this machine (`tcp_listen`) |
-| `TimedOut` | `tcp_connect`, `tls_connect`, `start_tls`, `accept_tls` or `handshake` didn't finish within `timeout_ms` |
+| `TimedOut` | `tcp_connect`, `tls_connect`, `start_tls`, `accept_tls` or `handshake` didn't finish within `timeout` |
 | `HandshakeFailed` | The TLS handshake failed for another reason (the other side doesn't speak TLS, has no protocol in common, or closed the connection) |
 | `UntrustedCertificate` | The server's certificate wasn't issued by a trusted authority (self-signed, an unknown authority, or no trusted authorities at all) |
 | `ExpiredCertificate` | The server's certificate is expired, or not valid yet |
@@ -1242,9 +1246,10 @@ HTTP/1.1 clients and servers. `http::request` sends a request and reads the whol
 ```nim
 import "std/http"
 import "std/io"
+import "std/time"
 
 func main() -> !void
-    let resp = try http::request("https://api.example.com/users/1", timeout_ms = 5000)
+    let resp = try http::request("https://api.example.com/users/1", timeout = time::seconds(5))
     if !resp.is_success() then
         io::println("failed: ${resp.status}")
         return
@@ -1260,8 +1265,8 @@ end
 
 | Function | Returns |
 | :------- | :------ |
-| `request(url: string, method: string = "GET", headers: map[string, string] = {}, body: ?Body = null, query: map[string, string] = {}, timeout_ms: int = -1, max_redirects: int = 10, max_body: int = 67108864, ca: ?string = null, verify: bool = true)` | `HttpError!Response` |
-| `open(url: string, method: string = "GET", headers: map[string, string] = {}, body: ?Body = null, query: map[string, string] = {}, timeout_ms: int = -1, max_redirects: int = 10, ca: ?string = null, verify: bool = true)` | `HttpError!ResponseStream` |
+| `request(url: string, method: string = "GET", headers: map[string, string] = {}, body: ?Body = null, query: map[string, string] = {}, timeout: ?time::Duration = null, max_redirects: int = 10, max_body: int = 67108864, ca: ?string = null, verify: bool = true)` | `HttpError!Response` |
+| `open(url: string, method: string = "GET", headers: map[string, string] = {}, body: ?Body = null, query: map[string, string] = {}, timeout: ?time::Duration = null, max_redirects: int = 10, ca: ?string = null, verify: bool = true)` | `HttpError!ResponseStream` |
 
 | Parameter | Description |
 | :-------- | :---------- |
@@ -1270,7 +1275,7 @@ end
 | `headers` | Request headers, as a `map[string, string]`. Names and values are checked before anything is sent: a name with spaces or other characters a header name can't have, or a value with a line break or another control character, fails with `InvalidHeader`. |
 | `body` | What to send, as an `http::Body` (see below). `null` sends no body. |
 | `query` | Entries to add to the URL's query, encoded with `url::encode`: `query = {"q": "dusk lang"}` on `https://example.com/search?lang=en` asks for `/search?lang=en&q=dusk%20lang`. |
-| `timeout_ms` | The time the whole call may take: looking up the name, connecting, the TLS handshake, sending the request, every redirect, and for `request`, reading the whole body. `-1` waits forever. |
+| `timeout` | The time the whole call may take: looking up the name, connecting, the TLS handshake, sending the request, every redirect, and for `request`, reading the whole body. `null` waits forever; zero or negative expires at once; positive sub-millisecond durations round up to 1 ms. |
 | `max_redirects` | How many redirects to follow (see below). |
 | `max_body` | The largest body `request` reads, in bytes, after decompression (64 MiB by default). A larger one fails with `BodyTooLarge`. |
 | `ca`, `verify` | How `https` servers are checked, as for `net::tls_connect` (see [TLS](#tls)): `ca` trusts only the authorities in that PEM text, `verify = false` skips the check. |
@@ -1311,25 +1316,26 @@ A status code is never an error: a `404` or a `500` is a normal `Response`. Call
 | `entries()` | `[]Header` | Every header, as `Header(name, value)`, in order. |
 | `set(name: string, value: string)`, `add(name: string, value: string)`, `remove(name: string)` | `void` | Change the headers (see Building responses). |
 
-**`ResponseStream`**, from `http::open`, has `status`, `reason`, `headers` and `url` like a `Response`, and reads its body like a `TcpConn`. Each read takes its own `timeout_ms`, and reading fails with `io::IoError` like any connection, so a `ResponseStream` fits `io::Reader` and works with `io::copy`.
+**`ResponseStream`**, from `http::open`, has `status`, `reason`, `headers` and `url` like a `Response`, and reads its body like a `TcpConn`. Each read takes its own `timeout`, and reading fails with `io::IoError` like any connection, so a `ResponseStream` fits `io::Reader` and works with `io::copy`.
 
 | Method | Returns | Description |
 | :----- | :------ | :---------- |
 | `read_bytes(max: int)` | `io::IoError!?buffer` | Up to `max` bytes of the body; `null` once the body is over. Uses the timeout from `set_read_timeout`. |
-| `read_line(max: int = -1, timeout_ms: int = -1)` | `io::IoError!?string` | The next line of the body, without its `\n` or `\r\n`; `null` once the body is over. Fails with `LineTooLong` past `max` bytes. |
-| `read_all(max_bytes: int = -1, timeout_ms: int = -1)` | `io::IoError!string` | The rest of the body, as text (fails with `TooLarge` past `max_bytes`). |
-| `read_all_bytes(max_bytes: int = -1, timeout_ms: int = -1)` | `io::IoError!buffer` | The rest of the body, as bytes (fails with `TooLarge` past `max_bytes`). |
-| `set_read_timeout(timeout_ms: int)` | `void` | Sets the default timeout in milliseconds for `read_bytes` (`-1`, the default: wait forever). |
+| `read_line(max: int = -1, timeout: ?time::Duration = null)` | `io::IoError!?string` | The next line of the body, without its `\n` or `\r\n`; `null` once the body is over. Fails with `LineTooLong` past `max` bytes. |
+| `read_all(max_bytes: int = -1, timeout: ?time::Duration = null)` | `io::IoError!string` | The rest of the body, as text (fails with `TooLarge` past `max_bytes`). |
+| `read_all_bytes(max_bytes: int = -1, timeout: ?time::Duration = null)` | `io::IoError!buffer` | The rest of the body, as bytes (fails with `TooLarge` past `max_bytes`). |
+| `set_read_timeout(timeout: ?time::Duration)` | `void` | Sets the default timeout for `read_bytes` (`null`, the default: wait forever). |
 | `close()` | `void` | Done with the response. Reads after it fail with `Closed`. |
 
 ```nim
 import "std/http"
 import "std/io"
+import "std/time"
 
 func main() -> !void
-    let mut events = try http::open("https://example.com/log", timeout_ms = 5000)
+    let mut events = try http::open("https://example.com/log", timeout = time::seconds(5))
     for true do
-        let next = try events.read_line(timeout_ms = 30000)
+        let next = try events.read_line(timeout = time::seconds(30))
         if next: line then
             io::println(line)
         else
@@ -1368,7 +1374,7 @@ A request with a `stream` body, or a body of 1 MiB or more, asks the server firs
 **Clients.** An `http::Client` keeps settings for many requests to the same service: a base URL, headers sent with every request, and the defaults for the other settings. Build one with the fields you need; the others keep the defaults of `http::request`.
 
 ```nim
-let mut api = http::Client(base_url = "https://api.example.com/v1", headers = {"Authorization": "Bearer $token"}, timeout_ms = 5000)
+let mut api = http::Client(base_url = "https://api.example.com/v1", headers = {"Authorization": "Bearer $token"}, timeout = time::seconds(5))
 let user = try api.request("/users/7")
 let created = try api.request("/users", method = "POST", body = @(text = json), headers = {"Content-Type": http::ContentType.JSON})
 let mut export = try api.open("/export.csv")
@@ -1379,7 +1385,7 @@ api.headers["X-Trace"] = trace_id
 | :---- | :------ | :---------- |
 | `base_url` | `""` | Put in front of relative URLs, with exactly one `/` between: `.../v1` and `/users`, or `.../v1/` and `users`, both give `.../v1/users`. A URL with a scheme (`https://...`) ignores it. |
 | `headers` | `{}` | Sent with every request. A header given to a call replaces the client's header of the same name, ignoring case. |
-| `timeout_ms`, `max_redirects`, `max_body`, `ca`, `verify` | as in `request` | The defaults for each call. |
+| `timeout`, `max_redirects`, `max_body`, `ca`, `verify` | as in `request` | The defaults for each call. |
 | `proxy` | `null` | A proxy every request goes through (see Proxies); `null` or `""` connects directly. |
 | `max_connections_per_host` | `-1` | At most this many connections in use at once to one server (`scheme://host:port`); `-1` means no limit. |
 
@@ -1390,9 +1396,9 @@ let corporate = http::Client(proxy = "http://alice:s3cret@proxy.internal:3128")
 let page = try corporate.request("https://example.com/")
 ```
 
-**Connection limit.** Firing many requests at one server at once, from many tasks, opens one connection per request. `max_connections_per_host = 16` caps the connections in use to that server: the other requests wait in line, first come first served, and take a connection as soon as one is free (a request waiting past its `timeout_ms` fails with `TimedOut`). The count covers every request in the program to that server, whichever client sent it, and a `ResponseStream` holds its connection until `close()`. Idle kept-alive connections don't count.
+**Connection limit.** Firing many requests at one server at once, from many tasks, opens one connection per request. `max_connections_per_host = 16` caps the connections in use to that server: the other requests wait in line, first come first served, and take a connection as soon as one is free (a request waiting past its `timeout` fails with `TimedOut`). The count covers every request in the program to that server, whichever client sent it, and a `ResponseStream` holds its connection until `close()`. Idle kept-alive connections don't count.
 
-`client.request(url, ...)` and `client.open(url, ...)` take the same arguments as `http::request` and `http::open`; a setting given to the call (`timeout_ms = 20000`) overrides the client's for that call only. Changing a field of a `let mut` client affects the requests after it. Every client shares the program's pool of open connections, so two clients talking to the same server reuse each other's connections.
+`client.request(url, ...)` and `client.open(url, ...)` take the same arguments as `http::request` and `http::open`; a setting given to the call (`timeout = time::seconds(20)`) overrides the client's for that call only. Changing a field of a `let mut` client affects the requests after it. Every client shares the program's pool of open connections, so two clients talking to the same server reuse each other's connections.
 
 **Serving HTTP.** `http::listen` opens a server and `server.serve(handler)` answers its requests with a handler function, a `func(http::Request) -> E!http::Response`. Each connection runs in its own task, so a slow handler only holds up its own client.
 
@@ -1420,7 +1426,7 @@ end
 
 | Function | Returns | Description |
 | :------- | :------ | :---------- |
-| `listen(host: string, port: int, cert: ?net::Certificate = null, max_body: int = 1048576, head_timeout_ms: int = 10000, body_timeout_ms: int = 30000, idle_timeout_ms: int = 30000, backlog: int = 1024, max_connections: int = -1, write_timeout_ms: int = 30000, compress: bool = true, compression_level: int = 6, stop_on_signal: bool = true, shutdown_timeout_ms: int = 10000, reuse_port: bool = false)` | `HttpError!Server` | Listens on `host` and `port` like `net::tcp_listen` (port `0` picks a free one; `reuse_port = true` allows several processes to share the port on Linux and FreeBSD). With a `net::Certificate` as `cert`, it serves `https`. With `max_connections` above 0, at most that many connections are open at once: the server stops accepting at the limit, so new clients wait in the system's queue (`backlog`) until a connection closes. `compress` and `compression_level` control response compression (see below); a level outside `0..9` is a runtime error. `stop_on_signal` and `shutdown_timeout_ms` control how the server stops (see Stopping). |
+| `listen(host: string, port: int, cert: ?net::Certificate = null, max_body: int = 1048576, head_timeout: ?time::Duration = time::seconds(10), body_timeout: ?time::Duration = time::seconds(30), idle_timeout: ?time::Duration = time::seconds(30), backlog: int = 1024, max_connections: int = -1, write_timeout: ?time::Duration = time::seconds(30), compress: bool = true, compression_level: int = 6, stop_on_signal: bool = true, shutdown_timeout: ?time::Duration = time::seconds(10), reuse_port: bool = false)` | `HttpError!Server` | Listens on `host` and `port` like `net::tcp_listen` (port `0` picks a free one; `reuse_port = true` allows several processes to share the port on Linux and FreeBSD). With a `net::Certificate` as `cert`, it serves `https`. With `max_connections` above 0, at most that many connections are open at once: the server stops accepting at the limit, so new clients wait in the system's queue (`backlog`) until a connection closes. `compress` and `compression_level` control response compression (see below); a level outside `0..9` is a runtime error. `stop_on_signal` and `shutdown_timeout` control how the server stops (see Stopping). |
 
 **`Server`**
 
@@ -1432,7 +1438,7 @@ end
 
 `close()` stops accepting and closes the connections that are waiting for their next request; requests already being handled finish, and their responses close the connection. Calling it again does nothing.
 
-**Stopping.** While `serve` runs, Ctrl+C (`os::Signal.Interrupt`) or a stop request (`os::Signal.Terminate`, what a service manager sends before a restart) calls `close()` instead of ending the program. `serve` then waits for the requests being handled, up to `shutdown_timeout_ms` (`-1` waits as long as they take); past that it closes the connections still open and returns. The code after `serve`, and the `defer`s of the function that called it, run as usual. `shutdown_timeout_ms` applies to a `close()` called by the program too.
+**Stopping.** While `serve` runs, Ctrl+C (`os::Signal.Interrupt`) or a stop request (`os::Signal.Terminate`, what a service manager sends before a restart) calls `close()` instead of ending the program. `serve` then waits for the requests being handled, up to `shutdown_timeout` (`null` waits as long as they take); past that it closes the connections still open and returns. The code after `serve`, and the `defer`s of the function that called it, run as usual. `shutdown_timeout` applies to a `close()` called by the program too.
 
 - A second signal stops the program at once: the server stops listening for signals after the first one, so a stuck program can still be stopped.
 - The program ends when every task is done. A handler still computing past the time limit, or another task the program started, keeps it running; a second signal ends it.
@@ -1464,10 +1470,10 @@ Here Ctrl+C lets the requests in flight finish, then `log.close()` writes what's
 | `headers` | `Headers` | The request headers. |
 | `remote_address` | `net::Address` | The client's address. |
 | `query_param(name: string)` | `?string` | The first value of a query parameter, decoded, with `+` read as a space. |
-| `text(timeout_ms: int = -1)` | `HttpError!string` | The body as text (`InvalidUtf8` when it isn't valid UTF-8). With `-1`, the whole body must arrive within the server's `body_timeout_ms` (`TimedOut` otherwise). |
-| `bytes(timeout_ms: int = -1)` | `HttpError!buffer` | The body as bytes, with the same timeout. |
+| `text(timeout: ?time::Duration = null)` | `HttpError!string` | The body as text (`InvalidUtf8` when it isn't valid UTF-8). With `null`, the whole body must arrive within the server's `body_timeout` (`TimedOut` otherwise). |
+| `bytes(timeout: ?time::Duration = null)` | `HttpError!buffer` | The body as bytes, with the same timeout. |
 | `read_bytes(max: int)` | `io::IoError!?buffer` | The next piece of the body, up to `max` bytes; `null` at its end. For bodies too big to hold at once: it isn't limited by `max_body`. Each read waits at most the timeout from `set_read_timeout`. |
-| `set_read_timeout(timeout_ms: int)` | `void` | Sets the timeout in milliseconds that `read_bytes`, `text` and `bytes` use for this request (the server's `body_timeout_ms` until then; `-1`: wait forever). |
+| `set_read_timeout(timeout: ?time::Duration)` | `void` | Sets the timeout that `read_bytes`, `text` and `bytes` use for this request (the server's `body_timeout` until then; `null`: wait forever). |
 
 The body is read only when the handler asks for it. `text` and `bytes` fail with `BodyTooLarge` past `max_body` bytes, and with `InvalidRequest` when the client sends a broken body.
 
@@ -1561,9 +1567,9 @@ end)
 
 - An error that escapes the handler becomes a `500` with an empty body, and a line on stderr: `http: GET /path failed: <error>`. A `BodyTooLarge` that escapes becomes a `413`, and a broken body a `400`, without a line. A response the server can't send (a status outside `100..599`, a line break in the reason or a header value, a bad header name) also becomes a `500`, and a streamed response whose function fails midway is cut off; both write a line too.
 - A request that isn't valid HTTP/1.1 (bad framing, `Content-Length` together with `Transfer-Encoding`, bad characters, an unknown method, a path whose `%` escapes don't decode) gets `400`, a head over 64 KiB gets `431`, and the handler isn't called. The connection then closes.
-- A client that stops reading a response (a big body, a stream) for `write_timeout_ms` is disconnected, like `TcpConn.set_write_timeout`: a streamed response's next write fails with `TimedOut`. A client that reads slowly but steadily isn't.
-- A client has `head_timeout_ms` to start sending a request on a new connection and `head_timeout_ms` to finish its head (`408` otherwise). Between requests on a kept connection, it may stay quiet for `idle_timeout_ms` before the server closes it.
-- A body the handler reads has `body_timeout_ms` to arrive: all of it for `text` and `bytes`, each piece for `read_bytes`. A read that runs out fails with `TimedOut`, so a client that stops sending halfway can't hold a connection forever. Raise it along with `max_body` for big uploads on slow networks.
+- A client that stops reading a response (a big body, a stream) for `write_timeout` is disconnected, like `TcpConn.set_write_timeout`: a streamed response's next write fails with `TimedOut`. A client that reads slowly but steadily isn't.
+- A client has `head_timeout` to start sending a request on a new connection and `head_timeout` to finish its head (`408` otherwise). Between requests on a kept connection, it may stay quiet for `idle_timeout` before the server closes it.
+- A body the handler reads has `body_timeout` to arrive: all of it for `text` and `bytes`, each piece for `read_bytes`. A read that runs out fails with `TimedOut`, so a client that stops sending halfway can't hold a connection forever. Raise it along with `max_body` for big uploads on slow networks.
 - Connections are kept for the next request unless the client asks to close (`Connection: close`, or HTTP/1.0 without `keep-alive`) or the handler sets `Connection: close`. Requests on one connection are answered in order.
 - A body the handler didn't read is read and dropped after the response if it's at most 64 KiB; a bigger one closes the connection.
 - `Expect: 100-continue`: the client gets `100 Continue` when the handler first reads the body. If it never does, the response goes out and the connection closes, so the client never sends a body nobody wants.
@@ -1586,7 +1592,7 @@ Every response that could be compressed gets `Vary: Accept-Encoding` (added to a
 | `InvalidMethod` | `method` isn't an uppercase HTTP method |
 | `InvalidHeader` | A header name or value that can't be sent, or a `Transfer-Encoding` header |
 | `HostNotFound`, `ConnectionRefused`, `NetworkUnreachable` | As in `net::NetError` |
-| `TimedOut` | The call didn't finish within `timeout_ms` |
+| `TimedOut` | The call didn't finish within `timeout` |
 | `HandshakeFailed`, `UntrustedCertificate`, `ExpiredCertificate`, `WrongHostCertificate`, `InvalidCertificate` | As in `net::NetError`, for `https` |
 | `ConnectionReset` | The server closed or reset the connection before answering |
 | `InvalidResponse` | The server's answer isn't valid HTTP, ends too early, or has a broken compressed body |
@@ -1867,11 +1873,11 @@ Embedded SQL databases using a bundled SQLite. Import with `import "std/sqlite"`
 
 | Function / method | Returns | Description |
 | :---------------- | :------ | :---------- |
-| `open(path: string, journal: Journal = Journal.Wal, foreign_keys: bool = true, busy_timeout_ms: int = 5000, read_only: bool = false, create: bool = true, mut diagnostic: ?Diagnostic = null)` | `SqliteError!Database` | Opens a database file or `":memory:"`. |
+| `open(path: string, journal: Journal = Journal.Wal, foreign_keys: bool = true, busy_timeout: ?time::Duration = time::seconds(5), read_only: bool = false, create: bool = true, mut diagnostic: ?Diagnostic = null)` | `SqliteError!Database` | Opens a database file or `":memory:"`. |
 | `db.close()` | `void` | Closes the connection after pending operations finish. Safe to call more than once. |
 | `version()` | `string` | The bundled SQLite version string. |
 
-By default, `open` enables WAL journaling (`Journal.Wal`, ignored for `":memory:"` and read-only connections), turns foreign-key checks on, sets a 5-second busy timeout (`busy_timeout_ms`), and creates missing files. Pass `journal = sqlite::Journal.Delete` for classic rollback journaling, `read_only = true` to prevent writes, or `create = false` to fail with `CantOpen` when the file does not exist.
+By default, `open` enables WAL journaling (`Journal.Wal`, ignored for `":memory:"` and read-only connections), turns foreign-key checks on, sets a 5-second busy timeout (`busy_timeout`), and creates missing files. Pass `journal = sqlite::Journal.Delete` for classic rollback journaling, `read_only = true` to prevent writes, or `create = false` to fail with `CantOpen` when the file does not exist.
 
 Close connections with `defer db.close()` when finished. A `Database` dropped without closing is closed after a garbage collection and when the program ends.
 
@@ -1879,9 +1885,9 @@ Close connections with `defer db.close()` when finished. A `Database` dropped wi
 
 | Method (`Database` and `Tx`) | Returns | Description |
 | :--------------------------- | :------ | :---------- |
-| `execute(sql: string, timeout_ms: int = -1, mut diagnostic: ?Diagnostic = null)` | `SqliteError!Changes` | Runs one or more statements separated by `;` (no parameters). |
-| `execute_with[P, S: schema](sql: string, params: P, timeout_ms: int = -1, mut diagnostic: ?Diagnostic = null)` | `SqliteError!Changes` | Runs one statement, binding `:name` parameters from a struct. |
-| `execute_many[P, S: schema](sql: string, rows: []P, timeout_ms: int = -1, mut diagnostic: ?Diagnostic = null)` | `SqliteError!Changes` | Runs one statement once for each struct in `rows`, in a single worker job. |
+| `execute(sql: string, timeout: ?time::Duration = null, mut diagnostic: ?Diagnostic = null)` | `SqliteError!Changes` | Runs one or more statements separated by `;` (no parameters). |
+| `execute_with[P, S: schema](sql: string, params: P, timeout: ?time::Duration = null, mut diagnostic: ?Diagnostic = null)` | `SqliteError!Changes` | Runs one statement, binding `:name` parameters from a struct. |
+| `execute_many[P, S: schema](sql: string, rows: []P, timeout: ?time::Duration = null, mut diagnostic: ?Diagnostic = null)` | `SqliteError!Changes` | Runs one statement once for each struct in `rows`, in a single worker job. |
 
 `Changes` has `rows: int` (total rows changed) and `last_id: int` (the last inserted rowid). `execute_with` and `execute_many` take exactly one statement and cache prepared statements per connection. Wrap `execute_many` in `db.transaction` when inserting many rows so all rows commit atomically.
 
@@ -1901,10 +1907,10 @@ Parameters are encoded through `std/serialization`, so schema renames (`S: schem
 
 | Method (`Database` and `Tx`) | Returns | Description |
 | :--------------------------- | :------ | :---------- |
-| `query[T, S: schema](sql: string, timeout_ms: int = -1, max_bytes: int = 67108864, mut diagnostic: ?Diagnostic = null)` | `SqliteError![]T` | Returns every row decoded into `T`. |
-| `query_with[T, S: schema, P](sql: string, params: P, timeout_ms: int = -1, max_bytes: int = 67108864, mut diagnostic: ?Diagnostic = null)` | `SqliteError![]T` | Same, with `:name` parameters from `params`. |
-| `query_one[T, S: schema](sql: string, timeout_ms: int = -1, max_bytes: int = 67108864, mut diagnostic: ?Diagnostic = null)` | `SqliteError!?T` | Returns the first row, or `null` when no rows match. |
-| `query_one_with[T, S: schema, P](sql: string, params: P, timeout_ms: int = -1, max_bytes: int = 67108864, mut diagnostic: ?Diagnostic = null)` | `SqliteError!?T` | Same, with `:name` parameters from `params`. |
+| `query[T, S: schema](sql: string, timeout: ?time::Duration = null, max_bytes: int = 67108864, mut diagnostic: ?Diagnostic = null)` | `SqliteError![]T` | Returns every row decoded into `T`. |
+| `query_with[T, S: schema, P](sql: string, params: P, timeout: ?time::Duration = null, max_bytes: int = 67108864, mut diagnostic: ?Diagnostic = null)` | `SqliteError![]T` | Same, with `:name` parameters from `params`. |
+| `query_one[T, S: schema](sql: string, timeout: ?time::Duration = null, max_bytes: int = 67108864, mut diagnostic: ?Diagnostic = null)` | `SqliteError!?T` | Returns the first row, or `null` when no rows match. |
+| `query_one_with[T, S: schema, P](sql: string, params: P, timeout: ?time::Duration = null, max_bytes: int = 67108864, mut diagnostic: ?Diagnostic = null)` | `SqliteError!?T` | Same, with `:name` parameters from `params`. |
 
 For `_with` queries, name the row type (and optional schema) in brackets and let the compiler infer the parameter struct's type:
 
@@ -1956,7 +1962,7 @@ While a transaction is open, operations from other tasks on the same `Database` 
 
 ### Timeouts and diagnostics
 
-Every execute and query method accepts `timeout_ms` (default `-1`, no timeout). When a non-negative timeout expires, a running statement is interrupted and fails with `TimedOut`, and an operation waiting in the connection's queue is removed and fails with `TimedOut` immediately. The connection remains usable afterward. `busy_timeout_ms` on `open` controls how long SQLite waits for another connection's lock before failing with `Busy`.
+Every execute and query method accepts `timeout: ?time::Duration = null` (`null` means no timeout, zero or negative expires at once, positive sub-millisecond durations round up to 1 ms). When a timeout expires, a running statement is interrupted and fails with `TimedOut`, and an operation waiting in the connection's queue is removed and fails with `TimedOut` immediately. The connection remains usable afterward. `busy_timeout` on `open` controls how long SQLite waits for another connection's lock before failing with `Busy` (`null` or zero disables busy waiting).
 
 Pass a mutable `sqlite::Diagnostic()` to any call to inspect SQLite's error text (`message: string`) and statement byte offset (`offset: ?int`, `null` when SQLite does not report one):
 
@@ -1973,7 +1979,7 @@ end
 | :------------ | :--- |
 | `CantOpen` | The database file could not be opened or created. |
 | `ReadOnly` | A write was attempted on a read-only connection or file. |
-| `Busy` | Another connection held a lock past `busy_timeout_ms`. |
+| `Busy` | Another connection held a lock past `busy_timeout`. |
 | `Constraint` | A `UNIQUE`, `NOT NULL`, `CHECK` or `FOREIGN KEY` constraint failed. |
 | `InvalidSql` | Syntax error, unknown table or column, empty SQL, or multiple statements in a single-statement call. |
 | `MissingParameter` | A `:name` parameter was missing from `params`, or an unnamed `?` placeholder was used. |
@@ -1981,7 +1987,7 @@ end
 | `TypeMismatch` | A column's value did not match the target Dusk type, or `params` had an unsupported shape. |
 | `MissingColumn` | A required struct field had no matching column in the query result. |
 | `TooLarge` | A query result exceeded `max_bytes`. |
-| `TimedOut` | The call exceeded `timeout_ms`. |
+| `TimedOut` | The call exceeded `timeout`. |
 | `Full` | The disk or database is full. |
 | `Corrupt` | The database file is corrupt or not a SQLite database. |
 | `Closed` | The connection was already closed. |

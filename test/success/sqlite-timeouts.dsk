@@ -15,7 +15,7 @@ func main() -> !void
 
     let mut diagnostic = sqlite::Diagnostic()
     let mut has_timed_out = false
-    db.query_one[int](slow_query, timeout_ms = 20, diagnostic = diagnostic) catch e then
+    db.query_one[int](slow_query, timeout = time::milliseconds(20), diagnostic = diagnostic) catch e then
         assert(e == sqlite::SqliteError.TimedOut)
         has_timed_out = true
     end
@@ -24,14 +24,14 @@ func main() -> !void
     assert((try db.query_one[int]("select 42")) == 42)
 
     has_timed_out = false
-    db.execute(slow_query, timeout_ms = 20) catch e then
+    db.execute(slow_query, timeout = time::milliseconds(20)) catch e then
         assert(e == sqlite::SqliteError.TimedOut)
         has_timed_out = true
     end
     assert(has_timed_out)
 
     has_timed_out = false
-    db.execute_with("with recursive c(n) as (select 1 union all select n + 1 from c where n < :limit) select count(*) from c", @(limit = 100000000), timeout_ms = 20) catch e then
+    db.execute_with("with recursive c(n) as (select 1 union all select n + 1 from c where n < :limit) select count(*) from c", @(limit = 100000000), timeout = time::milliseconds(20)) catch e then
         assert(e == sqlite::SqliteError.TimedOut)
         has_timed_out = true
     end
@@ -41,7 +41,7 @@ func main() -> !void
     let mut queued_diagnostic = sqlite::Diagnostic()
     let mut queued_reader = spawn(func() -> void
         task::sleep(time::milliseconds(10))
-        db.query_one[int]("select value from items where id = 1", timeout_ms = 20, diagnostic = queued_diagnostic) catch e then
+        db.query_one[int]("select value from items where id = 1", timeout = time::milliseconds(20), diagnostic = queued_diagnostic) catch e then
             assert(e == sqlite::SqliteError.TimedOut)
             queued_timed_out = true
         end
@@ -58,7 +58,7 @@ func main() -> !void
     has_timed_out = false
     db.transaction(func(tx)
         try tx.execute_with("update items set value = :value where id = 1", @(value = 999))
-        let _ = try tx.query_one[int](slow_query, timeout_ms = 20)
+        let _ = try tx.query_one[int](slow_query, timeout = time::milliseconds(20))
     end) catch e then
         assert(e == sqlite::SqliteError.TimedOut)
         has_timed_out = true
@@ -66,7 +66,7 @@ func main() -> !void
     assert(has_timed_out)
     assert((try db.query_one[int]("select value from items where id = 1")) == 20)
 
-    let patient = try sqlite::open(path, busy_timeout_ms = 1000)
+    let patient = try sqlite::open(path, busy_timeout = time::seconds(1))
     defer patient.close()
     let mut waiter = spawn(func() -> sqlite::SqliteError!void
         task::sleep(time::milliseconds(15))
@@ -79,7 +79,7 @@ func main() -> !void
     try await(waiter)
     assert((try db.query_one[int]("select value from items where id = 1")) == 35)
 
-    let impatient = try sqlite::open(path, busy_timeout_ms = 20)
+    let impatient = try sqlite::open(path, busy_timeout = time::milliseconds(20))
     defer impatient.close()
     let mut was_busy = false
     let mut busy_task = spawn(func() -> void

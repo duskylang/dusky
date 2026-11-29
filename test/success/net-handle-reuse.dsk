@@ -1,5 +1,6 @@
 import "std/io"
 import "std/net"
+import "std/time"
 
 func write_error(conn: net::TcpConn, text: string) -> ?io::IoError
     conn.write(text) catch e then
@@ -39,7 +40,7 @@ func main() -> !void
     listener.close()
 
     let reopened = try net::tcp_listen("127.0.0.1", 0)
-    let accept_error = reopened.accept(timeout_ms = 1) catch e then
+    let accept_error = reopened.accept(timeout = time::milliseconds(1)) catch e then
         assert(e == io::IoError.TimedOut)
         reopened.close()
         return

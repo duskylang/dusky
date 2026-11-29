@@ -115,7 +115,7 @@ end
 func raw_exchange(port: int, text: string) -> !string
     let conn = try net::tcp_connect("127.0.0.1", port)
     try conn.write(text)
-    let answer = try conn.read_all(timeout_ms = 3000)
+    let answer = try conn.read_all(timeout = time::seconds(3))
     conn.close()
     return answer
 end
@@ -305,10 +305,10 @@ func check_bodies(base: string, port: int) -> !void
 
     let conn = try net::tcp_connect("127.0.0.1", port)
     try conn.write("POST /upload HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\nExpect: 100-continue\r\n\r\n")
-    assert(try conn.read_line(timeout_ms = 3000) == "HTTP/1.1 100 Continue")
-    assert(try conn.read_line(timeout_ms = 3000) == "")
+    assert(try conn.read_line(timeout = time::seconds(3)) == "HTTP/1.1 100 Continue")
+    assert(try conn.read_line(timeout = time::seconds(3)) == "")
     try conn.write("ping")
-    assert(try conn.read_line(timeout_ms = 3000) == "HTTP/1.1 200 OK")
+    assert(try conn.read_line(timeout = time::seconds(3)) == "HTTP/1.1 200 OK")
     conn.close()
 
     let skipped = try raw_exchange(port, "POST /?name=nobody HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\nExpect: 100-continue\r\n\r\n")
@@ -328,7 +328,7 @@ func check_body_limits() -> !void
     assert(try custom.text() == "custom too large")
     let partial = try net::tcp_connect("127.0.0.1", server.port())
     try partial.write("POST /upload?custom=1 HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n0123456789abc")
-    let partial_answer = try partial.read_all(timeout_ms = 3000)
+    let partial_answer = try partial.read_all(timeout = time::seconds(3))
     assert(string::starts_with(partial_answer, "HTTP/1.1 400 Bad Request\r\n"))
     assert(string::contains(partial_answer, "Connection: close"))
     partial.close()
@@ -348,23 +348,23 @@ func check_body_limits() -> !void
 end
 
 func check_timeouts() -> !void
-    let server = try http::listen("127.0.0.1", 0, head_timeout_ms = 200, idle_timeout_ms = 200)
+    let server = try http::listen("127.0.0.1", 0, head_timeout = time::milliseconds(200), idle_timeout = time::milliseconds(200))
     let running = start(server)
     let port = server.port()
 
     let slow = try net::tcp_connect("127.0.0.1", port)
     try slow.write("GET / HTTP/1.1\r\n")
-    let slow_answer = try slow.read_all(timeout_ms = 3000)
+    let slow_answer = try slow.read_all(timeout = time::seconds(3))
     assert(string::starts_with(slow_answer, "HTTP/1.1 408 Request Timeout\r\n"))
     slow.close()
 
     let silent = try net::tcp_connect("127.0.0.1", port)
-    assert(try silent.read_all(timeout_ms = 3000) == "")
+    assert(try silent.read_all(timeout = time::seconds(3)) == "")
     silent.close()
 
     let idle = try net::tcp_connect("127.0.0.1", port)
     try idle.write("GET /?name=idle HTTP/1.1\r\nHost: x\r\n\r\n")
-    let idle_answer = try idle.read_all(timeout_ms = 3000)
+    let idle_answer = try idle.read_all(timeout = time::seconds(3))
     assert(string::ends_with(idle_answer, "hello idle"))
     assert(!string::contains(idle_answer, "Connection: close"))
     idle.close()
@@ -374,7 +374,7 @@ func check_timeouts() -> !void
 end
 
 func check_body_timeout() -> !void
-    let server = try http::listen("127.0.0.1", 0, head_timeout_ms = 200, body_timeout_ms = 200)
+    let server = try http::listen("127.0.0.1", 0, head_timeout = time::milliseconds(200), body_timeout = time::milliseconds(200))
     let running = spawn(func() -> void
         server.serve(func(req: http::Request) -> http::HttpError!http::Response
             if req.path == "/pieces" then
@@ -405,7 +405,7 @@ func check_body_timeout() -> !void
     let started = time::monotonic_ns()
     let stalled = try net::tcp_connect("127.0.0.1", port)
     try stalled.write("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nabc")
-    let stalled_answer = try stalled.read_all(timeout_ms = 3000)
+    let stalled_answer = try stalled.read_all(timeout = time::seconds(3))
     assert(string::starts_with(stalled_answer, "HTTP/1.1 408 Request Timeout\r\n"))
     assert(string::contains(stalled_answer, "Connection: close"))
     assert((time::monotonic_ns() - started) // 1000000 < 2000)
@@ -413,14 +413,14 @@ func check_body_timeout() -> !void
 
     let trickled = try net::tcp_connect("127.0.0.1", port)
     try trickled.write("POST /pieces HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nabc")
-    let trickled_answer = try trickled.read_all(timeout_ms = 3000)
+    let trickled_answer = try trickled.read_all(timeout = time::seconds(3))
     assert(string::starts_with(trickled_answer, "HTTP/1.1 408 Request Timeout\r\n"))
     assert(string::ends_with(trickled_answer, "pieces 3 timed out"))
     trickled.close()
 
     let complete = try net::tcp_connect("127.0.0.1", port)
     try complete.write("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nConnection: close\r\n\r\nxyz")
-    assert(string::ends_with(try complete.read_all(timeout_ms = 3000), "xyz"))
+    assert(string::ends_with(try complete.read_all(timeout = time::seconds(3)), "xyz"))
     complete.close()
 
     server.close()
@@ -437,7 +437,7 @@ func check_shutdown() -> !void
     server.close()
     await(running)
     let mut refused = false
-    http::request("$base/", timeout_ms = 1000) catch e then
+    http::request("$base/", timeout = time::seconds(1)) catch e then
         refused = e == http::HttpError.ConnectionRefused or e == http::HttpError.ConnectionReset
     end
     assert(refused)
@@ -451,7 +451,7 @@ func check_connection_limit() -> !void
     task::sleep(time::milliseconds(50))
     let mut is_answered = false
     let waiting = spawn(func() -> !string
-        let reply = try http::request("http://127.0.0.1:$port/", timeout_ms = 3000)
+        let reply = try http::request("http://127.0.0.1:$port/", timeout = time::seconds(3))
         is_answered = true
         return try reply.text()
     end)
@@ -514,7 +514,7 @@ func check_shutdown_in_flight() -> !void
         task::sleep(time::milliseconds(100))
         server.close()
     end)
-    let slow = try http::request("$base/slow", timeout_ms = 3000)
+    let slow = try http::request("$base/slow", timeout = time::seconds(3))
     assert(try slow.text() == "slow done")
     assert(slow.headers.get("connection") == "close")
     await(closer)

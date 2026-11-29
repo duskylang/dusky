@@ -89,7 +89,7 @@ end
 func raw_exchange(port: int, text: string) -> !string
     let conn = try net::tcp_connect("127.0.0.1", port)
     try conn.write(text)
-    let answer = try conn.read_all(timeout_ms = 3000)
+    let answer = try conn.read_all(timeout = time::seconds(3))
     conn.close()
     return answer
 end

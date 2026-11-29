@@ -1,6 +1,7 @@
 import "std/io"
 import "std/net"
 import "std/fs"
+import "std/time"
 
 func fixture(name: string) -> fs::FsError!string
     return try fs::read("test/fixtures/tls/${name}")
@@ -57,7 +58,7 @@ func main() -> !void
 
     let explicit_server = spawn(func() -> !string
         let conn = try listener.accept()
-        try conn.handshake(timeout_ms = 5000)
+        try conn.handshake(timeout = time::seconds(5))
         try conn.handshake()
         let line = try conn.read_line() orelse "none"
         conn.close()
@@ -87,11 +88,11 @@ func main() -> !void
     let slow_server = spawn(func() -> io::IoError![]string
         let conn = try listener.accept()
         let mut read_error = ""
-        conn.read_line(timeout_ms = 30) catch e then
+        conn.read_line(timeout = time::milliseconds(30)) catch e then
             read_error = io_error_name(e)
         end
         let mut handshake_error = ""
-        conn.handshake(timeout_ms = 50) catch e then
+        conn.handshake(timeout = time::milliseconds(50)) catch e then
             handshake_error = net_error_name(e)
         end
         let mut after_error = ""
@@ -113,7 +114,7 @@ func main() -> !void
     let holder = spawn(func() -> return try hold_until_closed(silent))
     let waiting = try net::tcp_connect("127.0.0.1", silent.port())
     let mut start_error = ""
-    waiting.start_tls("localhost", timeout_ms = 50, ca = ca) catch e then
+    waiting.start_tls("localhost", timeout = time::milliseconds(50), ca = ca) catch e then
         start_error = net_error_name(e)
     end
     assert(start_error == "timed out")
@@ -122,7 +123,7 @@ func main() -> !void
 
     let holder_two = spawn(func() -> return try hold_until_closed(silent))
     let mut connect_error = ""
-    net::tls_connect("127.0.0.1", silent.port(), timeout_ms = 80, ca = ca) catch e then
+    net::tls_connect("127.0.0.1", silent.port(), timeout = time::milliseconds(80), ca = ca) catch e then
         connect_error = net_error_name(e)
     end
     assert(connect_error == "timed out")

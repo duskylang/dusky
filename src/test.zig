@@ -3914,6 +3914,26 @@ test "parser error: when case missing then" {
     try runCaseError("parser/when-case-missing-then.dsk", error.ParserError);
 }
 
+test "parser error: member order struct field after method" {
+    try runCaseError("parser/member-order-struct-field-after-method.dsk", error.ParserError);
+}
+
+test "parser error: member order struct static after field" {
+    try runCaseError("parser/member-order-struct-static-after-field.dsk", error.ParserError);
+}
+
+test "parser error: member order struct schema after method" {
+    try runCaseError("parser/member-order-struct-schema-after-method.dsk", error.ParserError);
+}
+
+test "parser error: member order enum variant after method" {
+    try runCaseError("parser/member-order-enum-variant-after-method.dsk", error.ParserError);
+}
+
+test "parser error: member order union static after variant" {
+    try runCaseError("parser/member-order-union-static-after-variant.dsk", error.ParserError);
+}
+
 test "parser error: float literal with two dots" {
     try runCaseError("parser/float-literal-two-dots.dsk", error.ParserError);
 }

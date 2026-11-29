@@ -891,9 +891,11 @@ pub const Parser = struct {
         var fields: std.ArrayList(ast.Field) = .empty;
         var funcs: std.ArrayList(ast.StatementNode) = .empty;
         var schema_sections: std.ArrayList(ast.SchemaSection) = .empty;
+        var order: MemberOrder = .{ .instance_members = "instance fields" };
 
         while (true) {
             const tk = self.peekCurrent();
+            try self.checkMemberOrder(&order, tk);
             switch (tk.tag) {
                 .schema_kw => try schema_sections.append(self.allocator, try self.parseSchemaSection()),
                 .let_kw => {
@@ -983,15 +985,31 @@ pub const Parser = struct {
         };
     }
 
+    fn checkMemberOrder(self: *Self, order: *MemberOrder, tk: Token) CompileError!void {
+        const section: MemberOrder.Section = switch (tk.tag) {
+            .let_kw => .static_fields,
+            .identifier, .tilde => .instance_members,
+            .schema_kw => .schemas,
+            .func_kw => .methods,
+            else => return,
+        };
+        if (@intFromEnum(section) < @intFromEnum(order.latest)) {
+            return self.err_reporter.memberOutOfOrder(order.sectionName(section), order.sectionName(order.latest), tk.loc);
+        }
+        order.latest = section;
+    }
+
     fn parseEnumDef(self: *Self) CompileError!ast.EnumDef {
         var variants: std.ArrayList(ast.EnumVariant) = .empty;
         var static_fields: std.ArrayList(ast.Field) = .empty;
         var funcs: std.ArrayList(ast.StatementNode) = .empty;
         var schema_sections: std.ArrayList(ast.SchemaSection) = .empty;
         var mode: enum { none, implicit, explicit } = .none;
+        var order: MemberOrder = .{ .instance_members = "variants" };
 
         while (true) {
             const tk = self.peekCurrent();
+            try self.checkMemberOrder(&order, tk);
             switch (tk.tag) {
                 .schema_kw => try schema_sections.append(self.allocator, try self.parseSchemaSection()),
                 .identifier => {
@@ -1067,9 +1085,11 @@ pub const Parser = struct {
         var static_fields: std.ArrayList(ast.Field) = .empty;
         var funcs: std.ArrayList(ast.StatementNode) = .empty;
         var schema_sections: std.ArrayList(ast.SchemaSection) = .empty;
+        var order: MemberOrder = .{ .instance_members = "variants" };
 
         while (true) {
             const tk = self.peekCurrent();
+            try self.checkMemberOrder(&order, tk);
             switch (tk.tag) {
                 .schema_kw => try schema_sections.append(self.allocator, try self.parseSchemaSection()),
                 .identifier => {
@@ -2116,4 +2136,20 @@ pub const Parser = struct {
         return self.tokens[self.cur_index + n];
     }
 
+};
+
+const MemberOrder = struct {
+    const Section = enum { static_fields, instance_members, schemas, methods };
+
+    instance_members: []const u8,
+    latest: Section = .static_fields,
+
+    fn sectionName(self: MemberOrder, section: Section) []const u8 {
+        return switch (section) {
+            .static_fields => "static fields",
+            .instance_members => self.instance_members,
+            .schemas => "schema sections",
+            .methods => "methods",
+        };
+    }
 };

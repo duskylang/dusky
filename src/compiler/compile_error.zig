@@ -85,6 +85,11 @@ pub const CompileErrorReporter = struct {
         return CompileError.ParserError;
     }
 
+    pub fn memberOutOfOrder(self: *Self, member: []const u8, later_member: []const u8, loc: Loc) CompileError {
+        self.log(try allocPrint(self.allocator, "Members are out of order: {s} must come before {s} (order: static fields, then fields or variants, then schema sections, then methods)", .{ member, later_member }), loc);
+        return CompileError.ParserError;
+    }
+
     pub fn stdNeedsModule(self: *Self, loc: Loc) CompileError {
         self.log("'std' is the standard library, not a module: import one of its modules, like \"std/string\"", loc);
         return CompileError.ParserError;

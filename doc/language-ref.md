@@ -392,7 +392,7 @@ end
 io::println(Api.host)
 ```
 
-Members should be written in this order: static fields, then instance fields, then methods. The same order applies to enums and unions. The compiler doesn't check the order yet.
+Members are written in this order: static fields, then instance fields, then `schema` sections, then methods. The same order applies to enums and unions, with variants in place of instance fields. A member out of order is a syntax error.
 
 ### Nested structs
 

@@ -1,0 +1,12 @@
+enum Color
+    Red
+
+    func is_red(self: @) -> bool
+        return self == Color.Red
+    end
+
+    Blue
+end
+
+func main() -> void
+end

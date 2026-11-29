@@ -32,11 +32,13 @@ pub fn main(init: std.process.Init) !void {
     const text = try std.fmt.allocPrint(gpa, "[{s}]", .{joined});
     defer gpa.free(text);
 
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+
     var total: i64 = 0;
     var i: usize = 0;
     while (i < 1000) : (i += 1) {
-        var arena = std.heap.ArenaAllocator.init(gpa);
-        defer arena.deinit();
+        defer _ = arena.reset(.retain_capacity);
         const allocator = arena.allocator();
 
         const records = try std.json.parseFromSliceLeaky([]Record, allocator, text, .{});

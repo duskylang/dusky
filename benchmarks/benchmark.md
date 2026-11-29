@@ -22,13 +22,13 @@ python3 run_benchmarks.py
 | Cores / Threads | 6 cores / 12 threads |
 | CPU max | 4.65 GHz |
 | Memory | 31.2 GiB total |
-| Date | 2026-11-29 06:52 UTC |
+| Date | 2026-11-29 07:07 UTC |
 
 ## Language toolchains
 
 | Language | Version / mode |
 | --- | --- |
-| **Dusky** | **0.17.0-devel (git 1f82acd) — built with Zig 0.16.0, ReleaseFast** |
+| **Dusky** | **0.17.0-devel (git c3de9e7) — built with Zig 0.16.0, ReleaseFast** |
 | Zig (native) | 0.16.0 — native baseline, build-exe -OReleaseFast |
 | Java | openjdk version 25.0.5 2026-10-20 — precompiled with javac, JVM startup included |
 | Node.js | v22.23.1 |
@@ -215,11 +215,11 @@ Expected output: `56833000`
 
 | Language | Mean | Std dev | Min | Max | Relative | Peak mem |
 | --- | --- | --- | --- | --- | --- | --- |
-| **Dusky** | **285.9 ms** | **2.0 ms** | **282.5 ms** | **288.4 ms** | **0.67×** | **6.2 MiB** |
-| Node.js | 409.3 ms | 8.5 ms | 394.3 ms | 422.2 ms | 0.97× | 64.3 MiB |
-| Ruby | 422.2 ms | 4.8 ms | 414.9 ms | 428.7 ms | 1.00× | 15.2 MiB |
-| Zig (native) | 424.1 ms | 2.9 ms | 421.0 ms | 428.7 ms | 1.00× | 1.1 MiB |
-| Python 3 | 732.3 ms | 8.9 ms | 723.7 ms | 747.0 ms | 1.73× | 11.5 MiB |
+| Zig (native) | 279.2 ms | 2.7 ms | 275.3 ms | 284.0 ms | 1.00× | 1.0 MiB |
+| **Dusky** | **285.9 ms** | **2.0 ms** | **282.5 ms** | **288.4 ms** | **1.02×** | **6.2 MiB** |
+| Node.js | 409.3 ms | 8.5 ms | 394.3 ms | 422.2 ms | 1.47× | 64.3 MiB |
+| Ruby | 422.2 ms | 4.8 ms | 414.9 ms | 428.7 ms | 1.51× | 15.2 MiB |
+| Python 3 | 732.3 ms | 8.9 ms | 723.7 ms | 747.0 ms | 2.62× | 11.5 MiB |
 
 ![JSON Encode/Decode](assets/json_codec.png)
 

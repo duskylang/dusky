@@ -38,19 +38,24 @@
 - Allow `json::decode[T]` and `json::decode[ApiResponse[T]]` inside generic functions by checking serializability when the concrete type is known
 - Support `orelse return`, `orelse break`, and `orelse continue` to unwrap nullable values and exit early when they are `null`
 
-## Version 0.19
+## Version 0.19 - Kageyama
 - std::dusk (compiler front-end expose read-only apis)
-- Code Formatter
 - Building a single binary
+- Code Formatter
 - Package Manager
+- Bytecode file generation + caching (Each compilation step)
+
+## Version 0.20 - Shouyou
+- Native SQL Support:
+  - Plan: Postgres, Mysql, Mariadb
+- Worker Threads
+- Improve VM Performance
+- Improve memory usage
+  - Special look at compiler phase
 
 ## Backlog
 
-- Bytecode file generation + caching (Each compilation step)
 - Language Server
 - Fuzz testing
-- Improve memory usage
-- Improve VM Performance
 - Channels between tasks, cancelling a task, timeouts
-- Worker Threads
 

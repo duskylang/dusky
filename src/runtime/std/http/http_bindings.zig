@@ -20,7 +20,6 @@ const bytesArg = native.bytesArg;
 pub const HttpError = http.HttpError;
 pub const error_sets = .{HttpError};
 
-const replacement_character = "\u{FFFD}";
 const user_agent = @tagName(build_zon.name) ++ "-http-client";
 
 pub const bindings = native.BindingMap.initComptime(.{
@@ -267,12 +266,12 @@ fn parseHead(vm: *VM, args: []v.Value) anyerror!NativeResult {
     var reason_start: usize = 0;
     var reason_end: usize = 0;
     http.dusky_http_reason_span(parser, &reason_start, &reason_end);
-    parts[1] = try validText(allocator, head[reason_start..reason_end]);
+    parts[1] = try http.validText(allocator, head[reason_start..reason_end]);
     const offsets = http.dusky_http_header_offsets(parser);
     for (0..header_count) |i| {
         const entry = offsets.?[i * http.offsets_per_header ..][0..http.offsets_per_header];
         parts[2 + i * 2] = head[entry[0]..entry[1]];
-        parts[3 + i * 2] = try validText(allocator, head[entry[2]..entry[3]]);
+        parts[3 + i * 2] = try http.validText(allocator, head[entry[2]..entry[3]]);
     }
     return ok(try vm.allocStringArray(parts));
 }
@@ -301,7 +300,7 @@ fn parseRequestHead(vm: *VM, args: []v.Value) anyerror!NativeResult {
     for (0..header_count) |i| {
         const entry = offsets.?[i * http.offsets_per_header ..][0..http.offsets_per_header];
         parts[4 + i * 2] = head[entry[0]..entry[1]];
-        parts[5 + i * 2] = try validText(allocator, head[entry[2]..entry[3]]);
+        parts[5 + i * 2] = try http.validText(allocator, head[entry[2]..entry[3]]);
     }
     return ok(try vm.allocStringArray(parts));
 }
@@ -347,83 +346,19 @@ fn serverIsClosing(vm: *VM, args: []v.Value) anyerror!NativeResult {
 fn httpDate(vm: *VM, _: []v.Value) anyerror!NativeResult {
     const seconds: u64 = @intCast(@max(@divFloor(try time.wallTimeMilliseconds(vm.io.?), 1000), 0));
     var text: [29]u8 = undefined;
-    return ok(try vm.allocBytesValue(formatHttpDate(seconds, &text), .string));
-}
-
-fn formatHttpDate(seconds: u64, text: *[29]u8) []const u8 {
-    const day_names = [_][]const u8{ "Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed" };
-    const month_names = [_][]const u8{ "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
-    const epoch_seconds: std.time.epoch.EpochSeconds = .{ .secs = seconds };
-    const epoch_day = epoch_seconds.getEpochDay();
-    const year_day = epoch_day.calculateYearDay();
-    const month_day = year_day.calculateMonthDay();
-    const day_seconds = epoch_seconds.getDaySeconds();
-    return std.fmt.bufPrint(text, "{s}, {d:0>2} {s} {d} {d:0>2}:{d:0>2}:{d:0>2} GMT", .{
-        day_names[epoch_day.day % 7],
-        month_day.day_index + 1,
-        month_names[month_day.month.numeric() - 1],
-        year_day.year,
-        day_seconds.getHoursIntoDay(),
-        day_seconds.getMinutesIntoHour(),
-        day_seconds.getSecondsIntoMinute(),
-    }) catch unreachable;
-}
-
-fn validText(allocator: std.mem.Allocator, bytes: []const u8) ![]const u8 {
-    if (std.unicode.utf8ValidateSlice(bytes)) {
-        return bytes;
-    }
-    var text: std.ArrayList(u8) = .empty;
-    var index: usize = 0;
-    while (index < bytes.len) {
-        const length = std.unicode.utf8ByteSequenceLength(bytes[index]) catch 0;
-        const is_valid_sequence = length > 0 and index + length <= bytes.len and std.unicode.utf8ValidateSlice(bytes[index .. index + length]);
-        if (!is_valid_sequence) {
-            try text.appendSlice(allocator, replacement_character);
-            index += 1;
-            continue;
-        }
-        try text.appendSlice(allocator, bytes[index .. index + length]);
-        index += length;
-    }
-    return text.items;
+    return ok(try vm.allocBytesValue(http.formatHttpDate(seconds, &text), .string));
 }
 
 fn isMethod(_: *VM, args: []v.Value) anyerror!NativeResult {
-    const method = bytesArg(args, 0);
-    for (method) |char| {
-        if (!isTokenCharacter(char) or std.ascii.isLower(char)) {
-            return ok(.{ .bool = false });
-        }
-    }
-    return ok(.{ .bool = method.len > 0 });
+    return ok(.{ .bool = http.isValidMethod(bytesArg(args, 0)) });
 }
 
 fn isHeaderName(_: *VM, args: []v.Value) anyerror!NativeResult {
-    const name = bytesArg(args, 0);
-    for (name) |char| {
-        if (!isTokenCharacter(char)) {
-            return ok(.{ .bool = false });
-        }
-    }
-    return ok(.{ .bool = name.len > 0 });
-}
-
-fn isTokenCharacter(char: u8) bool {
-    if (std.ascii.isAlphanumeric(char)) {
-        return true;
-    }
-    return std.mem.indexOfScalar(u8, "!#$%&'*+-.^_`|~", char) != null;
+    return ok(.{ .bool = http.isValidHeaderName(bytesArg(args, 0)) });
 }
 
 fn isHeaderValue(_: *VM, args: []v.Value) anyerror!NativeResult {
-    for (bytesArg(args, 0)) |char| {
-        const is_control = (char < ' ' and char != '\t') or char == 0x7f;
-        if (is_control) {
-            return ok(.{ .bool = false });
-        }
-    }
-    return ok(.{ .bool = true });
+    return ok(.{ .bool = http.isValidHeaderValue(bytesArg(args, 0)) });
 }
 
 fn base64(vm: *VM, args: []v.Value) anyerror!NativeResult {
@@ -454,25 +389,7 @@ fn hostSlotTake(vm: *VM, args: []v.Value) anyerror!NativeResult {
 }
 
 fn isLoopbackHost(_: *VM, args: []v.Value) anyerror!NativeResult {
-    const raw = bytesArg(args, 0);
-    const host = if (std.mem.endsWith(u8, raw, ".")) raw[0 .. raw.len - 1] else raw;
-    if (std.ascii.eqlIgnoreCase(host, "localhost")) {
-        return ok(.{ .bool = true });
-    }
-    if (host.len > ".localhost".len and std.ascii.endsWithIgnoreCase(host, ".localhost")) {
-        return ok(.{ .bool = true });
-    }
-    if (std.Io.net.Ip4Address.parse(host, 0)) |ip4| {
-        return ok(.{ .bool = ip4.bytes[0] == 127 });
-    } else |_| {}
-    const unbracketed = if (host.len >= 2 and host[0] == '[' and host[host.len - 1] == ']') host[1 .. host.len - 1] else host;
-    if (std.Io.net.Ip6Address.parse(unbracketed, 0)) |ip6| {
-        const b = ip6.bytes;
-        const is_v6_loopback = std.mem.eql(u8, b[0..15], &([_]u8{0} ** 15)) and b[15] == 1;
-        const is_v4_mapped_loopback = std.mem.eql(u8, b[0..10], &([_]u8{0} ** 10)) and b[10] == 0xff and b[11] == 0xff and b[12] == 127;
-        return ok(.{ .bool = is_v6_loopback or is_v4_mapped_loopback });
-    } else |_| {}
-    return ok(.{ .bool = false });
+    return ok(.{ .bool = http.isLoopbackHost(bytesArg(args, 0)) });
 }
 
 fn hostSlotRelease(vm: *VM, args: []v.Value) anyerror!NativeResult {
@@ -511,10 +428,10 @@ fn streamHasFinalStatus(vm: *VM, args: []v.Value) anyerror!NativeResult {
 
 fn encodedUrl(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const text = bytesArg(args, 0);
-    const rest_start = urlPathStart(text);
+    const rest_start = http.urlPathStart(text);
     var extra: usize = 0;
     for (text[rest_start..]) |byte| {
-        if (needsUrlEscape(byte)) {
+        if (http.needsUrlEscape(byte)) {
             extra += 2;
         }
     }
@@ -527,7 +444,7 @@ fn encodedUrl(vm: *VM, args: []v.Value) anyerror!NativeResult {
     @memcpy(encoded[0..rest_start], text[0..rest_start]);
     var at = rest_start;
     for (text[rest_start..]) |byte| {
-        if (!needsUrlEscape(byte)) {
+        if (!http.needsUrlEscape(byte)) {
             encoded[at] = byte;
             at += 1;
             continue;
@@ -539,20 +456,6 @@ fn encodedUrl(vm: *VM, args: []v.Value) anyerror!NativeResult {
         at += 3;
     }
     return ok(try vm.allocBytesValue(encoded, .string));
-}
-
-fn urlPathStart(text: []const u8) usize {
-    const scheme_end = std.mem.indexOf(u8, text, "://") orelse return 0;
-    const authority_start = scheme_end + 3;
-    const authority_end = std.mem.indexOfAnyPos(u8, text, authority_start, "/?#") orelse return text.len;
-    return authority_end;
-}
-
-fn needsUrlEscape(byte: u8) bool {
-    if (byte <= 0x20 or byte >= 0x7f) {
-        return true;
-    }
-    return std.mem.indexOfScalar(u8, "\"<>\\^`{|}", byte) != null;
 }
 
 fn invalidCompressionLevel(_: *VM, args: []v.Value) anyerror!NativeResult {

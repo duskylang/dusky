@@ -221,5 +221,5 @@ fn onLoadDone(work: *uv.Request, _: c_int) callconv(.c) void {
     const event_loop = job.event_loop;
     event_loop.pending_operations -= 1;
     if (event_loop.is_shutting_down) return;
-    event_loop.trust_store.finishLoading(event_loop, &job.bundle);
+    event_loop.net.trust_store.finishLoading(event_loop, &job.bundle);
 }

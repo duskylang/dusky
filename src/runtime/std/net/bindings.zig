@@ -77,7 +77,7 @@ fn timeoutArg(timeout_ms: i64) ?u64 {
 }
 
 fn listenerAccept(vm: *VM, args: []v.Value) anyerror!NativeResult {
-    const listener = vm.event_loop.listenerAt(args[0].int64) orelse return fail(IoError.Closed);
+    const listener = vm.event_loop.net.listenerAt(args[0].int64) orelse return fail(IoError.Closed);
     if (listener.waiter != null) {
         return fail(IoError.Busy);
     }
@@ -94,12 +94,12 @@ fn listenerAccept(vm: *VM, args: []v.Value) anyerror!NativeResult {
 }
 
 fn listenerPort(vm: *VM, args: []v.Value) anyerror!NativeResult {
-    const listener = vm.event_loop.listenerAt(args[0].int64) orelse return ok(.{ .int64 = 0 });
+    const listener = vm.event_loop.net.listenerAt(args[0].int64) orelse return ok(.{ .int64 = 0 });
     return ok(.{ .int64 = listener.port() });
 }
 
 fn listenerClose(vm: *VM, args: []v.Value) anyerror!NativeResult {
-    vm.event_loop.closeListener(args[0].int64);
+    vm.event_loop.net.closeListener(args[0].int64);
     return ok(.{ .null = {} });
 }
 
@@ -125,7 +125,7 @@ fn loadCertificate(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const certificate = tls_layer.ServerCertificate.create(allocator, bytesArg(args, 0), bytesArg(args, 1)) catch |failure| {
         return fail(if (failure == error.InvalidCertificate) NetError.InvalidCertificate else NetError.Other);
     };
-    const certificate_id = vm.event_loop.addCertificate(certificate) catch {
+    const certificate_id = vm.event_loop.net.addCertificate(vm.event_loop.allocator, certificate) catch {
         certificate.release(allocator);
         return fail(NetError.Other);
     };
@@ -133,8 +133,8 @@ fn loadCertificate(vm: *VM, args: []v.Value) anyerror!NativeResult {
 }
 
 fn listenerUseTls(vm: *VM, args: []v.Value) anyerror!NativeResult {
-    const listener = vm.event_loop.listenerAt(args[0].int64) orelse return fail(NetError.Other);
-    const certificate = vm.event_loop.certificateAt(args[1].int64) orelse return fail(NetError.InvalidCertificate);
+    const listener = vm.event_loop.net.listenerAt(args[0].int64) orelse return fail(NetError.Other);
+    const certificate = vm.event_loop.net.certificateAt(args[1].int64) orelse return fail(NetError.InvalidCertificate);
     listener.setTlsCertificate(certificate);
     return ok(.{ .null = {} });
 }
@@ -179,7 +179,7 @@ fn startClientTls(vm: *VM, stream: *Stream, args: []v.Value, is_tunneled: bool) 
 }
 
 fn startWithSystemRoots(vm: *VM, stream: *Stream, current: *TaskState, stream_id: i64, host: []const u8, timeout_ms: ?u64, is_tunneled: bool) anyerror!NativeResult {
-    const trust_store = &vm.event_loop.trust_store;
+    const trust_store = &vm.event_loop.net.trust_store;
     if (trust_store.config) |config| {
         const wait = stream.startClientTls(current, config, false, host, timeout_ms, is_tunneled) catch return fail(NetError.Other);
         return handshakeResult(current, wait);
@@ -201,7 +201,7 @@ fn streamAcceptTls(vm: *VM, args: []v.Value) anyerror!NativeResult {
     if (stream.waiter != null) {
         return fail(NetError.HandshakeFailed);
     }
-    const certificate = vm.event_loop.certificateAt(args[1].int64) orelse return fail(NetError.InvalidCertificate);
+    const certificate = vm.event_loop.net.certificateAt(args[1].int64) orelse return fail(NetError.InvalidCertificate);
     const current = vm.running_task.?;
     const wait = stream.startServerTls(current, certificate, timeoutArg(args[2].int64)) catch return fail(NetError.Other);
     return handshakeResult(current, wait);

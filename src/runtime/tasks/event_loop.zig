@@ -7,13 +7,12 @@ const FsJob = @import("../std/fs/fs_job.zig").FsJob;
 const Stream = @import("../std/io/stream.zig").Stream;
 const Listener = @import("../std/net/tcp.zig").Listener;
 const OpenRequest = @import("../std/net/tcp.zig").OpenRequest;
-const ServerCertificate = @import("../std/net/tls_layer.zig").ServerCertificate;
+const Network = @import("../std/net/net_ev.zig").Network;
 const Compressions = @import("../std/compression/compression_ev.zig").Compressions;
 const HttpConnections = @import("../std/http/http_ev.zig").HttpConnections;
 const SlotWaiter = @import("../std/http/http_ev.zig").SlotWaiter;
 const ResourceRegistry = @import("loop/resource_registry.zig").ResourceRegistry;
 const SlotTable = @import("loop/slot_table.zig").SlotTable;
-const TrustStore = @import("../std/net/trust_store.zig").TrustStore;
 const Process = @import("../std/process/process.zig").Process;
 const process_runtime = @import("../std/process/process.zig");
 const Subscription = @import("../std/os/signal.zig").Subscription;
@@ -39,11 +38,9 @@ pub const EventLoop = struct {
 
     processes: SlotTable(Process) = .{},
     streams: SlotTable(Stream) = .{},
-    listeners: SlotTable(Listener) = .{},
-    certificates: SlotTable(ServerCertificate) = .{},
     signal_subscriptions: SlotTable(Subscription) = .{},
 
-    trust_store: TrustStore = .{},
+    net: Network = .{},
     http: HttpConnections = .{},
     resources: ResourceRegistry = .{},
     compression: Compressions = .{},
@@ -85,13 +82,9 @@ pub const EventLoop = struct {
             const stream = entry orelse continue;
             stream.releaseAtExit();
         }
-        for (self.listeners.entries.items) |entry| {
-            const listener = entry orelse continue;
-            listener.releaseAtExit();
-        }
+        self.net.releaseListenersAtExit();
         defer self.streams.deinit(self.allocator);
-        defer self.listeners.deinit(self.allocator);
-        defer self.freeCertificates();
+        defer self.net.deinit(self.allocator);
         defer self.http.deinit(self.allocator);
         defer self.compression.deinit(self.allocator);
         defer self.resources.deinit(self.allocator);
@@ -193,14 +186,14 @@ pub const EventLoop = struct {
                 }
                 self.closeStream(slot.table_id);
             },
-            .listener => self.closeListener(slot.table_id),
+            .listener => self.net.closeListener(slot.table_id),
             .compression => self.compression.closeStream(self.allocator, slot.table_id),
             .process => {
                 const process = self.processAt(slot.table_id) orelse return;
                 process.releaseOnceExited();
             },
             .signal => self.closeSignal(slot.table_id),
-            .certificate => self.closeCertificate(slot.table_id),
+            .certificate => self.net.closeCertificate(self.allocator, slot.table_id),
             .database => {
                 _ = self.sqlite.close(self, null, null, slot.table_id) catch false;
             },
@@ -290,46 +283,6 @@ pub const EventLoop = struct {
             return null;
         }
         return process;
-    }
-
-    pub fn openListener(self: *Self, scheduler: *Scheduler) !i64 {
-        const loop = try self.ensureLoopStarted();
-        try self.listeners.reserve(self.allocator);
-        const listener = try Listener.create(self.allocator, self, scheduler, loop);
-        const listener_id = self.listeners.addAssumeCapacity(listener);
-        return listener_id;
-    }
-
-    pub fn addCertificate(self: *Self, certificate: *ServerCertificate) !i64 {
-        try self.certificates.reserve(self.allocator);
-        return self.certificates.addAssumeCapacity(certificate);
-    }
-
-    pub fn certificateAt(self: *Self, certificate_id: i64) ?*ServerCertificate {
-        return self.certificates.get(certificate_id);
-    }
-
-    pub fn closeCertificate(self: *Self, certificate_id: i64) void {
-        const certificate = self.certificates.remove(certificate_id) orelse return;
-        certificate.release(self.allocator);
-    }
-
-    fn freeCertificates(self: *Self) void {
-        for (self.certificates.entries.items) |entry| {
-            const certificate = entry orelse continue;
-            certificate.release(self.allocator);
-        }
-        self.certificates.deinit(self.allocator);
-        self.trust_store.deinit(self.allocator);
-    }
-
-    pub fn closeListener(self: *Self, listener_id: i64) void {
-        const listener = self.listeners.remove(listener_id) orelse return;
-        listener.close();
-    }
-
-    pub fn listenerAt(self: *Self, listener_id: i64) ?*Listener {
-        return self.listeners.get(listener_id);
     }
 
     pub fn closeStream(self: *Self, stream_id: i64) void {

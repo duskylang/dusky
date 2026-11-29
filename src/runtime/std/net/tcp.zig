@@ -202,10 +202,10 @@ pub const OpenRequest = struct {
     }
 
     fn listenOn(self: *Self, address: *const uv.SocketAddress, options: ListenOptions) OpenProgress {
-        const listener_id = self.event_loop.openListener(self.scheduler) catch return .{ .failed = .Other };
-        const listener = self.event_loop.listenerAt(listener_id).?;
+        const listener_id = self.event_loop.net.openListener(self.event_loop, self.scheduler) catch return .{ .failed = .Other };
+        const listener = self.event_loop.net.listenerAt(listener_id).?;
         if (listener.bindAndListen(address, options)) |failure| {
-            self.event_loop.closeListener(listener_id);
+            self.event_loop.net.closeListener(listener_id);
             return .{ .failed = failure };
         }
         return .{ .opened = listener_id };

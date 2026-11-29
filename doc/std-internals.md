@@ -48,7 +48,7 @@ How the standard library's modules work inside the runtime: fs jobs on libuv's t
 | `src/runtime/std/sqlite/sqlite_api.zig` | SQLite's C API, declared by hand (no `@cImport`) (section 15) |
 | `src/runtime/std/sqlite/sqlite_ev.zig` | `Databases` (`EventLoop.sqlite`: the connection and result tables), `Connection` and its queue of `Operation`s run on a worker pool, operation timers (section 15) |
 | `src/runtime/std/sqlite/sqlite.zig` | The types the natives share (`SqliteError`, `OpenSettings`, `Param`, `ResultSet`, `Failure`), the per-connection `StatementCache` and the statement helpers (section 15) |
-| `src/runtime/builtins/std/*.dsk`, `src/runtime/std/*/bindings.zig` | Each module's Dusky code and natives |
+| `src/runtime/std/*/*.dsk`, `src/runtime/std/*/*_bindings.zig` | Each module's Dusky code and natives |
 
 Every module is a `.dsk` file with the Dusky side (structs, methods, functions written in Dusky) and a `.zig` file with its natives and `bindings` (see [vm-internals.md](vm-internals.md) section 7.3). Natives that wait park the calling task and are woken from libuv callbacks ([vm-internals.md](vm-internals.md) section 11.3).
 

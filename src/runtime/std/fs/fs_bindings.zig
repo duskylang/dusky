@@ -1,6 +1,6 @@
 const std = @import("std");
 const v = @import("../../value.zig");
-const io = @import("../io/bindings.zig");
+const io = @import("../io/io_bindings.zig");
 const Stream = @import("../io/stream.zig").Stream;
 const VM = @import("../../vm.zig").VM;
 const native = @import("../../builtins/native.zig");

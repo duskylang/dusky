@@ -1,5 +1,5 @@
 const uv = @import("../../tasks/loop/uv.zig");
-const HandleOwner = @import("../../tasks/event_loop.zig").HandleOwner;
+const HandleOwner = @import("../../tasks/loop/handle_owner.zig").HandleOwner;
 const TaskState = @import("../../tasks/scheduler.zig").TaskState;
 const WakeResult = @import("../../tasks/scheduler.zig").WakeResult;
 const Stream = @import("stream.zig").Stream;

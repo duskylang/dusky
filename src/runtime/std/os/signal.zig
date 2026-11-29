@@ -2,8 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const uv = @import("../../tasks/loop/uv.zig");
 const EventLoop = @import("../../tasks/event_loop.zig").EventLoop;
-const HandleOwner = @import("../../tasks/event_loop.zig").HandleOwner;
-const onHandleClosed = @import("../../tasks/event_loop.zig").onHandleClosed;
+const HandleOwner = @import("../../tasks/loop/handle_owner.zig").HandleOwner;
 const Scheduler = @import("../../tasks/scheduler.zig").Scheduler;
 const TaskState = @import("../../tasks/scheduler.zig").TaskState;
 const v = @import("../../value.zig");
@@ -39,7 +38,7 @@ pub const Subscription = struct {
         uv.uv_handle_set_data(self.handle(), &self.owner);
         if (uv.uv_signal_start(self.handle(), onSignal, number) < 0) {
             self.is_closing = true;
-            uv.uv_close(self.handle(), onHandleClosed);
+            uv.uv_close(self.handle(), HandleOwner.onClosed);
             return error.SignalStartFailed;
         }
         uv.uv_unref(self.handle());
@@ -83,7 +82,7 @@ pub const Subscription = struct {
                 };
             }
         }
-        uv.uv_close(self.handle(), onHandleClosed);
+        uv.uv_close(self.handle(), HandleOwner.onClosed);
     }
 
     fn handle(self: *Subscription) *uv.Handle {

@@ -5,8 +5,7 @@ const uv = @import("../../tasks/loop/uv.zig");
 const v = @import("../../value.zig");
 const RuntimeErrorReporter = @import("../../runtime_error.zig").RuntimeErrorReporter;
 const EventLoop = @import("../../tasks/event_loop.zig").EventLoop;
-const HandleOwner = @import("../../tasks/event_loop.zig").HandleOwner;
-const onHandleClosed = @import("../../tasks/event_loop.zig").onHandleClosed;
+const HandleOwner = @import("../../tasks/loop/handle_owner.zig").HandleOwner;
 const Scheduler = @import("../../tasks/scheduler.zig").Scheduler;
 const TaskState = @import("../../tasks/scheduler.zig").TaskState;
 const WakeResult = @import("../../tasks/scheduler.zig").WakeResult;
@@ -323,7 +322,7 @@ pub const OperationTimer = struct {
         uv.uv_handle_set_data(handle, &entry.owner);
         uv.uv_update_time(loop);
         if (uv.uv_timer_start(handle, onOperationTimeout, @intCast(timeout_ms), 0) != 0) {
-            uv.uv_close(handle, onHandleClosed);
+            uv.uv_close(handle, HandleOwner.onClosed);
             return error.TimerFailed;
         }
         event_loop.pending_operations += 1;
@@ -345,7 +344,7 @@ fn onOperationTimeout(handle: *uv.Handle) callconv(.c) void {
     const entry: *OperationTimer = @alignCast(@fieldParentPtr("owner", HandleOwner.of(handle)));
     const event_loop = entry.event_loop;
     event_loop.pending_operations -= 1;
-    uv.uv_close(handle, onHandleClosed);
+    uv.uv_close(handle, HandleOwner.onClosed);
     const operation = entry.operation orelse return;
     entry.operation = null;
     operation.timer = null;
@@ -417,7 +416,7 @@ const Operation = struct {
         entry.operation = null;
         _ = uv.uv_timer_stop(entry.timer());
         self.event_loop.pending_operations -= 1;
-        uv.uv_close(entry.timer(), onHandleClosed);
+        uv.uv_close(entry.timer(), HandleOwner.onClosed);
     }
 
     fn destroy(self: *Operation) void {

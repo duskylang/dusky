@@ -1,9 +1,7 @@
 const std = @import("std");
 const uv = @import("uv.zig");
-const event_loop_module = @import("../event_loop.zig");
-const EventLoop = event_loop_module.EventLoop;
-const HandleOwner = event_loop_module.HandleOwner;
-const onHandleClosed = event_loop_module.onHandleClosed;
+const EventLoop = @import("../event_loop.zig").EventLoop;
+const HandleOwner = @import("handle_owner.zig").HandleOwner;
 const WorkerPool = @import("worker_pool.zig").WorkerPool;
 const Job = @import("worker_pool.zig").Job;
 
@@ -36,7 +34,7 @@ pub const WorkerDispatch = struct {
         uv.uv_unref(dispatch.asyncHandle());
         dispatch.pool = WorkerPool.create(allocator, options, .{ .context = dispatch, .notify = notifyLoop }) catch |failure| {
             dispatch.is_shut_down = true;
-            uv.uv_close(dispatch.asyncHandle(), onHandleClosed);
+            uv.uv_close(dispatch.asyncHandle(), HandleOwner.onClosed);
             return failure;
         };
         return dispatch;
@@ -66,7 +64,7 @@ pub const WorkerDispatch = struct {
         self.is_shut_down = true;
         self.pool.?.stopAndJoin();
         self.finishCompleted(.discard);
-        uv.uv_close(self.asyncHandle(), onHandleClosed);
+        uv.uv_close(self.asyncHandle(), HandleOwner.onClosed);
     }
 
     fn onAsync(handle: *uv.Handle) callconv(.c) void {

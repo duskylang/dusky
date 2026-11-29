@@ -2,11 +2,10 @@ const std = @import("std");
 const uv = @import("../../tasks/loop/uv.zig");
 const v = @import("../../value.zig");
 const EventLoop = @import("../../tasks/event_loop.zig").EventLoop;
-const HandleOwner = @import("../../tasks/event_loop.zig").HandleOwner;
+const HandleOwner = @import("../../tasks/loop/handle_owner.zig").HandleOwner;
 const Scheduler = @import("../../tasks/scheduler.zig").Scheduler;
 const TaskState = @import("../../tasks/scheduler.zig").TaskState;
 const WakeResult = @import("../../tasks/scheduler.zig").WakeResult;
-const onHandleClosed = @import("../../tasks/event_loop.zig").onHandleClosed;
 const tls = @import("../net/tls.zig");
 const TlsLayer = @import("../net/tls_layer.zig").TlsLayer;
 const ServerCertificate = @import("../net/tls_layer.zig").ServerCertificate;
@@ -221,19 +220,19 @@ pub const Stream = struct {
         self.releaseHostSlot();
         if (self.handle_memory.len > 0) {
             self.stopReading();
-            uv.uv_close(self.uvHandle(), onHandleClosed);
+            uv.uv_close(self.uvHandle(), HandleOwner.onClosed);
         }
         if (self.timer_memory.len > 0) {
             self.stopTimer();
-            uv.uv_close(self.timerHandle(), onHandleClosed);
+            uv.uv_close(self.timerHandle(), HandleOwner.onClosed);
         }
         if (self.handshake_timer_memory.len > 0) {
             stream_tls.stopHandshakeTimer(self);
-            uv.uv_close(stream_tls.handshakeTimerHandle(self), onHandleClosed);
+            uv.uv_close(stream_tls.handshakeTimerHandle(self), HandleOwner.onClosed);
         }
         if (self.write_timer_memory.len > 0) {
             self.stopWriteTimer();
-            uv.uv_close(self.writeTimerHandle(), onHandleClosed);
+            uv.uv_close(self.writeTimerHandle(), HandleOwner.onClosed);
         }
         self.releaseIfDone();
     }

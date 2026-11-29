@@ -1,7 +1,6 @@
 const std = @import("std");
 const uv = @import("../../tasks/loop/uv.zig");
-const HandleOwner = @import("../../tasks/event_loop.zig").HandleOwner;
-const onHandleClosed = @import("../../tasks/event_loop.zig").onHandleClosed;
+const HandleOwner = @import("../../tasks/loop/handle_owner.zig").HandleOwner;
 
 const handle_alignment = std.mem.Alignment.@"16";
 
@@ -52,7 +51,7 @@ pub const TerminalOutput = struct {
     pub fn close(self: *Self) void {
         if (self.is_closing) return;
         self.is_closing = true;
-        uv.uv_close(self.uvHandle(), onHandleClosed);
+        uv.uv_close(self.uvHandle(), HandleOwner.onClosed);
     }
 
     fn uvHandle(self: *Self) *uv.Handle {

@@ -2,8 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const uv = @import("../../tasks/loop/uv.zig");
 const EventLoop = @import("../../tasks/event_loop.zig").EventLoop;
-const HandleOwner = @import("../../tasks/event_loop.zig").HandleOwner;
-const onHandleClosed = @import("../../tasks/event_loop.zig").onHandleClosed;
+const HandleOwner = @import("../../tasks/loop/handle_owner.zig").HandleOwner;
 const Scheduler = @import("../../tasks/scheduler.zig").Scheduler;
 const TaskState = @import("../../tasks/scheduler.zig").TaskState;
 const WakeResult = @import("../../tasks/scheduler.zig").WakeResult;
@@ -231,7 +230,7 @@ pub const OpenRequest = struct {
         self.is_finished = true;
         if (self.timer_state == .open) {
             self.timer_state = .closing;
-            uv.uv_close(self.timerHandle(), onHandleClosed);
+            uv.uv_close(self.timerHandle(), HandleOwner.onClosed);
         }
         self.destroyIfDone();
     }
@@ -545,9 +544,9 @@ pub const Listener = struct {
         }
         self.ready_connections.clearRetainingCapacity();
         self.is_closed = true;
-        uv.uv_close(self.uvHandle(), onHandleClosed);
+        uv.uv_close(self.uvHandle(), HandleOwner.onClosed);
         if (self.timer_memory.len > 0) {
-            uv.uv_close(self.timerHandle(), onHandleClosed);
+            uv.uv_close(self.timerHandle(), HandleOwner.onClosed);
         }
     }
 

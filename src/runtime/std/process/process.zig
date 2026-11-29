@@ -1,8 +1,7 @@
 const std = @import("std");
 const uv = @import("../../tasks/loop/uv.zig");
 const EventLoop = @import("../../tasks/event_loop.zig").EventLoop;
-const HandleOwner = @import("../../tasks/event_loop.zig").HandleOwner;
-const onHandleClosed = @import("../../tasks/event_loop.zig").onHandleClosed;
+const HandleOwner = @import("../../tasks/loop/handle_owner.zig").HandleOwner;
 const Scheduler = @import("../../tasks/scheduler.zig").Scheduler;
 const TaskState = @import("../../tasks/scheduler.zig").TaskState;
 const WakeResult = @import("../../tasks/scheduler.zig").WakeResult;
@@ -88,7 +87,7 @@ pub const Process = struct {
         self.open_handles += 1;
         uv.uv_handle_set_data(self.handle(), &self.owner);
         if (status < 0) {
-            uv.uv_close(self.handle(), onHandleClosed);
+            uv.uv_close(self.handle(), HandleOwner.onClosed);
             return statusFailure(status);
         }
         self.has_spawned = true;
@@ -204,7 +203,7 @@ pub const Process = struct {
         if (memory.len == 0) return;
         const timer_handle: *uv.Handle = @ptrCast(memory.ptr);
         if (uv.uv_is_closing(timer_handle) == 0) {
-            uv.uv_close(timer_handle, onHandleClosed);
+            uv.uv_close(timer_handle, HandleOwner.onClosed);
         }
     }
 
@@ -454,7 +453,7 @@ const CapturePipe = struct {
         if (self.memory.len == 0) return;
         if (uv.uv_is_closing(self.handle()) != 0) return;
         _ = uv.uv_read_stop(self.handle());
-        uv.uv_close(self.handle(), onHandleClosed);
+        uv.uv_close(self.handle(), HandleOwner.onClosed);
     }
 
     fn onClosed(self: *CapturePipe) void {
@@ -503,7 +502,7 @@ fn onExit(handle: *uv.Handle, status: i64, signal: c_int) callconv(.c) void {
     if (!self.is_captured) {
         Process.stopTimer(self.lifetime_timer_memory, &self.is_lifetime_timer_running);
     }
-    uv.uv_close(handle, onHandleClosed);
+    uv.uv_close(handle, HandleOwner.onClosed);
     self.completeIfReady();
     const should_release = self.should_release_on_exit and !self.is_released;
     if (should_release) {

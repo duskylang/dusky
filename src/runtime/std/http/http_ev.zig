@@ -2,8 +2,7 @@ const std = @import("std");
 const uv = @import("../../tasks/loop/uv.zig");
 const v = @import("../../value.zig");
 const EventLoop = @import("../../tasks/event_loop.zig").EventLoop;
-const HandleOwner = @import("../../tasks/event_loop.zig").HandleOwner;
-const onHandleClosed = @import("../../tasks/event_loop.zig").onHandleClosed;
+const HandleOwner = @import("../../tasks/loop/handle_owner.zig").HandleOwner;
 const Scheduler = @import("../../tasks/scheduler.zig").Scheduler;
 const TaskState = @import("../../tasks/scheduler.zig").TaskState;
 const WakeResult = @import("../../tasks/scheduler.zig").WakeResult;
@@ -74,7 +73,7 @@ pub const HttpConnections = struct {
         }
         _ = uv.uv_timer_stop(waiter.timer());
         event_loop.pending_operations -= 1;
-        uv.uv_close(waiter.timer(), onHandleClosed);
+        uv.uv_close(waiter.timer(), HandleOwner.onClosed);
     }
 
     pub fn addServer(self: *Self, allocator: std.mem.Allocator) !i64 {
@@ -136,5 +135,5 @@ fn onSlotTimeout(handle: *uv.Handle) callconv(.c) void {
     waiter.scheduler.wake(waiter.task, failure) catch |wake_failure| {
         event_loop.callback_failure = wake_failure;
     };
-    uv.uv_close(handle, onHandleClosed);
+    uv.uv_close(handle, HandleOwner.onClosed);
 }

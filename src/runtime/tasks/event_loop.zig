@@ -1,5 +1,6 @@
 const std = @import("std");
 const uv = @import("loop/uv.zig");
+const HandleOwner = @import("loop/handle_owner.zig").HandleOwner;
 const v = @import("../value.zig");
 const Stream = @import("../std/io/stream.zig").Stream;
 const Network = @import("../std/net/net_ev.zig").Network;
@@ -160,31 +161,7 @@ pub const EventLoop = struct {
     }
 };
 
-pub const HandleOwner = struct {
-    on_close: *const fn (*HandleOwner) void,
-
-    pub fn init(comptime Owner: type, comptime field: []const u8, comptime on_close: fn (*Owner) void) HandleOwner {
-        return .{
-            .on_close = struct {
-                fn close(owner: *HandleOwner) void {
-                    const target: *Owner = @alignCast(@fieldParentPtr(field, owner));
-                    on_close(target);
-                }
-            }.close,
-        };
-    }
-
-    pub fn of(handle: *uv.Handle) *HandleOwner {
-        return @ptrCast(@alignCast(uv.uv_handle_get_data(handle).?));
-    }
-};
-
 fn closeLeftoverHandle(handle: *uv.Handle, _: ?*anyopaque) callconv(.c) void {
     if (uv.uv_is_closing(handle) != 0) return;
-    uv.uv_close(handle, onHandleClosed);
-}
-
-pub fn onHandleClosed(handle: *uv.Handle) callconv(.c) void {
-    const owner = HandleOwner.of(handle);
-    owner.on_close(owner);
+    uv.uv_close(handle, HandleOwner.onClosed);
 }

@@ -1,6 +1,6 @@
 const std = @import("std");
 const uv = @import("../../tasks/loop/uv.zig");
-const HandleOwner = @import("../../tasks/event_loop.zig").HandleOwner;
+const HandleOwner = @import("../../tasks/loop/handle_owner.zig").HandleOwner;
 const Stream = @import("stream.zig").Stream;
 const stream_read = @import("stream_read.zig");
 const BodyRead = stream_read.BodyRead;

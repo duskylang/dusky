@@ -6505,6 +6505,7 @@ pub const SemaAnalyzer = struct {
     fn planStructure(self: *Self, type_id: tt.TypeId, schema: tt.TypeId, struct_def: tt.Struct, path: []const u8, loc: err.Loc) CompileError!ir.PlanStructure {
         const rules = try self.validatedRules(type_id, schema);
         const case = self.caseOf(schema);
+        const schema_omits_null = if (self.schemaEntryOf(schema)) |entry| entry.omits_null else false;
         var fields: std.ArrayList(ir.PlanField) = .empty;
         var skipped: std.ArrayList(ir.PlanSkip) = .empty;
         for (struct_def.fields_in_order, 0..) |field, i| {
@@ -6520,10 +6521,11 @@ pub const SemaAnalyzer = struct {
             }
             const proxy: ?usize = if (naming.via) |rule| try self.resolveProxy(rule, rules.get(field.identifier).?.module, self.nonNullType(field.type_id), false) else null;
             const field_plan_type = if (proxy) |index| try self.proxiedFieldType(field.type_id, self.proxies.items[index].proxy_type) else field.type_id;
+            const is_nullable = self.type_table.getTypePtrById(field.type_id).is_nullable;
             try fields.append(self.allocator, .{
                 .name = naming.name,
                 .aliases = naming.aliases,
-                .omits_null = naming.omits_null,
+                .omits_null = naming.omits_null or (schema_omits_null and is_nullable),
                 .field_index = @intCast(i),
                 .plan = try self.planIndex(field_plan_type, schema, field_path, loc),
                 .default_value = default_value,
@@ -6656,9 +6658,17 @@ pub const SemaAnalyzer = struct {
 
     fn declareSchema(self: *Self, stmt: *const ast.SchemaStmt, loc: err.Loc) CompileError!void {
         var case: NameCase = .exact;
+        var omits_null = false;
         for (stmt.options) |option| {
+            if (std.mem.eql(u8, option.name, "omit_null")) {
+                omits_null = switch (option.value.data) {
+                    .bool_literal => |value| value,
+                    else => return self.err_reporter.invalidSchema("'omit_null' takes true or false", option.value.loc),
+                };
+                continue;
+            }
             if (!std.mem.eql(u8, option.name, "case")) {
-                return self.err_reporter.invalidSchema(try allocPrint(self.allocator, "'{s}' isn't a schema option: the only one is 'case'", .{option.name}), option.loc);
+                return self.err_reporter.invalidSchema(try allocPrint(self.allocator, "'{s}' isn't a schema option: use 'case' or 'omit_null'", .{option.name}), option.loc);
             }
             const text = switch (option.value.data) {
                 .string_literal => |value| value,
@@ -6670,7 +6680,7 @@ pub const SemaAnalyzer = struct {
         }
         const index = self.schemas.items.len;
         const type_id = try self.type_table.addType(.{ .kind = .{ .schema = .{ .identifier = stmt.identifier, .index = index } }, .is_nullable = false });
-        try self.schemas.append(self.allocator, .{ .stmt = stmt, .module = self.module, .type_id = type_id, .case = case });
+        try self.schemas.append(self.allocator, .{ .stmt = stmt, .module = self.module, .type_id = type_id, .case = case, .omits_null = omits_null });
         self.scope.symbol_table.put(.{
             .identifier = stmt.identifier,
             .uid = self.scope.genUid(),
@@ -9097,6 +9107,7 @@ const SchemaEntry = struct {
     module: *ModuleScope,
     type_id: tt.TypeId,
     case: NameCase,
+    omits_null: bool,
 };
 
 const TypeSections = struct {

@@ -7,6 +7,7 @@
 - A `for true` loop without a `break` counts as returning, so a function whose last statement is such a loop no longer needs a `return` after it
 - Members of structs, enums and unions must follow the documented order: static fields, then fields or variants, then `schema` sections, then methods. A member out of order is a syntax error naming the two kinds of member
 - Code after a statement that always leaves its block (`return`, `break`, `continue`, an `if` or `when` whose branches all leave, an endless `for true`) is a compile error (`UnreachableCode`)
+- Schemas take `omit_null = true` (`schema Api(case = "snake", omit_null = true)`), which leaves out every nullable field that is `null` when writing, so nullable fields don't each need the `omit_null` rule
 - A function that infers its errors (`-> !T`) can't be used as a value (`let f = parse`, a parameter typed `func() -> ParseError!int`), since its errors aren't known yet: name its error set instead (`InferredErrorsAsValue`). Passing it to an error slot (`server.serve(route)`, a generic `func() -> E!T` parameter, field or union variant) still works
 - Type mismatches show the errors a lambda infers instead of a bare `!`: `found 'func(string) -> (ConversionError.Invalid | ConversionError.Overflow)!int'` instead of `found 'func(string) -> !int'`
 

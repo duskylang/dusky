@@ -1,0 +1,4 @@
+schema Api(omit_null = "yes") end
+
+func main() -> void
+end

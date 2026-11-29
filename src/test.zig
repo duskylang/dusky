@@ -197,6 +197,8 @@ test "serialization: schemas rename, alias, skip and omit fields for each consum
     try runCaseError("sema/schema-as-type.dsk", error.InvalidType);
     try runCaseError("sema/schema-omit-null-not-nullable.dsk", error.InvalidSchema);
     try runCaseError("sema/schema-block-kind.dsk", error.InvalidSchema);
+    try runCase("schema-omit-null.dsk");
+    try runCaseError("sema/schema-omit-null-option-not-bool.dsk", error.InvalidSchema);
 }
 
 test "serialization: proxies convert values through two functions" {

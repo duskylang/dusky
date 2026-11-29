@@ -1,3 +1,3 @@
 # Contributing
 
-Dusk is currently not open for contribution
+Dusky is currently not open for contribution

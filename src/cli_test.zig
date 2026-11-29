@@ -12,7 +12,7 @@ const Cli = struct {
     arena: std.heap.ArenaAllocator,
     temporary: testing.TmpDir,
     folder: []const u8,
-    dusk: []const u8,
+    dusky: []const u8,
     helper: []const u8,
 
     fn init(self: *Cli) !void {
@@ -22,7 +22,7 @@ const Cli = struct {
         self.temporary = testing.tmpDir(.{});
         const parent = try std.process.currentPathAlloc(testing.io, allocator);
         self.folder = try std.fs.path.resolve(allocator, &.{ parent, ".zig-cache", "tmp", &self.temporary.sub_path });
-        self.dusk = try std.fs.path.resolve(allocator, &.{ parent, test_paths.dusk });
+        self.dusky = try std.fs.path.resolve(allocator, &.{ parent, test_paths.dusky });
         self.helper = try std.fs.path.resolve(allocator, &.{ parent, test_paths.process_fixture });
     }
 
@@ -52,7 +52,7 @@ const Cli = struct {
     fn run(self: *Cli, source: []const u8, args: []const []const u8, map: ?*std.process.Environ.Map) !std.process.RunResult {
         const program = try self.write("main.dsk", source);
         var argv: std.ArrayList([]const u8) = .empty;
-        try argv.appendSlice(self.arena.allocator(), &.{ self.dusk, program });
+        try argv.appendSlice(self.arena.allocator(), &.{ self.dusky, program });
         try argv.appendSlice(self.arena.allocator(), args);
         return std.process.run(self.arena.allocator(), testing.io, .{ .argv = argv.items, .environ_map = map, .timeout = .{ .duration = .{ .raw = .fromSeconds(30), .clock = .awake } } });
     }
@@ -71,7 +71,7 @@ test "os CLI: arguments after the script, environment, directory, streams and ex
     try cli.init();
     defer cli.deinit();
     const cwd = try std.process.currentPathAlloc(testing.io, cli.arena.allocator());
-    const map = try cli.environment(&.{ .{ "DUSK_OS_VALUE", "héllo" }, .{ "DUSK_OS_EMPTY", "" }, .{ "DUSK_OS_EXPECTED_CWD", cwd } });
+    const map = try cli.environment(&.{ .{ "DUSKY_OS_VALUE", "héllo" }, .{ "DUSKY_OS_EMPTY", "" }, .{ "DUSKY_OS_EXPECTED_CWD", cwd } });
     const result = try cli.run(
         \\import "std/os"
         \\import "std/array"
@@ -80,10 +80,10 @@ test "os CLI: arguments after the script, environment, directory, streams and ex
         \\    let args = try os::args()
         \\    assert(array::len(args) == 3)
         \\    assert(args[0] == "one two" and args[1] == "--version" and args[2] == "世界")
-        \\    assert(try os::env("DUSK_OS_VALUE") == "héllo")
-        \\    assert(try os::env("DUSK_OS_EMPTY") == "")
-        \\    assert(try os::env("DUSK_OS_MISSING") == null)
-        \\    assert(try os::cwd() == try os::env("DUSK_OS_EXPECTED_CWD"))
+        \\    assert(try os::env("DUSKY_OS_VALUE") == "héllo")
+        \\    assert(try os::env("DUSKY_OS_EMPTY") == "")
+        \\    assert(try os::env("DUSKY_OS_MISSING") == null)
+        \\    assert(try os::cwd() == try os::env("DUSKY_OS_EXPECTED_CWD"))
         \\    io::println("context ok")
         \\    io::eprintln("stderr ok")
         \\    try os::set_exit_code(42)
@@ -158,7 +158,7 @@ test "os CLI: signal streams receive signals, and closing them restores the defa
             \\end
         , "NAME", case[0]);
         const program = try cli.write("signals.dsk", source);
-        var child = try std.process.spawn(testing.io, .{ .argv = &.{ cli.dusk, program }, .stdout = .pipe, .stderr = .ignore });
+        var child = try std.process.spawn(testing.io, .{ .argv = &.{ cli.dusky, program }, .stdout = .pipe, .stderr = .ignore });
         defer child.kill(testing.io);
         const pid = child.id.?;
         try expectLine(child.stdout.?, "READY");
@@ -208,7 +208,7 @@ test "process CLI: the program waits for children, keeps output order, and kills
     var cli: Cli = undefined;
     try cli.init();
     defer cli.deinit();
-    const map = try cli.environment(&.{ .{ "PATH", std.fs.path.dirname(cli.helper).? }, .{ "DUSK_PROCESS_PARENT", "parent" } });
+    const map = try cli.environment(&.{ .{ "PATH", std.fs.path.dirname(cli.helper).? }, .{ "DUSKY_PROCESS_PARENT", "parent" } });
     const marker = try cli.pathOf("finished");
     try expectExit(try cli.run(
         \\import "std/process"
@@ -279,7 +279,7 @@ test "process CLI: a child that inherits stdin gets the input that arrives after
         \\    let term = try child.wait()
         \\end
     );
-    var child = try std.process.spawn(testing.io, .{ .argv = &.{ cli.dusk, program }, .stdin = .pipe, .stdout = .pipe, .stderr = .ignore });
+    var child = try std.process.spawn(testing.io, .{ .argv = &.{ cli.dusky, program }, .stdin = .pipe, .stdout = .pipe, .stderr = .ignore });
     defer child.kill(testing.io);
     try child.stdin.?.writeStreamingAll(testing.io, "first\n");
     try expectLine(child.stdout.?, "ready first");
@@ -414,7 +414,7 @@ test "time CLI: the local zone is cached after it loads, retried after it fails,
         \\    assert(first.offset_seconds(epoch) == 19800)
         \\    assert(second.offset_seconds(epoch) == 19800)
         \\end
-    , "PATH", try duskStringLiteral(allocator, snapshot));
+    , "PATH", try duskyStringLiteral(allocator, snapshot));
     try expectLocalZone(&cli, cached, snapshot, "");
 
     const retry = try cli.write("retry.tzif", "bad");
@@ -433,7 +433,7 @@ test "time CLI: the local zone is cached after it loads, retried after it fails,
         \\    let zone = try time::local_timezone()
         \\    assert(zone.offset_seconds(time::from_unix_ms(0)) == 19800)
         \\end
-    , "PATH", try duskStringLiteral(allocator, retry)), "PAYLOAD", try duskStringLiteral(allocator, payload));
+    , "PATH", try duskyStringLiteral(allocator, retry)), "PAYLOAD", try duskyStringLiteral(allocator, payload));
     try expectLocalZone(&cli, retried, retry, "");
 
     const map = try cli.environment(&.{ .{ "TZ", snapshot }, .{ "UV_THREADPOOL_SIZE", "1" } });
@@ -455,7 +455,7 @@ test "time CLI: the local zone is cached after it loads, retried after it fails,
     try testing.expect(std.mem.indexOf(u8, pending.stderr, "assertion failed") != null);
 }
 
-fn duskStringLiteral(allocator: std.mem.Allocator, text: []const u8) ![]const u8 {
+fn duskyStringLiteral(allocator: std.mem.Allocator, text: []const u8) ![]const u8 {
     var escaped: std.ArrayList(u8) = .empty;
     for (text) |byte| {
         const needs_backslash = byte == '\\' or byte == '"' or byte == '$';
@@ -577,7 +577,7 @@ const terminal_source =
 fn expectTerminalRun(cli: *Cli, program: []const u8, ending: []const u8, code: u8) !void {
     var terminal = try Terminal.open(100, 30);
     defer terminal.close();
-    var child = try std.process.spawn(testing.io, .{ .argv = &.{ cli.dusk, program, ending }, .stdin = .{ .file = terminal.file() }, .stdout = .{ .file = terminal.file() }, .stderr = .{ .file = terminal.file() } });
+    var child = try std.process.spawn(testing.io, .{ .argv = &.{ cli.dusky, program, ending }, .stdin = .{ .file = terminal.file() }, .stdout = .{ .file = terminal.file() }, .stderr = .{ .file = terminal.file() } });
     defer child.kill(testing.io);
     try terminal.expectOutput("size 100x30");
     try terminal.expectOutput("raw");

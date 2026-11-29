@@ -27,7 +27,7 @@ pub fn startClientTls(stream: *Stream, task: *TaskState, config: *tls.Config, ow
     stream.is_starting_tls = false;
     const layer = TlsLayer.createClient(stream.allocator, config, owns_config, host) catch |failure| {
         if (owns_config) {
-            tls.dusk_tls_config_free(config);
+            tls.dusky_tls_config_free(config);
         }
         return failure;
     };
@@ -96,7 +96,7 @@ pub fn write(stream: *Stream, layer: *TlsLayer, task: *TaskState, data: []const 
         },
         .done => {},
     }
-    if (tls.dusk_tls_write(layer.session, data.ptr, data.len) < 0) {
+    if (tls.dusky_tls_write(layer.session, data.ptr, data.len) < 0) {
         return .{ .failure = .Other };
     }
     return sendCipherOutput(stream, task);
@@ -109,7 +109,7 @@ pub fn close(stream: *Stream) void {
     }
     const tunnel = stream.tunnel_layer orelse return;
     if (tunnel.handshake == .done and stream.failure == null) {
-        _ = tls.dusk_tls_close_notify(tunnel.session);
+        _ = tls.dusky_tls_close_notify(tunnel.session);
         _ = sendTunnelOutput(stream, tunnel, null) catch {};
     }
 }
@@ -150,7 +150,7 @@ pub fn receiveTunnelRead(stream: *Stream, tunnel: *TlsLayer, read_count: isize) 
         receiveTlsRead(stream, layer, read_count);
         return;
     }
-    if (tls.dusk_tls_feed(tunnel.session, &tunnel.cipher_scratch, @intCast(read_count)) != .done) {
+    if (tls.dusky_tls_feed(tunnel.session, &tunnel.cipher_scratch, @intCast(read_count)) != .done) {
         failTlsRead(stream, layer, .Other);
         return;
     }
@@ -183,7 +183,7 @@ pub fn finishHandshake(stream: *Stream, outcome: TlsLayer.Handshake) void {
 fn feedBufferedIntoTls(stream: *Stream, layer: *TlsLayer) void {
     const early = stream.bufferedBytes();
     if (early.len == 0) return;
-    _ = tls.dusk_tls_feed(layer.session, early.ptr, early.len);
+    _ = tls.dusky_tls_feed(layer.session, early.ptr, early.len);
     stream.consume(early.len);
 }
 
@@ -197,32 +197,32 @@ fn closeLayer(stream: *Stream, layer: *TlsLayer) void {
         stream.wakeTask(waiter.task, wake_result);
     }
     if (layer.handshake == .done) {
-        _ = tls.dusk_tls_close_notify(layer.session);
+        _ = tls.dusky_tls_close_notify(layer.session);
         tryWriteCipherOutput(stream, layer.session, stream.tunnel_layer);
     }
     const tunnel = stream.tunnel_layer orelse return;
-    _ = tls.dusk_tls_close_notify(tunnel.session);
+    _ = tls.dusky_tls_close_notify(tunnel.session);
     tryWriteCipherOutput(stream, tunnel.session, null);
 }
 
 fn tryWriteCipherOutput(stream: *Stream, session: *tls.Session, through: ?*TlsLayer) void {
-    const length = tls.dusk_tls_output_length(session);
+    const length = tls.dusky_tls_output_length(session);
     if (length == 0) return;
-    const output = tls.dusk_tls_output_bytes(session)[0..length];
+    const output = tls.dusky_tls_output_bytes(session)[0..length];
     if (through) |tunnel| {
-        _ = tls.dusk_tls_write(tunnel.session, output.ptr, output.len);
-        tls.dusk_tls_consume_output(session, length);
+        _ = tls.dusky_tls_write(tunnel.session, output.ptr, output.len);
+        tls.dusky_tls_consume_output(session, length);
         tryWriteCipherOutput(stream, tunnel.session, null);
         return;
     }
     const buffers = [_]uv.Buffer{.{ .base = @constCast(output.ptr), .len = @intCast(output.len) }};
     _ = uv.uv_try_write(stream.uvHandle(), &buffers, 1);
-    tls.dusk_tls_consume_output(session, length);
+    tls.dusky_tls_consume_output(session, length);
 }
 
 fn stepHandshake(stream: *Stream, should_wake: bool) void {
     const layer = stream.tls_layer.?;
-    const status = tls.dusk_tls_handshake(layer.session);
+    const status = tls.dusky_tls_handshake(layer.session);
     flushCipherOutput(stream);
     const outcome: TlsLayer.Handshake = switch (status) {
         .want_more => if (stream.failure != null) .failed else return,
@@ -250,7 +250,7 @@ fn handshakeWakeResult(stream: *Stream, waiter: HandshakeWaiter, outcome: TlsLay
     if (outcome != .done) {
         return stream_read.failureResult(.HandshakeFailed);
     }
-    if (tls.dusk_tls_write(layer.session, bytes.ptr, bytes.len) < 0) {
+    if (tls.dusky_tls_write(layer.session, bytes.ptr, bytes.len) < 0) {
         stream.failure = .Other;
         return stream_read.failureResult(.Other);
     }
@@ -264,7 +264,7 @@ fn handshakeWakeResult(stream: *Stream, waiter: HandshakeWaiter, outcome: TlsLay
 
 fn forwardTunnelPlaintext(stream: *Stream, tunnel: *TlsLayer, layer: *TlsLayer) void {
     while (true) {
-        const count = tls.dusk_tls_read(tunnel.session, &layer.cipher_scratch, cipher_chunk_size);
+        const count = tls.dusky_tls_read(tunnel.session, &layer.cipher_scratch, cipher_chunk_size);
         if (count > 0) {
             receiveCiphertext(stream, layer, layer.cipher_scratch[0..@intCast(count)]);
             continue;
@@ -311,7 +311,7 @@ fn receiveCiphertext(stream: *Stream, layer: *TlsLayer, data: []const u8) void {
             return;
         }
     }
-    if (tls.dusk_tls_feed(layer.session, data.ptr, data.len) != .done) {
+    if (tls.dusky_tls_feed(layer.session, data.ptr, data.len) != .done) {
         failTlsRead(stream, layer, .Other);
         return;
     }
@@ -330,7 +330,7 @@ fn decryptAvailable(stream: *Stream) void {
             break;
         };
         const space = stream.buffered.unusedCapacitySlice();
-        const count = tls.dusk_tls_read(layer.session, space.ptr, space.len);
+        const count = tls.dusky_tls_read(layer.session, space.ptr, space.len);
         if (count > 0) {
             stream.buffered.items.len += @intCast(count);
             continue;
@@ -349,26 +349,26 @@ fn decryptAvailable(stream: *Stream) void {
 
 fn sendCipherOutput(stream: *Stream, task: ?*TaskState) !WriteOutcome {
     const session = stream.tls_layer.?.session;
-    const length = tls.dusk_tls_output_length(session);
+    const length = tls.dusky_tls_output_length(session);
     if (length == 0) return .done;
-    const output = tls.dusk_tls_output_bytes(session)[0..length];
+    const output = tls.dusky_tls_output_bytes(session)[0..length];
     const tunnel = stream.tunnel_layer orelse {
         const outcome = try stream.sendBytes(task, output);
-        tls.dusk_tls_consume_output(session, length);
+        tls.dusky_tls_consume_output(session, length);
         return outcome;
     };
-    if (tls.dusk_tls_write(tunnel.session, output.ptr, output.len) < 0) {
+    if (tls.dusky_tls_write(tunnel.session, output.ptr, output.len) < 0) {
         return .{ .failure = .Other };
     }
-    tls.dusk_tls_consume_output(session, length);
+    tls.dusky_tls_consume_output(session, length);
     return sendTunnelOutput(stream, tunnel, task);
 }
 
 fn sendTunnelOutput(stream: *Stream, tunnel: *TlsLayer, task: ?*TaskState) !WriteOutcome {
-    const length = tls.dusk_tls_output_length(tunnel.session);
+    const length = tls.dusky_tls_output_length(tunnel.session);
     if (length == 0) return .done;
-    const outcome = try stream.sendBytes(task, tls.dusk_tls_output_bytes(tunnel.session)[0..length]);
-    tls.dusk_tls_consume_output(tunnel.session, length);
+    const outcome = try stream.sendBytes(task, tls.dusky_tls_output_bytes(tunnel.session)[0..length]);
+    tls.dusky_tls_consume_output(tunnel.session, length);
     return outcome;
 }
 

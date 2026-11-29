@@ -2,7 +2,7 @@
 
 This is the reference for **v0.17 - Fujiwara** (in development). Planned features are listed in the [roadmap](roadmap.md).
 
-Code blocks use Nim highlighting, which is close enough to Dusk's syntax.
+Code blocks use Nim highlighting, which is close enough to Dusky's syntax.
 
 ## Contents
 
@@ -32,7 +32,7 @@ A program starts at its `main` function. Every program must declare one, taking 
 import "std/io"
 
 func main() -> void
-    io::println("Hello, Dusk")
+    io::println("Hello, Dusky")
 end
 ```
 
@@ -69,7 +69,7 @@ let total = 1 #= explanation =# + 2
 Variables are declared with `let`. The type is inferred from the value, or written after a `:`.
 
 ```nim
-let name = "Dusk"
+let name = "Dusky"
 let count: int = 100
 ```
 
@@ -141,7 +141,7 @@ A top-level `let` whose value is known at compile time is a constant: an `int`, 
 ```nim
 let WIDTH = 80
 let HEIGHT = WIDTH - 20
-let TITLE = "dusk"
+let TITLE = "dusky"
 let MODE = Mode.Fast
 
 func area() -> int
@@ -267,7 +267,7 @@ func usage(name: string) -> string
           -h  show help
         """
 end
-# "Usage: dusk <file>\n  -h  show help"
+# "Usage: dusky <file>\n  -h  show help"
 ```
 
 - The line break after the opening `"""` and the one before the closing `"""` are not part of the string. To end the string with a line break, leave an empty line before the closing `"""`.
@@ -280,7 +280,7 @@ end
 Use `$name` to insert a variable or `${expression}` to insert an expression:
 
 ```nim
-let name = "Dusk"
+let name = "Dusky"
 let age = 13
 io::println("Hello, $name! You are $age years old.")
 let a = 2
@@ -574,7 +574,7 @@ A `?` before a type allows `null` as a value. It works for primitives, enums, st
 
 ```nim
 let mut name: ?string = null
-name = "Dusk"
+name = "Dusky"
 
 let mut count: ?int = 5
 count = null
@@ -691,7 +691,7 @@ An `int` mixed with a `float` is promoted to `float` (see [Primitives](#primitiv
 
 On arrays, maps, structs and buffers, `==` and `!=` compare identity: two separately built `[1, 2]` are not equal, and a value is equal to its `copy` only if it's the same object. There are no content-comparison functions for them yet. Unions and functions can't be compared with `==`.
 
-Strings compare by content: `name == "Dusk"` is true when `name` holds that text, wherever it was built. A `?string` compares with `null` or with a `string` (two nulls are equal, `null` is never equal to a string).
+Strings compare by content: `name == "Dusky"` is true when `name` holds that text, wherever it was built. A `?string` compares with `null` or with a `string` (two nulls are equal, `null` is never equal to a string).
 
 ### Assignment
 
@@ -1799,7 +1799,7 @@ import "std/string": split as split_text,
 ```
 
 - Import paths are plain double-quoted string literals without interpolation. Paths use `/` without a `.dsk` extension, and cannot be empty, contain empty segments (`"@/a//b"`), end with `/`, or use `..`.
-- `"@/"` is the project: the folder of the file passed to `dusk`. `"@/ui/button"` is the file `ui/button.dsk` in that folder.
+- `"@/"` is the project: the folder of the file passed to `dusky`. `"@/ui/button"` is the file `ui/button.dsk` in that folder.
 - `"std/"` is the [standard library](std-ref.md): `"std/array"`, `"std/map"`, `"std/string"`, `"std/buffer"`, `"std/compression"`, `"std/math"`, `"std/task"`, `"std/io"`, `"std/fs"`, `"std/net"`, `"std/url"`, `"std/http"`, `"std/time"`, `"std/os"`, `"std/path"`, `"std/random"`, `"std/process"`, `"std/serialization"`, `"std/json"`.
 - Any other first part (`import "jsonc"`) names a library. Libraries aren't supported yet (`LibrariesNotSupported`).
 - A missing file is a `ModuleNotFound` error and an unknown `std/` module an `UnknownStdModule` error, both at the import.
@@ -1818,7 +1818,7 @@ let color = physics::Color.Red
 let limit = physics::MAX_BODIES
 ```
 
-The name before `::` is the name after `as`, or otherwise the last `/`-separated segment of the path when it is a valid Dusk identifier (not a keyword, except `string` and `buffer`). When the last segment is not a valid identifier — such as a hyphenated filename (`"@/rss/rss-item-cache"`) or a keyword (`"@/error"`) — you must either give it an alias with `as <name>` or import specific names with `: ...` (which brings only the selected names into scope without binding a module name). A module name never clashes with variables, functions or types, so a variable can be called `physics` in a file that imports `"@/physics"`. Using a module that isn't imported is a `ModuleNotImported` error.
+The name before `::` is the name after `as`, or otherwise the last `/`-separated segment of the path when it is a valid Dusky identifier (not a keyword, except `string` and `buffer`). When the last segment is not a valid identifier — such as a hyphenated filename (`"@/rss/rss-item-cache"`) or a keyword (`"@/error"`) — you must either give it an alias with `as <name>` or import specific names with `: ...` (which brings only the selected names into scope without binding a module name). A module name never clashes with variables, functions or types, so a variable can be called `physics` in a file that imports `"@/physics"`. Using a module that isn't imported is a `ModuleNotImported` error.
 
 `: names` after the path also brings those names in as plain names, and `as` renames one. When the import binds a module name, the module name still works, so `len(xs)` and `array::len(xs)` are the same after `import "std/array": len`. A long list continues on the next line after a trailing comma.
 
@@ -1864,7 +1864,7 @@ end
 ### Rules
 
 - Importing a module runs nothing: modules only hold declarations and constants.
-- Only the `main` of the file passed to `dusk` runs. Other modules can have one, and it's ignored when they're imported.
+- Only the `main` of the file passed to `dusky` runs. Other modules can have one, and it's ignored when they're imported.
 - Modules can't import each other in a cycle (`ImportCycle`, with the chain: `@/a -> @/b -> @/a`).
 - A generic function or type from another module is checked in its own file: it can use that file's file-only helpers, and its copies are named after it (`util::first[int]`).
 - Traits match by shape, so a struct from one module fits a trait from another.
@@ -1905,7 +1905,7 @@ Compile errors point to the line and column of the problem:
 
 ```
 error: Invalid type: expected 'int' found 'string' at line 1 col 14
---> 1: let x: int = "dusk"
+--> 1: let x: int = "dusky"
                     ^~~~~~^
 ```
 

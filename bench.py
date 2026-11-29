@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dusk-only benchmark runner, for checking if a change made Dusk faster or slower.
+"""Dusky-only benchmark runner, for checking if a change made Dusky faster or slower.
 
 Usage:
   python3 bench.py                  # run every benchmark on the current tree
@@ -92,7 +92,7 @@ def build(src_dir: Path, out_bin: Path) -> None:
     if res.returncode != 0:
         raise SystemExit(f"[build] failed in {src_dir}:\n{res.stdout}{res.stderr}")
     # copied out so later builds of the tree can't change the binary under test
-    shutil.copy2(src_dir / "zig-out" / "bin" / "dusk", out_bin)
+    shutil.copy2(src_dir / "zig-out" / "bin" / "dusky", out_bin)
 
 
 def run_once(binary: Path, bench_file: Path) -> tuple[float, int, str, int]:
@@ -177,7 +177,7 @@ def print_table(result: dict) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Dusk-only benchmark runner")
+    parser = argparse.ArgumentParser(description="Dusky-only benchmark runner")
     parser.add_argument("names", nargs="*", help="benchmarks to run (default: all)")
     parser.add_argument("--compare", metavar="REF", help="git ref to compare against")
     parser.add_argument("--runs", type=int, default=10, help="measured runs per binary (default: 10)")
@@ -207,10 +207,10 @@ def main() -> None:
         "benchmarks": {},
     }
 
-    with tempfile.TemporaryDirectory(prefix="dusk-bench-") as tmp_str:
+    with tempfile.TemporaryDirectory(prefix="dusky-bench-") as tmp_str:
         tmp = Path(tmp_str)
-        binaries = {"current": tmp / "dusk-current"}
-        bench_dirs = {"current": BENCH_DIR / "dusk"}
+        binaries = {"current": tmp / "dusky-current"}
+        bench_dirs = {"current": BENCH_DIR / "dusky"}
         build(ROOT, binaries["current"])
 
         if args.compare:
@@ -218,10 +218,10 @@ def main() -> None:
             worktree = tmp / "base"
             git("worktree", "add", "--detach", str(worktree), args.compare)
             try:
-                binaries["base"] = tmp / "dusk-base"
+                binaries["base"] = tmp / "dusky-base"
                 build(worktree, binaries["base"])
                 bench_dirs["base"] = tmp / "base-benchmarks"
-                shutil.copytree(worktree / "benchmarks" / "dusk", bench_dirs["base"])
+                shutil.copytree(worktree / "benchmarks" / "dusky", bench_dirs["base"])
             finally:
                 git("worktree", "remove", "--force", str(worktree))
             result["compare"] = {"against": f"{args.compare}@{base_commit}", "benchmarks": {}}

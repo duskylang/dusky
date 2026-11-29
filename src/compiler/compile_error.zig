@@ -100,7 +100,7 @@ pub const CompileErrorReporter = struct {
         self.log(
             try allocPrint(
                 self.allocator,
-                "Module name '{s}' isn't a valid Dusk identifier: add 'as <name>' or select names with ': ...'",
+                "Module name '{s}' isn't a valid Dusky identifier: add 'as <name>' or select names with ': ...'",
                 .{segment},
             ),
             loc,

@@ -18,13 +18,13 @@ pub const max_level = 9;
 
 pub const CompressionError = enum { InvalidData, TooLarge, InvalidLevel, Finished, Other };
 
-pub extern fn dusk_zip_compressor_new(format: Format, level: c_int) ?*Zip;
-pub extern fn dusk_zip_decompressor_new(format: Format) ?*Zip;
-pub extern fn dusk_zip_free(zip: ?*Zip) void;
-pub extern fn dusk_zip_bound(zip: *Zip, length: usize) usize;
-pub extern fn dusk_zip_restart(zip: *Zip) Status;
-pub extern fn dusk_zip_compress(zip: *Zip, in: [*]const u8, in_len: usize, out: [*]u8, out_cap: usize, mode: FlushMode, consumed: *usize, produced: *usize) Status;
-pub extern fn dusk_zip_decompress(zip: *Zip, in: [*]const u8, in_len: usize, out: [*]u8, out_cap: usize, consumed: *usize, produced: *usize) Status;
+pub extern fn dusky_zip_compressor_new(format: Format, level: c_int) ?*Zip;
+pub extern fn dusky_zip_decompressor_new(format: Format) ?*Zip;
+pub extern fn dusky_zip_free(zip: ?*Zip) void;
+pub extern fn dusky_zip_bound(zip: *Zip, length: usize) usize;
+pub extern fn dusky_zip_restart(zip: *Zip) Status;
+pub extern fn dusky_zip_compress(zip: *Zip, in: [*]const u8, in_len: usize, out: [*]u8, out_cap: usize, mode: FlushMode, consumed: *usize, produced: *usize) Status;
+pub extern fn dusky_zip_decompress(zip: *Zip, in: [*]const u8, in_len: usize, out: [*]u8, out_cap: usize, consumed: *usize, produced: *usize) Status;
 
 pub const DecompressError = error{ InvalidData, TooLarge, OutOfMemory };
 pub const InlineDecompressError = DecompressError || error{NeedsPool};
@@ -34,13 +34,13 @@ const max_first_capacity = 256 * 1024;
 const gzip_magic = [_]u8{ 0x1f, 0x8b };
 
 pub fn compressAll(allocator: std.mem.Allocator, format: Format, level: u4, input: []const u8) error{OutOfMemory}![]u8 {
-    const zip = dusk_zip_compressor_new(format, level) orelse return error.OutOfMemory;
-    defer dusk_zip_free(zip);
-    const output = try allocator.alloc(u8, dusk_zip_bound(zip, input.len));
+    const zip = dusky_zip_compressor_new(format, level) orelse return error.OutOfMemory;
+    defer dusky_zip_free(zip);
+    const output = try allocator.alloc(u8, dusky_zip_bound(zip, input.len));
     errdefer allocator.free(output);
     var consumed: usize = 0;
     var produced: usize = 0;
-    const status = dusk_zip_compress(zip, input.ptr, input.len, output.ptr, output.len, .finish, &consumed, &produced);
+    const status = dusky_zip_compress(zip, input.ptr, input.len, output.ptr, output.len, .finish, &consumed, &produced);
     if (status != .done) {
         return error.OutOfMemory;
     }
@@ -59,8 +59,8 @@ pub fn decompressAllInline(allocator: std.mem.Allocator, format: Format, input: 
 }
 
 fn decompressAllWithinBudget(allocator: std.mem.Allocator, format: Format, input: []const u8, max: ?usize, inline_budget: ?usize) InlineDecompressError![]u8 {
-    const zip = dusk_zip_decompressor_new(format) orelse return error.OutOfMemory;
-    defer dusk_zip_free(zip);
+    const zip = dusky_zip_decompressor_new(format) orelse return error.OutOfMemory;
+    defer dusky_zip_free(zip);
     var output: std.ArrayList(u8) = .empty;
     errdefer output.deinit(allocator);
     const limit = if (max) |bytes| bytes +| 1 else std.math.maxInt(usize);
@@ -87,7 +87,7 @@ fn decompressAllWithinBudget(allocator: std.mem.Allocator, format: Format, input
         const room = raw_room[0..@min(raw_room.len, step_limit - output.items.len)];
         var consumed: usize = 0;
         var produced: usize = 0;
-        const status = dusk_zip_decompress(zip, rest.ptr, rest.len, room.ptr, room.len, &consumed, &produced);
+        const status = dusky_zip_decompress(zip, rest.ptr, rest.len, room.ptr, room.len, &consumed, &produced);
         output.items.len += produced;
         rest = rest[consumed..];
         if (output.items.len >= limit) {
@@ -107,7 +107,7 @@ fn decompressAllWithinBudget(allocator: std.mem.Allocator, format: Format, input
                 if (!starts_next_member) {
                     return error.InvalidData;
                 }
-                if (dusk_zip_restart(zip) != .ok) {
+                if (dusky_zip_restart(zip) != .ok) {
                     return error.InvalidData;
                 }
             },
@@ -143,7 +143,7 @@ pub const CompressionStream = struct {
     }
 
     pub fn destroy(self: *CompressionStream, allocator: std.mem.Allocator) void {
-        dusk_zip_free(self.zip);
+        dusky_zip_free(self.zip);
         self.pending_input.deinit(allocator);
         allocator.destroy(self);
     }
@@ -158,7 +158,7 @@ pub fn compressPart(allocator: std.mem.Allocator, zip: *Zip, input: []const u8, 
         const room = output.unusedCapacitySlice();
         var consumed: usize = 0;
         var produced: usize = 0;
-        const status = dusk_zip_compress(zip, rest.ptr, rest.len, room.ptr, room.len, mode, &consumed, &produced);
+        const status = dusky_zip_compress(zip, rest.ptr, rest.len, room.ptr, room.len, mode, &consumed, &produced);
         output.items.len += produced;
         rest = rest[consumed..];
         switch (status) {
@@ -182,7 +182,7 @@ pub fn decompressPart(allocator: std.mem.Allocator, stream: *CompressionStream, 
         return output.toOwnedSlice(allocator);
     }
     if (stream.is_at_end) {
-        if (stream.format != .gzip or dusk_zip_restart(stream.zip) != .ok) {
+        if (stream.format != .gzip or dusky_zip_restart(stream.zip) != .ok) {
             return error.InvalidData;
         }
         stream.is_at_end = false;
@@ -209,7 +209,7 @@ pub fn decompressPart(allocator: std.mem.Allocator, stream: *CompressionStream, 
         const room = raw_room[0..@min(raw_room.len, limit - output.items.len)];
         var consumed: usize = 0;
         var produced: usize = 0;
-        const status = dusk_zip_decompress(stream.zip, rest.ptr, rest.len, room.ptr, room.len, &consumed, &produced);
+        const status = dusky_zip_decompress(stream.zip, rest.ptr, rest.len, room.ptr, room.len, &consumed, &produced);
         output.items.len += produced;
         rest = rest[consumed..];
         if (output.items.len >= limit) {
@@ -221,7 +221,7 @@ pub fn decompressPart(allocator: std.mem.Allocator, stream: *CompressionStream, 
                     stream.is_at_end = true;
                     break;
                 }
-                if (stream.format != .gzip or dusk_zip_restart(stream.zip) != .ok) {
+                if (stream.format != .gzip or dusky_zip_restart(stream.zip) != .ok) {
                     return error.InvalidData;
                 }
             },
@@ -261,7 +261,7 @@ pub fn decompressChunk(allocator: std.mem.Allocator, stream_allocator: std.mem.A
     while (stream.hasBufferedInput() and output.items.len < output_cap) {
         if (stream.is_at_end) {
             if (stream.pending_offset == stream.pending_input.items.len) break;
-            if (stream.format != .gzip or dusk_zip_restart(stream.zip) != .ok) {
+            if (stream.format != .gzip or dusky_zip_restart(stream.zip) != .ok) {
                 return error.InvalidData;
             }
             stream.is_at_end = false;
@@ -275,7 +275,7 @@ pub fn decompressChunk(allocator: std.mem.Allocator, stream_allocator: std.mem.A
         const room = raw_room[0..@min(raw_room.len, output_cap - output.items.len)];
         var consumed: usize = 0;
         var produced: usize = 0;
-        const status = dusk_zip_decompress(stream.zip, rest.ptr, rest.len, room.ptr, room.len, &consumed, &produced);
+        const status = dusky_zip_decompress(stream.zip, rest.ptr, rest.len, room.ptr, room.len, &consumed, &produced);
         output.items.len += produced;
         stream.pending_offset += consumed;
         if (output.items.len >= remaining_max) {
@@ -286,7 +286,7 @@ pub fn decompressChunk(allocator: std.mem.Allocator, stream_allocator: std.mem.A
                 stream.is_at_end = true;
                 stream.has_pending_output = false;
                 if (stream.pending_offset == stream.pending_input.items.len) break;
-                if (stream.format != .gzip or dusk_zip_restart(stream.zip) != .ok) {
+                if (stream.format != .gzip or dusky_zip_restart(stream.zip) != .ok) {
                     return error.InvalidData;
                 }
                 stream.is_at_end = false;

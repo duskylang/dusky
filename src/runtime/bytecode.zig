@@ -73,7 +73,7 @@ pub const NativeFn = struct {
 };
 
 pub const FunctionKind = union(enum) {
-    dusk: Chunk,
+    dusky: Chunk,
     native: NativeFn,
     intrinsic: native.Intrinsic,
 };

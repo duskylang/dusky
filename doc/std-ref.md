@@ -31,7 +31,7 @@ Each module is imported with `import "std/<name>"` and used through its name (`i
 
 ## std/array
 
-Functions that change an array take it as `mut`, and the ones that can fail return an error union, handled with `try` or `catch`. The module declares the error set `ArrayError` (`Empty`, `OutOfRange`). `pop`, `insert` and `remove` are native builtins: to pass one as a function value, wrap its call in a lambda or a Dusk function.
+Functions that change an array take it as `mut`, and the ones that can fail return an error union, handled with `try` or `catch`. The module declares the error set `ArrayError` (`Empty`, `OutOfRange`). `pop`, `insert` and `remove` are native builtins: to pass one as a function value, wrap its call in a lambda or a Dusky function.
 
 | Function | Returns | Description |
 | :------- | :------ | :---------- |
@@ -136,8 +136,8 @@ Positions are **byte offsets**, the same unit as `string::len(s)` and `string::b
 | `replace(text: string, old: string, new: string)` | `string` | Replaces every non-overlapping `old`, left to right. An empty `new` deletes; an empty `old` returns `text` unchanged. |
 | `repeat(text: string, count: int)` | `StringError!string` | `text` repeated `count` times; `0` gives `""`. |
 | `slice(text: string, start: int, stop: int)` | `StringError!string` | The bytes from `start` up to, not including, `stop`: `string::slice(s, 0, string::len(s))` is all of `s`. |
-| `to_int(text: string)` | `ConversionError!int` | Reads an int written like a Dusk literal. |
-| `to_float(text: string)` | `ConversionError!float` | Reads a float (or int) written like a Dusk literal. |
+| `to_int(text: string)` | `ConversionError!int` | Reads an int written like a Dusky literal. |
+| `to_float(text: string)` | `ConversionError!float` | Reads a float (or int) written like a Dusky literal. |
 | `from_bytes(data: buffer)` | `StringError!string` | Copies a buffer into a new string; fails with `StringError.InvalidUtf8` if it isn't valid UTF-8. |
 | `from_codepoint(codepoint: int)` | `StringError!string` | Encodes a Unicode scalar value (`0`..`0x10FFFF`, excluding surrogates `0xD800`..`0xDFFF`) as a 1-to-4-byte UTF-8 string; fails with `StringError.InvalidUtf8` otherwise. |
 
@@ -160,7 +160,7 @@ func describe_age(text: string) -> string
 end
 
 func main() -> void
-    let line = "  name = Dusk, age = 13  "
+    let line = "  name = Dusky, age = 13  "
     for string::split(string::trim(line), ","): field do
         let pair = string::split(field, "=")
         io::println("${string::upper(string::trim(pair[0]))}: ${string::trim(pair[1])}")
@@ -327,7 +327,7 @@ Functions that can fail return an error union with the module's error set `Proce
 | `TimedOut` | `timeout` ran out |
 | `OutputTooLarge` | `run` received more than `max_output` bytes |
 | `InvalidUtf8` | An argument, path or variable isn't valid UTF-8, or `stdout_text` / `stderr_text` on output that isn't text |
-| `Unsupported` | Not available here (a program embedding Dusk without a host, or inheriting an output that the embedding program redirected) |
+| `Unsupported` | Not available here (a program embedding Dusky without a host, or inheriting an output that the embedding program redirected) |
 | `Busy` | Another task is already waiting for the child, or `close` while it's still running |
 | `Closed` | The child was closed |
 | `NotPiped` | `stdin()`, `stdout()` or `stderr()` on a stream that wasn't set to `Stdio.Pipe` |
@@ -380,7 +380,7 @@ Random numbers and bytes, plus seeded generators that repeat the same sequence. 
 | `InvalidBounds` | `integer` with `min > max` |
 | `NegativeSize` | `bytes` or `secure_bytes` with a negative size |
 | `EntropyUnavailable` | The system's secure random source failed |
-| `Unsupported` | No random source here (a program embedding Dusk without a host) |
+| `Unsupported` | No random source here (a program embedding Dusky without a host) |
 
 | Function | Returns | Description |
 | :------- | :------ | :---------- |
@@ -400,7 +400,7 @@ A `Generator` holds its own state, so it needs `let mut`, and draws from it don'
 | `decimal()` | `float` | Like `random::decimal`, but can't fail. |
 | `bytes(size: int)` | `RandomError!buffer` | Like `random::bytes`. |
 
-Any `int` is a valid seed. The same seed and the same calls (with the same arguments, in the same order) give the same results; a different Dusk version may give different ones. Two `bytes(4)` calls don't have to match one `bytes(8)`. Generators are structs: two variables holding the same generator share its state, and `copy(rng)` makes one that continues on its own from the same point.
+Any `int` is a valid seed. The same seed and the same calls (with the same arguments, in the same order) give the same results; a different Dusky version may give different ones. Two `bytes(4)` calls don't have to match one `bytes(8)`. Generators are structs: two variables holding the same generator share its state, and `copy(rng)` makes one that continues on its own from the same point.
 
 ```nim
 let die = try random::integer(1, 6)
@@ -455,7 +455,7 @@ The program's surroundings: its arguments, environment, current folder and exit 
 | `InvalidArgument` | `env` with an empty name or one containing `=`, or `set_exit_code` outside `0..255` |
 | `InvalidUtf8` | An argument, environment value or the current folder isn't valid UTF-8 |
 | `NotFound` | The current folder no longer exists |
-| `Unsupported` | Not available on this system (`Signal.Terminate` on Windows, or a program embedding Dusk without a host) |
+| `Unsupported` | Not available on this system (`Signal.Terminate` on Windows, or a program embedding Dusky without a host) |
 | `Busy` | Another task is already waiting on the signal stream |
 | `Closed` | The signal stream was closed |
 | `Other` | Any other failure |
@@ -469,11 +469,11 @@ The program's surroundings: its arguments, environment, current folder and exit 
 | `set_exit_code(code: int)` | `OsError!void` | The code the program exits with when it ends normally. The program keeps running. |
 | `watch_signal(signal: Signal)` | `OsError!SignalStream` | Starts listening for a signal. |
 
-**Arguments and environment.** For `dusk app.dsk first --flag`, `args()` is `["first", "--flag"]`: everything after the script belongs to the program, `--version` included. The environment is the one the program started with; names follow the system's rules for case. This module doesn't change variables or the current folder. The current folder is the one the program was started from, not necessarily the script's folder.
+**Arguments and environment.** For `dusky app.dsk first --flag`, `args()` is `["first", "--flag"]`: everything after the script belongs to the program, `--version` included. The environment is the one the program started with; names follow the system's rules for case. This module doesn't change variables or the current folder. The current folder is the one the program was started from, not necessarily the script's folder.
 
 **Exit code.** The exit code starts at `0`. `set_exit_code` takes `0` to `255`; a bad code fails and keeps the previous one. The last successful call wins, from any task. Setting it doesn't end anything: the program still ends when all its tasks are done, and output is written out first. A runtime error or a task error nobody handled still exits with a failure, whatever the code.
 
-When a program embeds Dusk, it passes the arguments and environment in (both empty by default) and reads the code from `Dusk.exit_code` afterwards.
+When a program embeds Dusky, it passes the arguments and environment in (both empty by default) and reads the code from `Dusky.exit_code` afterwards.
 
 ### Signals
 
@@ -593,7 +593,7 @@ Two readings in a row can be equal, and nanosecond units don't promise nanosecon
 
 ### Time zones
 
-A `TimeZone` turns a moment into the date and time on a clock somewhere. Dusk carries its own copy of the IANA time zone database (release 2026f, 597 names and aliases), so named zones work the same everywhere, with nothing to install and no network.
+A `TimeZone` turns a moment into the date and time on a clock somewhere. Dusky carries its own copy of the IANA time zone database (release 2026f, 597 names and aliases), so named zones work the same everywhere, with nothing to install and no network.
 
 | Method | Returns | Description |
 | :----- | :------ | :---------- |
@@ -703,13 +703,13 @@ end
 
 Output is buffered. On a terminal, stdout shows at the end of each line. When stdout is a pipe or a file, it's written in large blocks and flushed when the program ends, before the program waits on timers or other tasks, and before a runtime error message. stderr is written right away.
 
-Printing never needs `try`. If the program reading the output stops early (`dusk app.dsk | head -1`), the program ends quietly, like other command-line tools; any other failure to write is a runtime error (`can't write to stdout: NoSpaceLeft`).
+Printing never needs `try`. If the program reading the output stops early (`dusky app.dsk | head -1`), the program ends quietly, like other command-line tools; any other failure to write is a runtime error (`can't write to stdout: NoSpaceLeft`).
 
 Interpolation formats primitives, arrays and nullables as their values. It formats enums as their number, unions as `<union>`, maps as `<map>`, functions as `<func name>` (`<func>` for a lambda), tasks as `<task>` or `<task done>`, and structs as their raw values.
 
 #### Reading stdin
 
-`io::stdin()` returns the program's standard input as an `io::Stdin`. Every call gives the same input, whether it's a terminal, a pipe (`cat data.txt | dusk app.dsk`) or a file (`dusk app.dsk < data.txt`). Reading waits without blocking the program: only the reading task waits, and other tasks keep running.
+`io::stdin()` returns the program's standard input as an `io::Stdin`. Every call gives the same input, whether it's a terminal, a pipe (`cat data.txt | dusky app.dsk`) or a file (`dusky app.dsk < data.txt`). Reading waits without blocking the program: only the reading task waits, and other tasks keep running.
 
 | Method | Returns | Description |
 | :----- | :------ | :---------- |
@@ -765,11 +765,11 @@ end
 | `is_terminal()` | `bool` | Whether the output is a terminal. |
 | `size()` | `?io::TerminalSize` | The terminal's size in characters (`columns`, `rows`), or `null` when the output isn't a terminal or its size is unknown. |
 
-When the program reading the output stopped (`dusk app.dsk | head -1`), they fail with `BrokenPipe` and the program keeps running; the output that couldn't be sent is dropped. Writes follow the same buffering rules as `io::print`, so a failure can show up at the next `write` or `flush` rather than at the write that caused it.
+When the program reading the output stopped (`dusky app.dsk | head -1`), they fail with `BrokenPipe` and the program keeps running; the output that couldn't be sent is dropped. Writes follow the same buffering rules as `io::print`, so a failure can show up at the next `write` or `flush` rather than at the write that caused it.
 
 #### Terminal programs
 
-Programs that take over the terminal, like a text editor or a game, read every key as it's pressed and draw the whole screen themselves. `std/io` gives them what only the runtime can do; the rest (escape sequences for colors and the cursor, decoding keys) is ordinary Dusk code that writes and reads bytes.
+Programs that take over the terminal, like a text editor or a game, read every key as it's pressed and draw the whole screen themselves. `std/io` gives them what only the runtime can do; the rest (escape sequences for colors and the cursor, decoding keys) is ordinary Dusky code that writes and reads bytes.
 
 **Raw mode.** `io::stdin().set_raw(true)` puts the terminal in raw mode: each key arrives as soon as it's pressed, without waiting for Enter, and nothing typed shows on the screen. Ctrl+C, Ctrl+Z and Ctrl+S arrive as bytes (`3`, `26`, `19`) instead of stopping or pausing the program, and Enter arrives as `\r`. Output still turns `\n` into a new line at the start of the row. `set_raw(false)` brings back the normal mode. On a pipe or a file `set_raw` fails with `NotTerminal`, and after `close()` with `Closed`.
 
@@ -1199,7 +1199,7 @@ Reads and builds URLs.
 | `resolve(base: Url, reference: string)` | `UrlError!Url` | The URL that `reference` points to when read from `base`: a full URL, `//host/path`, `/path`, `path`, `../path`, `?query` or `#fragment`. `.` and `..` segments are removed, also when written with `%2e` (`%2e%2e`, `.%2E`). |
 | `encode(text: string)` | `string` | Percent-encodes every byte except letters, digits and `- . _ ~`, for one path segment or one query value: `url::encode("a b/c")` is `a%20b%2Fc`. |
 | `decode(text: string)` | `UrlError!string` | Reverses `encode`. `+` stays `+`. |
-| `query(params: map[string, string])` | `string` | Builds a query string from a `map[string, string]`, in the map's order, encoding keys and values: `url::query({"q": "dusk lang", "page": "2"})` is `q=dusk%20lang&page=2`. |
+| `query(params: map[string, string])` | `string` | Builds a query string from a `map[string, string]`, in the map's order, encoding keys and values: `url::query({"q": "dusky lang", "page": "2"})` is `q=dusky%20lang&page=2`. |
 | `parse_query(text: string)` | `UrlError!map[string, []string]` | Reads a query string or a form body (`a=1&tag=x&tag=y`): every value of each key, in order, decoded, with `+` read as a space. |
 
 ```nim
@@ -1224,7 +1224,7 @@ func main() -> !void
     io::println(page.host)                                      # example.com
     let next = try url::resolve(page, "../api/list?page=2")
     io::println(next.to_string())                               # https://example.com/docs/api/list?page=2
-    io::println("/search?${url::query({"q": "dusk lang"})}")    # /search?q=dusk%20lang
+    io::println("/search?${url::query({"q": "dusky lang"})}")    # /search?q=dusky%20lang
 end
 ```
 
@@ -1274,7 +1274,7 @@ end
 | `method` | Any HTTP method, in uppercase: `"GET"`, `"POST"`, `"PUT"`, `"PATCH"`, `"DELETE"`, `"HEAD"`, `"OPTIONS"`... Lowercase letters, spaces and other characters fail with `InvalidMethod`. |
 | `headers` | Request headers, as a `map[string, string]`. Names and values are checked before anything is sent: a name with spaces or other characters a header name can't have, or a value with a line break or another control character, fails with `InvalidHeader`. |
 | `body` | What to send, as an `http::Body` (see below). `null` sends no body. |
-| `query` | Entries to add to the URL's query, encoded with `url::encode`: `query = {"q": "dusk lang"}` on `https://example.com/search?lang=en` asks for `/search?lang=en&q=dusk%20lang`. |
+| `query` | Entries to add to the URL's query, encoded with `url::encode`: `query = {"q": "dusky lang"}` on `https://example.com/search?lang=en` asks for `/search?lang=en&q=dusky%20lang`. |
 | `timeout` | The time the whole call may take: looking up the name, connecting, the TLS handshake, sending the request, every redirect, and for `request`, reading the whole body. `null` waits forever; zero or negative expires at once; positive sub-millisecond durations round up to 1 ms. |
 | `max_redirects` | How many redirects to follow (see below). |
 | `max_body` | The largest body `request` reads, in bytes, after decompression (64 MiB by default). A larger one fails with `BodyTooLarge`. |
@@ -1290,7 +1290,7 @@ end
 
 A `BodyStream` has two fields. `write` is a `func(mut http::BodyWriter) -> io::IoError!void`, called after the head is sent, with the same writer a server's `http::stream` gets (`write`, `write_bytes`, `flush`, fits `io::Writer`). `length` defaults to `-1`, which sends the body chunked; with a length it's sent with `Content-Length`, and writing more or less fails the request with `Other`. An error `write` returns fails the request too (mapped like a connection error).
 
-The request gets `Host`, `User-Agent: dusk-http-client` and `Content-Length` (when there's a body, and `0` for a `POST`, `PUT` or `PATCH` without one) unless `headers` has them, plus `Accept-Encoding: gzip, deflate` (see Compression). A `Content-Length` in `headers` is replaced by the real length, and `Transfer-Encoding` isn't allowed (`InvalidHeader`). The URL's `#fragment` is never sent. `Content-Type` is never guessed: set it for the body you send.
+The request gets `Host`, `User-Agent: dusky-http-client` and `Content-Length` (when there's a body, and `0` for a `POST`, `PUT` or `PATCH` without one) unless `headers` has them, plus `Accept-Encoding: gzip, deflate` (see Compression). A `Content-Length` in `headers` is replaced by the real length, and `Transfer-Encoding` isn't allowed (`InvalidHeader`). The URL's `#fragment` is never sent. `Content-Type` is never guessed: set it for the body you send.
 
 **`Response`**
 
@@ -1789,8 +1789,8 @@ end
 
 func main() -> !void
     let mut writer = QueryWriter()
-    try serialization::encode(Search(term = "dusk lang"), writer)
-    assert(string::join(writer.parts) == "term=dusk%20lang&page=1")
+    try serialization::encode(Search(term = "dusky lang"), writer)
+    assert(string::join(writer.parts) == "term=dusky%20lang&page=1")
 end
 ```
 
@@ -1798,7 +1798,7 @@ end
 
 `json::encode[T, S: schema](value: T, options: EncodeOptions = @()) -> JsonError!string` writes compact JSON. `json::decode[T, S: schema](text: string, mut diagnostic: ?Diagnostic = null, options: DecodeOptions = @()) -> JsonError!T` reads one complete JSON value; trailing whitespace is allowed. The target type can be explicit or come from the expected result type, and the schema is optional (see [Schemas](#schemas)):
 
-```dusk
+```dusky
 import "std/json"
 
 struct User
@@ -1819,7 +1819,7 @@ end
 
 Supported types, at the root and inside other values, are the ones `std/serialization` supports:
 
-| Dusk type | JSON representation |
+| Dusky type | JSON representation |
 | :--- | :--- |
 | `int`, `byte`, `float` | Number |
 | `bool` | Boolean |
@@ -1841,11 +1841,11 @@ Unknown fields are ignored by default, but their values must still be valid JSON
 
 Encoding includes null fields (unless the schema says `omit_null`) and fields equal to their defaults. Struct fields appear in declaration order, and map entries in insertion order. Shared objects are written independently wherever they occur; cycles fail with `CycleDetected`. Decoding does not restore sharing between separate JSON objects.
 
-**Schemas and proxies.** `json::encode[User, Api](user)` and `json::decode[User, Api](text)` use a schema's names. A fast built-in engine handles every type, proxies included: it reads or writes the other type, and only the `to` and `from` functions themselves run as Dusk code. A `from` that fails makes decoding fail with `InvalidValue`, and a `json::Diagnostic` then points at that value (its path and position). Encoding fails with `InvalidValue` if a `to` function mutates the value being encoded.
+**Schemas and proxies.** `json::encode[User, Api](user)` and `json::decode[User, Api](text)` use a schema's names. A fast built-in engine handles every type, proxies included: it reads or writes the other type, and only the `to` and `from` functions themselves run as Dusky code. A `from` that fails makes decoding fail with `InvalidValue`, and a `json::Diagnostic` then points at that value (its path and position). Encoding fails with `InvalidValue` if a `to` function mutates the value being encoded.
 
 **Options.** `DecodeOptions` has `should_reject_unknown_fields: bool = false` and `max_depth: int = 128`. `EncodeOptions` has `max_depth: int = 128`. A depth limit must be between 1 and 512, otherwise the operation fails with `InvalidOptions`. Each array or object adds one level; nullable wrappers and scalar values do not. Ignored values use the same limit.
 
-```dusk
+```dusky
 let user = try json::decode[User](text,
     options = json::DecodeOptions(should_reject_unknown_fields = true))
 let encoded = try json::encode(user, json::EncodeOptions(max_depth = 64))
@@ -1853,7 +1853,7 @@ let encoded = try json::encode(user, json::EncodeOptions(max_depth = 64))
 
 **Diagnostics.** Pass a mutable `json::Diagnostic()` as the second decode argument when the error's field path or location is needed. It contains `path: string`, `byte_offset: ?int`, `line: ?int` and `column: ?int`. The object is cleared before each call; a successful call leaves an empty path and null positions. Each caller owns its diagnostic object.
 
-```dusk
+```dusky
 let mut diagnostic = json::Diagnostic()
 let user: User = json::decode(text, diagnostic) catch e then
     io::eprintln("invalid user at ${diagnostic.path}, byte ${diagnostic.byte_offset}")
@@ -1934,7 +1934,7 @@ Rows decode through `std/serialization`: column names match struct field names (
 
 ### Type mapping
 
-| Dusk type | Bound as | Read back from |
+| Dusky type | Bound as | Read back from |
 | :-------- | :------- | :------------- |
 | `int` | `INTEGER` | `INTEGER` |
 | `float` | `REAL` | `REAL` or `INTEGER` |
@@ -1984,7 +1984,7 @@ end
 | `InvalidSql` | Syntax error, unknown table or column, empty SQL, or multiple statements in a single-statement call. |
 | `MissingParameter` | A `:name` parameter was missing from `params`, or an unnamed `?` placeholder was used. |
 | `UnknownParameter` | `params` contained a field not present in the SQL statement. |
-| `TypeMismatch` | A column's value did not match the target Dusk type, or `params` had an unsupported shape. |
+| `TypeMismatch` | A column's value did not match the target Dusky type, or `params` had an unsupported shape. |
 | `MissingColumn` | A required struct field had no matching column in the query result. |
 | `TooLarge` | A query result exceeded `max_bytes`. |
 | `TimedOut` | The call exceeded `timeout`. |

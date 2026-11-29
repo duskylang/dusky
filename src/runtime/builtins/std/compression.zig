@@ -89,20 +89,20 @@ fn compressorNew(vm: *VM, args: []v.Value) anyerror!NativeResult {
         return fail(CompressionError.InvalidLevel);
     }
     const format: compression.Format = @enumFromInt(args[0].int64);
-    const zip = compression.dusk_zip_compressor_new(format, @intCast(level)) orelse return error.OutOfMemory;
+    const zip = compression.dusky_zip_compressor_new(format, @intCast(level)) orelse return error.OutOfMemory;
     return openStream(vm, zip, format, null);
 }
 
 fn decompressorNew(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const format: compression.Format = @enumFromInt(args[0].int64);
-    const zip = compression.dusk_zip_decompressor_new(format) orelse return error.OutOfMemory;
+    const zip = compression.dusky_zip_decompressor_new(format) orelse return error.OutOfMemory;
     return openStream(vm, zip, format, maxArg(args[1]));
 }
 
 fn openStream(vm: *VM, zip: *compression.Zip, format: compression.Format, max: ?usize) anyerror!NativeResult {
     const allocator = vm.event_loop.allocator;
     const stream = allocator.create(compression.CompressionStream) catch |err| {
-        compression.dusk_zip_free(zip);
+        compression.dusky_zip_free(zip);
         return err;
     };
     stream.* = .{ .zip = zip, .format = format, .max = max };

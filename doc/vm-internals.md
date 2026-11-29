@@ -1,6 +1,6 @@
 # VM internals
 
-How Dusk programs run: the compiled program format, values and heap objects, the register machine, calls and errors, the garbage collector and tasks. It describes the code as of v0.17 (in development). The language itself is described in [language-ref.md](language-ref.md); how the standard library's modules work inside the runtime (files, streams, TCP, TLS, HTTP, compression) is in [std-internals.md](std-internals.md).
+How Dusky programs run: the compiled program format, values and heap objects, the register machine, calls and errors, the garbage collector and tasks. It describes the code as of v0.17 (in development). The language itself is described in [language-ref.md](language-ref.md); how the standard library's modules work inside the runtime (files, streams, TCP, TLS, HTTP, compression) is in [std-internals.md](std-internals.md).
 
 The source files involved:
 
@@ -20,7 +20,7 @@ The source files involved:
 | `src/runtime/builtins/prelude.dsk` | The builtins' signatures, compiled before the user's file |
 | `src/runtime/tasks/scheduler.zig` | `Scheduler` (every task, the ready queue) and `TaskState` (a task's stack, frames and result) |
 | `src/runtime/tasks/event_loop.zig` | `EventLoop`: the libuv loop, timers for `sleep`, queuing fs jobs, and immediate clock helpers |
-| `src/runtime/tasks/loop/uv.zig` | The few libuv functions Dusk calls, declared by hand |
+| `src/runtime/tasks/loop/uv.zig` | The few libuv functions Dusky calls, declared by hand |
 | `src/runtime/tasks/loop/slot_table.zig` | `SlotTable(T)`: the stream, listener and certificate tables, whose ids carry a slot version so freed slots are reused safely |
 | `src/runtime/tasks/loop/resource_registry.zig` | `ResourceRegistry`: what each GC-tracked native resource is (kind, table id), for the sweep after each collection (section 9.3) |
 
@@ -30,9 +30,9 @@ Code in `src/runtime/` never imports `src/compiler/`: the compiler produces the 
 
 ## 1. From source to a running program
 
-`Dusk.compile` (`src/dusk.zig`) parses the prelude and the user's file, runs sema to get IR, and passes it to `BytecodeGen.generate`, which returns a `Program`. Everything before codegen uses an arena that is freed once codegen finishes. The `Program` outlives it.
+`Dusky.compile` (`src/dusky.zig`) parses the prelude and the user's file, runs sema to get IR, and passes it to `BytecodeGen.generate`, which returns a `Program`. Everything before codegen uses an arena that is freed once codegen finishes. The `Program` outlives it.
 
-`Dusk.compileAndRun` then creates a `VM` and calls `VM.run`, which:
+`Dusky.compileAndRun` then creates a `VM` and calls `VM.run`, which:
 
 1. creates the first task, for `$main`, the function codegen builds from the top-level code (section 11),
 2. runs the scheduler loop: it runs ready tasks with `execute` until every task is done,
@@ -57,7 +57,7 @@ Program
 
 A `Function` has a `uid`, a `name` and a `kind`:
 
-- `.dusk`: a `Chunk`, meaning compiled bytecode.
+- `.dusky`: a `Chunk`, meaning compiled bytecode.
 - `.native`: a Zig function pointer plus its argument count (`NativeFn`).
 - `.intrinsic`: a builtin that codegen expands inline (`len`, `append`, `copy`, ...). It is never called at runtime (section 7.3).
 
@@ -102,9 +102,9 @@ Value = extern union { int64: i64, float64: f64, bool: bool, null: void, heap_ob
 
 A value is 8 bytes with **no runtime tag**. Sema knows every type, so each instruction knows how to read its operands: `I_ADD` reads `.int64`, `F_ADD` reads `.float64`, and `STRUCT_LOAD` reads `.heap_obj`. `null` is the all-zero bit pattern, so a null pointer and the `null` value are the same thing.
 
-How Dusk types map to values (`valueTypeFromTypeId` in `codegen.zig`):
+How Dusky types map to values (`valueTypeFromTypeId` in `codegen.zig`):
 
-| Dusk type | Runtime value |
+| Dusky type | Runtime value |
 |---|---|
 | `int`, `byte`, enums, error ids | `int64` |
 | `float` | `float64` |
@@ -200,14 +200,14 @@ This gives three properties:
 - `RETURN` writes the result to `stack[stack_base - 1]`, which is the caller's `R[a]`, exactly where the caller expects it.
 - For `CALL_CLOSURE`, `stack[stack_base - 1]` holds the closure being called for the whole call. That's how `CAPTURE_GET` finds its captures (section 8).
 
-Before pushing a frame, a call checks that a frame is free and that `new_offset + 256` slots still fit on the stack. Otherwise `growCallStack` (a cold path) doubles the frames or the stack with `realloc`, zero-fills the new slots, and the handler reloads its `stack` local. Growing is safe because frames hold offsets, captured variables live in heap `Cell`s and natives never call back into Dusk: nothing keeps a pointer into a stack across a call. Past the limits it fails with "call depth exceeded".
+Before pushing a frame, a call checks that a frame is free and that `new_offset + 256` slots still fit on the stack. Otherwise `growCallStack` (a cold path) doubles the frames or the stack with `realloc`, zero-fills the new slots, and the handler reloads its `stack` local. Growing is safe because frames hold offsets, captured variables live in heap `Cell`s and natives never call back into Dusky: nothing keeps a pointer into a stack across a call. Past the limits it fails with "call depth exceeded".
 
 ### 4.3 Register allocation in codegen
 
 Registers are allocated like a stack: `consumeRegister` takes `next_free_register`, and `freeRegisterN` gives registers back. Each block, statement and expression saves `next_free_register` and restores it when done, so temporaries are reused right away. `peak_register` becomes `num_registers`.
 
 - A variable gets a register when it is declared (`bindVariable`) and keeps it until its block ends.
-- `register_types[i]` tracks the Dusk type in each register while generating code. This is what heap maps are computed from (section 9), so it must always say whether a register holds a pointer. Freed registers go back to `void`.
+- `register_types[i]` tracks the Dusky type in each register while generating code. This is what heap maps are computed from (section 9), so it must always say whether a register holds a pointer. Freed registers go back to `void`.
 - Calls and closures need their callee or result register to be the last register in use, so the arguments can follow it. When it isn't, `genFnCall`, `genCallValue` and `genMakeClosure` generate into a fresh register and `LOAD` the result into the target.
 
 ## 5. The interpreter loop
@@ -333,9 +333,9 @@ Mixed int/float arithmetic is lowered with `I_TO_F` on the int operand first (`g
 
 | Instruction | Effect |
 |---|---|
-| `CALL R[a] FN[bEx]` | call a Dusk or native function; the arguments are in `R[a+1 ..]` and the result goes in `R[a]` |
+| `CALL R[a] FN[bEx]` | call a Dusky or native function; the arguments are in `R[a+1 ..]` and the result goes in `R[a]` |
 | `CALL_CLOSURE R[a]` | call the closure in `R[a]`; the arguments are in `R[a+1 ..]` |
-| `TAIL_CALL R[a] FN[bEx]` | reuse the current frame for a call to a Dusk function |
+| `TAIL_CALL R[a] FN[bEx]` | reuse the current frame for a call to a Dusky function |
 | `RETURN R[a]` | return `R[a]` |
 | `RETURN_ERR R[a]` | return the error id in `R[a]` |
 | `PANIC_ERR R[a]` | stop the program: unhandled error `R[a]` |
@@ -407,7 +407,7 @@ MapEntry = extern struct { key: Value, value: Value, hash: u32, seq: u32 }  // 2
 
 - **Entry indexes** (`entryIndexes()`). A power-of-two array of `u32`, at least twice the capacity, so it is at most half full. A slot holds `entry position + 1`, or `0` when empty. A lookup hashes the key and probes linearly from `hash & entry_index_mask`.
 - **Hashing** (`Map.hashKey`): ints, bytes and enums hash their `i64`; bools only `value.bool` (the other 7 bytes of a bool `Value` are undefined); strings `Wyhash` over their bytes, seeded with the map's seed; structs their `identity`. The result is xored with the map's seed, goes through `std.hash.int` and keeps 31 bits.
-- **Seeds.** Each map has its own random `seed` (from `Map.seed_generator`, a SplitMix64 that `Dusk.runProgram` starts from `io.random` through `Map.randomizeSeeds`), so colliding keys can't be computed ahead of time, and what collides in one map says nothing about another. A map gets a new seed when it becomes empty (`clear`, or `remove` of the last live entry): no live entry needs rehashing then, and tombstones never match. Growth keeps the seed, so it reuses the stored hashes. `copy` keeps the seed, since the copied index was built with it.
+- **Seeds.** Each map has its own random `seed` (from `Map.seed_generator`, a SplitMix64 that `Dusky.runProgram` starts from `io.random` through `Map.randomizeSeeds`), so colliding keys can't be computed ahead of time, and what collides in one map says nothing about another. A map gets a new seed when it becomes empty (`clear`, or `remove` of the last live entry): no live entry needs rehashing then, and tombstones never match. Growth keeps the seed, so it reuses the stored hashes. `copy` keeps the seed, since the copied index was built with it.
 - **Equality.** Ints by value, strings by length and bytes, structs by pointer. The GC updates both the stored key and the key being looked up, so pointer equality survives collections.
 - **Struct identity.** The copying GC moves structs, so a struct key can't hash its address. `Struct.identity` (a `u32` in the padding after `field_count`, so it costs no space) is `0` until the struct is first hashed, then takes the next value of a global counter (`Struct.ensureIdentity`). GC clones keep it (byte copies). `copy` resets it on the copies. Wrapping the counter only makes buckets collide.
 - **Removal** sets the top bit of `hash`, clears the key and value (so the GC frees what they held), and leaves the index slot pointing at the dead entry so probe chains stay intact. It never allocates.
@@ -417,10 +417,10 @@ MapEntry = extern struct { key: Value, value: Value, hash: u32, seq: u32 }  // 2
 
 ## 7. Calls, returns and errors
 
-### 7.1 Calling a Dusk function
+### 7.1 Calling a Dusky function
 
 ```
-CALL R[a] FN[i]          ; function i is a Dusk function
+CALL R[a] FN[i]          ; function i is a Dusky function
 ```
 
 1. Save `cur_inst = cur_instruction` (the return point) in the current frame.
@@ -461,13 +461,13 @@ if (result.has_failed) {
 - `args` points directly into the caller's registers. A native that allocates can trigger a GC, which moves objects and updates those stack slots. So natives size their whole result, allocate once, and only then reread their arguments from `args`.
 - If a native returns a Zig error (a runtime error), its name is saved in `failed_builtin` for the error message.
 
-`array::pop`, `array::insert` and `array::remove` are checked natives. They return `ArrayError.Empty` or `ArrayError.OutOfRange` through the native error path; `array::pop_or_null` is a Dusk wrapper over `pop`.
+`array::pop`, `array::insert` and `array::remove` are checked natives. They return `ArrayError.Empty` or `ArrayError.OutOfRange` through the native error path; `array::pop_or_null` is a Dusky wrapper over `pop`.
 
 **Intrinsics** never run as calls. Codegen evaluates the arguments into `R[a+1 ..]` as usual, then emits the instruction for that intrinsic (`genIntrinsicCall`), for example `len` → `ARRAY_LEN`, `append` → `ARRAY_APPEND` + `LOAD` (returning the array after any growth), `copy` → `DEEP_COPY`, `to_float` → `LOAD` + `I_TO_F`. `==` and `!=` on strings are lowered by sema to the hidden prelude intrinsic `~strings_equal`, which becomes `STR_EQ` (`!=` adds a `B_NOT`).
 
 ### 7.4 Tail calls
 
-`return f(x)`, where `f` is a Dusk function called directly, becomes `TAIL_CALL R[a] FN[i]`:
+`return f(x)`, where `f` is a Dusky function called directly, becomes `TAIL_CALL R[a] FN[i]`:
 1. Copy the arguments from `R[a+1 ..]` down to `R[0 ..]`.
 2. Replace `current_frame.function`.
 3. Restart at instruction 0.
@@ -510,7 +510,7 @@ A full example, from `let x = twice(3) catch 0` in `main`:
 
 ### 7.6 Runtime errors
 
-Problems such as a bad index, an overflow, division by zero, a failed `assert` or running out of call depth are not Dusk errors. The reporter prints the message (`RuntimeErrorReporter.*`) and returns a Zig error, which goes up through `execute` to `VM.run`. There, `reportErrorLocation` adds the name of the running function (or the top level, for `$`-prefixed names) and the name of the failing builtin, if any. The program stops: nothing in Dusk can catch these.
+Problems such as a bad index, an overflow, division by zero, a failed `assert` or running out of call depth are not Dusky errors. The reporter prints the message (`RuntimeErrorReporter.*`) and returns a Zig error, which goes up through `execute` to `VM.run`. There, `reportErrorLocation` adds the name of the running function (or the top level, for `$`-prefixed names) and the name of the failing builtin, if any. The program stops: nothing in Dusky can catch these.
 
 ## 8. Closures and cells
 
@@ -623,10 +623,10 @@ TaskState {                     // src/runtime/tasks/scheduler.zig, outside the 
     waiters: []*TaskState,                   // tasks parked in await on this one
 }
 
-Task { obj: HeapValue, state: *TaskState }   // src/runtime/value.zig: the Dusk value, in the GC heap
+Task { obj: HeapValue, state: *TaskState }   // src/runtime/value.zig: the Dusky value, in the GC heap
 ```
 
-The GC moves objects, but the scheduler, waiter lists and libuv requests need pointers that stay valid, and stacks are large. So the Dusk value is a small `Task` handle that the GC copies like any object, and everything else lives in the `TaskState`, which never moves. `Scheduler.tasks` holds every `TaskState` that hasn't been freed.
+The GC moves objects, but the scheduler, waiter lists and libuv requests need pointers that stay valid, and stacks are large. So the Dusky value is a small `Task` handle that the GC copies like any object, and everything else lives in the `TaskState`, which never moves. `Scheduler.tasks` holds every `TaskState` that hasn't been freed.
 
 **Slot 0.** A task's stack starts with its entry closure in `stack[0]` and its first frame at `stack_offset = 1`. That is the layout `CALL_CLOSURE` makes (section 4.2), so `CAPTURE_GET` finds the lambda's captures at `stack[base - 1]`, and the final `RETURN` writes the result into `stack[0]`. `$main` is a task too, with its static closure in `stack[0]`.
 
@@ -665,18 +665,18 @@ WakeResult {                    // src/runtime/tasks/scheduler.zig
     value: Value, kind: ValueType,
     has_failed: bool,
     error_is_relative: bool,    // value is a variant of the parked native's own error set
-    payload: none | ints: []i64 | bytes: []u8 | names: [][]u8 | local_timezone: LocalResult,   // C memory, built into a Dusk value at wake
+    payload: none | ints: []i64 | bytes: []u8 | names: [][]u8 | local_timezone: LocalResult,   // C memory, built into a Dusky value at wake
 }
 ```
 
 - **Why the value waits** instead of going straight into the register: other tasks run in between, and any of them can start a collection. The `CALL`'s target register isn't in its heap map (section 9.2), so a pointer written there early wouldn't be kept alive. A heap `value` (an `await` result) is a GC root while it waits.
-- **Payloads.** A result produced off the VM's thread (an fs job or local timezone job) can't be a GC value yet, since only the VM thread allocates in the heap. It comes as a payload in C memory, and `finishParkedCall` builds the Dusk value from it (`buildWakeValue`: a string or buffer for `bytes` depending on `kind`, an `[]int` for `ints`, a `[]string` for `names`, or installs the snapshot into `VM.timezones` for `local_timezone`), then frees the C memory. Like `string::split`, it sizes everything first and calls `maybeCollectGarbage` once, so no collection runs between its allocations, and it writes the register only after allocating. A collection there is safe for the same reason as during a native call: the parked frame's `cur_inst` points after its `CALL`. An unconsumed payload is freed with its `TaskState`.
+- **Payloads.** A result produced off the VM's thread (an fs job or local timezone job) can't be a GC value yet, since only the VM thread allocates in the heap. It comes as a payload in C memory, and `finishParkedCall` builds the Dusky value from it (`buildWakeValue`: a string or buffer for `bytes` depending on `kind`, an `[]int` for `ints`, a `[]string` for `names`, or installs the snapshot into `VM.timezones` for `local_timezone`), then frees the C memory. Like `string::split`, it sizes everything first and calls `maybeCollectGarbage` once, so no collection runs between its allocations, and it writes the register only after allocating. A collection there is safe for the same reason as during a native call: the parked frame's `cur_inst` points after its `CALL`. An unconsumed payload is freed with its `TaskState`.
 - **Error ids.** A native that fails right away returns a variant of its own error set, and the `CALL` handler adds the extern's `error_base`. A parked native's error arrives later through `wake`, so `error_is_relative` says which kind it is: fs jobs send their `FsError` variant (relative), and `finishParkedCall` adds the `error_base` of the native the `CALL` points to; `await` sends the awaited task's error id, which is already absolute.
 
 | Native | What it does |
 |---|---|
 | `await(t)` | Marks `t` as awaited. If `t` is done, returns its result (or fails with its error id) without parking. If `t` is the running task, a runtime error. Otherwise adds the running task to `t.waiters` and parks. |
-| `sleep` with no time left | `task::sleep` (a Dusk function) rounds its `Duration` up to milliseconds and calls the native `~sleep_ms`. At `0` or below, it delivers `void` to the running task right away (back of the queue) and parks. |
+| `sleep` with no time left | `task::sleep` (a Dusky function) rounds its `Duration` up to milliseconds and calls the native `~sleep_ms`. At `0` or below, it delivers `void` to the running task right away (back of the queue) and parks. |
 | `sleep` with time left | `~sleep_ms` starts a libuv timer for the running task and parks; the timer's callback wakes it with `void`. |
 | `std/fs` functions | Copy their paths (and the data to write) into an `FsJob`, start it on libuv's thread pool ([std-internals](std-internals.md) 2) and park; the job's callback wakes the task with the result or an `FsError` variant. |
 | stream reads (stdin, sockets, files) | Return right away when the stream's buffer already holds the answer; otherwise park as the stream's waiter ([std-internals](std-internals.md) 3), woken by data, the end of input, a timeout or `close()`. |
@@ -685,9 +685,9 @@ WakeResult {                    // src/runtime/tasks/scheduler.zig
 
 ### 11.4 The event loop
 
-`EventLoop` (`src/runtime/tasks/event_loop.zig`), the fs jobs (`src/runtime/io/fs/fs_job.zig`, [std-internals](std-internals.md) 2), the streams (`src/runtime/io/stream/`, [std-internals](std-internals.md) 3), terminal output handles (`src/runtime/io/terminal.zig`, [std-internals](std-internals.md) 3), TCP (`src/runtime/io/net/tcp.zig`, [std-internals](std-internals.md) 4), the trust store (`src/runtime/io/net/trust_store.zig`, [std-internals](std-internals.md) 5), local timezone jobs (`src/runtime/io/time/timezone_job.zig`, [std-internals](std-internals.md) 9), signal subscriptions (`src/runtime/io/os/signal.zig`, [std-internals](std-internals.md) 10), child processes (`src/runtime/io/process/process.zig` and `process_glue.c`, [std-internals](std-internals.md) 12), SQLite timers (`src/runtime/io/sqlite/sqlite.zig`, [std-internals](std-internals.md) 15), and the worker dispatch (`src/runtime/tasks/loop/worker_dispatch.zig`, 11.5) are the only code that calls libuv, apart from `uv_guess_handle` in the `~is_terminal_fd` native and `uv.tcp_reuseport` in `builtins/std/net.zig`. mbedTLS is called only from `src/runtime/io/net/tls_glue.c` ([std-internals](std-internals.md) 5). `EventLoop` creates its `uv_loop_t` on first use (`ensureLoopStarted`: a `sleep` above 0, an fs call, a stream, a socket, a compression job, a connection slot wait or a worker pool), so programs that use none of them don't start one. Each `sleep` allocates a request holding the timer handle, the scheduler and the task; the timer's callback only calls `Scheduler.wake` and closes the handle (the close callback frees the request). Dusk code never runs inside a libuv callback.
+`EventLoop` (`src/runtime/tasks/event_loop.zig`), the fs jobs (`src/runtime/io/fs/fs_job.zig`, [std-internals](std-internals.md) 2), the streams (`src/runtime/io/stream/`, [std-internals](std-internals.md) 3), terminal output handles (`src/runtime/io/terminal.zig`, [std-internals](std-internals.md) 3), TCP (`src/runtime/io/net/tcp.zig`, [std-internals](std-internals.md) 4), the trust store (`src/runtime/io/net/trust_store.zig`, [std-internals](std-internals.md) 5), local timezone jobs (`src/runtime/io/time/timezone_job.zig`, [std-internals](std-internals.md) 9), signal subscriptions (`src/runtime/io/os/signal.zig`, [std-internals](std-internals.md) 10), child processes (`src/runtime/io/process/process.zig` and `process_glue.c`, [std-internals](std-internals.md) 12), SQLite timers (`src/runtime/io/sqlite/sqlite.zig`, [std-internals](std-internals.md) 15), and the worker dispatch (`src/runtime/tasks/loop/worker_dispatch.zig`, 11.5) are the only code that calls libuv, apart from `uv_guess_handle` in the `~is_terminal_fd` native and `uv.tcp_reuseport` in `builtins/std/net.zig`. mbedTLS is called only from `src/runtime/io/net/tls_glue.c` ([std-internals](std-internals.md) 5). `EventLoop` creates its `uv_loop_t` on first use (`ensureLoopStarted`: a `sleep` above 0, an fs call, a stream, a socket, a compression job, a connection slot wait or a worker pool), so programs that use none of them don't start one. Each `sleep` allocates a request holding the timer handle, the scheduler and the task; the timer's callback only calls `Scheduler.wake` and closes the handle (the close callback frees the request). Dusky code never runs inside a libuv callback.
 
-libuv's structs differ per OS, so Dusk mostly doesn't use their layout: `src/runtime/tasks/loop/uv.zig` declares the functions it calls with opaque `Loop`, `Handle` and `Request` types, and their memory is allocated with the sizes libuv reports (`uv_loop_size`, `uv_handle_size`, `uv_req_size`). The few plain C structs whose fields Dusk reads or fills are mirrored as `extern struct`s: `Stat` (`uv_stat_t`, with `c_long` times so it also matches Windows), `Buffer` (`uv_buf_t`, whose field order differs on Windows), the first public fields of `uv_dirent_t` and `uv_dir_t`, and `SocketAddress`, 128 zeroed bytes big enough for any `sockaddr` (Dusk only reads the port, at the same offset for IPv4 and IPv6). `addrinfo` comes from Zig's `std.c`, which already knows each OS's layout. Every handle's `data` (`uv_handle_set_data`) points to a `HandleOwner` field (`kind`: `timer`, `stream`, `stream_timer`, `stream_handshake_timer`, `stream_write_timer`, `listener`, `listener_timer`, `open_timer`, `slot_timer` (the timeout of an HTTP request waiting for a connection slot), `process`, `process_timer`, `process_pipe`, `signal`, `terminal_output`, `worker_async` (a worker pool's wake-up handle, 11.5), or `sqlite_timer` (a SQLite operation timeout)) inside the struct that owns it, and `@fieldParentPtr` gets from the field back to the owner, so `onHandleClosed` and the exit cleanup know what they're freeing. `uv_update_time` runs before each timer starts, since the loop's clock only moves when the loop runs. At exit, `deinit` closes every handle still open, runs the loop until they are closed, and closes the loop.
+libuv's structs differ per OS, so Dusky mostly doesn't use their layout: `src/runtime/tasks/loop/uv.zig` declares the functions it calls with opaque `Loop`, `Handle` and `Request` types, and their memory is allocated with the sizes libuv reports (`uv_loop_size`, `uv_handle_size`, `uv_req_size`). The few plain C structs whose fields Dusky reads or fills are mirrored as `extern struct`s: `Stat` (`uv_stat_t`, with `c_long` times so it also matches Windows), `Buffer` (`uv_buf_t`, whose field order differs on Windows), the first public fields of `uv_dirent_t` and `uv_dir_t`, and `SocketAddress`, 128 zeroed bytes big enough for any `sockaddr` (Dusky only reads the port, at the same offset for IPv4 and IPv6). `addrinfo` comes from Zig's `std.c`, which already knows each OS's layout. Every handle's `data` (`uv_handle_set_data`) points to a `HandleOwner` field (`kind`: `timer`, `stream`, `stream_timer`, `stream_handshake_timer`, `stream_write_timer`, `listener`, `listener_timer`, `open_timer`, `slot_timer` (the timeout of an HTTP request waiting for a connection slot), `process`, `process_timer`, `process_pipe`, `signal`, `terminal_output`, `worker_async` (a worker pool's wake-up handle, 11.5), or `sqlite_timer` (a SQLite operation timeout)) inside the struct that owns it, and `@fieldParentPtr` gets from the field back to the owner, so `onHandleClosed` and the exit cleanup know what they're freeing. `uv_update_time` runs before each timer starts, since the loop's clock only moves when the loop runs. At exit, `deinit` closes every handle still open, runs the loop until they are closed, and closes the loop.
 
 ### 11.5 Worker pools
 

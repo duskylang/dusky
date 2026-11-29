@@ -175,7 +175,7 @@ pub const LocalJob = struct {
         }
         if (builtin.os.tag == .windows) {
             var name: [512]u8 = undefined;
-            if (dusk_local_windows_timezone(&name, name.len) == 0) {
+            if (dusky_local_windows_timezone(&name, name.len) == 0) {
                 return error.LocalTimeUnavailable;
             }
             const end = std.mem.indexOfScalar(u8, &name, 0) orelse return error.LocalTimeUnavailable;
@@ -334,7 +334,7 @@ fn systemLinkZoneIndex(path: []const u8) ?usize {
     return null;
 }
 
-extern fn dusk_local_windows_timezone(name: [*]u8, capacity: usize) c_int;
+extern fn dusky_local_windows_timezone(name: [*]u8, capacity: usize) c_int;
 
 fn localJobOf(request: *uv.Request) *LocalJob {
     return @ptrCast(@alignCast(uv.uv_req_get_data(request).?));

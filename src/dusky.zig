@@ -31,7 +31,7 @@ pub const EntryFile = struct {
     }
 };
 
-pub const Dusk = struct {
+pub const Dusky = struct {
     const Self = @This();
 
     allocator: std.mem.Allocator,

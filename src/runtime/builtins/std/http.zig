@@ -255,20 +255,20 @@ fn parseHead(vm: *VM, args: []v.Value) anyerror!NativeResult {
     defer arena.deinit();
     const allocator = arena.allocator();
     const head = try allocator.dupe(u8, bytesArg(args, 0));
-    const parser = http.dusk_http_response_parser_new(@intFromBool(args[1].bool)) orelse return error.OutOfMemory;
-    defer http.dusk_http_parser_free(parser);
+    const parser = http.dusky_http_response_parser_new(@intFromBool(args[1].bool)) orelse return error.OutOfMemory;
+    defer http.dusky_http_parser_free(parser);
     var used: usize = 0;
-    if (http.dusk_http_feed_head(parser, head.ptr, head.len, &used) != .done) {
+    if (http.dusky_http_feed_head(parser, head.ptr, head.len, &used) != .done) {
         return fail(HttpError.InvalidResponse);
     }
-    const header_count = http.dusk_http_header_count(parser);
+    const header_count = http.dusky_http_header_count(parser);
     const parts = try allocator.alloc([]const u8, 2 + header_count * 2);
-    parts[0] = try std.fmt.allocPrint(allocator, "{d}", .{http.dusk_http_status_code(parser)});
+    parts[0] = try std.fmt.allocPrint(allocator, "{d}", .{http.dusky_http_status_code(parser)});
     var reason_start: usize = 0;
     var reason_end: usize = 0;
-    http.dusk_http_reason_span(parser, &reason_start, &reason_end);
+    http.dusky_http_reason_span(parser, &reason_start, &reason_end);
     parts[1] = try validText(allocator, head[reason_start..reason_end]);
-    const offsets = http.dusk_http_header_offsets(parser);
+    const offsets = http.dusky_http_header_offsets(parser);
     for (0..header_count) |i| {
         const entry = offsets.?[i * http.offsets_per_header ..][0..http.offsets_per_header];
         parts[2 + i * 2] = head[entry[0]..entry[1]];
@@ -282,22 +282,22 @@ fn parseRequestHead(vm: *VM, args: []v.Value) anyerror!NativeResult {
     defer arena.deinit();
     const allocator = arena.allocator();
     const head = try allocator.dupe(u8, bytesArg(args, 0));
-    const parser = http.dusk_http_request_parser_new() orelse return error.OutOfMemory;
-    defer http.dusk_http_parser_free(parser);
+    const parser = http.dusky_http_request_parser_new() orelse return error.OutOfMemory;
+    defer http.dusky_http_parser_free(parser);
     var used: usize = 0;
-    if (http.dusk_http_feed_head(parser, head.ptr, head.len, &used) != .done) {
+    if (http.dusky_http_feed_head(parser, head.ptr, head.len, &used) != .done) {
         return fail(HttpError.InvalidRequest);
     }
-    const header_count = http.dusk_http_header_count(parser);
+    const header_count = http.dusky_http_header_count(parser);
     const parts = try allocator.alloc([]const u8, 4 + header_count * 2);
-    parts[0] = std.mem.span(http.dusk_http_method_name(parser));
+    parts[0] = std.mem.span(http.dusky_http_method_name(parser));
     var target_start: usize = 0;
     var target_end: usize = 0;
-    http.dusk_http_url_span(parser, &target_start, &target_end);
+    http.dusky_http_url_span(parser, &target_start, &target_end);
     parts[1] = head[target_start..target_end];
-    parts[2] = try std.fmt.allocPrint(allocator, "{d}", .{http.dusk_http_version(parser)});
-    parts[3] = if (http.dusk_http_head_keeps_alive(parser) != 0) "1" else "0";
-    const offsets = http.dusk_http_header_offsets(parser);
+    parts[2] = try std.fmt.allocPrint(allocator, "{d}", .{http.dusky_http_version(parser)});
+    parts[3] = if (http.dusky_http_head_keeps_alive(parser) != 0) "1" else "0";
+    const offsets = http.dusky_http_header_offsets(parser);
     for (0..header_count) |i| {
         const entry = offsets.?[i * http.offsets_per_header ..][0..http.offsets_per_header];
         parts[4 + i * 2] = head[entry[0]..entry[1]];

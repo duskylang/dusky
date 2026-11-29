@@ -19,7 +19,7 @@ from run_benchmarks import machine_info
 SOURCES = ROOT / 'benchmarks/json_cross'
 BUILD = ROOT / 'benchmarks/build/json_cross'
 WORKLOADS = {'json_decode': '5200000', 'json_decode_bulk': '15104000', 'json_encode': '1000', 'json_defaults': '4700000'}
-LABELS = {'native': 'Dusk', 'go': 'Go encoding/json', 'java': 'Java Jackson', 'bun': 'Bun JSON', 'python': 'Python json', 'ruby': 'Ruby JSON'}
+LABELS = {'native': 'Dusky', 'go': 'Go encoding/json', 'java': 'Java Jackson', 'bun': 'Bun JSON', 'python': 'Python json', 'ruby': 'Ruby JSON'}
 
 
 def main():
@@ -45,12 +45,12 @@ def main():
         parser.error('Bun executable not found')
     BUILD.mkdir(parents=True, exist_ok=True)
     if not args.no_build:
-        build(ROOT, BUILD / 'dusk-native')
+        build(ROOT, BUILD / 'dusky-native')
         go_environment = dict(os.environ, GOCACHE=str(BUILD / 'go-cache'))
         subprocess.run(['go', 'build', '-o', str(BUILD / 'codec-go'), str(SOURCES / 'codec.go')], check=True, env=go_environment)
         subprocess.run(['javac', '-cp', str(deps / '*'), '-d', str(BUILD), str(SOURCES / 'JsonCodec.java')], check=True)
     commands = {
-        'native': [str(BUILD / 'dusk-native')],
+        'native': [str(BUILD / 'dusky-native')],
         'go': [str(BUILD / 'codec-go')],
         'java': ['java', '-cp', str(BUILD) + os.pathsep + str(deps / '*'), 'JsonCodec'],
         'bun': [bun, str(SOURCES / 'codec.js')],
@@ -62,17 +62,17 @@ def main():
         outcome = subprocess.run(command, capture_output=True, text=True, check=True)
         versions[name] = (outcome.stdout + outcome.stderr).strip()
     versions['jackson'] = 'databind/core 2.20.1; annotations 2.20'
-    source_paths = sorted(SOURCES.glob('*')) + [Path(__file__).resolve()] + sorted((ROOT / 'benchmarks/dusk').glob('json_*.dsk')) + [ROOT / 'benchmarks/dusk/support/json_model.dsk']
+    source_paths = sorted(SOURCES.glob('*')) + [Path(__file__).resolve()] + sorted((ROOT / 'benchmarks/dusky').glob('json_*.dsk')) + [ROOT / 'benchmarks/dusky/support/json_model.dsk']
     result = {
         'commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
         'dirty': bool(subprocess.check_output(['git', 'status', '--porcelain', '--untracked-files=normal'], cwd=ROOT, text=True).strip()),
         'date': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
         'machine': machine_info(),
         'versions': versions,
-        'settings': {'runs': args.runs, 'warmup': args.warmup, 'order': 'rotate starting runtime each round', 'scope': 'fresh process, compilation of Go/Java/Dusk executable excluded; Dusk source compilation included', 'commands': commands},
+        'settings': {'runs': args.runs, 'warmup': args.warmup, 'order': 'rotate starting runtime each round', 'scope': 'fresh process, compilation of Go/Java/Dusky executable excluded; Dusky source compilation included', 'commands': commands},
         'source_sha256': {str(p.relative_to(ROOT)): digest(p) for p in source_paths if p.is_file()},
         'dependency_sha256': {p.name: digest(p) for p in jars},
-        'binary_sha256': {name: digest(BUILD / name) for name in ('dusk-native', 'codec-go')},
+        'binary_sha256': {name: digest(BUILD / name) for name in ('dusky-native', 'codec-go')},
         'benchmarks': {},
     }
     destination = ROOT / 'benchmarks/history' / f'{args.save}.json'
@@ -84,7 +84,7 @@ def main():
             offset = round_index % len(args.only)
             order = args.only[offset:] + args.only[:offset]
             for name in order:
-                command = commands[name] + ([str(ROOT / 'benchmarks/dusk' / f'{workload}.dsk')] if name == 'native' else [workload])
+                command = commands[name] + ([str(ROOT / 'benchmarks/dusky' / f'{workload}.dsk')] if name == 'native' else [workload])
                 elapsed, peak, output = run_once(command)
                 if output.strip() != WORKLOADS[workload]:
                     raise RuntimeError(f'{name} {workload}: expected {WORKLOADS[workload]}, got {output!r}')

@@ -1,6 +1,6 @@
 import "std/io"
 
-let name = "Dusk"
+let name = "Dusky"
 let age = 13
 let a = 2
 let b = 3

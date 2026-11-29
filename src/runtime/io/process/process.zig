@@ -81,7 +81,7 @@ pub const Process = struct {
             }
         }
         self.process_memory = try allocator.alignedAlloc(u8, .@"16", uv.uv_handle_size(.process));
-        const status = uv.dusk_process_spawn(loop, self.handle(), options.file, options.args, options.env, options.cwd, &pipes, &options.modes, onExit);
+        const status = uv.dusky_process_spawn(loop, self.handle(), options.file, options.args, options.env, options.cwd, &pipes, &options.modes, onExit);
         self.open_handles += 1;
         uv.uv_handle_set_data(self.handle(), &self.owner);
         if (status < 0) {
@@ -148,7 +148,7 @@ pub const Process = struct {
     pub fn kill(self: *Process) !void {
         const is_finished = !self.has_spawned or self.has_exited;
         if (is_finished) return;
-        const status = uv.dusk_process_kill(self.handle());
+        const status = uv.dusky_process_kill(self.handle());
         const has_failed = status < 0 and !isErrorNamed(status, "ESRCH");
         if (has_failed) {
             return statusFailure(status);

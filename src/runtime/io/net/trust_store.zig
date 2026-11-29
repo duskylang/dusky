@@ -38,7 +38,7 @@ pub const TrustStore = struct {
         }
         self.waiters.deinit(allocator);
         if (self.config) |config| {
-            tls.dusk_tls_config_free(config);
+            tls.dusky_tls_config_free(config);
         }
     }
 
@@ -104,12 +104,12 @@ fn continueStarter(event_loop: *EventLoop, config: ?*tls.Config, waiter: TrustSt
 
 fn newSystemConfig(bundle: *const Bundle) ?*tls.Config {
     tls_layer.ensureTlsReady() catch return null;
-    const config = tls.dusk_tls_client_config_new(1) orelse return null;
+    const config = tls.dusky_tls_client_config_new(1) orelse return null;
     var offsets = bundle.map.valueIterator();
     while (offsets.next()) |offset| {
         const element = der.Element.parse(bundle.bytes.items, offset.*) catch continue;
         const certificate = bundle.bytes.items[offset.*..element.slice.end];
-        _ = tls.dusk_tls_config_add_ca_der(config, certificate.ptr, certificate.len);
+        _ = tls.dusky_tls_config_add_ca_der(config, certificate.ptr, certificate.len);
     }
     return config;
 }

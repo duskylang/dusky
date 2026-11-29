@@ -1,7 +1,7 @@
 .{
-    .name = .dusk,
+    .name = .dusky,
     .version = "0.17.0-devel",
-    .fingerprint = 0x194887165dc2592d,
+    .fingerprint = 0xf16dbc37e1e0dc5,
     .minimum_zig_version = "0.16.0",
     .dependencies = .{
         .timezone_data = .{ .path = "vendor/timezone-data" },

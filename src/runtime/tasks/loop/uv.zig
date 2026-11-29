@@ -114,8 +114,8 @@ pub extern fn uv_unref(handle: *Handle) void;
 
 // ---- Processes ----
 
-pub extern fn dusk_process_spawn(loop: *Loop, process: *Handle, file: [*:0]const u8, args: [*:null]const ?[*:0]const u8, env: [*:null]const ?[*:0]const u8, cwd: [*:0]const u8, pipes: *const [3]?*Handle, modes: *const [3]c_int, callback: *const fn (*Handle, i64, c_int) callconv(.c) void) c_int;
-pub extern fn dusk_process_kill(process: *Handle) c_int;
+pub extern fn dusky_process_spawn(loop: *Loop, process: *Handle, file: [*:0]const u8, args: [*:null]const ?[*:0]const u8, env: [*:null]const ?[*:0]const u8, cwd: [*:0]const u8, pipes: *const [3]?*Handle, modes: *const [3]c_int, callback: *const fn (*Handle, i64, c_int) callconv(.c) void) c_int;
+pub extern fn dusky_process_kill(process: *Handle) c_int;
 
 // ---- Signals ----
 

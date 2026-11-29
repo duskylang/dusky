@@ -41,11 +41,11 @@ func main() -> !void
         assert(e == process::ProcessError.OutputTooLarge)
         failures = failures + 1
     end
-    process::run(["/dusk/missing/executable"]) catch e then
+    process::run(["/dusky/missing/executable"]) catch e then
         assert(e == process::ProcessError.NotFound)
         failures = failures + 1
     end
-    process::run([helper, "exit", "0"], cwd = "/dusk/missing/directory") catch e then
+    process::run([helper, "exit", "0"], cwd = "/dusky/missing/directory") catch e then
         assert(e == process::ProcessError.NotFound)
         failures = failures + 1
     end

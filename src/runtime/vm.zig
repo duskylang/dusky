@@ -138,7 +138,7 @@ pub const VM = struct {
         task.wake_result = null;
         var result = try self.buildWakeValue(wake_result);
         const frame = &task.frames[task.frame_count - 1];
-        const call = frame.function.kind.dusk.instructions[frame.cur_inst - 1];
+        const call = frame.function.kind.dusky.instructions[frame.cur_inst - 1];
         if (wake_result.has_failed) {
             if (wake_result.error_is_relative) {
                 result.int64 += self.program.functions[call.bEx()].kind.native.error_base;
@@ -202,7 +202,7 @@ pub const VM = struct {
         var stack = self.stack;
         var current_frame = &self.frames[self.frame_count - 1];
         var cur_instruction: usize = current_frame.cur_inst;
-        var instructions = current_frame.function.kind.dusk.instructions;
+        var instructions = current_frame.function.kind.dusky.instructions;
         var stack_base: usize = current_frame.stack_offset;
 
         if (instructions.len == 0) {
@@ -215,7 +215,7 @@ pub const VM = struct {
 
             switch (inst.op) {
                 .LOAD_CONST => {
-                    stack[stack_base + inst.a] = current_frame.function.kind.dusk.constants[inst.bEx()];
+                    stack[stack_base + inst.a] = current_frame.function.kind.dusky.constants[inst.bEx()];
                 },
 
                 .LOAD_STRING => {
@@ -229,7 +229,7 @@ pub const VM = struct {
 
                 .STR_BUILD => {
                     current_frame.cur_inst = cur_instruction;
-                    const kinds = current_frame.function.kind.dusk.build_recipes[inst.bEx()];
+                    const kinds = current_frame.function.kind.dusky.build_recipes[inst.bEx()];
                     stack[stack_base + inst.a] = try self.buildString(stack[stack_base + inst.a + 1 ..][0..kinds.len], kinds);
                 },
 
@@ -663,12 +663,12 @@ pub const VM = struct {
                 .CALL => {
                     const func = &self.program.functions[inst.bEx()];
                     switch (func.kind) {
-                        .dusk => {
+                        .dusky => {
                             current_frame.cur_inst = cur_instruction;
                             const new_offset = stack_base + inst.a + 1;
                             current_frame = try self.pushFrame(func, new_offset, &stack);
                             cur_instruction = 0;
-                            instructions = func.kind.dusk.instructions;
+                            instructions = func.kind.dusky.instructions;
                             stack_base = new_offset;
                         },
                         .native => |n| {
@@ -727,13 +727,13 @@ pub const VM = struct {
                     const new_offset = stack_base + inst.a + 1;
                     current_frame = try self.pushFrame(func, new_offset, &stack);
                     cur_instruction = 0;
-                    instructions = func.kind.dusk.instructions;
+                    instructions = func.kind.dusky.instructions;
                     stack_base = new_offset;
                 },
 
                 .TAIL_CALL => {
                     const func = &self.program.functions[inst.bEx()];
-                    const chunk = &func.kind.dusk;
+                    const chunk = &func.kind.dusky;
                     const args_start = stack_base + inst.a + 1;
                     std.mem.copyForwards(v.Value, stack[stack_base..][0..chunk.num_params], stack[args_start..][0..chunk.num_params]);
                     current_frame.function = func;
@@ -752,7 +752,7 @@ pub const VM = struct {
                 },
 
                 .JUMP_TABLE => {
-                    const table = current_frame.function.kind.dusk.jump_tables[inst.bEx()];
+                    const table = current_frame.function.kind.dusky.jump_tables[inst.bEx()];
                     const value = stack[stack_base + inst.a].int64;
                     cur_instruction = table.default;
                     if (value < table.min) continue;
@@ -768,7 +768,7 @@ pub const VM = struct {
                     if (self.frame_count == 0) break;
                     current_frame = &self.frames[self.frame_count - 1];
                     cur_instruction = current_frame.cur_inst;
-                    instructions = current_frame.function.kind.dusk.instructions;
+                    instructions = current_frame.function.kind.dusky.instructions;
                     stack_base = current_frame.stack_offset;
                 },
 
@@ -781,7 +781,7 @@ pub const VM = struct {
                     }
                     current_frame = &self.frames[self.frame_count - 1];
                     cur_instruction = current_frame.cur_inst + 1;
-                    instructions = current_frame.function.kind.dusk.instructions;
+                    instructions = current_frame.function.kind.dusky.instructions;
                     stack_base = current_frame.stack_offset;
                 },
 
@@ -1106,7 +1106,7 @@ pub const VM = struct {
 
     noinline fn makeClosure(self: *Self, target_index: usize, fn_index: u16) !void {
         const function = &self.program.functions[fn_index];
-        const capture_count = function.kind.dusk.capture_kinds.len;
+        const capture_count = function.kind.dusky.capture_kinds.len;
         const size = v.Closure.calc_size(capture_count);
         try self.maybeCollectGarbage(size);
         const closure = try v.Closure.init(self.getCurrentHeapAllocator(), function, capture_count);

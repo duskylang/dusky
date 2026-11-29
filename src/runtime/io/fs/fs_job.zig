@@ -10,13 +10,13 @@ const WakePayload = @import("../../tasks/scheduler.zig").WakePayload;
 const Stream = @import("../stream/stream.zig").Stream;
 const IoError = @import("../stream/stream.zig").IoError;
 
-extern fn dusk_fs_delete_tree(path: [*:0]const u8) c_int;
+extern fn dusky_fs_delete_tree(path: [*:0]const u8) c_int;
 
-const dusk_fs_ok: c_int = 0;
-const dusk_fs_not_found: c_int = -1;
-const dusk_fs_permission_denied: c_int = -2;
-const dusk_fs_not_empty: c_int = -3;
-const dusk_fs_not_directory: c_int = -4;
+const dusky_fs_ok: c_int = 0;
+const dusky_fs_not_found: c_int = -1;
+const dusky_fs_permission_denied: c_int = -2;
+const dusky_fs_not_empty: c_int = -3;
+const dusky_fs_not_directory: c_int = -4;
 
 var atomic_temp_seq: std.atomic.Value(u64) = .init(1);
 
@@ -357,7 +357,7 @@ pub const FsJob = struct {
         var seed: u64 = @intFromPtr(self) ^ atomic_temp_seq.fetchAdd(1, .monotonic);
         for (0..16) |attempt| {
             seed = seed *% 6364136223846793005 +% 1442695040888963407 +% @as(u64, attempt);
-            const candidate = std.fmt.allocPrintSentinel(self.allocator, "{s}/.{s}.dusk-tmp-{x}", .{ dir, base, seed }, 0) catch {
+            const candidate = std.fmt.allocPrintSentinel(self.allocator, "{s}/.{s}.dusky-tmp-{x}", .{ dir, base, seed }, 0) catch {
                 self.failure = .Other;
                 return;
             };
@@ -552,8 +552,8 @@ pub const FsJob = struct {
 
     fn deleteTree(self: *Self) void {
         if (builtin.os.tag != .windows) {
-            const status = dusk_fs_delete_tree(self.path.ptr);
-            if (status != dusk_fs_ok) {
+            const status = dusky_fs_delete_tree(self.path.ptr);
+            if (status != dusky_fs_ok) {
                 self.failure = failureFromGlueStatus(status);
             }
             return;
@@ -933,10 +933,10 @@ fn millisecondsOf(time: uv.Timespec) i64 {
 
 fn failureFromGlueStatus(status: c_int) FsError {
     return switch (status) {
-        dusk_fs_not_found => .NotFound,
-        dusk_fs_permission_denied => .PermissionDenied,
-        dusk_fs_not_empty => .NotEmpty,
-        dusk_fs_not_directory => .NotDirectory,
+        dusky_fs_not_found => .NotFound,
+        dusky_fs_permission_denied => .PermissionDenied,
+        dusky_fs_not_empty => .NotEmpty,
+        dusky_fs_not_directory => .NotDirectory,
         else => .Other,
     };
 }

@@ -1,8 +1,8 @@
 const std = @import("std");
 const testing = std.testing;
-const Dusk = @import("dusk.zig").Dusk;
-const EntryFile = @import("dusk.zig").EntryFile;
-const Stdio = @import("dusk.zig").Stdio;
+const Dusky = @import("dusky.zig").Dusky;
+const EntryFile = @import("dusky.zig").EntryFile;
+const Stdio = @import("dusky.zig").Stdio;
 const ModuleLoader = @import("compiler/modules.zig").ModuleLoader;
 const Lexer = @import("compiler/lexer.zig").Lexer;
 const uv = @import("runtime/tasks/loop/uv.zig");
@@ -16,8 +16,8 @@ fn runCaseOutput(src_file: []const u8, expected: []const u8) !void {
     defer output.deinit();
     const path = try std.fmt.allocPrint(arena.allocator(), "test/success/{s}", .{src_file});
     const source = try std.Io.Dir.cwd().readFileAlloc(testing.io, path, arena.allocator(), .unlimited);
-    var dusk = Dusk{ .allocator = arena.allocator(), .stdio = .{ .stdout = .{ .custom = &output.writer } }, .io = testing.io };
-    try dusk.compileAndRun(source);
+    var dusky = Dusky{ .allocator = arena.allocator(), .stdio = .{ .stdout = .{ .custom = &output.writer } }, .io = testing.io };
+    try dusky.compileAndRun(source);
     try testing.expectEqualStrings(expected, output.written());
 }
 
@@ -28,8 +28,8 @@ test "gc: else branches do not retain roots from the skipped then branch" {
 test "array: identity equality follows relocated copies" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io };
-    try dusk.compileAndRun(
+    var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+    try dusky.compileAndRun(
         \\import "std/array"
         \\func main() -> void
         \\    let mut a = [1]
@@ -122,8 +122,8 @@ test "json: native entry points reject invalid UTF-8" {
     const json = @import("runtime/json_codec.zig");
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io };
-    const program = try dusk.compile(
+    var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+    const program = try dusky.compile(
         \\import "std/json"
         \\func main() -> !void
         \\    let text = try json::encode("")
@@ -209,7 +209,7 @@ test "serialization: proxies convert values through two functions" {
     try runCaseError("sema/schema-type-line-rule.dsk", error.InvalidSchema);
 }
 
-test "serialization: reference formats written in Dusk (JSON-like, record notation, rows)" {
+test "serialization: reference formats written in Dusky (JSON-like, record notation, rows)" {
     try runCase("serialization-json-like-format.dsk");
     try runCase("serialization-record-format.dsk");
     try runCase("serialization-rows.dsk");
@@ -257,11 +257,11 @@ test "process: failed launches release native records before returning" {
     const ProcessError = @import("runtime/io/process/process.zig").ProcessError;
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io };
-    const program = try dusk.compile("func main() -> void end");
+    var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+    const program = try dusky.compile("func main() -> void end");
     var vm = VM.init(&program, .{}, testing.io);
     defer vm.deinit();
-    const argv = try vm.allocStringArray(&.{"/dusk/missing/executable"});
+    const argv = try vm.allocStringArray(&.{"/dusky/missing/executable"});
     var args = [_]value.Value{ argv, value.NULL_VALUE, value.NULL_VALUE, .{ .int64 = -1 }, .{ .int64 = 16777216 } };
     for (0..50) |_| {
         const result = try native.bindings.get("run_process").?.native(&vm, &args);
@@ -286,14 +286,14 @@ fn runProcessCaseWithPathPrefix(name: []const u8, path_prefix: []const u8) !void
     const helper = try std.fs.path.resolve(arena.allocator(), &.{ parent, @import("test_paths").process_fixture });
     const directory = std.fs.path.dirname(helper).?;
     try environment.put("PATH", try std.mem.concat(arena.allocator(), u8, &.{ path_prefix, directory }));
-    try environment.put("DUSK_PROCESS_PARENT", "parent");
+    try environment.put("DUSKY_PROCESS_PARENT", "parent");
     const filename = try std.fmt.allocPrint(arena.allocator(), "test/success/{s}", .{name});
     const source = try std.Io.Dir.cwd().readFileAlloc(testing.io, filename, arena.allocator(), .unlimited);
     var temporary = testing.tmpDir(.{});
     defer temporary.cleanup();
     const gate = try std.fs.path.resolve(arena.allocator(), &.{ parent, ".zig-cache", "tmp", &temporary.sub_path, "process-gate" });
-    var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io, .environment = &environment, .program_args = &.{ helper, std.fs.path.basename(helper), directory, gate } };
-    try dusk.compileAndRun(source);
+    var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io, .environment = &environment, .program_args = &.{ helper, std.fs.path.basename(helper), directory, gate } };
+    try dusky.compileAndRun(source);
 }
 
 test "random: seeded replay, bounds, copy and default draws" {
@@ -339,8 +339,8 @@ test "random: secure source failures never fall back to ordinary randomness" {
     const value = @import("runtime/value.zig");
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io };
-    const program = try dusk.compile("func main() -> void end");
+    var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+    const program = try dusky.compile("func main() -> void end");
     var vm = @import("runtime/vm.zig").VM.init(&program, .{}, null);
     defer vm.deinit();
     var source = RandomSourceProbe{};
@@ -412,8 +412,8 @@ test "random: lazy seeding is per VM and fast paths need no I/O" {
     const VM = @import("runtime/vm.zig").VM;
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io };
-    const program = try dusk.compile("func main() -> void end");
+    var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+    const program = try dusky.compile("func main() -> void end");
     var vm = VM.init(&program, .{}, null);
     defer vm.deinit();
     var int_args = [_]value.Value{ .{ .int64 = 5 }, .{ .int64 = 5 } };
@@ -480,8 +480,8 @@ test "path: GC moves input strings and arrays during native result allocation" {
     const path = @import("runtime/builtins/std/path.zig");
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io };
-    const program = try dusk.compile("func main() -> void end");
+    var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+    const program = try dusky.compile("func main() -> void end");
     var vm = @import("runtime/vm.zig").VM.init(&program, .{}, testing.io);
     defer vm.deinit();
     const text = try vm.allocBytesValue("folder/.env", .string);
@@ -570,8 +570,8 @@ test "os: runtime platform agrees with public enum" {
         else => "Other",
     };
     const source = try std.fmt.allocPrint(arena.allocator(), "import \"std/os\" func main() -> void assert(os::platform() == os::Platform.{s}) end", .{name});
-    var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io };
-    try dusk.compileAndRun(source);
+    var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+    try dusky.compileAndRun(source);
 }
 
 test "os: signal waiter close, concurrent wait and idle teardown" {
@@ -585,11 +585,11 @@ test "os: host arguments, environment snapshots and exit status reset" {
     defer arena.deinit();
     var environment = std.process.Environ.Map.init(testing.allocator);
     defer environment.deinit();
-    try environment.put("DUSK_TEST_VALUE", "héllo");
-    try environment.put("DUSK_TEST_EMPTY", "");
-    try environment.put("DUSK_TEST_INVALID", "\xff");
-    var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io, .program_args = &.{ "one two", "--flag", "世界" }, .environment = &environment };
-    try dusk.compileAndRun(
+    try environment.put("DUSKY_TEST_VALUE", "héllo");
+    try environment.put("DUSKY_TEST_EMPTY", "");
+    try environment.put("DUSKY_TEST_INVALID", "\xff");
+    var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io, .program_args = &.{ "one two", "--flag", "世界" }, .environment = &environment };
+    try dusky.compileAndRun(
         \\import "std/os"
         \\import "std/array"
         \\func main() -> !void
@@ -599,25 +599,25 @@ test "os: host arguments, environment snapshots and exit status reset" {
         \\    args[0] = "changed"
         \\    let again = try os::args()
         \\    assert(again[0] == "one two")
-        \\    assert(try os::env("DUSK_TEST_VALUE") == "héllo")
-        \\    assert(try os::env("DUSK_TEST_EMPTY") == "")
-        \\    assert(try os::env("DUSK_TEST_MISSING") == null)
-        \\    let invalid = os::env("DUSK_TEST_INVALID") catch e then
+        \\    assert(try os::env("DUSKY_TEST_VALUE") == "héllo")
+        \\    assert(try os::env("DUSKY_TEST_EMPTY") == "")
+        \\    assert(try os::env("DUSKY_TEST_MISSING") == null)
+        \\    let invalid = os::env("DUSKY_TEST_INVALID") catch e then
         \\        assert(e == os::OsError.InvalidUtf8)
         \\        return
         \\    end
         \\    assert(false)
         \\end
     );
-    try dusk.compileAndRun("import \"std/os\" func main() -> !void try os::set_exit_code(42) end");
-    try testing.expectEqual(@as(u8, 42), dusk.exit_code);
-    try dusk.compileAndRun("func main() -> void end");
-    try testing.expectEqual(@as(u8, 0), dusk.exit_code);
-    try dusk.compileAndRun("import \"std/os\" func main() -> !void try os::set_exit_code(42) end");
-    try testing.expectError(error.ParserError, dusk.compileAndRun("func"));
-    try testing.expectEqual(@as(u8, 1), dusk.exit_code);
-    dusk.program_args = &.{"\xff"};
-    try dusk.compileAndRun(
+    try dusky.compileAndRun("import \"std/os\" func main() -> !void try os::set_exit_code(42) end");
+    try testing.expectEqual(@as(u8, 42), dusky.exit_code);
+    try dusky.compileAndRun("func main() -> void end");
+    try testing.expectEqual(@as(u8, 0), dusky.exit_code);
+    try dusky.compileAndRun("import \"std/os\" func main() -> !void try os::set_exit_code(42) end");
+    try testing.expectError(error.ParserError, dusky.compileAndRun("func"));
+    try testing.expectEqual(@as(u8, 1), dusky.exit_code);
+    dusky.program_args = &.{"\xff"};
+    try dusky.compileAndRun(
         \\import "std/os"
         \\func main() -> !void
         \\    let args = os::args() catch e then
@@ -636,8 +636,8 @@ test "math: constants, numeric functions and errors" {
 test "math: extrema across GC and array growth" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io };
-    try dusk.compileAndRun(
+    var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+    try dusky.compileAndRun(
         \\import "std/math"
         \\import "std/array"
         \\func main() -> math::MathError!void
@@ -672,16 +672,16 @@ test "math: abs overflow, rounding bounds and nonnumeric extrema" {
     {
         var arena = std.heap.ArenaAllocator.init(testing.allocator);
         defer arena.deinit();
-        var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io };
-        try testing.expectError(error.IntegerOverflow, dusk.compileAndRun("import \"std/math\"\nfunc main() -> void let result = math::abs((-9223372036854775807 - 1)) end"));
+        var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+        try testing.expectError(error.IntegerOverflow, dusky.compileAndRun("import \"std/math\"\nfunc main() -> void let result = math::abs((-9223372036854775807 - 1)) end"));
     }
     for ([_][]const u8{ "floor", "ceil", "round", "trunc" }) |function| {
         for ([_][]const u8{ "math::inf", "-math::inf", "math::nan", "9223372036854775808.0", "-9223372036854777856.0" }) |value| {
             var arena = std.heap.ArenaAllocator.init(testing.allocator);
             defer arena.deinit();
             const source = try std.fmt.allocPrint(arena.allocator(), "import \"std/math\"\nfunc main() -> void let result = math::{s}({s}) end", .{ function, value });
-            var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io };
-            try testing.expectError(error.FloatOutOfIntRange, dusk.compileAndRun(source));
+            var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+            try testing.expectError(error.FloatOutOfIntRange, dusky.compileAndRun(source));
         }
     }
     for ([_][]const u8{ "min", "max" }) |function| {
@@ -690,8 +690,8 @@ test "math: abs overflow, rounding bounds and nonnumeric extrema" {
             defer arena.deinit();
             const source = try std.fmt.allocPrint(arena.allocator(), "import \"std/math\"\nfunc main() -> void let result = math::{s}({s}) end", .{ function, values });
             const expected_error = if (std.mem.eql(u8, values, "[null]")) error.CantInferArrayLiteralType else error.TypeDoesntFitSlot;
-            var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io };
-            try testing.expectError(expected_error, dusk.compile(source));
+            var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+            try testing.expectError(expected_error, dusky.compile(source));
         }
     }
 }
@@ -774,7 +774,7 @@ test "time: local discovery reads TZ from VM.environment when provided" {
     try host_env.put("TZ", "Asia/Tokyo");
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io, .environment = &host_env };
+    var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io, .environment = &host_env };
     const source =
         \\import "std/os"
         \\import "std/time"
@@ -784,7 +784,7 @@ test "time: local discovery reads TZ from VM.environment when provided" {
         \\    assert(zone.name() == "Asia/Tokyo")
         \\end
     ;
-    try dusk.compileAndRun(source);
+    try dusky.compileAndRun(source);
 }
 
 test "time: local failures are catchable through native calls and await without UTC fallback" {
@@ -803,7 +803,7 @@ test "time: local snapshot survives environment changes and failed discoveries c
     defer arena.deinit();
     var output: std.Io.Writer.Allocating = .init(testing.allocator);
     defer output.deinit();
-    var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io };
+    var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
     const source =
         \\import "std/time"
         \\import "std/io"
@@ -816,7 +816,7 @@ test "time: local snapshot survives environment changes and failed discoveries c
         \\    io::println(zone.name())
         \\end
     ;
-    const program = try dusk.compile(source);
+    const program = try dusky.compile(source);
     const VM = @import("runtime/vm.zig").VM;
     var vm = VM.init(&program, .{ .stdout = .{ .custom = &output.writer } }, testing.io);
     defer vm.deinit();
@@ -921,8 +921,8 @@ test "time: monotonic readings use checked integer conversion" {
 test "time: natives read clocks without a task, event loop or GC allocations" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io };
-    const program = try dusk.compile("func main() -> void end");
+    var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+    const program = try dusky.compile("func main() -> void end");
     var vm = @import("runtime/vm.zig").VM.init(&program, .{}, testing.io);
     defer vm.deinit();
     const time = @import("runtime/builtins/std/time.zig");
@@ -1023,8 +1023,8 @@ test "stdout: a closed pipe stops the program with BrokenPipe" {
     var file_writer = write_end.writerStreaming(testing.io, &buffer);
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    var dusk = Dusk{ .allocator = arena.allocator(), .stdio = .{ .stdout = .{ .file = &file_writer } }, .io = testing.io };
-    try testing.expectError(error.BrokenPipe, dusk.compileAndRun("import \"std/io\"\nfunc main() -> void io::println(\"1\") end"));
+    var dusky = Dusky{ .allocator = arena.allocator(), .stdio = .{ .stdout = .{ .file = &file_writer } }, .io = testing.io };
+    try testing.expectError(error.BrokenPipe, dusky.compileAndRun("import \"std/io\"\nfunc main() -> void io::println(\"1\") end"));
 }
 
 test "stdout: any other failed write is a runtime error" {
@@ -1035,8 +1035,8 @@ test "stdout: any other failed write is a runtime error" {
 fn runSourceWithStdout(source: []const u8, stdout: *std.Io.Writer) !void {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    var dusk = Dusk{ .allocator = arena.allocator(), .stdio = .{ .stdout = .{ .custom = stdout } }, .io = testing.io };
-    try dusk.compileAndRun(source);
+    var dusky = Dusky{ .allocator = arena.allocator(), .stdio = .{ .stdout = .{ .custom = stdout } }, .io = testing.io };
+    try dusky.compileAndRun(source);
 }
 
 const FlushRecorder = struct {
@@ -1082,13 +1082,13 @@ test "io: print and println write to stdout, eprint and eprintln to stderr" {
     var stderr: std.Io.Writer.Allocating = .init(testing.allocator);
     defer stderr.deinit();
     const source = try std.Io.Dir.cwd().readFileAlloc(testing.io, "test/success/io-print.dsk", arena.allocator(), .unlimited);
-    var dusk = Dusk{
+    var dusky = Dusky{
         .allocator = arena.allocator(),
         .stdio = .{ .stdout = .{ .custom = &stdout.writer }, .stderr = .{ .custom = &stderr.writer } },
         .io = testing.io,
     };
-    try dusk.compileAndRun(source);
-    try testing.expectEqualStrings("hello\nno newline\nDusk\n42 1.5 true [1, 2, 3] null { 1, 2 }\n", stdout.written());
+    try dusky.compileAndRun(source);
+    try testing.expectEqualStrings("hello\nno newline\nDusky\n42 1.5 true [1, 2, 3] null { 1, 2 }\n", stdout.written());
     try testing.expectEqualStrings("this goes to stderr\nso does this", stderr.written());
 }
 
@@ -1227,10 +1227,10 @@ test "compression: the stream table reuses slots and rejects stale ids" {
     var event_loop: EventLoop = .{ .allocator = testing.allocator };
     defer event_loop.deinit();
     const first_stream = try testing.allocator.create(compression.CompressionStream);
-    first_stream.* = .{ .zip = compression.dusk_zip_compressor_new(.gzip, 6).?, .format = .gzip };
+    first_stream.* = .{ .zip = compression.dusky_zip_compressor_new(.gzip, 6).?, .format = .gzip };
     const first = try event_loop.addCompressionStream(first_stream);
     const second_stream = try testing.allocator.create(compression.CompressionStream);
-    second_stream.* = .{ .zip = compression.dusk_zip_decompressor_new(.zlib).?, .format = .zlib, .max = 10 };
+    second_stream.* = .{ .zip = compression.dusky_zip_decompressor_new(.zlib).?, .format = .zlib, .max = 10 };
     const second = try event_loop.addCompressionStream(second_stream);
     try testing.expect(first != second);
     try testing.expect(event_loop.compressionStreamAt(first) != null);
@@ -1239,7 +1239,7 @@ test "compression: the stream table reuses slots and rejects stale ids" {
     try testing.expect(event_loop.compressionStreamAt(first) == null);
     event_loop.closeCompressionStream(first);
     const third_stream = try testing.allocator.create(compression.CompressionStream);
-    third_stream.* = .{ .zip = compression.dusk_zip_compressor_new(.deflate, 1).?, .format = .deflate };
+    third_stream.* = .{ .zip = compression.dusky_zip_compressor_new(.deflate, 1).?, .format = .deflate };
     const third = try event_loop.addCompressionStream(third_stream);
     try testing.expectEqual(first & 0xffff_ffff, third & 0xffff_ffff);
     try testing.expect(third != first);
@@ -1324,9 +1324,9 @@ fn expectStopOnSignal(mode: []const u8, signals: []const std.posix.SIG, expected
     defer arena.deinit();
     const allocator = arena.allocator();
     const parent = try std.process.currentPathAlloc(testing.io, allocator);
-    const dusk = try std.fs.path.resolve(allocator, &.{ parent, @import("test_paths").dusk });
+    const dusky = try std.fs.path.resolve(allocator, &.{ parent, @import("test_paths").dusky });
     var child = try std.process.spawn(testing.io, .{
-        .argv = &.{ dusk, "test/fixtures/http/stop-on-signal.dsk", mode },
+        .argv = &.{ dusky, "test/fixtures/http/stop-on-signal.dsk", mode },
         .stdout = .pipe,
         .stderr = .ignore,
     });
@@ -1745,8 +1745,8 @@ test "fs: read reads big files and files that report size 0" {
     const source = try std.mem.replaceOwned(u8, allocator, with_dir, "CHECK_PROC", if (is_linux) "true" else "false");
     var output: std.Io.Writer.Allocating = .init(testing.allocator);
     defer output.deinit();
-    var dusk = Dusk{ .allocator = allocator, .stdio = .{ .stdout = .{ .custom = &output.writer } }, .io = testing.io };
-    try dusk.compileAndRun(source);
+    var dusky = Dusky{ .allocator = allocator, .stdio = .{ .stdout = .{ .custom = &output.writer } }, .io = testing.io };
+    try dusky.compileAndRun(source);
     const expected = if (is_linux) "3145745 a\ntrue\n" else "3145745 a\n";
     try testing.expectEqualStrings(expected, output.written());
 }
@@ -1787,8 +1787,8 @@ test "fs: write, write_bytes and append, checked on disk" {
     const source = try std.mem.replaceOwned(u8, allocator, template, "DIR", dir);
     var output: std.Io.Writer.Allocating = .init(testing.allocator);
     defer output.deinit();
-    var dusk = Dusk{ .allocator = allocator, .stdio = .{ .stdout = .{ .custom = &output.writer } }, .io = testing.io };
-    try dusk.compileAndRun(source);
+    var dusky = Dusky{ .allocator = allocator, .stdio = .{ .stdout = .{ .custom = &output.writer } }, .io = testing.io };
+    try dusky.compileAndRun(source);
     try testing.expectEqualStrings("true\ntrue\n", output.written());
 
     try testing.expectEqualStrings("olá 🌙\nmore\n", try tmp.dir.readFileAlloc(testing.io, "text.txt", allocator, .unlimited));
@@ -1833,8 +1833,8 @@ test "fs: data still buffered in a file reaches the disk when the program ends" 
         \\end
     ;
     const source = try std.mem.replaceOwned(u8, allocator, template, "DIR", dir);
-    var dusk = Dusk{ .allocator = allocator, .io = testing.io };
-    try dusk.compileAndRun(source);
+    var dusky = Dusky{ .allocator = allocator, .io = testing.io };
+    try dusky.compileAndRun(source);
     const big = try tmp.dir.readFileAlloc(testing.io, "big.txt", allocator, .unlimited);
     try testing.expectEqual(@as(usize, 200003), big.len);
     try testing.expect(std.mem.endsWith(u8, big, "89end"));
@@ -1862,8 +1862,8 @@ test "fs: recursive delete handles deep directory trees without exhausting fds" 
         \\end
     ;
     const source = try std.mem.replaceOwned(u8, allocator, template, "DIR", dir);
-    var dusk = Dusk{ .allocator = allocator, .io = testing.io };
-    try dusk.compileAndRun(source);
+    var dusky = Dusky{ .allocator = allocator, .io = testing.io };
+    try dusky.compileAndRun(source);
 }
 
 test "fs: CreateNew, permissions, chmod, follow_symlinks and max_bytes" {
@@ -1943,8 +1943,8 @@ test "fs: CreateNew, permissions, chmod, follow_symlinks and max_bytes" {
         \\end
     ;
     const source = try std.mem.replaceOwned(u8, allocator, script, "DIR", dir);
-    var dusk = Dusk{ .allocator = allocator, .io = testing.io };
-    try dusk.compileAndRun(source);
+    var dusky = Dusky{ .allocator = allocator, .io = testing.io };
+    try dusky.compileAndRun(source);
 }
 
 test "fs: write_atomic, real_path and resolve_under" {
@@ -1985,8 +1985,8 @@ test "fs: write_atomic, real_path and resolve_under" {
         \\end
     ;
     const source = try std.mem.replaceOwned(u8, allocator, script, "DIR", dir);
-    var dusk = Dusk{ .allocator = allocator, .io = testing.io };
-    try dusk.compileAndRun(source);
+    var dusky = Dusky{ .allocator = allocator, .io = testing.io };
+    try dusky.compileAndRun(source);
 }
 
 test "net: set_read_timeout times out read_bytes" {
@@ -2022,8 +2022,8 @@ test "net: set_read_timeout times out read_bytes" {
     ;
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io };
-    try dusk.compileAndRun(script);
+    var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+    try dusky.compileAndRun(script);
 }
 
 fn runCaseInTmpDir(src_file: []const u8) !void {
@@ -2036,8 +2036,8 @@ fn runCaseInTmpDir(src_file: []const u8) !void {
     const path = try std.fmt.allocPrint(allocator, "test/success/{s}", .{src_file});
     const template = try std.Io.Dir.cwd().readFileAlloc(testing.io, path, allocator, .unlimited);
     const source = try std.mem.replaceOwned(u8, allocator, template, "DIR", dir);
-    var dusk = Dusk{ .allocator = allocator, .io = testing.io };
-    try dusk.compileAndRun(source);
+    var dusky = Dusky{ .allocator = allocator, .io = testing.io };
+    try dusky.compileAndRun(source);
 }
 
 test "fs: read_dir, make_dir, remove and rename, checked on disk" {
@@ -2091,8 +2091,8 @@ test "fs: read_dir, make_dir, remove and rename, checked on disk" {
     const source = try std.mem.replaceOwned(u8, allocator, template, "DIR", dir);
     var output: std.Io.Writer.Allocating = .init(testing.allocator);
     defer output.deinit();
-    var dusk = Dusk{ .allocator = allocator, .stdio = .{ .stdout = .{ .custom = &output.writer } }, .io = testing.io };
-    try dusk.compileAndRun(source);
+    var dusky = Dusky{ .allocator = allocator, .stdio = .{ .stdout = .{ .custom = &output.writer } }, .io = testing.io };
+    try dusky.compileAndRun(source);
     try testing.expectEqualStrings("2 true true\nNotFound\nNotDirectory\nNotFound\nAlreadyExists\nNotDirectory\nNotEmpty\nNotFound\n", output.written());
 
     try testing.expectEqualStrings("keep", try tmp.dir.readFileAlloc(testing.io, "outside/keep.txt", allocator, .unlimited));
@@ -2130,8 +2130,8 @@ test "fs: stat follows symlinks and reports permissions and times like the OS" {
     const source = try std.mem.replaceOwned(u8, allocator, template, "DIR", dir);
     var output: std.Io.Writer.Allocating = .init(testing.allocator);
     defer output.deinit();
-    var dusk = Dusk{ .allocator = allocator, .stdio = .{ .stdout = .{ .custom = &output.writer } }, .io = testing.io };
-    try dusk.compileAndRun(source);
+    var dusky = Dusky{ .allocator = allocator, .stdio = .{ .stdout = .{ .custom = &output.writer } }, .io = testing.io };
+    try dusky.compileAndRun(source);
 
     const permissions = file_stat.permissions.toMode() & 0o777;
     const expected = try std.fmt.allocPrint(allocator, "5 true false true {d} {d}\nfalse false true\n", .{ permissions, file_stat.mtime.toMilliseconds() });
@@ -2579,8 +2579,8 @@ test "io: stdout and stderr writers, flush, and errors returned instead of endin
         \\    try io::stderr().write("to stderr\n")
         \\end
     ;
-    var dusk = Dusk{ .allocator = arena.allocator(), .stdio = .{ .stdout = .{ .custom = &recorder.interface }, .stderr = .{ .custom = &errors.writer } }, .io = testing.io };
-    try dusk.compileAndRun(writers);
+    var dusky = Dusky{ .allocator = arena.allocator(), .stdio = .{ .stdout = .{ .custom = &recorder.interface }, .stderr = .{ .custom = &errors.writer } }, .io = testing.io };
+    try dusky.compileAndRun(writers);
     try testing.expectEqual(2, recorder.drain_count);
     try testing.expectEqualStrings("no newline, bytes\n", recorder.flushed.items);
     try testing.expectEqualStrings("to stderr\n", errors.written());
@@ -2605,8 +2605,8 @@ test "io: stdout and stderr writers, flush, and errors returned instead of endin
         \\    io::eprintln("still running")
         \\end
     ;
-    var broken_dusk = Dusk{ .allocator = arena.allocator(), .stdio = .{ .stdout = .{ .file = &file_writer }, .stderr = .{ .custom = &errors.writer } }, .io = testing.io };
-    try broken_dusk.compileAndRun(broken);
+    var broken_dusky = Dusky{ .allocator = arena.allocator(), .stdio = .{ .stdout = .{ .file = &file_writer }, .stderr = .{ .custom = &errors.writer } }, .io = testing.io };
+    try broken_dusky.compileAndRun(broken);
     try testing.expectEqualStrings("flush: true\nstill running\n", errors.written());
 }
 
@@ -2690,8 +2690,8 @@ fn expectStdinOutput(source: []const u8, stdin_fd: c_int, expected: []const u8) 
 fn runWithStdin(source: []const u8, stdin_fd: c_int, stdout: *std.Io.Writer) !void {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    var dusk = Dusk{ .allocator = arena.allocator(), .stdio = .{ .stdout = .{ .custom = stdout } }, .stdin_fd = stdin_fd, .io = testing.io };
-    try dusk.compileAndRun(source);
+    var dusky = Dusky{ .allocator = arena.allocator(), .stdio = .{ .stdout = .{ .custom = stdout } }, .stdin_fd = stdin_fd, .io = testing.io };
+    try dusky.compileAndRun(source);
 }
 
 fn closeFd(fd: c_int) void {
@@ -2729,10 +2729,10 @@ fn pipeWithInput(input: []const u8) ![2]c_int {
 }
 
 test "string interpolation" {
-    try runCaseOutput("string-interpolation.dsk", "Hello, Dusk! You are 13 years old.\n" ++
-        "Sum: 5\nDusk135\nDusk.length 20 yes\nNested: Dusk 5\n" ++
+    try runCaseOutput("string-interpolation.dsk", "Hello, Dusky! You are 13 years old.\n" ++
+        "Sum: 5\nDusky135\nDusky.length 20 yes\nNested: Dusky 5\n" ++
         "Escaped: $name ${a + b} $name $ $5\n" ++
-        "Backslash: \\Dusk; Unicode: 🌙 🌙\n#= } =#\n" ++
+        "Backslash: \\Dusky; Unicode: 🌙 🌙\n#= } =#\n" ++
         "Controls: a\x00b\n\t\nold!\n1 2 3\n[1, 2] 7 [9, 2]\nHello, World!\ndefault\n" ++
         "true 1.5 null 7 1.5 true text null\n3 26 [1, 2] { 9 }\n<union>\n");
 }
@@ -2746,10 +2746,10 @@ test "string interpolation in batches" {
 test "string interpolation compiles to one STR_BUILD" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io };
-    const program = try dusk.compile("func main() -> void let a = 1 let b = [2] let s = \"a=$a b=$b\" end");
+    var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+    const program = try dusky.compile("func main() -> void let a = 1 let b = [2] let s = \"a=$a b=$b\" end");
     const chunk = for (program.functions) |func| {
-        if (std.mem.eql(u8, func.name, "main")) break func.kind.dusk;
+        if (std.mem.eql(u8, func.name, "main")) break func.kind.dusky;
     } else return error.MainNotFound;
     var builds: usize = 0;
     var snapshots: usize = 0;
@@ -2773,10 +2773,10 @@ test "string interpolation of a lone string reuses it" {
 fn countOps(source: []const u8, function: []const u8, op: @import("runtime/bytecode.zig").OpCode) !usize {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io };
-    const program = try dusk.compile(source);
+    var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+    const program = try dusky.compile(source);
     const chunk = for (program.functions) |func| {
-        if (std.mem.eql(u8, func.name, function)) break func.kind.dusk;
+        if (std.mem.eql(u8, func.name, function)) break func.kind.dusky;
     } else return error.FunctionNotFound;
     var count: usize = 0;
     for (chunk.instructions) |inst| {
@@ -2815,8 +2815,8 @@ fn runLongWhen(step: usize, expected: []const u8) !void {
     try source.print(allocator, "        else then return -1 end\n    end\nend\nfunc main() -> void\n    io::println(\"${{[f(0), f({d}), f(5)]}}\")\nend\n", .{299 * step});
     var output: std.Io.Writer.Allocating = .init(testing.allocator);
     defer output.deinit();
-    var dusk = Dusk{ .allocator = allocator, .stdio = .{ .stdout = .{ .custom = &output.writer } }, .io = testing.io };
-    try dusk.compileAndRun(source.items);
+    var dusky = Dusky{ .allocator = allocator, .stdio = .{ .stdout = .{ .custom = &output.writer } }, .io = testing.io };
+    try dusky.compileAndRun(source.items);
     try testing.expectEqualStrings(expected, output.written());
 }
 
@@ -2853,8 +2853,8 @@ test "string interpolation ignores braces in comments" {
     for (sources) |source| {
         var arena = std.heap.ArenaAllocator.init(testing.allocator);
         defer arena.deinit();
-        var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io };
-        try dusk.compileAndRun(source);
+        var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+        try dusky.compileAndRun(source);
     }
 }
 
@@ -2989,8 +2989,8 @@ test "string constants outlive compilation and source storage" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const source = try testing.allocator.dupe(u8, "func main() -> void let mut text = \"a\\n\\u{1F319}\\0\" let mut same = \"a\\n🌙\\0\" let mut plain = \"plain\" end");
-    var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io };
-    const program = dusk.compile(source) catch |failure| {
+    var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+    const program = dusky.compile(source) catch |failure| {
         testing.allocator.free(source);
         return failure;
     };
@@ -3063,7 +3063,7 @@ test "string length and char count" {
 }
 
 test "string concat and join" {
-    try runCaseOutput("string-concat-join.dsk", "Hello, Dusk\na, b, c\nonly\n[]\n--\nxy\ngrow the array\nabc\nxy\np+q\n");
+    try runCaseOutput("string-concat-join.dsk", "Hello, Dusky\na, b, c\nonly\n[]\n--\nxy\ngrow the array\nabc\nxy\np+q\n");
     try runCaseOutput("string-concat-join-gc.dsk", "item-5000-end! | item-10000-end! | item-15000-end! | item-20000-end!\n288894\n");
     try runCaseError("sema/str-concat-int.dsk", error.InvalidType);
     try runCaseError("sema/str-join-int-array.dsk", error.InvalidType);
@@ -3161,10 +3161,10 @@ test "more than 65536 distinct string literals are rejected" {
         try source.print(arena.allocator(), "io::println(\"s{d}\")\n", .{i});
         if (i % 1000 == 999 or i == 65535) try source.appendSlice(arena.allocator(), "end\n");
     }
-    var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io };
-    _ = try dusk.compile(source.items);
+    var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+    _ = try dusky.compile(source.items);
     try source.print(arena.allocator(), "func g() -> void\nio::println(\"one more\")\nend\n", .{});
-    try testing.expectError(error.TooManyStrings, dusk.compile(source.items));
+    try testing.expectError(error.TooManyStrings, dusky.compile(source.items));
 }
 
 test "functions over 65535 instructions are rejected" {
@@ -3174,8 +3174,8 @@ test "functions over 65535 instructions are rejected" {
     try source.appendSlice(arena.allocator(), "func main() -> void\nend\nfunc big(x: int) -> int\nlet mut y = x\n");
     for (0..20000) |_| try source.appendSlice(arena.allocator(), "if y > 5 then y = y - 1 end\n");
     try source.appendSlice(arena.allocator(), "return y\nend\n");
-    var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io };
-    try testing.expectError(error.FunctionTooLong, dusk.compile(source.items));
+    var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+    try testing.expectError(error.FunctionTooLong, dusky.compile(source.items));
 }
 
 test "invalid string escapes are rejected" {
@@ -3187,9 +3187,9 @@ test "invalid string escapes are rejected" {
     for (sources) |source| {
         var arena = std.heap.ArenaAllocator.init(testing.allocator);
         defer arena.deinit();
-        var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io };
+        var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
         const program = try std.fmt.allocPrint(arena.allocator(), "let text = {s}", .{source});
-        try testing.expectError(error.ParserError, dusk.compile(program));
+        try testing.expectError(error.ParserError, dusky.compile(program));
     }
 }
 
@@ -3253,16 +3253,16 @@ test "invalid byte literals are rejected" {
     for (parser_sources) |source| {
         var arena = std.heap.ArenaAllocator.init(testing.allocator);
         defer arena.deinit();
-        var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io };
+        var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
         const program = try std.fmt.allocPrint(arena.allocator(), "let b = {s}", .{source});
-        try testing.expectError(error.ParserError, dusk.compile(program));
+        try testing.expectError(error.ParserError, dusky.compile(program));
     }
     const lexer_sources = [_][]const u8{ "'", "'a", "'\\'", "'a\nb'", "'\\" };
     for (lexer_sources) |source| {
         var arena = std.heap.ArenaAllocator.init(testing.allocator);
         defer arena.deinit();
-        var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io };
-        try testing.expectError(error.LexerError, dusk.compile(source));
+        var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+        try testing.expectError(error.LexerError, dusky.compile(source));
     }
 }
 
@@ -3276,8 +3276,8 @@ test "invalid UTF-8 and unterminated strings are rejected" {
     for (sources) |source| {
         var arena = std.heap.ArenaAllocator.init(testing.allocator);
         defer arena.deinit();
-        var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io };
-        try testing.expectError(error.LexerError, dusk.compile(source));
+        var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+        try testing.expectError(error.LexerError, dusky.compile(source));
     }
 }
 
@@ -3289,8 +3289,8 @@ fn runCase(src_file: []const u8) !void {
     const file_path = try std.fmt.allocPrint(arena.allocator(), "test/success/{s}", .{src_file});
     const src = try cwd.readFileAlloc(testing.io, file_path, arena.allocator(), .unlimited);
 
-    var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io };
-    try dusk.compileAndRun(src);
+    var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+    try dusky.compileAndRun(src);
 }
 
 fn runCaseError(src_file: []const u8, expected: anytype) !void {
@@ -3301,8 +3301,8 @@ fn runCaseError(src_file: []const u8, expected: anytype) !void {
     const file_path = try std.fmt.allocPrint(arena.allocator(), "test/error/{s}", .{src_file});
     const src = try cwd.readFileAlloc(testing.io, file_path, arena.allocator(), .unlimited);
 
-    var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io };
-    try testing.expectError(expected, dusk.compile(src));
+    var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+    try testing.expectError(expected, dusky.compile(src));
 }
 
 fn runCaseRuntimeError(src_file: []const u8, expected: anytype) !void {
@@ -3313,8 +3313,8 @@ fn runCaseRuntimeError(src_file: []const u8, expected: anytype) !void {
     const file_path = try std.fmt.allocPrint(arena.allocator(), "test/runtime/{s}", .{src_file});
     const src = try cwd.readFileAlloc(testing.io, file_path, arena.allocator(), .unlimited);
 
-    var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io };
-    try testing.expectError(expected, dusk.compileAndRun(src));
+    var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+    try testing.expectError(expected, dusky.compileAndRun(src));
 }
 
 test "a name starting with a builtin's name" {
@@ -5035,7 +5035,7 @@ test "modules: every import form parses" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const src = try std.Io.Dir.cwd().readFileAlloc(testing.io, "test/modules/import-forms.dsk", arena.allocator(), .unlimited);
-    const root = try @import("dusk.zig").parse(arena.allocator(), src);
+    const root = try @import("dusky.zig").parse(arena.allocator(), src);
     var import_count: usize = 0;
     for (root.statements.items) |stmt| {
         if (stmt.data == .import) import_count += 1;
@@ -5074,8 +5074,8 @@ fn runModuleCaseError(entry_file: []const u8, expected: anytype) !void {
     defer arena.deinit();
     const path = try std.fmt.allocPrint(arena.allocator(), "test/modules/{s}", .{entry_file});
     const src = try std.Io.Dir.cwd().readFileAlloc(testing.io, path, arena.allocator(), .unlimited);
-    var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io };
-    try testing.expectError(expected, dusk.compileEntry(src, EntryFile.fromPath(path)));
+    var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+    try testing.expectError(expected, dusky.compileEntry(src, EntryFile.fromPath(path)));
 }
 
 test "modules: qualified names, selective imports and aliases across files" {
@@ -5090,9 +5090,9 @@ fn runModuleCase(entry_file: []const u8) !void {
     defer arena.deinit();
     const path = try std.fmt.allocPrint(arena.allocator(), "test/modules/{s}", .{entry_file});
     const src = try std.Io.Dir.cwd().readFileAlloc(testing.io, path, arena.allocator(), .unlimited);
-    var dusk = Dusk{ .allocator = arena.allocator(), .io = testing.io };
-    const program = try dusk.compileEntry(src, EntryFile.fromPath(path));
-    try dusk.runProgram(&program);
+    var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+    const program = try dusky.compileEntry(src, EntryFile.fromPath(path));
+    try dusky.runProgram(&program);
 }
 
 test "modules: name errors across files" {
@@ -5147,9 +5147,9 @@ fn runModuleCaseOutput(entry_file: []const u8, expected: []const u8) !void {
     defer output.deinit();
     const path = try std.fmt.allocPrint(arena.allocator(), "test/modules/{s}", .{entry_file});
     const src = try std.Io.Dir.cwd().readFileAlloc(testing.io, path, arena.allocator(), .unlimited);
-    var dusk = Dusk{ .allocator = arena.allocator(), .stdio = .{ .stdout = .{ .custom = &output.writer } }, .io = testing.io };
-    const program = try dusk.compileEntry(src, EntryFile.fromPath(path));
-    try dusk.runProgram(&program);
+    var dusky = Dusky{ .allocator = arena.allocator(), .stdio = .{ .stdout = .{ .custom = &output.writer } }, .io = testing.io };
+    const program = try dusky.compileEntry(src, EntryFile.fromPath(path));
+    try dusky.runProgram(&program);
     try testing.expectEqualStrings(expected, output.written());
 }
 
@@ -5392,8 +5392,8 @@ test "sema error: unknown return type is reported, not a crash" {
 }
 
 test "builtins: every extern has a binding and every binding has an extern, per module" {
-    const dusk = @import("dusk.zig");
-    try expectExternsMatchBindings(dusk.prelude_src, &@import("runtime/builtins/prelude.zig").bindings);
+    const dusky = @import("dusky.zig");
+    try expectExternsMatchBindings(dusky.prelude_src, &@import("runtime/builtins/prelude.zig").bindings);
     for (@import("runtime/builtins/std.zig").modules) |module| {
         try expectExternsMatchBindings(module.source, module.bindings);
     }
@@ -5402,7 +5402,7 @@ test "builtins: every extern has a binding and every binding has an extern, per 
 fn expectExternsMatchBindings(source: []const u8, bindings: *const @import("runtime/builtins/native.zig").BindingMap) !void {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    const root = try @import("dusk.zig").parse(arena.allocator(), source);
+    const root = try @import("dusky.zig").parse(arena.allocator(), source);
     var extern_count: usize = 0;
     for (root.statements.items) |stmt| {
         if (stmt.data != .func or !stmt.data.func.is_extern) continue;
@@ -5413,21 +5413,21 @@ fn expectExternsMatchBindings(source: []const u8, bindings: *const @import("runt
 }
 
 test "builtins: each native error enum matches its error set, names and order" {
-    const dusk = @import("dusk.zig");
-    try expectErrorEnumsMatchSets(dusk.stdSource("process"), @import("runtime/builtins/std/process.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusk.stdSource("random"), @import("runtime/builtins/std/random.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusk.stdSource("path"), @import("runtime/builtins/std/path.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusk.stdSource("os"), @import("runtime/builtins/std/os.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusk.stdSource("math"), @import("runtime/builtins/std/math.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusk.stdSource("array"), @import("runtime/builtins/std/array.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusk.stdSource("string"), @import("runtime/builtins/std/string.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusk.stdSource("fs"), @import("runtime/builtins/std/fs.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusk.stdSource("url"), @import("runtime/builtins/std/url.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusk.stdSource("http"), @import("runtime/builtins/std/http.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusk.stdSource("json"), @import("runtime/builtins/std/json.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusk.stdSource("time"), @import("runtime/builtins/std/time.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusk.stdSource("buffer"), @import("runtime/builtins/std/buffer.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusk.stdSource("compression"), @import("runtime/builtins/std/compression.zig").error_sets);
+    const dusky = @import("dusky.zig");
+    try expectErrorEnumsMatchSets(dusky.stdSource("process"), @import("runtime/builtins/std/process.zig").error_sets);
+    try expectErrorEnumsMatchSets(dusky.stdSource("random"), @import("runtime/builtins/std/random.zig").error_sets);
+    try expectErrorEnumsMatchSets(dusky.stdSource("path"), @import("runtime/builtins/std/path.zig").error_sets);
+    try expectErrorEnumsMatchSets(dusky.stdSource("os"), @import("runtime/builtins/std/os.zig").error_sets);
+    try expectErrorEnumsMatchSets(dusky.stdSource("math"), @import("runtime/builtins/std/math.zig").error_sets);
+    try expectErrorEnumsMatchSets(dusky.stdSource("array"), @import("runtime/builtins/std/array.zig").error_sets);
+    try expectErrorEnumsMatchSets(dusky.stdSource("string"), @import("runtime/builtins/std/string.zig").error_sets);
+    try expectErrorEnumsMatchSets(dusky.stdSource("fs"), @import("runtime/builtins/std/fs.zig").error_sets);
+    try expectErrorEnumsMatchSets(dusky.stdSource("url"), @import("runtime/builtins/std/url.zig").error_sets);
+    try expectErrorEnumsMatchSets(dusky.stdSource("http"), @import("runtime/builtins/std/http.zig").error_sets);
+    try expectErrorEnumsMatchSets(dusky.stdSource("json"), @import("runtime/builtins/std/json.zig").error_sets);
+    try expectErrorEnumsMatchSets(dusky.stdSource("time"), @import("runtime/builtins/std/time.zig").error_sets);
+    try expectErrorEnumsMatchSets(dusky.stdSource("buffer"), @import("runtime/builtins/std/buffer.zig").error_sets);
+    try expectErrorEnumsMatchSets(dusky.stdSource("compression"), @import("runtime/builtins/std/compression.zig").error_sets);
 }
 
 fn findErrorSet(root: @import("compiler/ast.zig").Root, name: []const u8) ?@import("compiler/ast.zig").ErrorSetStmt {
@@ -5440,9 +5440,9 @@ fn findErrorSet(root: @import("compiler/ast.zig").Root, name: []const u8) ?@impo
 fn expectErrorEnumsMatchSets(source: []const u8, comptime error_sets: anytype) !void {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    const dusk = @import("dusk.zig");
-    const module_root = try dusk.parse(arena.allocator(), source);
-    const prelude_root = try dusk.parse(arena.allocator(), dusk.prelude_src);
+    const dusky = @import("dusky.zig");
+    const module_root = try dusky.parse(arena.allocator(), source);
+    const prelude_root = try dusky.parse(arena.allocator(), dusky.prelude_src);
     inline for (error_sets) |ErrorEnum| {
         const full_name = @typeName(ErrorEnum);
         const name = full_name[(std.mem.lastIndexOfScalar(u8, full_name, '.') orelse 0) + 1 ..];
@@ -5472,16 +5472,16 @@ fn newTestCertificate(allocator: std.mem.Allocator, cert_name: []const u8, key_n
     const cert_pem = try readTlsFixture(allocator, cert_name);
     const key_pem = try readTlsFixture(allocator, key_name);
     var status: tls.Status = .done;
-    const certificate = tls.dusk_tls_certificate_new(cert_pem.ptr, cert_pem.len, key_pem.ptr, key_pem.len, &status) orelse return error.InvalidCertificate;
+    const certificate = tls.dusky_tls_certificate_new(cert_pem.ptr, cert_pem.len, key_pem.ptr, key_pem.len, &status) orelse return error.InvalidCertificate;
     try testing.expectEqual(tls.Status.done, status);
     return certificate;
 }
 
 fn moveTlsOutput(from: *tls.Session, to: *tls.Session) !void {
-    const length = tls.dusk_tls_output_length(from);
+    const length = tls.dusky_tls_output_length(from);
     if (length == 0) return;
-    try testing.expectEqual(tls.Status.done, tls.dusk_tls_feed(to, tls.dusk_tls_output_bytes(from), length));
-    tls.dusk_tls_consume_output(from, length);
+    try testing.expectEqual(tls.Status.done, tls.dusky_tls_feed(to, tls.dusky_tls_output_bytes(from), length));
+    tls.dusky_tls_consume_output(from, length);
 }
 
 fn runTlsHandshake(client: *tls.Session, server: *tls.Session) !tls.Status {
@@ -5489,11 +5489,11 @@ fn runTlsHandshake(client: *tls.Session, server: *tls.Session) !tls.Status {
     var server_status: tls.Status = .want_more;
     for (0..32) |_| {
         if (client_status == .want_more) {
-            client_status = tls.dusk_tls_handshake(client);
+            client_status = tls.dusky_tls_handshake(client);
         }
         try moveTlsOutput(client, server);
         if (server_status == .want_more) {
-            server_status = tls.dusk_tls_handshake(server);
+            server_status = tls.dusky_tls_handshake(server);
         }
         try moveTlsOutput(server, client);
         const is_settled = client_status != .want_more and server_status != .want_more;
@@ -5508,21 +5508,21 @@ fn clientHandshakeWith(cert_name: []const u8, key_name: []const u8, ca_name: ?[]
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    try testing.expectEqual(tls.Status.done, tls.dusk_tls_global_init());
+    try testing.expectEqual(tls.Status.done, tls.dusky_tls_global_init());
     const certificate = try newTestCertificate(allocator, cert_name, key_name);
-    defer tls.dusk_tls_certificate_free(certificate);
-    const server_config = tls.dusk_tls_server_config_new(certificate) orelse return error.ConfigFailed;
-    defer tls.dusk_tls_config_free(server_config);
-    const client_config = tls.dusk_tls_client_config_new(1) orelse return error.ConfigFailed;
-    defer tls.dusk_tls_config_free(client_config);
+    defer tls.dusky_tls_certificate_free(certificate);
+    const server_config = tls.dusky_tls_server_config_new(certificate) orelse return error.ConfigFailed;
+    defer tls.dusky_tls_config_free(server_config);
+    const client_config = tls.dusky_tls_client_config_new(1) orelse return error.ConfigFailed;
+    defer tls.dusky_tls_config_free(client_config);
     if (ca_name) |name| {
         const ca_pem = try readTlsFixture(allocator, name);
-        try testing.expectEqual(tls.Status.done, tls.dusk_tls_config_add_ca_pem(client_config, ca_pem.ptr, ca_pem.len));
+        try testing.expectEqual(tls.Status.done, tls.dusky_tls_config_add_ca_pem(client_config, ca_pem.ptr, ca_pem.len));
     }
-    const server = tls.dusk_tls_session_new(server_config, null, 0) orelse return error.SessionFailed;
-    defer tls.dusk_tls_session_free(server);
-    const client = tls.dusk_tls_session_new(client_config, host.ptr, host.len) orelse return error.SessionFailed;
-    defer tls.dusk_tls_session_free(client);
+    const server = tls.dusky_tls_session_new(server_config, null, 0) orelse return error.SessionFailed;
+    defer tls.dusky_tls_session_free(server);
+    const client = tls.dusky_tls_session_new(client_config, host.ptr, host.len) orelse return error.SessionFailed;
+    defer tls.dusky_tls_session_free(client);
     return runTlsHandshake(client, server);
 }
 
@@ -5530,46 +5530,46 @@ test "tls: a client and a server session shake hands in memory and exchange data
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    try testing.expectEqual(tls.Status.done, tls.dusk_tls_global_init());
+    try testing.expectEqual(tls.Status.done, tls.dusky_tls_global_init());
     const certificate = try newTestCertificate(allocator, "server.pem", "server.key");
-    defer tls.dusk_tls_certificate_free(certificate);
-    const server_config = tls.dusk_tls_server_config_new(certificate).?;
-    defer tls.dusk_tls_config_free(server_config);
-    const client_config = tls.dusk_tls_client_config_new(1).?;
-    defer tls.dusk_tls_config_free(client_config);
+    defer tls.dusky_tls_certificate_free(certificate);
+    const server_config = tls.dusky_tls_server_config_new(certificate).?;
+    defer tls.dusky_tls_config_free(server_config);
+    const client_config = tls.dusky_tls_client_config_new(1).?;
+    defer tls.dusky_tls_config_free(client_config);
     const ca_pem = try readTlsFixture(allocator, "ca.pem");
-    try testing.expectEqual(tls.Status.done, tls.dusk_tls_config_add_ca_pem(client_config, ca_pem.ptr, ca_pem.len));
-    const server = tls.dusk_tls_session_new(server_config, null, 0).?;
-    defer tls.dusk_tls_session_free(server);
-    const client = tls.dusk_tls_session_new(client_config, "localhost", 9).?;
-    defer tls.dusk_tls_session_free(client);
+    try testing.expectEqual(tls.Status.done, tls.dusky_tls_config_add_ca_pem(client_config, ca_pem.ptr, ca_pem.len));
+    const server = tls.dusky_tls_session_new(server_config, null, 0).?;
+    defer tls.dusky_tls_session_free(server);
+    const client = tls.dusky_tls_session_new(client_config, "localhost", 9).?;
+    defer tls.dusky_tls_session_free(client);
 
     try testing.expectEqual(tls.Status.done, try runTlsHandshake(client, server));
 
     const request = "hello over tls";
-    try testing.expectEqual(@as(isize, request.len), tls.dusk_tls_write(client, request, request.len));
+    try testing.expectEqual(@as(isize, request.len), tls.dusky_tls_write(client, request, request.len));
     try moveTlsOutput(client, server);
     var buffer: [64]u8 = undefined;
-    const received = tls.dusk_tls_read(server, &buffer, buffer.len);
+    const received = tls.dusky_tls_read(server, &buffer, buffer.len);
     try testing.expectEqualStrings(request, buffer[0..@intCast(received)]);
 
     const big = try allocator.alloc(u8, 100_000);
     @memset(big, 'z');
-    try testing.expectEqual(@as(isize, @intCast(big.len)), tls.dusk_tls_write(server, big.ptr, big.len));
+    try testing.expectEqual(@as(isize, @intCast(big.len)), tls.dusky_tls_write(server, big.ptr, big.len));
     try moveTlsOutput(server, client);
     var total: usize = 0;
     var chunk: [16384]u8 = undefined;
     while (true) {
-        const count = tls.dusk_tls_read(client, &chunk, chunk.len);
+        const count = tls.dusky_tls_read(client, &chunk, chunk.len);
         if (count <= 0) break;
         total += @intCast(count);
     }
     try testing.expectEqual(big.len, total);
-    try testing.expectEqual(@as(isize, 0), tls.dusk_tls_read(client, &chunk, chunk.len));
+    try testing.expectEqual(@as(isize, 0), tls.dusky_tls_read(client, &chunk, chunk.len));
 
-    try testing.expectEqual(tls.Status.done, tls.dusk_tls_close_notify(client));
+    try testing.expectEqual(tls.Status.done, tls.dusky_tls_close_notify(client));
     try moveTlsOutput(client, server);
-    try testing.expectEqual(@intFromEnum(tls.Status.end), tls.dusk_tls_read(server, &buffer, buffer.len));
+    try testing.expectEqual(@intFromEnum(tls.Status.end), tls.dusky_tls_read(server, &buffer, buffer.len));
 }
 
 test "tls: verification tells untrusted, expired and wrong-host certificates apart" {
@@ -5584,14 +5584,14 @@ test "tls: a certificate whose key doesn't match, or that isn't PEM, is invalid"
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    try testing.expectEqual(tls.Status.done, tls.dusk_tls_global_init());
+    try testing.expectEqual(tls.Status.done, tls.dusky_tls_global_init());
     const cert_pem = try readTlsFixture(allocator, "server.pem");
     const wrong_key = try readTlsFixture(allocator, "ca.key");
     var status: tls.Status = .done;
-    try testing.expect(tls.dusk_tls_certificate_new(cert_pem.ptr, cert_pem.len, wrong_key.ptr, wrong_key.len, &status) == null);
+    try testing.expect(tls.dusky_tls_certificate_new(cert_pem.ptr, cert_pem.len, wrong_key.ptr, wrong_key.len, &status) == null);
     try testing.expectEqual(tls.Status.invalid, status);
     const garbage = "not a certificate";
-    try testing.expect(tls.dusk_tls_certificate_new(garbage, garbage.len, wrong_key.ptr, wrong_key.len, &status) == null);
+    try testing.expect(tls.dusky_tls_certificate_new(garbage, garbage.len, wrong_key.ptr, wrong_key.len, &status) == null);
     try testing.expectEqual(tls.Status.invalid, status);
 }
 
@@ -5615,8 +5615,8 @@ const ResponseFeed = struct {
 };
 
 fn feedResponse(allocator: std.mem.Allocator, feed: ResponseFeed) !ParsedResponse {
-    const parser = http.dusk_http_response_parser_new(@intFromBool(feed.is_head_request)) orelse return error.OutOfMemory;
-    defer http.dusk_http_parser_free(parser);
+    const parser = http.dusky_http_response_parser_new(@intFromBool(feed.is_head_request)) orelse return error.OutOfMemory;
+    defer http.dusky_http_parser_free(parser);
     var received: std.ArrayList(u8) = .empty;
     var body: std.ArrayList(u8) = .empty;
     var fed: usize = 0;
@@ -5625,7 +5625,7 @@ fn feedResponse(allocator: std.mem.Allocator, feed: ResponseFeed) !ParsedRespons
         try received.appendSlice(allocator, piece);
         if (head_length == null) {
             var used: usize = 0;
-            const status = http.dusk_http_feed_head(parser, received.items[fed..].ptr, received.items.len - fed, &used);
+            const status = http.dusky_http_feed_head(parser, received.items[fed..].ptr, received.items.len - fed, &used);
             fed += used;
             if (status == .want_more) continue;
             if (status != .done) {
@@ -5640,19 +5640,19 @@ fn feedResponse(allocator: std.mem.Allocator, feed: ResponseFeed) !ParsedRespons
     }
     try feedBody(allocator, parser, received.items, &fed, &body);
     if (feed.has_connection_ended) {
-        if (http.dusk_http_finish_body(parser) != .done) {
+        if (http.dusky_http_finish_body(parser) != .done) {
             return error.InvalidResponse;
         }
     }
     return .{
-        .status = http.dusk_http_status_code(parser),
+        .status = http.dusky_http_status_code(parser),
         .reason = reasonOf(parser, received.items),
         .headers = try headersOf(allocator, parser, received.items),
         .body = body.items,
         .head_length = head_length.?,
         .message_length = fed,
-        .is_complete = http.dusk_http_is_message_complete(parser) != 0,
-        .can_keep_alive = http.dusk_http_can_keep_alive(parser) != 0,
+        .is_complete = http.dusky_http_is_message_complete(parser) != 0,
+        .can_keep_alive = http.dusky_http_can_keep_alive(parser) != 0,
     };
 }
 
@@ -5661,7 +5661,7 @@ fn feedBody(allocator: std.mem.Allocator, parser: *http.Parser, received: []cons
     const out = try allocator.alloc(u8, input.len);
     var used: usize = 0;
     var produced: usize = 0;
-    const status = http.dusk_http_feed_body(parser, input.ptr, input.len, out.ptr, &used, &produced);
+    const status = http.dusky_http_feed_body(parser, input.ptr, input.len, out.ptr, &used, &produced);
     if (status == .invalid or status == .out_of_memory) {
         return error.InvalidResponse;
     }
@@ -5672,14 +5672,14 @@ fn feedBody(allocator: std.mem.Allocator, parser: *http.Parser, received: []cons
 fn reasonOf(parser: *const http.Parser, received: []const u8) []const u8 {
     var start: usize = 0;
     var end: usize = 0;
-    http.dusk_http_reason_span(parser, &start, &end);
+    http.dusky_http_reason_span(parser, &start, &end);
     return received[start..end];
 }
 
 fn headersOf(allocator: std.mem.Allocator, parser: *const http.Parser, received: []const u8) ![][2][]const u8 {
-    const count = http.dusk_http_header_count(parser);
+    const count = http.dusky_http_header_count(parser);
     const headers = try allocator.alloc([2][]const u8, count);
-    const offsets = http.dusk_http_header_offsets(parser) orelse return headers;
+    const offsets = http.dusky_http_header_offsets(parser) orelse return headers;
     for (headers, 0..) |*header, i| {
         const entry = offsets[i * http.offsets_per_header ..][0..http.offsets_per_header];
         header.* = .{ received[entry[0]..entry[1]], received[entry[2]..entry[3]] };
@@ -5818,8 +5818,8 @@ const ParsedRequest = struct {
 };
 
 fn feedRequest(allocator: std.mem.Allocator, pieces: []const []const u8) !ParsedRequest {
-    const parser = http.dusk_http_request_parser_new() orelse return error.OutOfMemory;
-    defer http.dusk_http_parser_free(parser);
+    const parser = http.dusky_http_request_parser_new() orelse return error.OutOfMemory;
+    defer http.dusky_http_parser_free(parser);
     var received: std.ArrayList(u8) = .empty;
     var body: std.ArrayList(u8) = .empty;
     var fed: usize = 0;
@@ -5828,7 +5828,7 @@ fn feedRequest(allocator: std.mem.Allocator, pieces: []const []const u8) !Parsed
         try received.appendSlice(allocator, piece);
         if (!has_head) {
             var used: usize = 0;
-            const status = http.dusk_http_feed_head(parser, received.items[fed..].ptr, received.items.len - fed, &used);
+            const status = http.dusky_http_feed_head(parser, received.items[fed..].ptr, received.items.len - fed, &used);
             fed += used;
             if (status == .want_more) continue;
             if (status != .done) {
@@ -5844,16 +5844,16 @@ fn feedRequest(allocator: std.mem.Allocator, pieces: []const []const u8) !Parsed
     feedBody(allocator, parser, received.items, &fed, &body) catch return error.InvalidRequest;
     var target_start: usize = 0;
     var target_end: usize = 0;
-    http.dusk_http_url_span(parser, &target_start, &target_end);
+    http.dusky_http_url_span(parser, &target_start, &target_end);
     return .{
-        .method = try allocator.dupe(u8, std.mem.span(http.dusk_http_method_name(parser))),
+        .method = try allocator.dupe(u8, std.mem.span(http.dusky_http_method_name(parser))),
         .target = received.items[target_start..target_end],
-        .version = http.dusk_http_version(parser),
-        .keeps_alive = http.dusk_http_head_keeps_alive(parser) != 0,
+        .version = http.dusky_http_version(parser),
+        .keeps_alive = http.dusky_http_head_keeps_alive(parser) != 0,
         .headers = try headersOf(allocator, parser, received.items),
         .body = body.items,
         .message_length = fed,
-        .is_complete = http.dusk_http_is_message_complete(parser) != 0,
+        .is_complete = http.dusky_http_is_message_complete(parser) != 0,
     };
 }
 

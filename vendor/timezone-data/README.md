@@ -1,7 +1,7 @@
 # Bundled timezone data
 
 This local build dependency contains generated IANA tzdb 2026f data and the
-CLDR release-48 global Windows mappings. Dusk builds embed this data directly;
+CLDR release-48 global Windows mappings. Dusky builds embed this data directly;
 named-zone support requires neither a host timezone database nor a data
 generator. System-local discovery separately reads the host configuration. Generation tooling stays in the separate `dusk-timezone` repository.
 
@@ -20,18 +20,18 @@ prepare fresh outputs twice, compare archive hashes, and run its independent
 verification. From that repository, for example:
 
 ```sh
-python3 prepare.py --archives /tmp/dusk-tz-archives --output /tmp/dusk-tz-a
-python3 prepare.py --archives /tmp/dusk-tz-archives --output /tmp/dusk-tz-b
-cmp /tmp/dusk-tz-a/timezone-data.tar /tmp/dusk-tz-b/timezone-data.tar
-python3 verify.py /tmp/dusk-tz-a
+python3 prepare.py --archives /tmp/dusky-tz-archives --output /tmp/dusky-tz-a
+python3 prepare.py --archives /tmp/dusky-tz-archives --output /tmp/dusky-tz-b
+cmp /tmp/dusky-tz-a/timezone-data.tar /tmp/dusky-tz-b/timezone-data.tar
+python3 verify.py /tmp/dusky-tz-a
 ```
 
-After verifying the artifact, run the following from the Dusk repository root.
+After verifying the artifact, run the following from the Dusky repository root.
 It copies the generated manifest, bytes and licenses, then derives the package
 index from the manifest without compiling or downloading timezone sources:
 
 ```sh
-tar -xf /tmp/dusk-tz-a/timezone-data.tar -C vendor/timezone-data
+tar -xf /tmp/dusky-tz-a/timezone-data.tar -C vendor/timezone-data
 python3 - <<'PY'
 import json
 from pathlib import Path
@@ -65,9 +65,9 @@ zig fmt vendor/timezone-data/root.zig
 ```
 
 Update the package version and this README's hashes, the pinned-version/hash
-and count checks in Dusk's timezone tests, and the database version in the
+and count checks in Dusky's timezone tests, and the database version in the
 language reference. Review alias/name changes and changed historical/future
-rules. Dusk's tests compare every index entry and payload hash with the
+rules. Dusky's tests compare every index entry and payload hash with the
 manifest and check deduplication and extreme timestamp lookups; run both Debug
 and ReleaseFast suites before adopting a new release. The independent corpus
 and native recurrence checks supplement those integrity tests. Neither a

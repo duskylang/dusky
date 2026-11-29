@@ -13,7 +13,7 @@ pub fn build(b: *std.Build) void {
     const libraries: RuntimeLibraries = .{ .libuv = libuv, .mbedtls = mbedtls, .llhttp = llhttp, .zlib_ng = zlib_ng, .sqlite = sqlite };
 
     const exe = b.addExecutable(.{
-        .name = "dusk",
+        .name = "dusky",
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/main.zig"),
             .target = target,
@@ -55,13 +55,13 @@ pub fn build(b: *std.Build) void {
     });
 
     const process_fixture = b.addExecutable(.{
-        .name = "dusk-process-fixture",
+        .name = "dusky-process-fixture",
         .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }),
     });
     process_fixture.root_module.addCSourceFile(.{ .file = b.path("test/fixtures/process/child.c"), .flags = &.{"-std=c99"} });
     const fixture_paths = b.addOptions();
     fixture_paths.addOptionPath("process_fixture", process_fixture.getEmittedBin());
-    fixture_paths.addOptionPath("dusk", exe.getEmittedBin());
+    fixture_paths.addOptionPath("dusky", exe.getEmittedBin());
     tests.root_module.addOptions("test_paths", fixture_paths);
     const install_fixture = b.addInstallArtifact(process_fixture, .{});
     const fixture_step = b.step("process-fixture", "Build the process test helper");

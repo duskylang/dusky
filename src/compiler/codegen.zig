@@ -176,7 +176,7 @@ pub const BytecodeGen = struct {
         return bc.Function{
             .uid = 0,
             .name = "$main",
-            .kind = .{ .dusk = try self.genFunctionChunk(.{
+            .kind = .{ .dusky = try self.genFunctionChunk(.{
                 .uid = 0,
                 .identifier = "$main",
                 .params = &.{},
@@ -1814,7 +1814,7 @@ pub const BytecodeGen = struct {
         return bc.Function{
             .uid = func.uid,
             .name = try self.allocator.dupe(u8, func.identifier),
-            .kind = .{ .dusk = try self.genFunctionChunk(func) },
+            .kind = .{ .dusky = try self.genFunctionChunk(func) },
         };
     }
 

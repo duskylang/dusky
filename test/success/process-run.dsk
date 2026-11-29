@@ -34,10 +34,10 @@ func main() -> !void
     end
     assert(has_utf8_error)
     assert(try binary.stderr_text() == "ok")
-    let parent_env = try process::run([helper, "env", "DUSK_PROCESS_PARENT"])
+    let parent_env = try process::run([helper, "env", "DUSKY_PROCESS_PARENT"])
     assert(try parent_env.stdout_text() == "parent")
     let mut is_missing = false
-    process::run(["dusk-no-such-program"]) catch e then
+    process::run(["dusky-no-such-program"]) catch e then
         assert(e == process::ProcessError.NotFound)
         is_missing = true
     end
@@ -50,7 +50,7 @@ func main() -> !void
     try started.close()
     let replacement = try process::run([bare, "env", "MODE"], env = {"MODE": "child", "PATH": "/does-not-exist"})
     assert(try replacement.stdout_text() == "child")
-    let empty_env = try process::run([helper, "env", "DUSK_PROCESS_PARENT"], env = {})
+    let empty_env = try process::run([helper, "env", "DUSKY_PROCESS_PARENT"], env = {})
     assert(!empty_env.is_success())
     let cwd = try os::cwd()
     let changed_cwd = try process::run([helper, "cwd"], cwd = helper_dir)

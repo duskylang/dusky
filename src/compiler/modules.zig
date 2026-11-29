@@ -59,12 +59,12 @@ pub const ModuleLoader = struct {
     }
 
     fn parseFile(allocator: std.mem.Allocator, src: []const u8, file_path: ?[]const u8) CompileError!ast.Root {
-        var dusk_lexer = Lexer.init(allocator, src);
-        dusk_lexer.err_reporter.file_path = file_path;
-        const tokens = try dusk_lexer.list();
-        var dusk_parser = Parser.init(allocator, src, tokens.items);
-        dusk_parser.err_reporter.file_path = file_path;
-        return dusk_parser.parse();
+        var dusky_lexer = Lexer.init(allocator, src);
+        dusky_lexer.err_reporter.file_path = file_path;
+        const tokens = try dusky_lexer.list();
+        var dusky_parser = Parser.init(allocator, src, tokens.items);
+        dusky_parser.err_reporter.file_path = file_path;
+        return dusky_parser.parse();
     }
 
     fn loadImport(self: *Self, import: ast.ImportStmt, reporter: *CompileErrorReporter) CompileError!usize {

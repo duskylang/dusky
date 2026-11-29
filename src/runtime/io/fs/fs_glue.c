@@ -5,12 +5,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define DUSK_FS_OK 0
-#define DUSK_FS_NOT_FOUND -1
-#define DUSK_FS_PERMISSION_DENIED -2
-#define DUSK_FS_NOT_EMPTY -3
-#define DUSK_FS_NOT_DIRECTORY -4
-#define DUSK_FS_OTHER -5
+#define DUSKY_FS_OK 0
+#define DUSKY_FS_NOT_FOUND -1
+#define DUSKY_FS_PERMISSION_DENIED -2
+#define DUSKY_FS_NOT_EMPTY -3
+#define DUSKY_FS_NOT_DIRECTORY -4
+#define DUSKY_FS_OTHER -5
 
 #ifndef _WIN32
 
@@ -18,7 +18,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
-#define DUSK_FS_MAX_OPEN_DIRS 64
+#define DUSKY_FS_MAX_OPEN_DIRS 64
 
 typedef struct {
     DIR *dir;
@@ -35,18 +35,18 @@ typedef struct {
 
 static int map_errno(int code) {
     if (code == ENOENT) {
-        return DUSK_FS_NOT_FOUND;
+        return DUSKY_FS_NOT_FOUND;
     }
     if (code == EACCES || code == EPERM) {
-        return DUSK_FS_PERMISSION_DENIED;
+        return DUSKY_FS_PERMISSION_DENIED;
     }
     if (code == ENOTEMPTY || code == EEXIST) {
-        return DUSK_FS_NOT_EMPTY;
+        return DUSKY_FS_NOT_EMPTY;
     }
     if (code == ENOTDIR) {
-        return DUSK_FS_NOT_DIRECTORY;
+        return DUSKY_FS_NOT_DIRECTORY;
     }
-    return DUSK_FS_OTHER;
+    return DUSKY_FS_OTHER;
 }
 
 static char *dupe_name(const char *name) {
@@ -84,7 +84,7 @@ static int push_frame(DirStack *stack, DIR *dir, int fd, char *name) {
         size_t next_cap = stack->cap == 0 ? 16 : stack->cap * 2;
         DirFrame *next = (DirFrame *)realloc(stack->items, next_cap * sizeof(DirFrame));
         if (next == NULL) {
-            return DUSK_FS_OTHER;
+            return DUSKY_FS_OTHER;
         }
         stack->items = next;
         stack->cap = next_cap;
@@ -94,11 +94,11 @@ static int push_frame(DirStack *stack, DIR *dir, int fd, char *name) {
     stack->items[stack->len].name = name;
     stack->len += 1;
     stack->open_dirs += 1;
-    return DUSK_FS_OK;
+    return DUSKY_FS_OK;
 }
 
 static void release_oldest_open_dir(DirStack *stack) {
-    if (stack->open_dirs < DUSK_FS_MAX_OPEN_DIRS) return;
+    if (stack->open_dirs < DUSKY_FS_MAX_OPEN_DIRS) return;
     for (size_t i = 1; i < stack->len; i++) {
         if (stack->items[i].dir != NULL) {
             close_frame_dir(stack, &stack->items[i]);
@@ -109,7 +109,7 @@ static void release_oldest_open_dir(DirStack *stack) {
 
 static int ensure_frame_open(DirStack *stack, size_t target) {
     if (stack->items[target].dir != NULL) {
-        return DUSK_FS_OK;
+        return DUSKY_FS_OK;
     }
     size_t ancestor = target;
     while (ancestor > 0 && stack->items[ancestor].dir == NULL) {
@@ -130,11 +130,11 @@ static int ensure_frame_open(DirStack *stack, size_t target) {
         stack->items[i].dir = child_dir;
         stack->items[i].fd = dirfd(child_dir);
         stack->open_dirs += 1;
-        if (stack->open_dirs > DUSK_FS_MAX_OPEN_DIRS && i > 1) {
+        if (stack->open_dirs > DUSKY_FS_MAX_OPEN_DIRS && i > 1) {
             close_frame_dir(stack, &stack->items[i - 1]);
         }
     }
-    return DUSK_FS_OK;
+    return DUSKY_FS_OK;
 }
 
 static int is_dot_entry(const char *name) {
@@ -144,13 +144,13 @@ static int is_dot_entry(const char *name) {
     return name[1] == '\0' || (name[1] == '.' && name[2] == '\0');
 }
 
-int dusk_fs_delete_tree(const char *path) {
+int dusky_fs_delete_tree(const char *path) {
     int root_fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (root_fd < 0) {
         int err = errno;
         if (err == ENOTDIR || err == ELOOP) {
             if (unlink(path) == 0) {
-                return DUSK_FS_OK;
+                return DUSKY_FS_OK;
             }
             return map_errno(errno);
         }
@@ -165,16 +165,16 @@ int dusk_fs_delete_tree(const char *path) {
     }
 
     DirStack stack = {0};
-    if (push_frame(&stack, root_dir, dirfd(root_dir), NULL) != DUSK_FS_OK) {
+    if (push_frame(&stack, root_dir, dirfd(root_dir), NULL) != DUSKY_FS_OK) {
         closedir(root_dir);
-        return DUSK_FS_OTHER;
+        return DUSKY_FS_OTHER;
     }
 
-    int result = DUSK_FS_OK;
+    int result = DUSKY_FS_OK;
     while (stack.len > 0) {
         size_t top_index = stack.len - 1;
         result = ensure_frame_open(&stack, top_index);
-        if (result != DUSK_FS_OK) {
+        if (result != DUSKY_FS_OK) {
             break;
         }
         DirFrame *top = &stack.items[top_index];
@@ -197,7 +197,7 @@ int dusk_fs_delete_tree(const char *path) {
             }
             size_t parent_index = stack.len - 1;
             result = ensure_frame_open(&stack, parent_index);
-            if (result != DUSK_FS_OK) {
+            if (result != DUSKY_FS_OK) {
                 free(finished_name);
                 break;
             }
@@ -251,13 +251,13 @@ int dusk_fs_delete_tree(const char *path) {
         char *name_copy = dupe_name(entry->d_name);
         if (name_copy == NULL) {
             closedir(child_dir);
-            result = DUSK_FS_OTHER;
+            result = DUSKY_FS_OTHER;
             break;
         }
 
         release_oldest_open_dir(&stack);
         result = push_frame(&stack, child_dir, dirfd(child_dir), name_copy);
-        if (result != DUSK_FS_OK) {
+        if (result != DUSKY_FS_OK) {
             closedir(child_dir);
             free(name_copy);
             break;
@@ -270,9 +270,9 @@ int dusk_fs_delete_tree(const char *path) {
 
 #else
 
-int dusk_fs_delete_tree(const char *path) {
+int dusky_fs_delete_tree(const char *path) {
     (void)path;
-    return DUSK_FS_OTHER;
+    return DUSKY_FS_OTHER;
 }
 
 #endif

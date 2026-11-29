@@ -1,8 +1,8 @@
 <div align="center">
-<img src="https://github.com/guilhermeg2k/dusk-lang/blob/dev/assets/logo.png" height="128px" alt="Dusk Logo">
+<img src="https://github.com/guilhermeg2k/dusk-lang/blob/dev/assets/logo.png" height="128px" alt="Dusky Logo">
 </div>
 
-# Dusk Programming Language
+# Dusky Programming Language
 
 A general-purpose, statically typed language with its own runtime: a bytecode VM, garbage collection and lightweight tasks built in
 

@@ -39,7 +39,7 @@
 - Support `orelse return`, `orelse break`, and `orelse continue` to unwrap nullable values and exit early when they are `null`
 
 ## Version 0.19 - Kageyama
-- std::dusk (compiler front-end expose read-only apis)
+- std::dusky (compiler front-end expose read-only apis)
 - Building a single binary
 - Code Formatter
 - Package Manager

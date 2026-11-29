@@ -7,7 +7,7 @@ func main() -> !void
     assert(platform == os::Platform.Linux or platform == os::Platform.MacOS or platform == os::Platform.Windows or platform == os::Platform.Other)
     let arguments = try os::args()
     assert(array::len(arguments) == 0)
-    assert(try os::env("DUSK_MISSING_VARIABLE") == null)
+    assert(try os::env("DUSKY_MISSING_VARIABLE") == null)
     os::env("") catch e then
         assert(e == os::OsError.InvalidArgument)
     end

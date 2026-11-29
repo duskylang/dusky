@@ -1,8 +1,8 @@
 const std = @import("std");
 const builtin = @import("builtin");
-const dusk = @import("dusk.zig");
-const Dusk = dusk.Dusk;
-const Stdio = dusk.Stdio;
+const dusky = @import("dusky.zig");
+const Dusky = dusky.Dusky;
+const Stdio = dusky.Stdio;
 
 const build_zon = @import("build_zon");
 const CliErrorReporter = @import("cli_error.zig").CliErrorReporter;
@@ -50,8 +50,8 @@ pub fn main(init: std.process.Init) !u8 {
 
     enableTerminalEscapeCodes(init.io);
     const file_name = args[1];
-    var dusk_c = Dusk{ .allocator = allocator, .stdio = stdio, .io = init.io, .program_args = args[2..], .environment = init.environ_map };
-    dusk_c.runFile(file_name) catch |failure| {
+    var dusky_c = Dusky{ .allocator = allocator, .stdio = stdio, .io = init.io, .program_args = args[2..], .environment = init.environ_map };
+    dusky_c.runFile(file_name) catch |failure| {
         if (failure == error.BrokenPipe) {
             exitAfterBrokenPipe();
         }
@@ -59,7 +59,7 @@ pub fn main(init: std.process.Init) !u8 {
         std.process.exit(1);
     };
     try stderr_file_writer.interface.flush();
-    return dusk_c.exit_code;
+    return dusky_c.exit_code;
 }
 
 fn enableTerminalEscapeCodes(io: std.Io) void {

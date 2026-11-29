@@ -150,7 +150,7 @@ const Collector = struct {
         const active_frames = task.frames[0..task.frame_count];
         for (active_frames, 0..) |frame, frame_index| {
             if (frame.cur_inst == 0) continue;
-            const chunk = frame.function.kind.dusk;
+            const chunk = frame.function.kind.dusky;
             const cur_pc: u16 = @intCast(frame.cur_inst - 1);
             const heap_map = binarySearch(bc.HeapMap, "pc", chunk.heap_maps, cur_pc) orelse @panic("GC: missing heap map");
             const bitmap = heap_map.bitmap;
@@ -209,7 +209,7 @@ const Collector = struct {
             },
             .closure => {
                 const closure = v.HeapValue.getParentPtr(v.Closure, obj);
-                const kinds = closure.function.kind.dusk.capture_kinds;
+                const kinds = closure.function.kind.dusky.capture_kinds;
                 for (closure.captures(), kinds) |*capture, kind| {
                     if (!kind.isHeapType()) continue;
                     try self.copyHeapValue(capture);

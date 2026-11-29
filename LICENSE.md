@@ -22,7 +22,7 @@ SOFTWARE.
 
 ## Linked libraries
 
-Dusk statically links these libraries. Each one comes from a fork in the
+Dusky statically links these libraries. Each one comes from a fork in the
 duskylang GitHub organization that holds the upstream release unchanged plus
 a build.zig.
 

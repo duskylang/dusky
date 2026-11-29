@@ -17,7 +17,7 @@ static int are_transition_dates_equal(const SYSTEMTIME *left, const SYSTEMTIME *
     return left->wYear == right->wYear && left->wDayOfWeek == right->wDayOfWeek && left->wDay == right->wDay && left->wHour == right->wHour && left->wMinute == right->wMinute && left->wSecond == right->wSecond && left->wMilliseconds == right->wMilliseconds;
 }
 
-int dusk_local_windows_timezone(char *name, size_t capacity) {
+int dusky_local_windows_timezone(char *name, size_t capacity) {
     if (name == NULL || capacity == 0 || capacity > INT_MAX) {
         return 0;
     }
@@ -57,7 +57,7 @@ int dusk_local_windows_timezone(char *name, size_t capacity) {
     return 0;
 }
 #else
-int dusk_local_windows_timezone(char *name, size_t capacity) {
+int dusky_local_windows_timezone(char *name, size_t capacity) {
     (void)name;
     (void)capacity;
     return 0;

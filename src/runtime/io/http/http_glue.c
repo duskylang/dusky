@@ -5,13 +5,13 @@
 
 #include "llhttp.h"
 
-#define DUSK_HTTP_DONE 0
-#define DUSK_HTTP_WANT_MORE 1
-#define DUSK_HTTP_INVALID -1
-#define DUSK_HTTP_OUT_OF_MEMORY -2
+#define DUSKY_HTTP_DONE 0
+#define DUSKY_HTTP_WANT_MORE 1
+#define DUSKY_HTTP_INVALID -1
+#define DUSKY_HTTP_OUT_OF_MEMORY -2
 
-#define DUSK_HTTP_FIRST_HEADER_CAPACITY 16
-#define DUSK_HTTP_OFFSETS_PER_HEADER 4
+#define DUSKY_HTTP_FIRST_HEADER_CAPACITY 16
+#define DUSKY_HTTP_OFFSETS_PER_HEADER 4
 
 typedef struct {
     size_t start;
@@ -42,17 +42,17 @@ typedef struct {
     int is_paused_for_upgrade;
     int can_keep_alive;
     int has_failed_allocation;
-} DuskHttpParser;
+} DuskyHttpParser;
 
-static DuskHttpParser *parser_of(llhttp_t *parser) {
-    return (DuskHttpParser *)parser->data;
+static DuskyHttpParser *parser_of(llhttp_t *parser) {
+    return (DuskyHttpParser *)parser->data;
 }
 
-static size_t offset_of(DuskHttpParser *self, const char *at) {
+static size_t offset_of(DuskyHttpParser *self, const char *at) {
     return self->chunk_base + (size_t)(at - self->chunk);
 }
 
-static void extend_span(DuskHttpParser *self, Span *span, const char *at, size_t length) {
+static void extend_span(DuskyHttpParser *self, Span *span, const char *at, size_t length) {
     size_t start = offset_of(self, at);
     if (!span->is_open) {
         span->start = start;
@@ -62,7 +62,7 @@ static void extend_span(DuskHttpParser *self, Span *span, const char *at, size_t
 }
 
 static int on_message_begin(llhttp_t *parser) {
-    DuskHttpParser *self = parser_of(parser);
+    DuskyHttpParser *self = parser_of(parser);
     self->header_count = 0;
     self->status = (Span){0};
     self->url = (Span){0};
@@ -72,19 +72,19 @@ static int on_message_begin(llhttp_t *parser) {
 }
 
 static int on_status(llhttp_t *parser, const char *at, size_t length) {
-    DuskHttpParser *self = parser_of(parser);
+    DuskyHttpParser *self = parser_of(parser);
     extend_span(self, &self->status, at, length);
     return 0;
 }
 
 static int on_url(llhttp_t *parser, const char *at, size_t length) {
-    DuskHttpParser *self = parser_of(parser);
+    DuskyHttpParser *self = parser_of(parser);
     extend_span(self, &self->url, at, length);
     return 0;
 }
 
 static int on_header_field(llhttp_t *parser, const char *at, size_t length) {
-    DuskHttpParser *self = parser_of(parser);
+    DuskyHttpParser *self = parser_of(parser);
     if (self->is_head_complete) {
         return 0;
     }
@@ -93,7 +93,7 @@ static int on_header_field(llhttp_t *parser, const char *at, size_t length) {
 }
 
 static int on_header_value(llhttp_t *parser, const char *at, size_t length) {
-    DuskHttpParser *self = parser_of(parser);
+    DuskyHttpParser *self = parser_of(parser);
     if (self->is_head_complete) {
         return 0;
     }
@@ -101,17 +101,17 @@ static int on_header_value(llhttp_t *parser, const char *at, size_t length) {
     return 0;
 }
 
-static int append_header(DuskHttpParser *self) {
+static int append_header(DuskyHttpParser *self) {
     if (self->header_count == self->header_capacity) {
-        size_t capacity = self->header_capacity == 0 ? DUSK_HTTP_FIRST_HEADER_CAPACITY : self->header_capacity * 2;
-        size_t *offsets = realloc(self->header_offsets, capacity * DUSK_HTTP_OFFSETS_PER_HEADER * sizeof(size_t));
+        size_t capacity = self->header_capacity == 0 ? DUSKY_HTTP_FIRST_HEADER_CAPACITY : self->header_capacity * 2;
+        size_t *offsets = realloc(self->header_offsets, capacity * DUSKY_HTTP_OFFSETS_PER_HEADER * sizeof(size_t));
         if (offsets == NULL) {
             return -1;
         }
         self->header_offsets = offsets;
         self->header_capacity = capacity;
     }
-    size_t *entry = self->header_offsets + self->header_count * DUSK_HTTP_OFFSETS_PER_HEADER;
+    size_t *entry = self->header_offsets + self->header_count * DUSKY_HTTP_OFFSETS_PER_HEADER;
     entry[0] = self->field.start;
     entry[1] = self->field.end;
     entry[2] = self->value.is_open ? self->value.start : self->field.end;
@@ -121,7 +121,7 @@ static int append_header(DuskHttpParser *self) {
 }
 
 static int on_header_value_complete(llhttp_t *parser) {
-    DuskHttpParser *self = parser_of(parser);
+    DuskyHttpParser *self = parser_of(parser);
     if (self->is_head_complete) {
         return 0;
     }
@@ -135,7 +135,7 @@ static int on_header_value_complete(llhttp_t *parser) {
 }
 
 static int on_headers_complete(llhttp_t *parser) {
-    DuskHttpParser *self = parser_of(parser);
+    DuskyHttpParser *self = parser_of(parser);
     int status = llhttp_get_status_code(parser);
     int is_informational = status >= 100 && status < 200 && status != 101;
     if (is_informational) {
@@ -150,14 +150,14 @@ static int on_headers_complete(llhttp_t *parser) {
 }
 
 static int on_body(llhttp_t *parser, const char *at, size_t length) {
-    DuskHttpParser *self = parser_of(parser);
+    DuskyHttpParser *self = parser_of(parser);
     memcpy(self->body_out + self->body_produced, at, length);
     self->body_produced += length;
     return 0;
 }
 
 static int on_message_complete(llhttp_t *parser) {
-    DuskHttpParser *self = parser_of(parser);
+    DuskyHttpParser *self = parser_of(parser);
     if (self->is_informational) {
         self->is_informational = 0;
         return 0;
@@ -167,8 +167,8 @@ static int on_message_complete(llhttp_t *parser) {
     return HPE_PAUSED;
 }
 
-static DuskHttpParser *new_parser(llhttp_type_t type) {
-    DuskHttpParser *self = calloc(1, sizeof(DuskHttpParser));
+static DuskyHttpParser *new_parser(llhttp_type_t type) {
+    DuskyHttpParser *self = calloc(1, sizeof(DuskyHttpParser));
     if (self == NULL) {
         return NULL;
     }
@@ -187,8 +187,8 @@ static DuskHttpParser *new_parser(llhttp_type_t type) {
     return self;
 }
 
-DuskHttpParser *dusk_http_response_parser_new(int is_head_request) {
-    DuskHttpParser *self = new_parser(HTTP_RESPONSE);
+DuskyHttpParser *dusky_http_response_parser_new(int is_head_request) {
+    DuskyHttpParser *self = new_parser(HTTP_RESPONSE);
     if (self == NULL) {
         return NULL;
     }
@@ -196,16 +196,16 @@ DuskHttpParser *dusk_http_response_parser_new(int is_head_request) {
     return self;
 }
 
-DuskHttpParser *dusk_http_request_parser_new(void) {
+DuskyHttpParser *dusky_http_request_parser_new(void) {
     return new_parser(HTTP_REQUEST);
 }
 
-void dusk_http_parser_free(DuskHttpParser *self) {
+void dusky_http_parser_free(DuskyHttpParser *self) {
     free(self->header_offsets);
     free(self);
 }
 
-static void resume_parser(DuskHttpParser *self) {
+static void resume_parser(DuskyHttpParser *self) {
     if (self->is_paused_for_upgrade) {
         llhttp_resume_after_upgrade(&self->parser);
     } else if (self->is_paused) {
@@ -215,7 +215,7 @@ static void resume_parser(DuskHttpParser *self) {
     self->is_paused_for_upgrade = 0;
 }
 
-static int run_parser(DuskHttpParser *self, const char *data, size_t length, size_t *used) {
+static int run_parser(DuskyHttpParser *self, const char *data, size_t length, size_t *used) {
     self->chunk = data;
     self->chunk_base = self->fed;
     resume_parser(self);
@@ -226,104 +226,104 @@ static int run_parser(DuskHttpParser *self, const char *data, size_t length, siz
         self->is_paused_for_upgrade = result == HPE_PAUSED_UPGRADE;
         *used = (size_t)(llhttp_get_error_pos(&self->parser) - data);
         self->fed += *used;
-        return DUSK_HTTP_DONE;
+        return DUSKY_HTTP_DONE;
     }
     if (result != HPE_OK) {
         *used = 0;
-        return self->has_failed_allocation ? DUSK_HTTP_OUT_OF_MEMORY : DUSK_HTTP_INVALID;
+        return self->has_failed_allocation ? DUSKY_HTTP_OUT_OF_MEMORY : DUSKY_HTTP_INVALID;
     }
     *used = length;
     self->fed += length;
-    return DUSK_HTTP_WANT_MORE;
+    return DUSKY_HTTP_WANT_MORE;
 }
 
-int dusk_http_feed_head(DuskHttpParser *self, const unsigned char *data, size_t length, size_t *used) {
+int dusky_http_feed_head(DuskyHttpParser *self, const unsigned char *data, size_t length, size_t *used) {
     if (self->is_head_complete) {
         *used = 0;
-        return DUSK_HTTP_DONE;
+        return DUSKY_HTTP_DONE;
     }
     int status = run_parser(self, (const char *)data, length, used);
-    if (status == DUSK_HTTP_DONE && !self->is_head_complete) {
-        return DUSK_HTTP_INVALID;
+    if (status == DUSKY_HTTP_DONE && !self->is_head_complete) {
+        return DUSKY_HTTP_INVALID;
     }
     return status;
 }
 
-int dusk_http_feed_body(DuskHttpParser *self, const unsigned char *data, size_t length, unsigned char *out, size_t *used, size_t *produced) {
+int dusky_http_feed_body(DuskyHttpParser *self, const unsigned char *data, size_t length, unsigned char *out, size_t *used, size_t *produced) {
     *used = 0;
     *produced = 0;
     if (self->is_message_complete) {
-        return DUSK_HTTP_DONE;
+        return DUSKY_HTTP_DONE;
     }
     if (!self->is_head_complete) {
-        return DUSK_HTTP_INVALID;
+        return DUSKY_HTTP_INVALID;
     }
     self->body_out = out;
     self->body_produced = 0;
     int status = run_parser(self, (const char *)data, length, used);
     *produced = self->body_produced;
     self->body_out = NULL;
-    if (status == DUSK_HTTP_DONE && !self->is_message_complete) {
-        return DUSK_HTTP_INVALID;
+    if (status == DUSKY_HTTP_DONE && !self->is_message_complete) {
+        return DUSKY_HTTP_INVALID;
     }
     return status;
 }
 
-int dusk_http_finish_body(DuskHttpParser *self) {
+int dusky_http_finish_body(DuskyHttpParser *self) {
     if (self->is_message_complete) {
-        return DUSK_HTTP_DONE;
+        return DUSKY_HTTP_DONE;
     }
     if (!self->is_head_complete) {
-        return DUSK_HTTP_INVALID;
+        return DUSKY_HTTP_INVALID;
     }
     resume_parser(self);
     llhttp_errno_t result = llhttp_finish(&self->parser);
     int has_finished = result == HPE_OK || result == HPE_PAUSED;
     if (!has_finished || !self->is_message_complete) {
-        return DUSK_HTTP_INVALID;
+        return DUSKY_HTTP_INVALID;
     }
     self->can_keep_alive = 0;
-    return DUSK_HTTP_DONE;
+    return DUSKY_HTTP_DONE;
 }
 
-int dusk_http_status_code(const DuskHttpParser *self) {
+int dusky_http_status_code(const DuskyHttpParser *self) {
     return self->parser.status_code;
 }
 
-void dusk_http_reason_span(const DuskHttpParser *self, size_t *start, size_t *end) {
+void dusky_http_reason_span(const DuskyHttpParser *self, size_t *start, size_t *end) {
     *start = self->status.start;
     *end = self->status.is_open ? self->status.end : self->status.start;
 }
 
-void dusk_http_url_span(const DuskHttpParser *self, size_t *start, size_t *end) {
+void dusky_http_url_span(const DuskyHttpParser *self, size_t *start, size_t *end) {
     *start = self->url.start;
     *end = self->url.is_open ? self->url.end : self->url.start;
 }
 
-const char *dusk_http_method_name(const DuskHttpParser *self) {
+const char *dusky_http_method_name(const DuskyHttpParser *self) {
     return llhttp_method_name((llhttp_method_t)self->parser.method);
 }
 
-int dusk_http_version(const DuskHttpParser *self) {
+int dusky_http_version(const DuskyHttpParser *self) {
     return self->parser.http_major * 10 + self->parser.http_minor;
 }
 
-int dusk_http_head_keeps_alive(const DuskHttpParser *self) {
+int dusky_http_head_keeps_alive(const DuskyHttpParser *self) {
     return llhttp_should_keep_alive(&self->parser);
 }
 
-size_t dusk_http_header_count(const DuskHttpParser *self) {
+size_t dusky_http_header_count(const DuskyHttpParser *self) {
     return self->header_count;
 }
 
-const size_t *dusk_http_header_offsets(const DuskHttpParser *self) {
+const size_t *dusky_http_header_offsets(const DuskyHttpParser *self) {
     return self->header_offsets;
 }
 
-int dusk_http_is_message_complete(const DuskHttpParser *self) {
+int dusky_http_is_message_complete(const DuskyHttpParser *self) {
     return self->is_message_complete;
 }
 
-int dusk_http_can_keep_alive(const DuskHttpParser *self) {
+int dusky_http_can_keep_alive(const DuskyHttpParser *self) {
     return self->can_keep_alive;
 }

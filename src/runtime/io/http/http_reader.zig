@@ -37,8 +37,8 @@ pub const HttpReader = struct {
     }
 
     pub fn destroy(self: *Self) void {
-        http.dusk_http_parser_free(self.parser);
-        compression.dusk_zip_free(self.decoder);
+        http.dusky_http_parser_free(self.parser);
+        compression.dusky_zip_free(self.decoder);
         self.body.deinit(self.allocator);
         self.plain.deinit(self.allocator);
         self.allocator.destroy(self);
@@ -46,7 +46,7 @@ pub const HttpReader = struct {
 
     pub fn startMessage(self: *Self, kind: MessageKind) !void {
         const parser = try newParser(kind);
-        http.dusk_http_parser_free(self.parser);
+        http.dusky_http_parser_free(self.parser);
         self.parser = parser;
         self.is_request = kind == .request;
         self.head_fed = 0;
@@ -71,12 +71,12 @@ pub const HttpReader = struct {
 
     pub fn startDecoding(self: *Self, format: compression.Format) !void {
         self.stopDecoding();
-        self.decoder = compression.dusk_zip_decompressor_new(format) orelse return error.OutOfMemory;
+        self.decoder = compression.dusky_zip_decompressor_new(format) orelse return error.OutOfMemory;
         self.decoder_format = format;
     }
 
     fn stopDecoding(self: *Self) void {
-        compression.dusk_zip_free(self.decoder);
+        compression.dusky_zip_free(self.decoder);
         self.decoder = null;
         self.plain.clearRetainingCapacity();
         self.plain_offset = 0;
@@ -122,7 +122,7 @@ pub const HttpReader = struct {
             const plain_pending = self.plain.items.len - self.plain_offset;
             if (plain_pending >= limit) return;
             if (self.is_decoder_at_end) {
-                if (self.decoder_format != .gzip or compression.dusk_zip_restart(self.decoder.?) != .ok) {
+                if (self.decoder_format != .gzip or compression.dusky_zip_restart(self.decoder.?) != .ok) {
                     return error.InvalidBody;
                 }
                 self.is_decoder_at_end = false;
@@ -133,7 +133,7 @@ pub const HttpReader = struct {
             const room = raw_room[0..@min(raw_room.len, limit -| plain_pending)];
             var consumed: usize = 0;
             var produced: usize = 0;
-            const status = compression.dusk_zip_decompress(self.decoder.?, raw.ptr, raw.len, room.ptr, room.len, &consumed, &produced);
+            const status = compression.dusky_zip_decompress(self.decoder.?, raw.ptr, raw.len, room.ptr, room.len, &consumed, &produced);
             if (status == .invalid and self.canRetryAsRawDeflate()) {
                 try self.startDecoding(.deflate);
                 continue;
@@ -188,7 +188,7 @@ pub const HttpReader = struct {
         }
         const input = available[self.head_fed..];
         var used: usize = 0;
-        const status = http.dusk_http_feed_head(self.parser, input.ptr, input.len, &used);
+        const status = http.dusky_http_feed_head(self.parser, input.ptr, input.len, &used);
         self.head_fed += used;
         return switch (status) {
             .done => .{ .done = self.head_fed },
@@ -207,7 +207,7 @@ pub const HttpReader = struct {
         const out = self.body.unusedCapacitySlice();
         var used: usize = 0;
         var produced: usize = 0;
-        const status = http.dusk_http_feed_body(self.parser, input.ptr, input.len, out.ptr, &used, &produced);
+        const status = http.dusky_http_feed_body(self.parser, input.ptr, input.len, out.ptr, &used, &produced);
         self.body.items.len += produced;
         return switch (status) {
             .done, .want_more => used,
@@ -217,15 +217,15 @@ pub const HttpReader = struct {
     }
 
     pub fn finishBody(self: *Self) bool {
-        return http.dusk_http_finish_body(self.parser) == .done;
+        return http.dusky_http_finish_body(self.parser) == .done;
     }
 
     pub fn isMessageComplete(self: *const Self) bool {
-        return http.dusk_http_is_message_complete(self.parser) != 0;
+        return http.dusky_http_is_message_complete(self.parser) != 0;
     }
 
     pub fn canKeepAlive(self: *const Self) bool {
-        return http.dusk_http_can_keep_alive(self.parser) != 0;
+        return http.dusky_http_can_keep_alive(self.parser) != 0;
     }
 };
 
@@ -239,9 +239,9 @@ pub const HeadStep = union(enum) {
 
 fn newParser(kind: MessageKind) error{OutOfMemory}!*http.Parser {
     const parser = switch (kind) {
-        .request => http.dusk_http_request_parser_new(),
-        .response => http.dusk_http_response_parser_new(0),
-        .head_response => http.dusk_http_response_parser_new(1),
+        .request => http.dusky_http_request_parser_new(),
+        .response => http.dusky_http_response_parser_new(0),
+        .head_response => http.dusky_http_response_parser_new(1),
     };
     return parser orelse error.OutOfMemory;
 }

@@ -4,7 +4,7 @@ pub const CliErrorReporter = struct {
     pub var has_reported_error: bool = false;
 
     pub fn usage() void {
-        std.debug.print("usage: dusk <file.dsk>\n       dusk --version\n", .{});
+        std.debug.print("usage: dusky <file.dsk>\n       dusky --version\n", .{});
     }
 
     pub fn cantReadFile(path: []const u8, failure: anyerror) anyerror {

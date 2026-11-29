@@ -4,7 +4,7 @@
 #include <uv.h>
 #include <signal.h>
 
-int dusk_process_spawn(uv_loop_t *loop, uv_process_t *process, const char *file, char **args, char **env, const char *cwd, uv_stream_t **pipes, const int *modes, uv_exit_cb on_exit) {
+int dusky_process_spawn(uv_loop_t *loop, uv_process_t *process, const char *file, char **args, char **env, const char *cwd, uv_stream_t **pipes, const int *modes, uv_exit_cb on_exit) {
     uv_stdio_container_t stdio[3] = {0};
     for (int i = 0; i < 3; i++) {
         if (modes[i] == 0) {
@@ -29,7 +29,7 @@ int dusk_process_spawn(uv_loop_t *loop, uv_process_t *process, const char *file,
     return uv_spawn(loop, process, &options);
 }
 
-int dusk_process_kill(uv_process_t *process) {
+int dusky_process_kill(uv_process_t *process) {
 #ifdef SIGKILL
     return uv_process_kill(process, SIGKILL);
 #else

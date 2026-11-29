@@ -285,7 +285,7 @@ const Encoder = struct {
     }
 
     fn siteValueKind(self: *Encoder, site: serialization_plan.ProxySite) v.ValueType {
-        return self.vm.program.functions[site.encode_function].kind.dusk.capture_kinds[0];
+        return self.vm.program.functions[site.encode_function].kind.dusky.capture_kinds[0];
     }
 
     fn visitSite(self: *Encoder, comptime mode: Mode, site: serialization_plan.ProxySite, value: v.Value, depth: usize) !void {
@@ -366,7 +366,7 @@ const Encoder = struct {
         var cursor = parent;
         while (cursor >= 0) {
             const ancestor = closureOf(items[@intCast(cursor)]);
-            const ancestor_kind = ancestor.function.kind.dusk.capture_kinds[0];
+            const ancestor_kind = ancestor.function.kind.dusky.capture_kinds[0];
             if (ancestor_kind.isHeapType() and ancestor.captures()[0].heap_obj.followRelocated() == target) {
                 return true;
             }

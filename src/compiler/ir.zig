@@ -17,18 +17,18 @@ pub const Program = struct {
 pub const Plan = struct {
     type_id: TypeId,
     shape: PlanShape,
-    item_site: ?PlanSite = null,
-    root_site: ?PlanSite = null,
+    item_proxy_site: ?PlanProxySite = null,
+    root_proxy_site: ?PlanProxySite = null,
 };
 
-pub const PlanSite = struct {
+pub const PlanProxySite = struct {
     proxy_plan: usize,
     is_nullable_target: bool,
-    decode: SiteFunction,
-    encode: SiteFunction,
+    decode: ProxySiteFunction,
+    encode: ProxySiteFunction,
 };
 
-pub const SiteFunction = struct {
+pub const ProxySiteFunction = struct {
     uid: usize,
     captures: []const TypeId,
     arg_count: usize,
@@ -64,7 +64,7 @@ pub const PlanField = struct {
     plan: usize,
     default_value: ?*Value,
     proxy: ?usize = null,
-    site: ?PlanSite = null,
+    proxy_site: ?PlanProxySite = null,
 };
 
 pub const PlanSkip = struct {
@@ -77,7 +77,7 @@ pub const PlanVariant = struct {
     aliases: []const []const u8,
     declared_name: []const u8,
     plan: ?usize,
-    site: ?PlanSite = null,
+    proxy_site: ?PlanProxySite = null,
 };
 
 pub const Block = []const Instruction;

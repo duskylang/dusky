@@ -60,7 +60,7 @@ fn releaseEncodedOutput() void {
     encoded.clearAndFree(std.heap.c_allocator);
 }
 
-pub fn collectSites(vm: *VM, args: []v.Value) anyerror!native.NativeResult {
+pub fn collectProxySites(vm: *VM, args: []v.Value) anyerror!native.NativeResult {
     defer releaseScratch();
     const root_base = vm.heap.temporary_roots.items.len;
     defer vm.heap.restoreRootCount(root_base);
@@ -71,7 +71,7 @@ pub fn collectSites(vm: *VM, args: []v.Value) anyerror!native.NativeResult {
     encoder.visit(.collect, @intCast(args[2].int64), args[0], 0) catch |failure| {
         return encodeFailure(failure);
     };
-    encoder.createSiteClosures(roots, queue, -1) catch |failure| {
+    encoder.createProxySiteClosures(roots, queue, -1) catch |failure| {
         return encodeFailure(failure);
     };
     return native.ok(.{ .null = {} });
@@ -93,12 +93,12 @@ pub fn collectNested(vm: *VM, args: []v.Value) anyerror!native.NativeResult {
         const out = arrayOf(closure.captures()[1]);
         if (out.len == 0) continue;
         const children = try vm.heap.protectValue(closure.captures()[2], .array);
-        const site_depth: usize = @intCast(closure.captures()[4].int64);
+        const proxy_site_depth: usize = @intCast(closure.captures()[4].int64);
         encoder.found.clearRetainingCapacity();
-        encoder.visit(.collect, @intCast(closure.captures()[3].int64), out.getDataPtr()[0], site_depth) catch |failure| {
+        encoder.visit(.collect, @intCast(closure.captures()[3].int64), out.getDataPtr()[0], proxy_site_depth) catch |failure| {
             return encodeFailure(failure);
         };
-        encoder.createSiteClosures(children, queue, @intCast(i)) catch |failure| {
+        encoder.createProxySiteClosures(children, queue, @intCast(i)) catch |failure| {
             return encodeFailure(failure);
         };
     }
@@ -133,9 +133,9 @@ const Level = struct {
     next: usize = 0,
 };
 
-const FoundSite = struct {
+const FoundProxySite = struct {
     value: usize,
-    site: serialization_plan.ProxySite,
+    proxy_site: serialization_plan.ProxySite,
     depth: usize,
 };
 
@@ -145,7 +145,7 @@ const Encoder = struct {
     max_depth: usize,
     ancestors: std.ArrayList(*v.HeapValue) = .empty,
     levels: std.ArrayList(Level) = .empty,
-    found: std.ArrayList(FoundSite) = .empty,
+    found: std.ArrayList(FoundProxySite) = .empty,
 
     fn visit(self: *Encoder, comptime mode: Mode, plan_index: u32, value: v.Value, depth: usize) anyerror!void {
         const plan = self.vm.program.serialization_plans[plan_index];
@@ -198,8 +198,8 @@ const Encoder = struct {
                         try writeKey(field.name, is_first);
                     }
                     is_first = false;
-                    if (field.proxy) |site| {
-                        try self.visitSite(mode, site, item, depth + 1);
+                    if (field.proxy) |proxy_site| {
+                        try self.visitProxySite(mode, proxy_site, item, depth + 1);
                         continue;
                     }
                     try self.visit(mode, field.plan, item, depth + 1);
@@ -217,8 +217,8 @@ const Encoder = struct {
                     if (mode == .write and index > 0) {
                         try writeByte(',');
                     }
-                    if (items.proxy) |site| {
-                        try self.visitSite(mode, site, item, depth + 1);
+                    if (items.proxy) |proxy_site| {
+                        try self.visitProxySite(mode, proxy_site, item, depth + 1);
                         continue;
                     }
                     try self.visit(mode, items.item, item, depth + 1);
@@ -244,8 +244,8 @@ const Encoder = struct {
                             try writeKey(key, is_first);
                         }
                         is_first = false;
-                        if (items.proxy) |site| {
-                            try self.visitSite(mode, site, entry.value, depth + 1);
+                        if (items.proxy) |proxy_site| {
+                            try self.visitProxySite(mode, proxy_site, entry.value, depth + 1);
                             continue;
                         }
                         try self.visit(mode, items.item, entry.value, depth + 1);
@@ -266,8 +266,8 @@ const Encoder = struct {
                     try writeByte('{');
                     try writeKey(variant.name, true);
                 }
-                if (variant.proxy) |site| {
-                    try self.visitSite(mode, site, object.get(variant.tag), depth + 1);
+                if (variant.proxy) |proxy_site| {
+                    try self.visitProxySite(mode, proxy_site, object.get(variant.tag), depth + 1);
                 } else {
                     try self.visit(mode, variant.plan, object.get(variant.tag), depth + 1);
                 }
@@ -275,7 +275,7 @@ const Encoder = struct {
                     try writeByte('}');
                 }
             },
-            .proxy => |site| try self.visitSite(mode, site, value, depth),
+            .proxy => |proxy_site| try self.visitProxySite(mode, proxy_site, value, depth),
             .nullable => unreachable,
         }
     }
@@ -284,22 +284,22 @@ const Encoder = struct {
         return self.vm.program.serialization_plans[plan_index].kind;
     }
 
-    fn siteValueKind(self: *Encoder, site: serialization_plan.ProxySite) v.ValueType {
-        return self.vm.program.functions[site.encode_function].kind.dusky.capture_kinds[0];
+    fn proxySiteValueKind(self: *Encoder, proxy_site: serialization_plan.ProxySite) v.ValueType {
+        return self.vm.program.functions[proxy_site.encode_function].kind.dusky.capture_kinds[0];
     }
 
-    fn visitSite(self: *Encoder, comptime mode: Mode, site: serialization_plan.ProxySite, value: v.Value, depth: usize) !void {
-        const is_null = site.is_nullable_target and @as(u64, @bitCast(value)) == 0;
+    fn visitProxySite(self: *Encoder, comptime mode: Mode, proxy_site: serialization_plan.ProxySite, value: v.Value, depth: usize) !void {
+        const is_null = proxy_site.is_nullable_target and @as(u64, @bitCast(value)) == 0;
         if (is_null) {
             if (mode == .write) {
                 try writeAll("null");
             }
             return;
         }
-        const kind = self.siteValueKind(site);
+        const kind = self.proxySiteValueKind(proxy_site);
         if (mode == .collect) {
             const root = try self.vm.heap.protectValue(value, kind);
-            try self.found.append(self.allocator, .{ .value = root, .site = site, .depth = depth });
+            try self.found.append(self.allocator, .{ .value = root, .proxy_site = proxy_site, .depth = depth });
             return;
         }
         if (self.levels.items.len == 0) {
@@ -311,7 +311,7 @@ const Encoder = struct {
         }
         const closure = closureOf(level.list.getDataPtr()[level.next]);
         level.next += 1;
-        if (!self.isSameSite(closure, site, value, kind)) {
+        if (!self.isSameProxySite(closure, proxy_site, value, kind)) {
             return error.InvalidValue;
         }
         const out = arrayOf(closure.captures()[1]);
@@ -320,18 +320,18 @@ const Encoder = struct {
         }
         try self.levels.append(self.allocator, .{ .list = arrayOf(closure.captures()[2]) });
         defer _ = self.levels.pop();
-        try self.visit(.write, site.plan, out.getDataPtr()[0], depth);
+        try self.visit(.write, proxy_site.plan, out.getDataPtr()[0], depth);
         const child_level = self.levels.items[self.levels.items.len - 1];
         if (child_level.next != child_level.list.len) {
             return error.InvalidValue;
         }
     }
 
-    fn isSameSite(self: *Encoder, closure: *v.Closure, site: serialization_plan.ProxySite, value: v.Value, kind: v.ValueType) bool {
-        if (closure.function != &self.vm.program.functions[site.encode_function]) {
+    fn isSameProxySite(self: *Encoder, closure: *v.Closure, proxy_site: serialization_plan.ProxySite, value: v.Value, kind: v.ValueType) bool {
+        if (closure.function != &self.vm.program.functions[proxy_site.encode_function]) {
             return false;
         }
-        if (closure.captures()[3].int64 != site.plan) {
+        if (closure.captures()[3].int64 != proxy_site.plan) {
             return false;
         }
         const captured = closure.captures()[0];
@@ -341,24 +341,24 @@ const Encoder = struct {
         return @as(u64, @bitCast(captured)) == @as(u64, @bitCast(value));
     }
 
-    fn createSiteClosures(self: *Encoder, level: usize, queue: usize, parent: i64) !void {
+    fn createProxySiteClosures(self: *Encoder, level: usize, queue: usize, parent: i64) !void {
         for (self.found.items) |entry| {
             if (parent >= 0 and self.isAncestorInQueue(queue, parent, entry)) {
                 return error.CycleDetected;
             }
-            const out = try allocRootedArray(self.vm, self.planKind(entry.site.plan), 1);
+            const out = try allocRootedArray(self.vm, self.planKind(entry.proxy_site.plan), 1);
             const children = try allocRootedArray(self.vm, .function, 2);
-            const plan = try self.vm.heap.protectValue(.{ .int64 = entry.site.plan }, .int64);
+            const plan = try self.vm.heap.protectValue(.{ .int64 = entry.proxy_site.plan }, .int64);
             const depth_root = try self.vm.heap.protectValue(.{ .int64 = @intCast(entry.depth) }, .int64);
             const parent_root = try self.vm.heap.protectValue(.{ .int64 = parent }, .int64);
-            const closure = try allocRootedClosure(self.vm, entry.site.encode_function, &.{ entry.value, out, children, plan, depth_root, parent_root });
+            const closure = try allocRootedClosure(self.vm, entry.proxy_site.encode_function, &.{ entry.value, out, children, plan, depth_root, parent_root });
             try appendRootedItem(self.vm, level, closure);
             try appendRootedItem(self.vm, queue, closure);
         }
     }
 
-    fn isAncestorInQueue(self: *Encoder, queue: usize, parent: i64, entry: FoundSite) bool {
-        if (!self.siteValueKind(entry.site).isHeapType()) {
+    fn isAncestorInQueue(self: *Encoder, queue: usize, parent: i64, entry: FoundProxySite) bool {
+        if (!self.proxySiteValueKind(entry.proxy_site).isHeapType()) {
             return false;
         }
         const target = self.vm.heap.protectedValue(entry.value).heap_obj.followRelocated();
@@ -674,10 +674,10 @@ const SeenFields = struct {
 
 const PendingItem = struct {
     index: usize,
-    site_value: SiteValue,
+    proxy_site_value: ProxySiteValue,
 };
 
-const SiteValue = struct {
+const ProxySiteValue = struct {
     proxy_value: usize,
     offset: usize,
 };
@@ -721,12 +721,12 @@ const Decoder = struct {
 
     fn decodeIntoHolder(self: *Decoder, plan_index: u32, holder: usize) !usize {
         const plan = self.vm.program.serialization_plans[plan_index];
-        const site = plan.root_site.?;
+        const proxy_site = plan.root_proxy_site.?;
         const placeholder = try self.vm.heap.protectValue(v.NULL_VALUE, plan.kind);
         try appendRootedItem(self.vm, holder, placeholder);
-        const site_value = try self.decodeSite(site, 0) orelse return placeholder;
+        const proxy_site_value = try self.decodeProxySite(proxy_site, 0) orelse return placeholder;
         const index = try self.vm.heap.protectValue(.{ .int64 = 0 }, .int64);
-        try self.queueConversion(site.decode_function, &.{ holder, index }, site_value);
+        try self.queueConversion(proxy_site.decode_function, &.{ holder, index }, proxy_site_value);
         return placeholder;
     }
 
@@ -803,10 +803,10 @@ const Decoder = struct {
                 while (try self.lexer.hasItem(&is_first)) : (i += 1) {
                     const path_base = self.path.items.len;
                     try self.appendIndexPath(i);
-                    if (items.proxy) |site| {
+                    if (items.proxy) |proxy_site| {
                         const placeholder = try self.vm.heap.protectValue(v.NULL_VALUE, item_kind);
-                        if (try self.decodeSite(site, depth + 1)) |site_value| {
-                            try pending.append(self.allocator, .{ .index = i, .site_value = site_value });
+                        if (try self.decodeProxySite(proxy_site, depth + 1)) |proxy_site_value| {
+                            try pending.append(self.allocator, .{ .index = i, .proxy_site_value = proxy_site_value });
                         }
                         try appendRootedItem(self.vm, array, placeholder);
                     } else {
@@ -817,10 +817,10 @@ const Decoder = struct {
                     }
                     self.path.shrinkRetainingCapacity(path_base);
                 }
-                if (items.proxy) |site| {
+                if (items.proxy) |proxy_site| {
                     for (pending.items) |entry| {
                         const index = try self.vm.heap.protectValue(.{ .int64 = @intCast(entry.index) }, .int64);
-                        try self.queueConversion(site.decode_function, &.{ array, index }, entry.site_value);
+                        try self.queueConversion(proxy_site.decode_function, &.{ array, index }, entry.proxy_site_value);
                     }
                     self.vm.heap.restoreRootCount(pending_base);
                 }
@@ -891,9 +891,9 @@ const Decoder = struct {
                 seen_fields.set(i);
                 guess = i + 1;
                 const field_base = self.vm.heap.temporary_roots.items.len;
-                if (shape.fields[i].proxy) |site| {
-                    if (try self.decodeSite(site, depth + 1)) |site_value| {
-                        try self.queueConversion(site.decode_function, &.{object}, site_value);
+                if (shape.fields[i].proxy) |proxy_site| {
+                    if (try self.decodeProxySite(proxy_site, depth + 1)) |proxy_site_value| {
+                        try self.queueConversion(proxy_site.decode_function, &.{object}, proxy_site_value);
                     }
                 } else {
                     const item = try self.decodeValue(shape.fields[i].plan, depth + 1);
@@ -945,12 +945,12 @@ const Decoder = struct {
                 return error.DuplicateKey;
             }
             const key_root = try self.vm.heap.protectValue(key_value, .string);
-            if (items.proxy) |site| {
+            if (items.proxy) |proxy_site| {
                 const placeholder = try self.vm.heap.protectValue(v.NULL_VALUE, value_kind);
-                const site_value = try self.decodeSite(site, depth + 1);
+                const proxy_site_value = try self.decodeProxySite(proxy_site, depth + 1);
                 try self.vm.setMapEntry(&self.vm.heap.temporary_roots.items[map].value, &self.vm.heap.temporary_roots.items[key_root].value, &self.vm.heap.temporary_roots.items[placeholder].value);
-                if (site_value) |found| {
-                    try self.queueConversion(site.decode_function, &.{ map, key_root }, found);
+                if (proxy_site_value) |found| {
+                    try self.queueConversion(proxy_site.decode_function, &.{ map, key_root }, found);
                 }
             } else {
                 const item = try self.decodeValue(items.item, depth + 1);
@@ -991,15 +991,15 @@ const Decoder = struct {
         };
     }
 
-    fn decodeSite(self: *Decoder, site: serialization_plan.ProxySite, depth: usize) !?SiteValue {
+    fn decodeProxySite(self: *Decoder, proxy_site: serialization_plan.ProxySite, depth: usize) !?ProxySiteValue {
         const next = self.lexer.peekKind();
-        const is_null = site.is_nullable_target and next == .literal_null;
+        const is_null = proxy_site.is_nullable_target and next == .literal_null;
         if (is_null) {
             try self.lexer.readLiteral("null");
             return null;
         }
         const offset = try self.vm.heap.protectValue(.{ .int64 = @intCast(self.lexer.token_start) }, .int64);
-        const proxy_value = try self.decodeValue(site.plan, depth);
+        const proxy_value = try self.decodeValue(proxy_site.plan, depth);
         return .{ .proxy_value = proxy_value, .offset = offset };
     }
 
@@ -1008,11 +1008,11 @@ const Decoder = struct {
         try appendRootedItem(self.vm, self.steps, closure);
     }
 
-    fn queueConversion(self: *Decoder, function: u16, targets: []const usize, site_value: SiteValue) !void {
+    fn queueConversion(self: *Decoder, function: u16, targets: []const usize, proxy_site_value: ProxySiteValue) !void {
         var captures: [4]usize = undefined;
         @memcpy(captures[0..targets.len], targets);
-        captures[targets.len] = site_value.proxy_value;
-        captures[targets.len + 1] = site_value.offset;
+        captures[targets.len] = proxy_site_value.proxy_value;
+        captures[targets.len + 1] = proxy_site_value.offset;
         try self.queueStep(function, captures[0 .. targets.len + 2]);
     }
 
@@ -1030,9 +1030,9 @@ const Decoder = struct {
         } else return error.UnknownVariant;
         const union_base = self.vm.heap.temporary_roots.items.len;
         const result = try self.vm.heap.protectValue(v.NULL_VALUE, .@"union");
-        var site_value: ?SiteValue = null;
-        const item = if (variant.proxy) |site| blk: {
-            site_value = try self.decodeSite(site, depth + 1);
+        var proxy_site_value: ?ProxySiteValue = null;
+        const item = if (variant.proxy) |proxy_site| blk: {
+            proxy_site_value = try self.decodeProxySite(proxy_site, depth + 1);
             break :blk try self.vm.heap.protectValue(v.NULL_VALUE, self.vm.program.serialization_plans[variant.plan].kind);
         } else try self.decodeValue(variant.plan, depth + 1);
         if (try self.lexer.nextKey(&is_first)) |second| {
@@ -1047,7 +1047,7 @@ const Decoder = struct {
         self.vm.increaseHeapAllocationCount(size);
         object.set(variant.tag, self.vm.heap.protectedValue(item));
         self.vm.heap.temporary_roots.items[result].value = .{ .heap_obj = &object.obj };
-        if (site_value) |found| {
+        if (proxy_site_value) |found| {
             const tag = try self.vm.heap.protectValue(.{ .int64 = variant.tag }, .int64);
             try self.queueConversion(variant.proxy.?.decode_function, &.{ result, tag }, found);
         }
@@ -1185,15 +1185,15 @@ const Decoder = struct {
 
     fn findPath(self: *Decoder, plan_index: u32, target_offset: usize) anyerror!void {
         const plan = self.vm.program.serialization_plans[plan_index];
-        if (plan.root_site) |site| {
-            return self.findPathInSite(site, target_offset);
+        if (plan.root_proxy_site) |proxy_site| {
+            return self.findPathInProxySite(proxy_site, target_offset);
         }
         return self.findPathInValue(plan_index, target_offset);
     }
 
-    fn findPathInSite(self: *Decoder, site: serialization_plan.ProxySite, target_offset: usize) anyerror!void {
+    fn findPathInProxySite(self: *Decoder, proxy_site: serialization_plan.ProxySite, target_offset: usize) anyerror!void {
         const kind = self.lexer.peekKind();
-        const is_null = site.is_nullable_target and kind == .literal_null;
+        const is_null = proxy_site.is_nullable_target and kind == .literal_null;
         if (is_null) {
             try self.lexer.readLiteral("null");
             return;
@@ -1201,7 +1201,7 @@ const Decoder = struct {
         if (self.lexer.token_start == target_offset) {
             return error.PathFound;
         }
-        return self.findPathInValue(site.plan, target_offset);
+        return self.findPathInValue(proxy_site.plan, target_offset);
     }
 
     fn findPathInValue(self: *Decoder, plan_index: u32, target_offset: usize) anyerror!void {
@@ -1228,8 +1228,8 @@ const Decoder = struct {
                 while (try self.lexer.hasItem(&is_first)) : (i += 1) {
                     const path_base = self.path.items.len;
                     try self.appendIndexPath(i);
-                    if (items.proxy) |site| {
-                        try self.findPathInSite(site, target_offset);
+                    if (items.proxy) |proxy_site| {
+                        try self.findPathInProxySite(proxy_site, target_offset);
                     } else {
                         try self.findPathInValue(items.item, target_offset);
                     }
@@ -1245,8 +1245,8 @@ const Decoder = struct {
                     try self.appendFieldPath(key, false);
                     if (findField(shape, key, guess)) |i| {
                         guess = i + 1;
-                        if (shape.fields[i].proxy) |site| {
-                            try self.findPathInSite(site, target_offset);
+                        if (shape.fields[i].proxy) |proxy_site| {
+                            try self.findPathInProxySite(proxy_site, target_offset);
                         } else {
                             try self.findPathInValue(shape.fields[i].plan, target_offset);
                         }
@@ -1262,8 +1262,8 @@ const Decoder = struct {
                 while (try self.lexer.nextKey(&is_first)) |key| {
                     const path_base = self.path.items.len;
                     try self.appendFieldPath(key, true);
-                    if (items.proxy) |site| {
-                        try self.findPathInSite(site, target_offset);
+                    if (items.proxy) |proxy_site| {
+                        try self.findPathInProxySite(proxy_site, target_offset);
                     } else {
                         try self.findPathInValue(items.item, target_offset);
                     }
@@ -1278,8 +1278,8 @@ const Decoder = struct {
                 try self.appendFieldPath(key, false);
                 for (shape.variants) |variant| {
                     if (!variant.isNamed(key)) continue;
-                    if (variant.proxy) |site| {
-                        try self.findPathInSite(site, target_offset);
+                    if (variant.proxy) |proxy_site| {
+                        try self.findPathInProxySite(proxy_site, target_offset);
                     } else {
                         try self.findPathInValue(variant.plan, target_offset);
                     }
@@ -1288,7 +1288,7 @@ const Decoder = struct {
                 _ = try self.lexer.nextKey(&is_first);
                 self.path.shrinkRetainingCapacity(path_base);
             },
-            .proxy => |site| return self.findPathInSite(site, target_offset),
+            .proxy => |proxy_site| return self.findPathInProxySite(proxy_site, target_offset),
             .nullable => unreachable,
         }
     }

@@ -92,7 +92,7 @@ pub const SemaAnalyzer = struct {
     proxy_by_rule: std.AutoHashMapUnmanaged(usize, usize) = .empty,
     derived_function_aliases: std.AutoHashMapUnmanaged(usize, []const u8) = .empty,
     proxy_converter_count: usize = 0,
-    proxy_encoders: std.AutoHashMapUnmanaged(ProxyEncoderKey, ir.SiteFunction) = .empty,
+    proxy_encoders: std.AutoHashMapUnmanaged(ProxyEncoderKey, ir.ProxySiteFunction) = .empty,
     active_proxy_plans: std.ArrayList(usize) = .empty,
     var_init_states: std.AutoHashMapUnmanaged(usize, InitState) = .empty,
     var_decl_loop_depth: std.AutoHashMapUnmanaged(usize, usize) = .empty,
@@ -5721,7 +5721,7 @@ pub const SemaAnalyzer = struct {
             .is_proxied => {
                 const schema = if (fn_call.type_arguments.len > 1) try self.resolveSchemaArgument(fn_call.type_arguments[1]) else try self.defaultSchemaType();
                 const is_opaque = self.typeContainsSlot(type_id) or self.typeContainsSlot(schema);
-                const is_proxied = !is_opaque and self.serialization_plans.items[try self.planIndex(type_id, schema, "", loc)].root_site != null;
+                const is_proxied = !is_opaque and self.serialization_plans.items[try self.planIndex(type_id, schema, "", loc)].root_proxy_site != null;
                 return ir.Value.init(self.allocator, .{ .data = .{ .i_bool = is_proxied }, .type_id = self.type_table.getPrimitive(.boolean) });
             },
             .blank => return self.blankStruct(type_id, self.type_table.getTypePtrById(type_id).kind.@"struct"),
@@ -5734,7 +5734,7 @@ pub const SemaAnalyzer = struct {
                 const schema = if (fn_call.type_arguments.len > 1) try self.resolveSchemaArgument(fn_call.type_arguments[1]) else try self.defaultSchemaType();
                 const is_opaque = self.typeContainsSlot(type_id) or self.typeContainsSlot(schema);
                 var visited: std.AutoHashMapUnmanaged(usize, void) = .empty;
-                const has_proxies = is_opaque or try self.hasSites(try self.planIndex(type_id, schema, "", loc), &visited);
+                const has_proxies = is_opaque or try self.hasProxySites(try self.planIndex(type_id, schema, "", loc), &visited);
                 return ir.Value.init(self.allocator, .{ .data = .{ .i_bool = has_proxies }, .type_id = self.type_table.getPrimitive(.boolean) });
             },
             .derive_decode, .derive_encode => @panic("evalSerializationValue: derive calls are instantiated, not evaluated"),
@@ -6198,40 +6198,40 @@ pub const SemaAnalyzer = struct {
                 for (@constCast(structure.fields)) |*plan_field| {
                     const field = struct_fields[plan_field.field_index];
                     const target = ProxyTarget{ .container = plan.type_id, .place = .{ .field = field.identifier }, .item_type = field.type_id };
-                    const site = try self.siteFor(plan_field.proxy, plan_field.plan, target, schema, loc);
-                    plan_field.site = site;
+                    const proxy_site = try self.proxySiteFor(plan_field.proxy, plan_field.plan, target, schema, loc);
+                    plan_field.proxy_site = proxy_site;
                 }
             },
             .array => |child| {
                 const target = ProxyTarget{ .container = plan.type_id, .place = .index, .item_type = type_ptr.kind.array };
-                const site = try self.siteFor(null, child, target, schema, loc);
-                self.serialization_plans.items[plan_index].item_site = site;
+                const proxy_site = try self.proxySiteFor(null, child, target, schema, loc);
+                self.serialization_plans.items[plan_index].item_proxy_site = proxy_site;
             },
             .map => |child| {
                 const target = ProxyTarget{ .container = plan.type_id, .place = .key, .item_type = type_ptr.kind.map.value };
-                const site = try self.siteFor(null, child, target, schema, loc);
-                self.serialization_plans.items[plan_index].item_site = site;
+                const proxy_site = try self.proxySiteFor(null, child, target, schema, loc);
+                self.serialization_plans.items[plan_index].item_proxy_site = proxy_site;
             },
             .tagged_union => |variants| {
                 const tagged = type_ptr.kind.@"union";
                 for (@constCast(variants)) |*variant| {
                     const payload_plan = variant.plan orelse continue;
                     const target = ProxyTarget{ .container = plan.type_id, .place = .payload, .item_type = tagged.variants.get(variant.declared_name).? };
-                    const site = try self.siteFor(null, payload_plan, target, schema, loc);
-                    variant.site = site;
+                    const proxy_site = try self.proxySiteFor(null, payload_plan, target, schema, loc);
+                    variant.proxy_site = proxy_site;
                 }
             },
             .proxy, .nullable => {
                 const holder = try self.type_table.getOrAddArray(plan.type_id);
                 const target = ProxyTarget{ .container = holder, .place = .index, .item_type = plan.type_id };
-                const site = try self.siteFor(null, plan_index, target, schema, loc);
-                self.serialization_plans.items[plan_index].root_site = site;
+                const proxy_site = try self.proxySiteFor(null, plan_index, target, schema, loc);
+                self.serialization_plans.items[plan_index].root_proxy_site = proxy_site;
             },
             else => {},
         }
     }
 
-    fn siteFor(self: *Self, field_proxy: ?usize, value_plan: usize, target: ProxyTarget, schema: tt.TypeId, loc: err.Loc) CompileError!?ir.PlanSite {
+    fn proxySiteFor(self: *Self, field_proxy: ?usize, value_plan: usize, target: ProxyTarget, schema: tt.TypeId, loc: err.Loc) CompileError!?ir.PlanProxySite {
         var chain: std.ArrayList(usize) = .empty;
         var current: usize = undefined;
         if (field_proxy) |index| {
@@ -6269,7 +6269,7 @@ pub const SemaAnalyzer = struct {
         };
     }
 
-    fn proxyDecoder(self: *Self, target: ProxyTarget, chain: []const usize, raw_type: tt.TypeId, loc: err.Loc) CompileError!ir.SiteFunction {
+    fn proxyDecoder(self: *Self, target: ProxyTarget, chain: []const usize, raw_type: tt.TypeId, loc: err.Loc) CompileError!ir.ProxySiteFunction {
         const name = try allocPrint(self.allocator, "proxy_into_{d}", .{self.proxy_converter_count});
         self.proxy_converter_count += 1;
         const container = try self.derivedTypeText(target.container, loc);
@@ -6317,14 +6317,14 @@ pub const SemaAnalyzer = struct {
         const arg_count = captures.items.len;
         try captures.append(self.allocator, int);
         return .{
-            .uid = try self.registerSiteFunction(out.items, loc),
+            .uid = try self.registerProxySiteFunction(out.items, loc),
             .captures = captures.items,
             .arg_count = arg_count,
             .return_type = self.type_table.getPrimitive(.boolean),
         };
     }
 
-    fn proxyEncoder(self: *Self, value_type: tt.TypeId, chain: []const usize, raw_type: tt.TypeId, loc: err.Loc) CompileError!ir.SiteFunction {
+    fn proxyEncoder(self: *Self, value_type: tt.TypeId, chain: []const usize, raw_type: tt.TypeId, loc: err.Loc) CompileError!ir.ProxySiteFunction {
         const key = ProxyEncoderKey{ .value_type = value_type, .first_proxy = chain[0], .raw_type = raw_type };
         if (self.proxy_encoders.get(key)) |found| {
             return found;
@@ -6357,8 +6357,8 @@ pub const SemaAnalyzer = struct {
         captures[3] = int;
         captures[4] = int;
         captures[5] = int;
-        const function = ir.SiteFunction{
-            .uid = try self.registerSiteFunction(text.items, loc),
+        const function = ir.ProxySiteFunction{
+            .uid = try self.registerProxySiteFunction(text.items, loc),
             .captures = captures,
             .arg_count = 2,
             .return_type = self.type_table.getPrimitive(.void),
@@ -6367,13 +6367,13 @@ pub const SemaAnalyzer = struct {
         return function;
     }
 
-    fn registerSiteFunction(self: *Self, source: []const u8, loc: err.Loc) CompileError!usize {
+    fn registerProxySiteFunction(self: *Self, source: []const u8, loc: err.Loc) CompileError!usize {
         const index = try self.registerDerivedFunction(source);
         const symbol = try self.instantiateGenericFunction(index, &.{}, loc);
         return self.type_table.getTypePtrById(symbol.type_id).kind.function.uid;
     }
 
-    fn hasSites(self: *Self, plan_index: usize, visited: *std.AutoHashMapUnmanaged(usize, void)) CompileError!bool {
+    fn hasProxySites(self: *Self, plan_index: usize, visited: *std.AutoHashMapUnmanaged(usize, void)) CompileError!bool {
         if (visited.contains(plan_index)) {
             return false;
         }
@@ -6382,12 +6382,12 @@ pub const SemaAnalyzer = struct {
         return switch (plan.shape) {
             .scalar, .enumeration => false,
             .proxy => true,
-            .nullable => |child| try self.hasSites(child, visited),
-            .array, .map => |child| plan.item_site != null or try self.hasSites(child, visited),
+            .nullable => |child| try self.hasProxySites(child, visited),
+            .array, .map => |child| plan.item_proxy_site != null or try self.hasProxySites(child, visited),
             .structure => |structure| blk: {
                 for (structure.fields) |field| {
-                    const has_site = field.site != null or try self.hasSites(field.plan, visited);
-                    if (has_site) {
+                    const has_proxy_site = field.proxy_site != null or try self.hasProxySites(field.plan, visited);
+                    if (has_proxy_site) {
                         break :blk true;
                     }
                 }
@@ -6396,8 +6396,8 @@ pub const SemaAnalyzer = struct {
             .tagged_union => |variants| blk: {
                 for (variants) |variant| {
                     const payload_plan = variant.plan orelse continue;
-                    const has_site = variant.site != null or try self.hasSites(payload_plan, visited);
-                    if (has_site) {
+                    const has_proxy_site = variant.proxy_site != null or try self.hasProxySites(payload_plan, visited);
+                    if (has_proxy_site) {
                         break :blk true;
                     }
                 }

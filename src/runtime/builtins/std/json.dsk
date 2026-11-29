@@ -34,8 +34,8 @@ struct EncodeOptions
 end
 
 extern func ~encode_value[T](value: T, options: EncodeOptions, plan: int) -> JsonError!string
-extern func ~encode_with_sites[T](value: T, options: EncodeOptions, plan: int, roots: []func() -> void) -> JsonError!string
-extern func ~collect_sites[T](value: T, options: EncodeOptions, plan: int, mut roots: []func() -> void, mut queue: []func() -> void) -> JsonError!void
+extern func ~encode_with_proxy_sites[T](value: T, options: EncodeOptions, plan: int, roots: []func() -> void) -> JsonError!string
+extern func ~collect_proxy_sites[T](value: T, options: EncodeOptions, plan: int, mut roots: []func() -> void, mut queue: []func() -> void) -> JsonError!void
 extern func ~collect_nested(mut queue: []func() -> void, start: int, stop: int, options: EncodeOptions) -> JsonError!void
 extern func ~decode_value[T](text: string, mut diagnostic: ?Diagnostic, options: DecodeOptions, plan: int, mut steps: []func() -> bool) -> JsonError!T
 extern func ~decode_proxied[T](text: string, mut diagnostic: ?Diagnostic, options: DecodeOptions, plan: int, mut steps: []func() -> bool, mut result: []T) -> JsonError!void
@@ -45,7 +45,7 @@ func encode[T, S: schema](value: T, options: EncodeOptions = @()) -> JsonError!s
     if serialization::has_proxies[T, S]() then
         let mut roots: []func() -> void = []
         let mut queue: []func() -> void = []
-        try collect_sites[T](value, options, serialization::plan_of[T, S](), roots, queue)
+        try collect_proxy_sites[T](value, options, serialization::plan_of[T, S](), roots, queue)
         let mut start = 0
         for start < array::len(queue) do
             let stop = array::len(queue)
@@ -57,7 +57,7 @@ func encode[T, S: schema](value: T, options: EncodeOptions = @()) -> JsonError!s
             try collect_nested(queue, start, stop, options)
             start = stop
         end
-        return try encode_with_sites(value, options, serialization::plan_of[T, S](), roots)
+        return try encode_with_proxy_sites(value, options, serialization::plan_of[T, S](), roots)
     end
     return try encode_value(value, options, serialization::plan_of[T, S]())
 end

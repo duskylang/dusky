@@ -4,7 +4,7 @@ const v = @import("value.zig");
 pub const Plan = struct {
     kind: v.ValueType,
     shape: Shape,
-    root_site: ?ProxySite = null,
+    root_proxy_site: ?ProxySite = null,
 };
 
 pub const Shape = union(enum) {

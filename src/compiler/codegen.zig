@@ -36,7 +36,7 @@ pub const BytecodeGen = struct {
     intrinsic_by_uid: std.AutoHashMap(usize, native.Intrinsic),
     fn_index_by_uid: std.AutoHashMap(usize, u16),
     cell_var_uids: std.AutoHashMapUnmanaged(usize, void) = .empty,
-    site_closures: std.AutoHashMapUnmanaged(usize, u16) = .empty,
+    proxy_site_closures: std.AutoHashMapUnmanaged(usize, u16) = .empty,
     cell_type_by_uid: std.AutoHashMapUnmanaged(usize, tt.TypeId) = .empty,
 
     chunk_heap_maps: std.ArrayList(bc.HeapMap),
@@ -1832,7 +1832,7 @@ pub const BytecodeGen = struct {
             runtime_plan.* = .{
                 .kind = valueTypeFromTypeId(self.type_table, plan.type_id),
                 .shape = try self.runtimePlanShape(plan, funcs),
-                .root_site = try self.runtimeSite(plan.root_site, funcs),
+                .root_proxy_site = try self.runtimeProxySite(plan.root_proxy_site, funcs),
             };
         }
         return runtime_plans;
@@ -1842,9 +1842,9 @@ pub const BytecodeGen = struct {
         const type_ptr = self.type_table.getTypePtrById(plan.type_id);
         return switch (plan.shape) {
             .nullable => |child| .{ .nullable = @intCast(child) },
-            .array => |child| .{ .array = .{ .item = @intCast(child), .proxy = try self.runtimeSite(plan.item_site, funcs) } },
-            .map => |child| .{ .map = .{ .item = @intCast(child), .proxy = try self.runtimeSite(plan.item_site, funcs) } },
-            .proxy => .{ .proxy = (try self.runtimeSite(plan.root_site, funcs)).? },
+            .array => |child| .{ .array = .{ .item = @intCast(child), .proxy = try self.runtimeProxySite(plan.item_proxy_site, funcs) } },
+            .map => |child| .{ .map = .{ .item = @intCast(child), .proxy = try self.runtimeProxySite(plan.item_proxy_site, funcs) } },
+            .proxy => .{ .proxy = (try self.runtimeProxySite(plan.root_proxy_site, funcs)).? },
             .scalar => switch (type_ptr.kind) {
                 .int => .int,
                 .byte => .byte,
@@ -1878,7 +1878,7 @@ pub const BytecodeGen = struct {
                         .aliases = try self.copyNames(variant.aliases),
                         .plan = @intCast(variant.plan.?),
                         .tag = try self.unionTagIndex(plan.type_id, variant.declared_name),
-                        .proxy = try self.runtimeSite(variant.site, funcs),
+                        .proxy = try self.runtimeProxySite(variant.proxy_site, funcs),
                     };
                 }
                 break :blk .{ .tagged_union = .{ .descriptor = try self.getOrCreateUnionDescriptor(plan.type_id), .variants = runtime_variants } };
@@ -1898,7 +1898,7 @@ pub const BytecodeGen = struct {
                 .slot = field.field_index,
                 .plan = @intCast(field.plan),
                 .default = if (field.default_value) |value| try self.planDefault(owner_type, struct_field, value, funcs) else null,
-                .proxy = try self.runtimeSite(field.site, funcs),
+                .proxy = try self.runtimeProxySite(field.proxy_site, funcs),
             };
         }
         return runtime_fields;
@@ -1942,18 +1942,18 @@ pub const BytecodeGen = struct {
         return runtime_skipped;
     }
 
-    fn runtimeSite(self: *Self, site: ?ir.PlanSite, funcs: *std.ArrayList(bc.Function)) !?serialization_plan.ProxySite {
-        const found = site orelse return null;
+    fn runtimeProxySite(self: *Self, proxy_site: ?ir.PlanProxySite, funcs: *std.ArrayList(bc.Function)) !?serialization_plan.ProxySite {
+        const found = proxy_site orelse return null;
         return .{
             .plan = @intCast(found.proxy_plan),
-            .decode_function = try self.siteClosure(found.decode, funcs),
-            .encode_function = try self.siteClosure(found.encode, funcs),
+            .decode_function = try self.proxySiteClosure(found.decode, funcs),
+            .encode_function = try self.proxySiteClosure(found.encode, funcs),
             .is_nullable_target = found.is_nullable_target,
         };
     }
 
-    fn siteClosure(self: *Self, function: ir.SiteFunction, funcs: *std.ArrayList(bc.Function)) !u16 {
-        if (self.site_closures.get(function.uid)) |index| {
+    fn proxySiteClosure(self: *Self, function: ir.ProxySiteFunction, funcs: *std.ArrayList(bc.Function)) !u16 {
+        if (self.proxy_site_closures.get(function.uid)) |index| {
             return index;
         }
         const captures = try self.allocator.alloc(ir.Capture, function.captures.len);
@@ -1981,7 +1981,7 @@ pub const BytecodeGen = struct {
             .captures = captures,
             .body = body,
         }));
-        try self.site_closures.put(self.allocator, function.uid, function_index);
+        try self.proxy_site_closures.put(self.allocator, function.uid, function_index);
         return function_index;
     }
 

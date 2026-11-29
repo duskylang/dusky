@@ -11,6 +11,7 @@
 - Schemas take `omit_null = true` (`schema Api(case = "snake", omit_null = true)`), which leaves out every nullable field that is `null` when writing, so nullable fields don't each need the `omit_null` rule
 - A function that infers its errors (`-> !T`) can't be used as a value (`let f = parse`, a parameter typed `func() -> ParseError!int`), since its errors aren't known yet: name its error set instead (`InferredErrorsAsValue`). Passing it to an error slot (`server.serve(route)`, a generic `func() -> E!T` parameter, field or union variant) still works
 - Type mismatches show the errors a lambda infers instead of a bare `!`: `found 'func(string) -> (ConversionError.Invalid | ConversionError.Overflow)!int'` instead of `found 'func(string) -> !int'`
+- `orelse` and `catch` take `return`, `break` and `continue` as their fallback, to unwrap a value or leave when it's `null` or the call fails: `let n = name orelse return "nobody"`, `let v = item orelse continue`, `let n = string::to_int(text) catch return 0`
 
 ### Fixes
 

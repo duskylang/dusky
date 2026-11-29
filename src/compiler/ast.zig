@@ -351,7 +351,10 @@ pub const TryExp = struct {
 
 pub const OrelseExp = struct {
     operand: *ExpNode,
-    fallback: *ExpNode,
+    fallback: union(enum) {
+        value: *ExpNode,
+        exit: *StatementNode,
+    },
 };
 
 pub const CatchExp = struct {
@@ -359,6 +362,7 @@ pub const CatchExp = struct {
     fallback: union(enum) {
         value: *ExpNode,
         block: struct { capture: []const u8, body: Block },
+        exit: *StatementNode,
     },
 };
 

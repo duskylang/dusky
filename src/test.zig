@@ -4980,16 +4980,14 @@ test "orelse-keyword" {
     try runCaseError("parser/orelse-keyword.dsk", error.ParserError);
 }
 
-test "orelse-direct-return" {
-    try runCaseError("parser/orelse-direct-return.dsk", error.ParserError);
-}
-
-test "orelse-direct-break" {
-    try runCaseError("parser/orelse-direct-break.dsk", error.ParserError);
-}
-
-test "orelse-direct-continue" {
-    try runCaseError("parser/orelse-direct-continue.dsk", error.ParserError);
+test "orelse and catch with return, break and continue" {
+    try runCase("orelse-catch-exit.dsk");
+    try runCaseError("parser/orelse-break-outside-loop.dsk", error.ParserError);
+    try runCaseError("parser/orelse-continue-outside-loop.dsk", error.ParserError);
+    try runCaseError("parser/catch-break-outside-loop.dsk", error.ParserError);
+    try runCaseError("sema/orelse-return-missing-value.dsk", error.InvalidReturnType);
+    try runCaseError("sema/orelse-return-wrong-type.dsk", error.InvalidReturnType);
+    try runCaseError("sema/catch-return-value-in-void.dsk", error.InvalidReturnType);
 }
 
 test "int to float promotion" {

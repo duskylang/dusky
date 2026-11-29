@@ -1461,6 +1461,13 @@ pub const Parser = struct {
             });
         }
 
+        if (try self.parseFallbackExit()) |exit| {
+            return ast.ExpNode.init(self.allocator, .{
+                .data = .{ .catch_exp = .{ .operand = operand, .fallback = .{ .exit = exit } } },
+                .loc = .{ .start = operand.loc.start, .end = exit.loc.end },
+            });
+        }
+
         const value = try self.parseExp(self.getBindingPower(.catch_kw) - 1);
         return ast.ExpNode.init(self.allocator, .{
             .data = .{ .catch_exp = .{
@@ -1473,11 +1480,45 @@ pub const Parser = struct {
 
     fn parseOrelse(self: *Self, operand: *ast.ExpNode) CompileError!*ast.ExpNode {
         self.walk();
+        if (try self.parseFallbackExit()) |exit| {
+            return ast.ExpNode.init(self.allocator, .{
+                .data = .{ .orelse_exp = .{ .operand = operand, .fallback = .{ .exit = exit } } },
+                .loc = .{ .start = operand.loc.start, .end = exit.loc.end },
+            });
+        }
+
         const fallback = try self.parseExp(self.getBindingPower(.orelse_kw) - 1);
         return ast.ExpNode.init(self.allocator, .{
-            .data = .{ .orelse_exp = .{ .operand = operand, .fallback = fallback } },
+            .data = .{ .orelse_exp = .{ .operand = operand, .fallback = .{ .value = fallback } } },
             .loc = .{ .start = operand.loc.start, .end = fallback.loc.end },
         });
+    }
+
+    fn parseFallbackExit(self: *Self) CompileError!?*ast.StatementNode {
+        const tk = self.peekCurrent();
+        const statement = try self.allocator.create(ast.StatementNode);
+        switch (tk.tag) {
+            .break_kw, .continue_kw => statement.* = try self.parseStmt(),
+            .return_kw => {
+                self.walk();
+                const next = self.peekCurrent();
+                const has_value = self.canStartExpression(next.tag) and self.areOnSameLine(tk, next);
+                const value = if (has_value) try self.parseExp(0) else null;
+                statement.* = .{
+                    .data = .{ .@"return" = .{ .exp = value } },
+                    .loc = .{ .start = tk.loc.start, .end = if (value) |exp| exp.loc.end else tk.loc.end },
+                };
+            },
+            else => {
+                self.allocator.destroy(statement);
+                return null;
+            },
+        }
+        return statement;
+    }
+
+    fn areOnSameLine(self: *Self, first: Token, second: Token) bool {
+        return std.mem.indexOfScalar(u8, self.src[first.loc.end..second.loc.start], '\n') == null;
     }
 
     fn parseExp(self: *Self, min_bp: u8) CompileError!*ast.ExpNode {

@@ -1938,6 +1938,22 @@ pub const SemaAnalyzer = struct {
                     .type_id = payload,
                 });
             },
+            .exit => |exit| {
+                const instructions = try self.allocator.alloc(ir.Instruction, 1);
+                instructions[0] = try self.visitFallbackExit(exit);
+                return ir.Value.init(self.allocator, .{
+                    .data = .{ .catch_call = .{
+                        .call = call,
+                        .fallback = .{ .block = .{
+                            .capture_uid = self.scope.genUid(),
+                            .capture_identifier = "caught error",
+                            .capture_type_id = error_union.error_set,
+                            .instructions = instructions,
+                        } },
+                    } },
+                    .type_id = payload,
+                });
+            },
             .block => |block| {
                 const captured_symbol = Symbol{
                     .uid = self.scope.genUid(),
@@ -1977,6 +1993,15 @@ pub const SemaAnalyzer = struct {
                 });
             },
         }
+    }
+
+    fn visitFallbackExit(self: *Self, exit: *const ast.StatementNode) CompileError!ir.Instruction {
+        return switch (exit.data) {
+            .@"break" => self.loopExit(.{ .break_stmt = {} }, "break", exit.loc),
+            .@"continue" => self.loopExit(.{ .continue_stmt = {} }, "continue", exit.loc),
+            .@"return" => self.withReturnCleanup(try self.visitReturnStmt(exit)),
+            else => unreachable,
+        };
     }
 
     fn nullableCatchType(self: *Self, payload: tt.TypeId, fallback_type: tt.TypeId, expected_type_id: ?tt.TypeId) CompileError!?tt.TypeId {
@@ -4766,10 +4791,15 @@ pub const SemaAnalyzer = struct {
         }
 
         const payload_type = self.type_table.typeIdByNullableTypeId.get(operand.type_id) orelse null_type;
-        const fallback_context = self.orelseFallbackContext(payload_type, context_type);
-        const fallback = try self.evalExpWithContext(coalescing.fallback, expected, fallback_context);
         var result = BranchResult{ .uid = self.scope.genUid(), .expected_type_id = expected, .loc = exp.loc };
-        const fallback_instruction = try self.storeBranchValue(fallback, &result, coalescing.fallback.loc);
+        const fallback_instruction = switch (coalescing.fallback) {
+            .exit => |exit| try self.visitFallbackExit(exit),
+            .value => |fallback_exp| blk: {
+                const fallback_context = self.orelseFallbackContext(payload_type, context_type);
+                const fallback = try self.evalExpWithContext(fallback_exp, expected, fallback_context);
+                break :blk try self.storeBranchValue(fallback, &result, fallback_exp.loc);
+            },
+        };
 
         if (is_null_operand) {
             const instructions = try self.allocator.alloc(ir.Instruction, 2);
@@ -7889,10 +7919,14 @@ pub const SemaAnalyzer = struct {
                 return self.firstReadOnlyArgument(call.arguments);
             },
             .try_exp => |try_exp| return self.readOnlySourceOf(try_exp.operand),
-            .orelse_exp => |orelse_exp| return self.readOnlySourceOf(orelse_exp.operand) orelse self.readOnlySourceOf(orelse_exp.fallback),
+            .orelse_exp => |orelse_exp| return self.readOnlySourceOf(orelse_exp.operand) orelse switch (orelse_exp.fallback) {
+                .value => |fallback| self.readOnlySourceOf(fallback),
+                .exit => null,
+            },
             .catch_exp => |catch_exp| return self.readOnlySourceOf(catch_exp.operand) orelse switch (catch_exp.fallback) {
                 .value => |fallback| self.readOnlySourceOf(fallback),
                 .block => |block| self.readOnlyBlockTail(&block.body),
+                .exit => null,
             },
             .if_exp => |if_exp| return self.readOnlyBlockTail(&if_exp.then_block) orelse if (if_exp.else_block) |*block| self.readOnlyBlockTail(block) else null,
             .if_capture_exp => |capture| return self.readOnlyBlockTail(&capture.body) orelse if (capture.else_block) |*block| self.readOnlyBlockTail(block) else null,

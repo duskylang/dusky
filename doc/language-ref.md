@@ -640,7 +640,29 @@ let result = maybe_number orelse fetch_number() catch 0
 
 These group as `primary orelse (secondary orelse 0)`, `maybe_ready orelse (first or second)` and `maybe_number orelse (fetch_number() catch 0)`. To compare a coalesced result, write `(maybe_number orelse 0) == 0`. To pipe the selected result, write `(maybe_number orelse 0) |> process()`.
 
-Fallbacks are expressions, including `if` and `when` expressions. Direct `orelse return`, `orelse break` and `orelse continue` forms are not supported. `orelse` is a reserved keyword.
+Fallbacks are expressions, including `if` and `when` expressions. `orelse` is a reserved keyword.
+
+The fallback can also leave instead of giving a value: `orelse return`, `orelse break` or `orelse continue`. The result is then the unwrapped value, never `null`:
+
+```nim
+func greet(name: ?string) -> string
+    let n = name orelse return "nobody"
+    return "hi ${n}"
+end
+
+func sum_known(values: []?int) -> int
+    let mut total = 0
+    for values: v do
+        total = total + (v orelse continue)
+    end
+    return total
+end
+```
+
+- `return` follows the usual rules: a value in a function that returns one (`orelse return 0`, `orelse return ParseError.Empty`), none in a `void` function. Deferred statements run as for any `return`.
+- The returned value must start on the same line as `return`. In `let n = name orelse return` followed by `io::println(n)` on the next line, `return` has no value.
+- `break` and `continue` only work inside a loop.
+- These work anywhere an expression does, not just in a `let`: `add(value orelse return -1, 1)`.
 
 ### Optional chaining
 
@@ -1642,6 +1664,16 @@ end
 
 parse_digit(-1) catch e then
     io::println("$e")
+end
+```
+
+`call catch return`, `call catch break` and `call catch continue` leave when the call fails, without naming the error. They follow the same rules as [`orelse return`](#nullable-fallback):
+
+```nim
+let n = string::to_int(text) catch return 0
+
+for texts: text do
+    total = total + (string::to_int(text) catch continue)
 end
 ```
 

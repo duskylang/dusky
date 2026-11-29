@@ -1,0 +1,130 @@
+import "std/array": len, append
+import "std/string"
+
+error LookupError
+    Missing
+end
+
+func greet(name: ?string) -> string
+    let n = name orelse return "nobody"
+    return "hi ${n}"
+end
+
+func port_of(config: map[string, int]) -> int
+    let port = config["port"] orelse return 8080
+    return port + 0
+end
+
+func require(value: ?int) -> LookupError!int
+    let v = value orelse return LookupError.Missing
+    return v * 2
+end
+
+func record(name: ?string, mut log: []string) -> void
+    defer append(log, "cleanup")
+    let n = name orelse return
+    append(log, n)
+end
+
+func sum_known(values: []?int) -> int
+    let mut total = 0
+    for values: v do
+        let n = v orelse continue
+        total = total + n
+    end
+    return total
+end
+
+func count_until_null(values: []?int) -> int
+    let mut count = 0
+    for values: v do
+        v orelse break
+        count = count + 1
+    end
+    return count
+end
+
+func double(value: ?int) -> int
+    return add(value orelse return -1, 1) * 2
+end
+
+func add(a: int, b: int) -> int
+    return a + b
+end
+
+func parse_or_zero(text: string) -> int
+    let n = string::to_int(text) catch return 0
+    return n
+end
+
+func parse_all(texts: []string) -> int
+    let mut total = 0
+    for texts: text do
+        total = total + (string::to_int(text) catch continue)
+    end
+    return total
+end
+
+func parse_until_bad(texts: []string) -> int
+    let mut total = 0
+    for texts: text do
+        let n = string::to_int(text) catch break
+        total = total + n
+    end
+    return total
+end
+
+func parse_or_fail(text: string) -> LookupError!int
+    return string::to_int(text) catch return LookupError.Missing
+end
+
+func keep_present(value: ?string, mut log: []string) -> void
+    let n = value orelse return
+    append(log, n)
+end
+
+func main() -> !void
+    assert(greet(null) == "nobody")
+    assert(greet("ana") == "hi ana")
+
+    let mut config: map[string, int] = {}
+    assert(port_of(config) == 8080)
+    config["port"] = 3000
+    assert(port_of(config) == 3000)
+
+    assert((try require(4)) == 8)
+    let failed = require(null) catch -1
+    assert(failed == -1)
+
+    let mut log: []string = []
+    record(null, log)
+    record("x", log)
+    assert(len(log) == 3)
+    assert(log[0] == "cleanup")
+    assert(log[1] == "x")
+
+    let mut kept: []string = []
+    keep_present(null, kept)
+    keep_present("a", kept)
+    assert(len(kept) == 1)
+
+    assert(sum_known([1, null, 2, null, 3]) == 6)
+    assert(count_until_null([1, 2, null, 4]) == 2)
+    assert(double(null) == -1)
+    assert(double(3) == 8)
+
+    assert(parse_or_zero("x") == 0)
+    assert(parse_or_zero("12") == 12)
+    assert(parse_all(["1", "x", "2"]) == 3)
+    assert(parse_until_bad(["1", "2", "x", "4"]) == 3)
+    assert((try parse_or_fail("5")) == 5)
+    let bad = parse_or_fail("x") catch -2
+    assert(bad == -2)
+
+    let next = func(x: ?int) -> int
+        let n = x orelse return 0
+        return n + 1
+    end
+    assert(next(null) == 0)
+    assert(next(2) == 3)
+end

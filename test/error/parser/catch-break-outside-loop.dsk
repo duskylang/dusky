@@ -1,0 +1,5 @@
+import "std/string"
+
+func main() -> void
+    let n = string::to_int("1") catch break
+end

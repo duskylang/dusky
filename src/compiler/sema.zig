@@ -89,7 +89,7 @@ pub const SemaAnalyzer = struct {
     can_resolve_schema: bool = false,
     derive_schema: tt.TypeId = 0,
     proxies: std.ArrayList(Proxy) = .empty,
-    proxy_by_rule: std.AutoHashMapUnmanaged(usize, usize) = .empty,
+    proxy_by_rule: std.AutoHashMapUnmanaged(ProxyRuleKey, usize) = .empty,
     derived_function_aliases: std.AutoHashMapUnmanaged(usize, []const u8) = .empty,
     proxy_converter_count: usize = 0,
     proxy_encoders: std.AutoHashMapUnmanaged(ProxyEncoderKey, ir.ProxySiteFunction) = .empty,
@@ -6083,7 +6083,26 @@ pub const SemaAnalyzer = struct {
         const plan = try self.planIndex(type_id, self.derive_schema, "", loc);
         const structure = self.serialization_plans.items[plan].shape.structure;
         const struct_fields = self.type_table.getTypePtrById(type_id).kind.@"struct".fields_in_order;
-        try self.emit(out, "try writer.begin_struct({d}, {d})\n", .{ plan, structure.fields.len });
+        var has_omit_null = false;
+        var fixed_count: usize = 0;
+        for (structure.fields) |plan_field| {
+            if (plan_field.omits_null) {
+                has_omit_null = true;
+            } else {
+                fixed_count += 1;
+            }
+        }
+        if (has_omit_null) {
+            try self.emit(out, "let mut field_count = {d}\n", .{fixed_count});
+            for (structure.fields) |plan_field| {
+                if (!plan_field.omits_null) continue;
+                const field = struct_fields[plan_field.field_index];
+                try self.emit(out, "if value.{s} != null then\nfield_count = field_count + 1\nend\n", .{field.identifier});
+            }
+            try self.emit(out, "try writer.begin_struct({d}, field_count)\n", .{plan});
+        } else {
+            try self.emit(out, "try writer.begin_struct({d}, {d})\n", .{ plan, structure.fields.len });
+        }
         for (structure.fields, 0..) |plan_field, i| {
             const field = struct_fields[plan_field.field_index];
             const source = try allocPrint(self.allocator, "value.{s}", .{field.identifier});
@@ -6800,7 +6819,8 @@ pub const SemaAnalyzer = struct {
     }
 
     fn resolveProxy(self: *Self, rule: *const ast.SchemaRule, module: *ModuleScope, value_type: tt.TypeId, is_type_level: bool) CompileError!usize {
-        if (self.proxy_by_rule.get(@intFromPtr(rule))) |index| {
+        const key: ProxyRuleKey = .{ .rule = @intFromPtr(rule), .value_type = value_type };
+        if (self.proxy_by_rule.get(key)) |index| {
             return index;
         }
         const via = rule.kind.via;
@@ -6830,7 +6850,7 @@ pub const SemaAnalyzer = struct {
         }
         const index = self.proxies.items.len;
         try self.proxies.append(self.allocator, .{ .to = to, .from = from, .value_type = value_type, .proxy_type = proxy_type, .can_fail = can_fail });
-        try self.proxy_by_rule.put(self.allocator, @intFromPtr(rule), index);
+        try self.proxy_by_rule.put(self.allocator, key, index);
         return index;
     }
 
@@ -8983,6 +9003,11 @@ const ProxyTarget = struct {
         payload,
     },
     item_type: tt.TypeId,
+};
+
+const ProxyRuleKey = struct {
+    rule: usize,
+    value_type: tt.TypeId,
 };
 
 const ProxyEncoderKey = struct {

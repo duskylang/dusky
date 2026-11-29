@@ -6,7 +6,7 @@ How the standard library's modules work inside the runtime: fs jobs on libuv's t
 
 | File | What it holds |
 |---|---|
-| `src/runtime/std/fs/fs_job.zig` | `FsJob`: one `std/fs` call, run with synchronous `uv_fs_*` calls on libuv's thread pool (section 2) |
+| `src/runtime/std/fs/fs_job.zig`, `fs_ops.zig` | `FsJob` lifecycle and wake results (`fs_job.zig`) plus the synchronous `uv_fs_*` operations run on libuv's thread pool (`fs_ops.zig`) (section 2) |
 | `src/runtime/std/fs/fs_glue.c` | Iterative POSIX `openat`/`unlinkat` (`O_NOFOLLOW`) recursive directory deletion (section 2) |
 | `src/runtime/std/io/stream.zig` | `Stream`: stdin, a TCP connection, an opened file, or a child process pipe, with its C-side read buffer, parked reader, timers, libuv callbacks and write path; read rules in `stream_read.zig`, file buffering in `stream_file.zig`, TLS in `stream_tls.zig`, HTTP framing and pool hooks in `stream_http.zig` (section 3) |
 | `src/runtime/std/io/io_ev.zig` | `Console` (`EventLoop.console`): the stdin stream id, the terminal output handles and the raw-mode flag (section 3) |
@@ -18,18 +18,18 @@ How the standard library's modules work inside the runtime: fs jobs on libuv's t
 | `src/runtime/std/net/tls_layer.zig` | `TlsLayer` (a stream's TLS state), `ServerCertificate`, client configs (section 5) |
 | `src/runtime/std/net/trust_store.zig` | `TrustStore`: the system's root certificates, loaded once on libuv's thread pool (section 5) |
 | `src/runtime/std/http/http_glue.c` | The only code that calls llhttp: a response parser that records the head as offsets and copies decoded body bytes out, behind a few `dusky_http_*` functions (section 6) |
-| `src/runtime/std/http/http.zig` | The `dusky_http_*` functions and their `Status` codes, declared by hand, and the Zig mirror of `http::HttpError` |
+| `src/runtime/std/http/http.zig` | The `dusky_http_*` functions, `Status` codes, `HttpError`, and HTTP header/date/loopback/URL-encoding helpers |
 | `src/runtime/std/http/http_reader.zig` | `HttpReader` (a stream's current response: its parser and decoded body) (section 6) |
-| `src/runtime/std/http/http_ev.zig` | `HttpConnections` (`EventLoop.http`: the connection pool, host slots and server states) and `SlotWaiter`, a request waiting for a host slot (section 6) |
+| `src/runtime/std/http/http_ev.zig` | `HttpConnections` (`EventLoop.http`: the connection pool, host slots and server states), `SlotWaiter`, and `ServerState` (section 6) |
 | `src/runtime/std/http/connection_pool.zig` | `ConnectionPool`: idle HTTP connections by server, for reuse (section 6) |
-| `src/runtime/std/http/http_server.zig` | `ServerState`: an HTTP server's idle connections waiting for their next request (section 6) |
-| `src/runtime/std/compression/compression_job.zig` | `CompressionJob`: one big `compress` / `decompress` call on the compression worker pool (section 8) |
 | `src/runtime/std/http/host_slots.zig` | `HostSlots`: connections in use per HTTP server, and the requests waiting for one (section 6) |
+| `src/runtime/std/url/url.zig` | URL parsing, IPv4/IPv6 host canonicalization, percent-encoding, and RFC 3986 resolution |
+| `src/runtime/std/compression/compression_job.zig` | `CompressionJob`: one big `compress` / `decompress` call on the compression worker pool (section 8) |
 | `src/runtime/std/compression/compression_glue.c` | The only code that calls zlib-ng (section 8) |
 | `src/runtime/std/compression/compression_ev.zig` | `Compressions` (`EventLoop.compression`): the stream table and the worker pool (section 8) |
 | `src/runtime/std/compression/compression.zig` | The `dusky_zip_*` functions declared by hand and the whole-buffer and stream helpers (section 8) |
 | `src/runtime/std/serialization/serialization_plan.zig` | The serialization plan format read by natives (section 13) |
-| `src/runtime/std/json/json_codec.zig` | The native JSON engine for `std/json`, driven by plans (section 13) |
+| `src/runtime/std/json/json_codec.zig`, `json_lexer.zig`, `json_encoder.zig`, `json_decoder.zig` | The native JSON engine for `std/json`, driven by plans: shared scratch/rooting helpers (`json_codec.zig`), lexer (`json_lexer.zig`), encoder (`json_encoder.zig`), and decoder (`json_decoder.zig`) (section 13) |
 | `src/runtime/std/time/calendar.zig` | Converting between epoch milliseconds and calendar fields, in wide integers (section 9) |
 | `src/runtime/std/time/time_format.zig` | ISO text and custom patterns (`PatternFormatter`) (section 9) |
 | `src/runtime/std/time/timezone.zig` | The zone `Registry` on the VM and the TZif reader (`Rules`) (section 9) |
@@ -46,7 +46,7 @@ How the standard library's modules work inside the runtime: fs jobs on libuv's t
 | `src/runtime/std/process/process.zig` | `Process` records, captured runs and the `PATH` lookup job (section 12) |
 | `src/runtime/std/process/process_glue.c` | Filling libuv's spawn options (section 12) |
 | `src/runtime/std/sqlite/sqlite_api.zig` | SQLite's C API, declared by hand (no `@cImport`) (section 15) |
-| `src/runtime/std/sqlite/sqlite_ev.zig` | `Databases` (`EventLoop.sqlite`: the connection and result tables), `Connection` and its queue of `Operation`s run on a worker pool, operation timers (section 15) |
+| `src/runtime/std/sqlite/sqlite_ev.zig`, `sqlite_job.zig` | `Databases` (`EventLoop.sqlite`), `Connection`, `OperationQueue`, and operation timers (`sqlite_ev.zig`) plus worker-thread `Operation` execution (`sqlite_job.zig`) (section 15) |
 | `src/runtime/std/sqlite/sqlite.zig` | The types the natives share (`SqliteError`, `OpenSettings`, `Param`, `ResultSet`, `Failure`), the per-connection `StatementCache` and the statement helpers (section 15) |
 | `src/runtime/std/*/*.dsk`, `src/runtime/std/*/*_bindings.zig` | Each module's Dusky code and natives |
 

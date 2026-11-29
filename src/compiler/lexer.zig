@@ -263,6 +263,21 @@ pub const Lexer = struct {
             }
         }
 
+        const is_exponent_start = base == 10 and (self.peekNext() == 'e' or self.peekNext() == 'E');
+        if (is_exponent_start) {
+            self.walk();
+            is_float = true;
+            if (self.peekNext() == '+' or self.peekNext() == '-') {
+                self.walk();
+            }
+            if (!std.ascii.isDigit(self.peekNext())) {
+                try self.expectNumberLiteralEnd(start, base);
+                return self.invalidNumberLiteral(start, "expected digits after the exponent");
+            }
+            self.walk();
+            try self.readMoreDigits(start, base);
+        }
+
         try self.expectNumberLiteralEnd(start, base);
         const token_type = if (is_float) Tag.float_literal else Tag.int_literal;
         return Token.init(token_type, start, self.cur_index);

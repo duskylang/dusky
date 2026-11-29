@@ -20,6 +20,14 @@ func main() -> void
     assert(0755 == 755)
     assert(3.141_592 == 3.141592)
     assert(1_000.5 == 1000.5)
+    assert(1e9 == 1000000000.0)
+    assert(2.5e-3 == 0.0025)
+    assert(6.022E23 == 602200000000000000000000.0)
+    assert(1_000e3 == 1000000.0)
+    assert(1e+2 == 100.0)
+    let scaled: float = 1e3
+    assert(scaled == 1000.0)
+    assert(0x1e3 == 483)
     assert(Flag.Exec != Flag.Read)
 
     let b: byte = 0xFF

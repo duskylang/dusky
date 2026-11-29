@@ -169,7 +169,7 @@ An `int` converts to `float` wherever a `float` is expected: a typed `let`, an a
 
 A `float` never converts to `int` automatically (use `to_int(x)`, which truncates and can fail), a `byte` only converts to `float` with `to_float(x)`, and `[]int` doesn't convert to `[]float`. Ints larger than 2^53 lose precision as floats.
 
-Int literals can be written in hex (`0x`), octal (`0o`) or binary (`0b`), and any number literal can use `_` between digits to group them:
+Int literals can be written in hex (`0x`), octal (`0o`) or binary (`0b`), float literals can take an exponent (`e` or `E`, then an optional sign and digits), and any number literal can use `_` between digits to group them:
 
 ```nim
 let mask = 0xFF80_0000     # hex digits can be upper or lower case
@@ -177,11 +177,16 @@ let mode = 0o755
 let flags = 0b1010_0110
 let million = 1_000_000
 let pi = 3.141_592
+let big = 6.022e23
+let small = 2.5e-3         # 0.0025
+let thousand = 1e3         # a float: 1000.0
 ```
+
+- A literal with an exponent is always a `float`, even without a `.` (`1e3`).
 
 - Prefixes are lowercase only (`0X1F` is an error).
 - A `_` must sit between two digits: `1__000`, `1_000_`, `0x_FF` and `1._5` are errors.
-- A digit outside the base (`0b102`, `0o8`), a prefix without digits (`0x`) or a letter right after a number (`12abc`) is an error.
+- A digit outside the base (`0b102`, `0o8`), a prefix without digits (`0x`), an exponent without digits (`1e`, `2e-`) or a letter right after a number (`12abc`) is an error.
 - A decimal literal with leading zeros is still decimal (`0755` is `755`).
 
 Strings contain valid UTF-8 text in double quotes. Invalid UTF-8 and missing closing quotes are compile errors. The runtime stores the UTF-8 bytes with an explicit byte length, so embedded NUL characters are preserved.

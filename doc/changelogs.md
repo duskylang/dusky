@@ -4,7 +4,7 @@
 
 ### Features
 
-- Int literals can be written in hex (`0xFF`), octal (`0o755`) or binary (`0b1010`), and number literals can group digits with `_` (`1_000_000`, `0xFF80_0000`, `3.141_592`)
+- Int literals can be written in hex (`0xFF`), octal (`0o755`) or binary (`0b1010`), float literals can take an exponent (`1e9`, `2.5e-3`), and number literals can group digits with `_` (`1_000_000`, `0xFF80_0000`, `3.141_592`)
 - A `for true` loop without a `break` counts as returning, so a function whose last statement is such a loop no longer needs a `return` after it
 - Members of structs, enums and unions must follow the documented order: static fields, then fields or variants, then `schema` sections, then methods. A member out of order is a syntax error naming the two kinds of member
 - Code after a statement that always leaves its block (`return`, `break`, `continue`, an `if` or `when` whose branches all leave, an endless `for true`) is a compile error (`UnreachableCode`)

@@ -2881,6 +2881,7 @@ test "number notations" {
     try runCaseError("parser/number-invalid-digit.dsk", error.LexerError);
     try runCaseError("parser/number-prefix-without-digits.dsk", error.LexerError);
     try runCaseError("parser/number-letter-after.dsk", error.LexerError);
+    try runCaseError("parser/number-exponent-without-digits.dsk", error.LexerError);
 }
 
 test "string interpolation unknown name" {

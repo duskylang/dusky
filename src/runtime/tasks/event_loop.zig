@@ -69,7 +69,7 @@ pub const EventLoop = struct {
         defer self.resources.deinit(self.allocator);
         defer self.local_timezone.deinit(self.allocator);
         const loop = self.loop orelse return;
-        uv.uv_walk(loop, self.closeLeftoverHandle, null);
+        uv.uv_walk(loop, Self.closeLeftoverHandle, null);
         _ = uv.uv_run(loop, .default);
         _ = uv.uv_loop_close(loop);
         self.allocator.free(loopMemory(loop));
@@ -160,7 +160,7 @@ pub const EventLoop = struct {
         return self.pending_operations > 0 or self.processes.hasLive();
     }
 
-    fn closeLeftoverHandle(_: Self, handle: *uv.Handle, _: ?*anyopaque) callconv(.c) void {
+    fn closeLeftoverHandle(handle: *uv.Handle, _: ?*anyopaque) callconv(.c) void {
         if (uv.uv_is_closing(handle) != 0) return;
         uv.uv_close(handle, HandleOwner.onClosed);
     }

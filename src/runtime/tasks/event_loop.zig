@@ -24,7 +24,7 @@ const WorkerDispatch = @import("loop/worker_dispatch.zig").WorkerDispatch;
 const WorkerPool = @import("loop/worker_pool.zig").WorkerPool;
 const Databases = @import("../std/sqlite/sqlite_ev.zig").Databases;
 const SqliteTimer = @import("../std/sqlite/sqlite_ev.zig").OperationTimer;
-const LocalTimezoneLookup = @import("../std/time/timezone_job.zig").LocalLookup;
+const LocalTimezoneLookup = @import("../std/time/time_ev.zig").LocalLookup;
 
 const handle_alignment = std.mem.Alignment.@"16";
 

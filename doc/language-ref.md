@@ -1,6 +1,6 @@
 # Language Reference
 
-This is the reference for **v0.17 - Fujiwara**. Planned features are listed in the [roadmap](roadmap.md).
+This is the reference for **v0.18 - Toji** (in development). Planned features are listed in the [roadmap](roadmap.md).
 
 Code blocks use Nim highlighting, which is close enough to Dusky's syntax.
 
@@ -1913,7 +1913,7 @@ The program doesn't run if it has a compile error. Runtime errors (a failed `ass
 
 ## 17. Known Limitations
 
-These are known gaps in v0.17. Most are planned in the [roadmap](roadmap.md).
+These are known gaps in v0.18. Most are planned in the [roadmap](roadmap.md).
 
 - **Registers**: a function can have at most 255 variables and temporaries alive at once. Going over is a compile error; split the code into smaller functions.
 - **Function size**: a function can compile to at most 65,535 bytecode instructions. Going over is a compile error; split the code into smaller functions.

@@ -1,6 +1,6 @@
 # Standard Library Reference
 
-This is the reference for the standard library of **v0.17 - Fujiwara**. The language itself, including the prelude (the builtins every program has without an import), is in [language-ref.md](language-ref.md).
+This is the reference for the standard library of **v0.18 - Toji** (in development). The language itself, including the prelude (the builtins every program has without an import), is in [language-ref.md](language-ref.md).
 
 Each module is imported with `import "std/<name>"` and used through its name (`io::println`, `fs::read`), or with the names it exports listed in the import (`import "std/array": append, len`). See [Modules](language-ref.md#14-modules).
 
@@ -2009,7 +2009,7 @@ Functions that can fail return an error union, handled with `try` or `catch` lik
 
 ## Known limitations
 
-These are known gaps in v0.17. Most are planned in the [roadmap](roadmap.md).
+These are known gaps in v0.18. Most are planned in the [roadmap](roadmap.md).
 
 - **Strings**: Positions are byte offsets; only `string::char_count` and `string::char_at` count characters (`char_at` scans from the start), and case changes cover ASCII and Latin-1 letters only. There's no case-insensitive comparison: compare `string::lower(a) == string::lower(b)`.
 - **Building strings in a loop**: `s = string::concat(s, x)` copies the whole string every time. To build a long string, collect the pieces in an array and call `string::join` once.

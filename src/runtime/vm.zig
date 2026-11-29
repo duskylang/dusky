@@ -8,11 +8,11 @@ const CallFrame = @import("tasks/scheduler.zig").CallFrame;
 const WakeResult = @import("tasks/scheduler.zig").WakeResult;
 const Scheduler = @import("tasks/scheduler.zig").Scheduler;
 const EventLoop = @import("tasks/event_loop.zig").EventLoop;
-const Stdio = @import("io/stdio.zig").Stdio;
-const RandomEngine = @import("random.zig").Engine;
+const Stdio = @import("std/io/stdio.zig").Stdio;
+const RandomEngine = @import("std/random/random.zig").Engine;
 const gc = @import("gc.zig");
 const Heap = gc.Heap;
-const TimeZones = @import("timezone.zig").Registry;
+const TimeZones = @import("std/time/timezone.zig").Registry;
 
 pub const VM = struct {
     const Self = @This();

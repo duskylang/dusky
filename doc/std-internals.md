@@ -6,48 +6,48 @@ How the standard library's modules work inside the runtime: fs jobs on libuv's t
 
 | File | What it holds |
 |---|---|
-| `src/runtime/io/fs/fs_job.zig` | `FsJob`: one `std/fs` call, run with synchronous `uv_fs_*` calls on libuv's thread pool (section 2) |
-| `src/runtime/io/fs/fs_glue.c` | Iterative POSIX `openat`/`unlinkat` (`O_NOFOLLOW`) recursive directory deletion (section 2) |
-| `src/runtime/io/stream/stream.zig` | `Stream`: stdin, a TCP connection, an opened file, or a child process pipe, with its C-side read buffer, parked reader, timers, libuv callbacks and write path; read rules in `stream_read.zig`, file buffering in `stream_file.zig`, TLS in `stream_tls.zig`, HTTP framing and pool hooks in `stream_http.zig` (section 3) |
-| `src/runtime/io/terminal.zig` | `TerminalOutput`: an output-only terminal handle that answers the window size for `Stdout.size` / `Stderr.size` (section 3) |
-| `src/runtime/io/net/tcp.zig` | `OpenRequest` (name lookup, connect and listen attempts, timeout) and `Listener` (accepting connections) for `std/net` (section 4) |
-| `src/runtime/io/net/tls_glue.c` | The only code that calls mbedTLS: owns its sessions, configs, certificates and keys, behind a few `dusky_tls_*` functions (section 5) |
-| `src/runtime/io/net/tls.zig` | The `dusky_tls_*` functions and their `Status` codes, declared by hand |
-| `src/runtime/io/net/tls_layer.zig` | `TlsLayer` (a stream's TLS state), `ServerCertificate`, client configs (section 5) |
-| `src/runtime/io/net/trust_store.zig` | `TrustStore`: the system's root certificates, loaded once on libuv's thread pool (section 5) |
-| `src/runtime/io/http/http_glue.c` | The only code that calls llhttp: a response parser that records the head as offsets and copies decoded body bytes out, behind a few `dusky_http_*` functions (section 6) |
-| `src/runtime/io/http/http.zig` | The `dusky_http_*` functions and their `Status` codes, declared by hand, and the Zig mirror of `http::HttpError` |
-| `src/runtime/io/http/http_reader.zig` | `HttpReader` (a stream's current response: its parser and decoded body) (section 6) |
-| `src/runtime/io/http/connection_pool.zig` | `ConnectionPool`: idle HTTP connections by server, for reuse (section 6) |
-| `src/runtime/io/http/http_server.zig` | `ServerState`: an HTTP server's idle connections waiting for their next request (section 6) |
-| `src/runtime/io/compression/compression_job.zig` | `CompressionJob`: one big `compress` / `decompress` call on libuv's thread pool (section 8) |
-| `src/runtime/io/http/host_slots.zig` | `HostSlots`: connections in use per HTTP server, and the requests waiting for one (section 6) |
-| `src/runtime/io/compression/compression_glue.c` | The only code that calls zlib-ng (section 8) |
-| `src/runtime/io/compression/compression.zig` | The `dusky_zip_*` functions declared by hand, whole-buffer helpers and the compression stream table (section 8) |
-| `src/runtime/serialization_plan.zig` | The serialization plan format read by natives (section 13) |
-| `src/runtime/json_codec.zig` | The native JSON engine for `std/json`, driven by plans (section 13) |
-| `src/runtime/calendar.zig` | Converting between epoch milliseconds and calendar fields, in wide integers (section 9) |
-| `src/runtime/time_format.zig` | ISO text and custom patterns (`PatternFormatter`) (section 9) |
-| `src/runtime/timezone.zig` | The zone `Registry` on the VM and the TZif reader (`Rules`) (section 9) |
-| `src/runtime/timezone_recurrence.zig` | A zone's recurring future rule (section 9) |
-| `src/runtime/time_error.zig` | The Zig mirror of `TimeError` (section 9) |
-| `src/runtime/io/time/timezone_job.zig` | `LocalJob`: finding the system's zone on libuv's thread pool (section 9) |
-| `src/runtime/io/time/timezone_glue.c` | Reading the Windows zone setting (section 9) |
-| `src/runtime/os.zig` | `OsError` and the platform check (section 10) |
-| `src/runtime/io/os/signal.zig` | Signal subscriptions (section 10) |
-| `src/runtime/random.zig` | The engine type, the Zig mirror of `RandomError` and the drawing helpers (section 11) |
-| `src/runtime/path.zig` | Path rules for each system, over Zig's `std.fs.path` |
-| `src/runtime/io/process/process.zig` | `Process` records, captured runs and the `PATH` lookup job (section 12) |
-| `src/runtime/io/process/process_glue.c` | Filling libuv's spawn options (section 12) |
-| `src/runtime/io/sqlite/sqlite_api.zig` | SQLite's C API, declared by hand (no `@cImport`) (section 15) |
-| `src/runtime/io/sqlite/sqlite.zig` | `Databases` (the connection table on the event loop), `Connection` and its queue of `Operation`s run on a worker pool (section 15) |
-| `src/runtime/builtins/std/*.dsk`, `std/*.zig` | Each module's Dusky code and natives |
+| `src/runtime/std/fs/fs_job.zig` | `FsJob`: one `std/fs` call, run with synchronous `uv_fs_*` calls on libuv's thread pool (section 2) |
+| `src/runtime/std/fs/fs_glue.c` | Iterative POSIX `openat`/`unlinkat` (`O_NOFOLLOW`) recursive directory deletion (section 2) |
+| `src/runtime/std/io/stream.zig` | `Stream`: stdin, a TCP connection, an opened file, or a child process pipe, with its C-side read buffer, parked reader, timers, libuv callbacks and write path; read rules in `stream_read.zig`, file buffering in `stream_file.zig`, TLS in `stream_tls.zig`, HTTP framing and pool hooks in `stream_http.zig` (section 3) |
+| `src/runtime/std/io/terminal.zig` | `TerminalOutput`: an output-only terminal handle that answers the window size for `Stdout.size` / `Stderr.size` (section 3) |
+| `src/runtime/std/net/tcp.zig` | `OpenRequest` (name lookup, connect and listen attempts, timeout) and `Listener` (accepting connections) for `std/net` (section 4) |
+| `src/runtime/std/net/tls_glue.c` | The only code that calls mbedTLS: owns its sessions, configs, certificates and keys, behind a few `dusky_tls_*` functions (section 5) |
+| `src/runtime/std/net/tls.zig` | The `dusky_tls_*` functions and their `Status` codes, declared by hand |
+| `src/runtime/std/net/tls_layer.zig` | `TlsLayer` (a stream's TLS state), `ServerCertificate`, client configs (section 5) |
+| `src/runtime/std/net/trust_store.zig` | `TrustStore`: the system's root certificates, loaded once on libuv's thread pool (section 5) |
+| `src/runtime/std/http/http_glue.c` | The only code that calls llhttp: a response parser that records the head as offsets and copies decoded body bytes out, behind a few `dusky_http_*` functions (section 6) |
+| `src/runtime/std/http/http.zig` | The `dusky_http_*` functions and their `Status` codes, declared by hand, and the Zig mirror of `http::HttpError` |
+| `src/runtime/std/http/http_reader.zig` | `HttpReader` (a stream's current response: its parser and decoded body) (section 6) |
+| `src/runtime/std/http/connection_pool.zig` | `ConnectionPool`: idle HTTP connections by server, for reuse (section 6) |
+| `src/runtime/std/http/http_server.zig` | `ServerState`: an HTTP server's idle connections waiting for their next request (section 6) |
+| `src/runtime/std/compression/compression_job.zig` | `CompressionJob`: one big `compress` / `decompress` call on libuv's thread pool (section 8) |
+| `src/runtime/std/http/host_slots.zig` | `HostSlots`: connections in use per HTTP server, and the requests waiting for one (section 6) |
+| `src/runtime/std/compression/compression_glue.c` | The only code that calls zlib-ng (section 8) |
+| `src/runtime/std/compression/compression.zig` | The `dusky_zip_*` functions declared by hand, whole-buffer helpers and the compression stream table (section 8) |
+| `src/runtime/std/serialization/serialization_plan.zig` | The serialization plan format read by natives (section 13) |
+| `src/runtime/std/json/json_codec.zig` | The native JSON engine for `std/json`, driven by plans (section 13) |
+| `src/runtime/std/time/calendar.zig` | Converting between epoch milliseconds and calendar fields, in wide integers (section 9) |
+| `src/runtime/std/time/time_format.zig` | ISO text and custom patterns (`PatternFormatter`) (section 9) |
+| `src/runtime/std/time/timezone.zig` | The zone `Registry` on the VM and the TZif reader (`Rules`) (section 9) |
+| `src/runtime/std/time/timezone_recurrence.zig` | A zone's recurring future rule (section 9) |
+| `src/runtime/std/time/time_error.zig` | The Zig mirror of `TimeError` (section 9) |
+| `src/runtime/std/time/timezone_job.zig` | `LocalJob`: finding the system's zone on libuv's thread pool (section 9) |
+| `src/runtime/std/time/timezone_glue.c` | Reading the Windows zone setting (section 9) |
+| `src/runtime/std/os/os.zig` | `OsError` and the platform check (section 10) |
+| `src/runtime/std/os/signal.zig` | Signal subscriptions (section 10) |
+| `src/runtime/std/random/random.zig` | The engine type, the Zig mirror of `RandomError` and the drawing helpers (section 11) |
+| `src/runtime/std/path/path.zig` | Path rules for each system, over Zig's `std.fs.path` |
+| `src/runtime/std/process/process.zig` | `Process` records, captured runs and the `PATH` lookup job (section 12) |
+| `src/runtime/std/process/process_glue.c` | Filling libuv's spawn options (section 12) |
+| `src/runtime/std/sqlite/sqlite_api.zig` | SQLite's C API, declared by hand (no `@cImport`) (section 15) |
+| `src/runtime/std/sqlite/sqlite.zig` | `Databases` (the connection table on the event loop), `Connection` and its queue of `Operation`s run on a worker pool (section 15) |
+| `src/runtime/builtins/std/*.dsk`, `src/runtime/std/*/bindings.zig` | Each module's Dusky code and natives |
 
 Every module is a `.dsk` file with the Dusky side (structs, methods, functions written in Dusky) and a `.zig` file with its natives and `bindings` (see [vm-internals.md](vm-internals.md) section 7.3). Natives that wait park the calling task and are woken from libuv callbacks ([vm-internals.md](vm-internals.md) section 11.3).
 
 ## 2. fs jobs
 
-Every `std/fs` call is one `FsJob` (`src/runtime/io/fs/fs_job.zig`), run with `uv_queue_work` on libuv's thread pool:
+Every `std/fs` call is one `FsJob` (`src/runtime/std/fs/fs_job.zig`), run with `uv_queue_work` on libuv's thread pool:
 
 1. The native copies its paths (NUL-terminated) and, for writes, the bytes out of the GC heap into the job, since the GC moves objects. `EventLoop.startFsJob` queues the job, counts it in `pending_operations`, and the native parks.
 2. `onFsJobWork` runs on a pool thread. It calls `FsJob.runOnPoolThread`, which makes the blocking calls back to back as **synchronous** `uv_fs_*` calls (no callback), so libuv still handles the platform differences. `fs::read` is one job doing open, fstat (a size hint), read until EOF, close and the UTF-8 check. Recursive `make_dir` and `delete` loop inside the same job. One job means one round trip through the pool per Dusky call, where the usual chain of async libuv requests would take one per step. libuv's sync fs calls don't register with the loop, so they're safe from a pool thread.
@@ -61,7 +61,7 @@ Every `std/fs` call is one `FsJob` (`src/runtime/io/fs/fs_job.zig`), run with `u
 
 ## 3. Streams (stdin, TCP connections and files)
 
-`io::stdin()` calls `EventLoop.openStdin`, which opens a `Stream` (`src/runtime/io/stream/stream.zig`) on the first call and returns its stream id. Streams, listeners and certificates live in `SlotTable`s (`tasks/loop/slot_table.zig`), and the Dusky side refers to them by id (`stream_id`, `listener_id`, `certificate_id`): an id is the slot index in its low 32 bits and the slot's version above, bumped when the slot is freed, so closed slots are reused without an old id ever reaching the new occupant (it finds nothing and fails with `Closed`). The Dusky value (`io::Stdin`) only holds that id in its file-only `stream_id` field, and the `io::Stdin` methods are Dusky code calling file-only natives with it. The fd is `VM.stdin_fd` (0 unless a test passes a pipe or a file). `uv_guess_handle` picks the kind:
+`io::stdin()` calls `EventLoop.openStdin`, which opens a `Stream` (`src/runtime/std/io/stream.zig`) on the first call and returns its stream id. Streams, listeners and certificates live in `SlotTable`s (`tasks/loop/slot_table.zig`), and the Dusky side refers to them by id (`stream_id`, `listener_id`, `certificate_id`): an id is the slot index in its low 32 bits and the slot's version above, bumped when the slot is freed, so closed slots are reused without an old id ever reaching the new occupant (it finds nothing and fails with `Closed`). The Dusky value (`io::Stdin`) only holds that id in its file-only `stream_id` field, and the `io::Stdin` methods are Dusky code calling file-only natives with it. The fd is `VM.stdin_fd` (0 unless a test passes a pipe or a file). `uv_guess_handle` picks the kind:
 
 | Kind | Opened as | Reads with |
 |---|---|---|
@@ -95,7 +95,7 @@ A `Stream` lives in C memory: the bytes read so far (a byte array and a read off
 
 ## 4. TCP
 
-`std/net` (`src/runtime/builtins/std/net.dsk` + `net.zig`) keeps the same shape as stdin: `net::TcpConn` holds a stream id and `net::TcpListener` a listener id in a file-only field, and their methods call file-only natives. A connection is a `tcp` `Stream` in `EventLoop.streams`, so it reuses the stream reads and writes (`net.zig` binds its `~stream_*` externs to the natives in `io.zig`). Listeners have their own table, `EventLoop.listeners`. Both tables are released at exit.
+`std/net` (`src/runtime/std/net/net.dsk` + `net.zig`) keeps the same shape as stdin: `net::TcpConn` holds a stream id and `net::TcpListener` a listener id in a file-only field, and their methods call file-only natives. A connection is a `tcp` `Stream` in `EventLoop.streams`, so it reuses the stream reads and writes (`net.zig` binds its `~stream_*` externs to the natives in `io.zig`). Listeners have their own table, `EventLoop.listeners`. Both tables are released at exit.
 
 **Opening.** `tcp_connect` and `tcp_listen` both create an `OpenRequest`:
 
@@ -203,7 +203,7 @@ Writes go to `Stream.pending_output` (`writeFile`); when it reaches 64 KiB, or o
 
 ## 12. Child processes
 
-**Records.** `io/process/process.zig` keeps a `Process` per child in `EventLoop.processes`, a `SlotTable`; a record's process id is its `id`, so a stale id never reaches a later child. The record holds the libuv process handle and two optional timers (a lifetime timer shared by `run` and `start`, and a wait timer for `Child.wait`), the capture pipes or pipe stream ids (`pipe_stream_ids`), the exit status, and at most one waiting task. `process_glue.c` fills libuv's spawn options (stdio modes and pipes) against libuv's own headers, so Dusky doesn't mirror that platform-specific struct; the process handle itself stays opaque, sized with `uv_handle_size`.
+**Records.** `std/process/process.zig` keeps a `Process` per child in `EventLoop.processes`, a `SlotTable`; a record's process id is its `id`, so a stale id never reaches a later child. The record holds the libuv process handle and two optional timers (a lifetime timer shared by `run` and `start`, and a wait timer for `Child.wait`), the capture pipes or pipe stream ids (`pipe_stream_ids`), the exit status, and at most one waiting task. `process_glue.c` fills libuv's spawn options (stdio modes and pipes) against libuv's own headers, so Dusky doesn't mirror that platform-specific struct; the process handle itself stays opaque, sized with `uv_handle_size`.
 
 **Launching.** The natives check the arguments, folder and environment and copy them into an arena of C memory, since the GC moves objects. A program given as a path is spawned at once with `uv_spawn`. A bare name is looked up on the parent's `PATH`. The native builds the candidate paths, and an `ExecutableLookup` job checks them on libuv's thread pool (`uv_fs_access` and `uv_fs_stat`, like an fs job) while the task waits. The job owns the arena, and its done callback spawns the child on the loop thread. Each candidate records whether its `PATH` entry was absolute; when the first match comes from an empty or relative entry (resolved against the child's folder), the done callback fails with `RelativePath` instead of spawning. The path it found is what gets spawned, so a child environment with a different `PATH` can't change the lookup. On Windows, `.bat` and `.cmd` programs are refused before any lookup, comparing the extension after trailing dots and spaces are trimmed, since Windows drops them from file names. A failed `uv_spawn` still closes its handle asynchronously, so the native's failure path polls the loop once to run those closes; a loop of failing launches then doesn't pile up memory.
 

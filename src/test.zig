@@ -119,7 +119,7 @@ test "json: typed values, containers, enums, unions, defaults and recursion" {
 test "json: native entry points reject invalid UTF-8" {
     const value = @import("runtime/value.zig");
     const VM = @import("runtime/vm.zig").VM;
-    const json = @import("runtime/json_codec.zig");
+    const json = @import("runtime/std/json/json_codec.zig");
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
@@ -253,8 +253,8 @@ test "process: private construction and native access" {
 test "process: failed launches release native records before returning" {
     const VM = @import("runtime/vm.zig").VM;
     const value = @import("runtime/value.zig");
-    const native = @import("runtime/builtins/std/process.zig");
-    const ProcessError = @import("runtime/io/process/process.zig").ProcessError;
+    const native = @import("runtime/std/process/bindings.zig");
+    const ProcessError = @import("runtime/std/process/process.zig").ProcessError;
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
@@ -312,7 +312,7 @@ test "random: generator mutation and visibility" {
 }
 
 test "random: fixed engine, sampling vectors and non-consuming fast paths" {
-    const random = @import("runtime/random.zig");
+    const random = @import("runtime/std/random/random.zig");
     var engine = random.seeded(0);
     const expected = [_]u64{ 0x53175d61490b23df, 0x61da6f3dc380d507, 0x5c0fdf91ec9a7bfc };
     for (expected) |word| {
@@ -334,8 +334,8 @@ test "random: fixed engine, sampling vectors and non-consuming fast paths" {
 }
 
 test "random: secure source failures never fall back to ordinary randomness" {
-    const native = @import("runtime/builtins/std/random.zig");
-    const RandomError = @import("runtime/random.zig").RandomError;
+    const native = @import("runtime/std/random/bindings.zig");
+    const RandomError = @import("runtime/std/random/random.zig").RandomError;
     const value = @import("runtime/value.zig");
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
@@ -406,8 +406,8 @@ const RandomSourceProbe = struct {
 };
 
 test "random: lazy seeding is per VM and fast paths need no I/O" {
-    const native = @import("runtime/builtins/std/random.zig");
-    const random = @import("runtime/random.zig");
+    const native = @import("runtime/std/random/bindings.zig");
+    const random = @import("runtime/std/random/random.zig");
     const value = @import("runtime/value.zig");
     const VM = @import("runtime/vm.zig").VM;
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
@@ -477,7 +477,7 @@ test "path: lexical components, normalization and explicit bases" {
 test "path: GC moves input strings and arrays during native result allocation" {
     try runCase("gc-path.dsk");
     const value = @import("runtime/value.zig");
-    const path = @import("runtime/builtins/std/path.zig");
+    const path = @import("runtime/std/path/bindings.zig");
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
@@ -508,7 +508,7 @@ test "path: argument types" {
 }
 
 test "path: POSIX and Windows lexical semantics independent of host" {
-    const path = @import("runtime/path.zig");
+    const path = @import("runtime/std/path/path.zig");
     const posix = path.Paths(.posix);
     const windows = path.Paths(.windows);
     const allocator = testing.allocator;
@@ -832,7 +832,7 @@ test "time: local snapshot survives environment changes and failed discoveries c
     try testing.expectEqualStrings("unavailable\nAmerica/New_York\nAmerica/New_York\n", output.written());
     const object_count = vm.heap.object_count;
     var args: [0]@import("runtime/value.zig").Value = .{};
-    const native = @import("runtime/builtins/std/time.zig").bindings.get("local_timezone_id").?.native;
+    const native = @import("runtime/std/time/bindings.zig").bindings.get("local_timezone_id").?.native;
     const cached = try native(&vm, &args);
     try testing.expect(!cached.has_failed and !cached.is_parked);
     try testing.expectEqual(identifier, cached.value.int64);
@@ -895,7 +895,7 @@ test "time: clocks and tasks" {
 }
 
 test "time: wall milliseconds handle fractions, pre-epoch times and integer limits" {
-    const time = @import("runtime/builtins/std/time.zig");
+    const time = @import("runtime/std/time/bindings.zig");
     try testing.expectEqual(@as(i64, 0), try time.wallMillisecondsFromNanoseconds(0));
     try testing.expectEqual(@as(i64, 0), try time.wallMillisecondsFromNanoseconds(std.time.ns_per_ms - 1));
     try testing.expectEqual(@as(i64, 1), try time.wallMillisecondsFromNanoseconds(std.time.ns_per_ms));
@@ -911,7 +911,7 @@ test "time: wall milliseconds handle fractions, pre-epoch times and integer limi
 }
 
 test "time: monotonic readings use checked integer conversion" {
-    const time = @import("runtime/builtins/std/time.zig");
+    const time = @import("runtime/std/time/bindings.zig");
     try testing.expectEqual(@as(i64, 0), try time.monotonicNanosecondsFromReading(0));
     try testing.expectEqual(std.math.maxInt(i64), try time.monotonicNanosecondsFromReading(std.math.maxInt(i64)));
     try testing.expectError(error.ClockOutOfRange, time.monotonicNanosecondsFromReading(@as(i96, std.math.maxInt(i64)) + 1));
@@ -925,7 +925,7 @@ test "time: natives read clocks without a task, event loop or GC allocations" {
     const program = try dusky.compile("func main() -> void end");
     var vm = @import("runtime/vm.zig").VM.init(&program, .{}, testing.io);
     defer vm.deinit();
-    const time = @import("runtime/builtins/std/time.zig");
+    const time = @import("runtime/std/time/bindings.zig");
     const host_wall = std.Io.Clock.real.now(testing.io).toMilliseconds();
     var args: [0]@import("runtime/value.zig").Value = .{};
     const wall = try time.bindings.get("now_ms").?.native(&vm, &args);
@@ -1222,7 +1222,7 @@ test "resources: a collection keeps moved owners and reports the ones nobody cop
 }
 
 test "compression: the stream table reuses slots and rejects stale ids" {
-    const compression = @import("runtime/io/compression/compression.zig");
+    const compression = @import("runtime/std/compression/compression.zig");
     const EventLoop = @import("runtime/tasks/event_loop.zig").EventLoop;
     var event_loop: EventLoop = .{ .allocator = testing.allocator };
     defer event_loop.deinit();
@@ -5414,20 +5414,20 @@ fn expectExternsMatchBindings(source: []const u8, bindings: *const @import("runt
 
 test "builtins: each native error enum matches its error set, names and order" {
     const dusky = @import("dusky.zig");
-    try expectErrorEnumsMatchSets(dusky.stdSource("process"), @import("runtime/builtins/std/process.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusky.stdSource("random"), @import("runtime/builtins/std/random.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusky.stdSource("path"), @import("runtime/builtins/std/path.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusky.stdSource("os"), @import("runtime/builtins/std/os.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusky.stdSource("math"), @import("runtime/builtins/std/math.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusky.stdSource("array"), @import("runtime/builtins/std/array.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusky.stdSource("string"), @import("runtime/builtins/std/string.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusky.stdSource("fs"), @import("runtime/builtins/std/fs.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusky.stdSource("url"), @import("runtime/builtins/std/url.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusky.stdSource("http"), @import("runtime/builtins/std/http.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusky.stdSource("json"), @import("runtime/builtins/std/json.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusky.stdSource("time"), @import("runtime/builtins/std/time.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusky.stdSource("buffer"), @import("runtime/builtins/std/buffer.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusky.stdSource("compression"), @import("runtime/builtins/std/compression.zig").error_sets);
+    try expectErrorEnumsMatchSets(dusky.stdSource("process"), @import("runtime/std/process/bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(dusky.stdSource("random"), @import("runtime/std/random/bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(dusky.stdSource("path"), @import("runtime/std/path/bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(dusky.stdSource("os"), @import("runtime/std/os/bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(dusky.stdSource("math"), @import("runtime/std/math/bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(dusky.stdSource("array"), @import("runtime/std/array/bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(dusky.stdSource("string"), @import("runtime/std/string/bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(dusky.stdSource("fs"), @import("runtime/std/fs/bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(dusky.stdSource("url"), @import("runtime/std/url/bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(dusky.stdSource("http"), @import("runtime/std/http/bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(dusky.stdSource("json"), @import("runtime/std/json/bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(dusky.stdSource("time"), @import("runtime/std/time/bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(dusky.stdSource("buffer"), @import("runtime/std/buffer/bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(dusky.stdSource("compression"), @import("runtime/std/compression/bindings.zig").error_sets);
 }
 
 fn findErrorSet(root: @import("compiler/ast.zig").Root, name: []const u8) ?@import("compiler/ast.zig").ErrorSetStmt {
@@ -5461,7 +5461,7 @@ test "array index out of bounds is a runtime error" {
     try runCaseRuntimeError("array-store-negative-index.dsk", error.ArrayOutOfBounds);
 }
 
-const tls = @import("runtime/io/net/tls.zig");
+const tls = @import("runtime/std/net/tls.zig");
 
 fn readTlsFixture(allocator: std.mem.Allocator, name: []const u8) ![]u8 {
     const path = try std.fmt.allocPrint(allocator, "test/fixtures/tls/{s}", .{name});
@@ -5595,7 +5595,7 @@ test "tls: a certificate whose key doesn't match, or that isn't PEM, is invalid"
     try testing.expectEqual(tls.Status.invalid, status);
 }
 
-const http = @import("runtime/io/http/http.zig");
+const http = @import("runtime/std/http/http.zig");
 
 const ParsedResponse = struct {
     status: c_int,
@@ -5985,8 +5985,8 @@ test "compression security: bounded reader refill, inline budget pool offload, z
 }
 
 test "http reader: decodeBody clamps output room to limit" {
-    const compression = @import("runtime/io/compression/compression.zig");
-    const HttpReader = @import("runtime/io/http/http_reader.zig").HttpReader;
+    const compression = @import("runtime/std/compression/compression.zig");
+    const HttpReader = @import("runtime/std/http/http_reader.zig").HttpReader;
     const raw_zeros = try testing.allocator.alloc(u8, 256 * 1024);
     defer testing.allocator.free(raw_zeros);
     @memset(raw_zeros, 0);

@@ -5,7 +5,7 @@ const tt = @import("type_table.zig");
 const bc = @import("../runtime/bytecode.zig");
 const native = @import("../runtime/builtins/native.zig");
 const err = @import("compile_error.zig");
-const serialization_plan = @import("../runtime/serialization_plan.zig");
+const serialization_plan = @import("../runtime/std/serialization/serialization_plan.zig");
 
 pub const BytecodeGen = struct {
     const Self = @This();

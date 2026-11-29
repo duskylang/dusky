@@ -106,13 +106,13 @@ fn linkRuntimeLibraries(b: *std.Build, module: *std.Build.Module, libraries: Run
     module.linkLibrary(libraries.zlib_ng);
     module.linkLibrary(libraries.sqlite);
     const flags = &[_][]const u8{ "-std=c99", "-fno-strict-aliasing" };
-    module.addCSourceFile(.{ .file = b.path("src/runtime/io/net/tls_glue.c"), .flags = flags });
-    module.addCSourceFile(.{ .file = b.path("src/runtime/io/http/http_glue.c"), .flags = flags });
-    module.addCSourceFile(.{ .file = b.path("src/runtime/io/time/timezone_glue.c"), .flags = flags });
+    module.addCSourceFile(.{ .file = b.path("src/runtime/std/net/tls_glue.c"), .flags = flags });
+    module.addCSourceFile(.{ .file = b.path("src/runtime/std/http/http_glue.c"), .flags = flags });
+    module.addCSourceFile(.{ .file = b.path("src/runtime/std/time/timezone_glue.c"), .flags = flags });
     if (module.resolved_target.?.result.os.tag == .windows) {
         module.linkSystemLibrary("advapi32", .{});
     }
-    module.addCSourceFile(.{ .file = b.path("src/runtime/io/process/process_glue.c"), .flags = flags });
-    module.addCSourceFile(.{ .file = b.path("src/runtime/io/compression/compression_glue.c"), .flags = flags });
-    module.addCSourceFile(.{ .file = b.path("src/runtime/io/fs/fs_glue.c"), .flags = flags });
+    module.addCSourceFile(.{ .file = b.path("src/runtime/std/process/process_glue.c"), .flags = flags });
+    module.addCSourceFile(.{ .file = b.path("src/runtime/std/compression/compression_glue.c"), .flags = flags });
+    module.addCSourceFile(.{ .file = b.path("src/runtime/std/fs/fs_glue.c"), .flags = flags });
 }

@@ -9,7 +9,7 @@ const SemaAnalyzer = sema.SemaAnalyzer;
 const VM = vm.VM;
 const hash_seed = @import("runtime/hash_seed.zig");
 const CliErrorReporter = @import("cli_error.zig").CliErrorReporter;
-pub const Stdio = @import("runtime/io/stdio.zig").Stdio;
+pub const Stdio = @import("runtime/std/io/stdio.zig").Stdio;
 
 pub const prelude_src = @embedFile("runtime/builtins/prelude.dsk");
 

@@ -469,6 +469,11 @@ pub const CompileErrorReporter = struct {
         return error.WhenNotExhaustive;
     }
 
+    pub fn unreachableCode(self: *Self, loc: Loc) CompileError {
+        self.log("Unreachable code: the statement before it always leaves the block (return, break, continue or a loop that never ends)", loc);
+        return error.UnreachableCode;
+    }
+
     pub fn whenUselessElse(self: *Self, loc: Loc) CompileError {
         self.log("else is never reached: every case is already handled", loc);
         return error.WhenUselessElse;
@@ -1230,6 +1235,7 @@ pub const CompileError = error{
     TooManyUnionVariants,
     WhenNotExhaustive,
     WhenUselessElse,
+    UnreachableCode,
     WhenDuplicateCase,
     WhenInvalidCase,
     CantCompare,

@@ -1554,7 +1554,11 @@ pub const SemaAnalyzer = struct {
         try self.defer_scopes.append(self.allocator, .{});
         defer _ = self.defer_scopes.pop();
 
+        var is_leaving = false;
         for (block.statements.items, 0..) |stmt, statement_index| {
+            if (is_leaving) {
+                return self.err_reporter.unreachableCode(stmt.loc);
+            }
             const is_value_tail = result != null and statement_index + 1 == block.statements.items.len;
             if (is_value_tail and stmt.data == .expression) {
                 try instructions.append(self.allocator, try self.visitBranchTail(&stmt, result.?));
@@ -1578,10 +1582,9 @@ pub const SemaAnalyzer = struct {
                 .for_capture => ir.Instruction{ .block = try self.visitForCaptureStmt(&stmt) },
             };
 
-            if (instruction) |i| {
-                try instructions.append(self.allocator, i);
-            }
-            if (result != null and isBlockLeaving(instructions.items)) break;
+            const i = instruction orelse continue;
+            try instructions.append(self.allocator, i);
+            is_leaving = isBlockLeaving(&.{i});
         }
         if (!isBlockLeaving(instructions.items)) {
             try instructions.appendSlice(self.allocator, try self.deferredCleanup(self.defer_scopes.items.len - 1, false));
@@ -5990,37 +5993,39 @@ pub const SemaAnalyzer = struct {
         const plan = try self.planIndex(type_id, self.derive_schema, "", loc);
         const variants = self.serialization_plans.items[plan].shape.enumeration;
         try self.emit(out, "let index = try reader.read_variant({d})\n", .{plan});
-        if (variants.len > 0) {
-            try out.appendSlice(self.allocator, "when index\n");
-            for (variants, 0..) |variant, i| {
-                try self.emit(out, "{d} then\nreturn {s}.{s}\nend\n", .{ i, type_text, variant.declared_name });
-            }
-            try out.appendSlice(self.allocator, "else then\nreturn SerializationError.UnknownVariant\nend\nend\n");
+        if (variants.len == 0) {
+            try out.appendSlice(self.allocator, "return SerializationError.UnknownVariant\n");
+            return;
         }
-        try out.appendSlice(self.allocator, "return SerializationError.UnknownVariant\n");
+        try out.appendSlice(self.allocator, "when index\n");
+        for (variants, 0..) |variant, i| {
+            try self.emit(out, "{d} then\nreturn {s}.{s}\nend\n", .{ i, type_text, variant.declared_name });
+        }
+        try out.appendSlice(self.allocator, "else then\nreturn SerializationError.UnknownVariant\nend\nend\n");
     }
     fn emitUnionDecode(self: *Self, out: *std.ArrayList(u8), type_id: tt.TypeId, type_text: []const u8, loc: err.Loc) CompileError!void {
         const tagged = self.type_table.getTypePtrById(type_id).kind.@"union";
         const plan = try self.planIndex(type_id, self.derive_schema, "", loc);
         const variants = self.serialization_plans.items[plan].shape.tagged_union;
         try self.emit(out, "let index = try reader.begin_union({d})\n", .{plan});
-        if (variants.len > 0) {
-            try out.appendSlice(self.allocator, "when index\n");
-            for (variants, 0..) |variant, i| {
-                const payload_type = tagged.variants.get(variant.declared_name).?;
-                try self.emit(out, "{d} then\n", .{i});
-                if (self.type_table.getTypePtrById(payload_type).is_nullable) {
-                    try self.emit(out, "let mut payload: {s} = null\n", .{try self.derivedTypeText(payload_type, loc)});
-                    try self.emitDecodeInto(out, "payload", payload_type, loc);
-                    try self.emit(out, "let result = {s}({s} = payload)\n", .{ type_text, variant.declared_name });
-                } else {
-                    try self.emit(out, "let result = {s}({s} = {s})\n", .{ type_text, variant.declared_name, try self.decodeExpression(payload_type, loc) });
-                }
-                try out.appendSlice(self.allocator, "try reader.end_union()\nreturn result\nend\n");
-            }
-            try out.appendSlice(self.allocator, "else then\nreturn SerializationError.UnknownVariant\nend\nend\n");
+        if (variants.len == 0) {
+            try out.appendSlice(self.allocator, "return SerializationError.UnknownVariant\n");
+            return;
         }
-        try out.appendSlice(self.allocator, "return SerializationError.UnknownVariant\n");
+        try out.appendSlice(self.allocator, "when index\n");
+        for (variants, 0..) |variant, i| {
+            const payload_type = tagged.variants.get(variant.declared_name).?;
+            try self.emit(out, "{d} then\n", .{i});
+            if (self.type_table.getTypePtrById(payload_type).is_nullable) {
+                try self.emit(out, "let mut payload: {s} = null\n", .{try self.derivedTypeText(payload_type, loc)});
+                try self.emitDecodeInto(out, "payload", payload_type, loc);
+                try self.emit(out, "let result = {s}({s} = payload)\n", .{ type_text, variant.declared_name });
+            } else {
+                try self.emit(out, "let result = {s}({s} = {s})\n", .{ type_text, variant.declared_name, try self.decodeExpression(payload_type, loc) });
+            }
+            try out.appendSlice(self.allocator, "try reader.end_union()\nreturn result\nend\n");
+        }
+        try out.appendSlice(self.allocator, "else then\nreturn SerializationError.UnknownVariant\nend\nend\n");
     }
     fn emitFieldDecode(self: *Self, out: *std.ArrayList(u8), target: []const u8, type_id: tt.TypeId, proxy: ?usize, loc: err.Loc) CompileError!void {
         const index = proxy orelse return self.emitDecodeInto(out, target, type_id, loc);

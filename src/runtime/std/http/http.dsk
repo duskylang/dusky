@@ -882,7 +882,6 @@ func ~send(target: url::Url, exchange: Exchange) -> HttpError!Opened
         stream_hold_host_slot(stream_id, host)
         return try exchange_on(stream_id, target, exchange, key)
     end
-    return HttpError.Other
 end
 
 func ~pool_key_of(target: url::Url, exchange: Exchange) -> string

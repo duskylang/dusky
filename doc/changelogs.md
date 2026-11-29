@@ -6,6 +6,7 @@
 
 - A `for true` loop without a `break` counts as returning, so a function whose last statement is such a loop no longer needs a `return` after it
 - Members of structs, enums and unions must follow the documented order: static fields, then fields or variants, then `schema` sections, then methods. A member out of order is a syntax error naming the two kinds of member
+- Code after a statement that always leaves its block (`return`, `break`, `continue`, an `if` or `when` whose branches all leave, an endless `for true`) is a compile error (`UnreachableCode`)
 
 ### Fixes
 

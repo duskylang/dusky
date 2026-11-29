@@ -4439,6 +4439,26 @@ test "endless loop with break is not a function return" {
     try runCaseError("sema/endless-loop-with-break-is-not-return.dsk", error.InvalidReturnType);
 }
 
+test "sema error: unreachable code after return" {
+    try runCaseError("sema/unreachable-after-return.dsk", error.UnreachableCode);
+}
+
+test "sema error: unreachable code after if else returns" {
+    try runCaseError("sema/unreachable-after-if-else-returns.dsk", error.UnreachableCode);
+}
+
+test "sema error: unreachable code after break" {
+    try runCaseError("sema/unreachable-after-break.dsk", error.UnreachableCode);
+}
+
+test "sema error: unreachable code after endless loop" {
+    try runCaseError("sema/unreachable-after-endless-loop.dsk", error.UnreachableCode);
+}
+
+test "sema error: unreachable code in conditional expression" {
+    try runCaseError("sema/unreachable-in-conditional-expression.dsk", error.UnreachableCode);
+}
+
 test "for-capture" {
     try runCase("for-capture.dsk");
 }

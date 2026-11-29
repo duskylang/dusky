@@ -107,7 +107,6 @@ func is_circle(s: Shape) -> bool
         circle: _ then return true end
         else then return false end
     end
-    return false
 end
 
 func maybe_color(c: ?Color) -> int

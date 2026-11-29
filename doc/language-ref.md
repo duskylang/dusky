@@ -982,6 +982,8 @@ func first_even(values: []int) -> int
 end
 ```
 
+A statement after one that always leaves the block (a `return`, `break` or `continue`, an `if` or `when` whose branches all leave, or a `for true` loop without a `break`) can never run, and is an error (`UnreachableCode`).
+
 ### Inline return
 
 A function whose body is a single expression can be written on one line. Its return type is inferred.

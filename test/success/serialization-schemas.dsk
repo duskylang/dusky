@@ -140,7 +140,6 @@ struct JsonReader
             end
             self.skip_value()
         end
-        return -1
     end
 
     func missing_field(mut self: @, fields: int, index: int) -> serialization::SerializationError!void

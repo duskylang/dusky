@@ -27,7 +27,12 @@ pub fn main(init: std.process.Init) !u8 {
 
     const is_version_request = args.len >= 2 and std.mem.eql(u8, args[1], "--version");
     if (is_version_request) {
-        printVersion(&stdio);
+        writeVersion(&stdio) catch |failure| {
+            if (failure == error.BrokenPipe) {
+                exitAfterBrokenPipe();
+            }
+            std.process.exit(1);
+        };
         return 0;
     }
 
@@ -47,15 +52,6 @@ pub fn main(init: std.process.Init) !u8 {
     };
     try stderr_file_writer.interface.flush();
     return dusky_c.exit_code;
-}
-
-fn printVersion(stdio: *Stdio) void {
-    writeVersion(stdio) catch |failure| {
-        if (failure == error.BrokenPipe) {
-            exitAfterBrokenPipe();
-        }
-        std.process.exit(1);
-    };
 }
 
 fn writeVersion(stdio: *Stdio) !void {

@@ -39,11 +39,11 @@
 - Support `orelse return`, `orelse break`, and `orelse continue` to unwrap nullable values and exit early when they are `null`
 
 ## Version 0.19 - Kageyama
-- std::dusky (compiler front-end expose read-only apis)
+- Bytecode file generation + caching (Each compilation step)
 - Building a single binary
+- std::dusky (compiler front-end expose read-only apis)
 - Code Formatter
 - Package Manager
-- Bytecode file generation + caching (Each compilation step)
 
 ## Version 0.20 - Shouyou
 - Native SQL Support:
@@ -52,6 +52,10 @@
 - Improve VM Performance
 - Improve memory usage
   - Special look at compiler phase
+
+## Version 0.21 - Gon Freecs
+- Test suite platform
+- Auto gen docs
 
 ## Backlog
 

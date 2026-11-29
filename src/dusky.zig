@@ -16,30 +16,20 @@ pub const prelude_src = @embedFile("runtime/builtins/prelude.dsk");
 
 pub const parse = modules.ModuleLoader.parse;
 
-pub fn stdSource(path: []const u8) []const u8 {
-    return @import("runtime/builtins/std.zig").find(path).?.source;
-}
-
-pub fn prepareProcess(io: std.Io) void {
-    openMissingStandardFiles();
-    raiseOpenFileLimit();
-    enableTerminalEscapeCodes(io);
-}
-
-pub const EntryFile = struct {
-    project_root: []const u8 = ".",
-    module_path: []const u8 = "",
-
-    pub fn fromPath(file_path: []const u8) EntryFile {
-        return .{
-            .project_root = std.fs.path.dirname(file_path) orelse ".",
-            .module_path = std.fs.path.stem(file_path),
-        };
-    }
-};
-
 pub const Dusky = struct {
     const Self = @This();
+
+    pub const EntryFile = struct {
+        project_root: []const u8 = ".",
+        module_path: []const u8 = "",
+
+        pub fn fromPath(file_path: []const u8) EntryFile {
+            return .{
+                .project_root = std.fs.path.dirname(file_path) orelse ".",
+                .module_path = std.fs.path.stem(file_path),
+            };
+        }
+    };
 
     allocator: std.mem.Allocator,
     stdio: Stdio = .{},
@@ -100,6 +90,12 @@ pub const Dusky = struct {
         self.exit_code = v.exit_code;
     }
 };
+
+pub fn prepareProcess(io: std.Io) void {
+    openMissingStandardFiles();
+    raiseOpenFileLimit();
+    enableTerminalEscapeCodes(io);
+}
 
 fn openMissingStandardFiles() void {
     if (builtin.os.tag == .windows) return;

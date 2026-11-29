@@ -1,7 +1,7 @@
 const std = @import("std");
 const testing = std.testing;
 const Dusky = @import("dusky.zig").Dusky;
-const EntryFile = @import("dusky.zig").EntryFile;
+const EntryFile = Dusky.EntryFile;
 const Stdio = @import("dusky.zig").Stdio;
 const ModuleLoader = @import("compiler/modules.zig").ModuleLoader;
 const Lexer = @import("compiler/lexer.zig").Lexer;
@@ -5413,21 +5413,24 @@ fn expectExternsMatchBindings(source: []const u8, bindings: *const @import("runt
 }
 
 test "builtins: each native error enum matches its error set, names and order" {
-    const dusky = @import("dusky.zig");
-    try expectErrorEnumsMatchSets(dusky.stdSource("process"), @import("runtime/std/process/process_bindings.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusky.stdSource("random"), @import("runtime/std/random/random_bindings.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusky.stdSource("path"), @import("runtime/std/path/path_bindings.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusky.stdSource("os"), @import("runtime/std/os/os_bindings.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusky.stdSource("math"), @import("runtime/std/math/math_bindings.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusky.stdSource("array"), @import("runtime/std/array/array_bindings.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusky.stdSource("string"), @import("runtime/std/string/string_bindings.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusky.stdSource("fs"), @import("runtime/std/fs/fs_bindings.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusky.stdSource("url"), @import("runtime/std/url/url_bindings.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusky.stdSource("http"), @import("runtime/std/http/http_bindings.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusky.stdSource("json"), @import("runtime/std/json/json_bindings.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusky.stdSource("time"), @import("runtime/std/time/time_bindings.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusky.stdSource("buffer"), @import("runtime/std/buffer/buffer_bindings.zig").error_sets);
-    try expectErrorEnumsMatchSets(dusky.stdSource("compression"), @import("runtime/std/compression/compression_bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(stdSource("process"), @import("runtime/std/process/process_bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(stdSource("random"), @import("runtime/std/random/random_bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(stdSource("path"), @import("runtime/std/path/path_bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(stdSource("os"), @import("runtime/std/os/os_bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(stdSource("math"), @import("runtime/std/math/math_bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(stdSource("array"), @import("runtime/std/array/array_bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(stdSource("string"), @import("runtime/std/string/string_bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(stdSource("fs"), @import("runtime/std/fs/fs_bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(stdSource("url"), @import("runtime/std/url/url_bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(stdSource("http"), @import("runtime/std/http/http_bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(stdSource("json"), @import("runtime/std/json/json_bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(stdSource("time"), @import("runtime/std/time/time_bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(stdSource("buffer"), @import("runtime/std/buffer/buffer_bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(stdSource("compression"), @import("runtime/std/compression/compression_bindings.zig").error_sets);
+}
+
+fn stdSource(path: []const u8) []const u8 {
+    return @import("runtime/builtins/std.zig").find(path).?.source;
 }
 
 fn findErrorSet(root: @import("compiler/ast.zig").Root, name: []const u8) ?@import("compiler/ast.zig").ErrorSetStmt {

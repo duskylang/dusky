@@ -23,7 +23,8 @@ How the standard library's modules work inside the runtime: fs jobs on libuv's t
 | `src/runtime/std/compression/compression_job.zig` | `CompressionJob`: one big `compress` / `decompress` call on the compression worker pool (section 8) |
 | `src/runtime/std/http/host_slots.zig` | `HostSlots`: connections in use per HTTP server, and the requests waiting for one (section 6) |
 | `src/runtime/std/compression/compression_glue.c` | The only code that calls zlib-ng (section 8) |
-| `src/runtime/std/compression/compression.zig` | `Compressions` (`EventLoop.compression`: the stream table and the worker pool), the `dusky_zip_*` functions declared by hand and the whole-buffer and stream helpers (section 8) |
+| `src/runtime/std/compression/compression_ev.zig` | `Compressions` (`EventLoop.compression`): the stream table and the worker pool (section 8) |
+| `src/runtime/std/compression/compression.zig` | The `dusky_zip_*` functions declared by hand and the whole-buffer and stream helpers (section 8) |
 | `src/runtime/std/serialization/serialization_plan.zig` | The serialization plan format read by natives (section 13) |
 | `src/runtime/std/json/json_codec.zig` | The native JSON engine for `std/json`, driven by plans (section 13) |
 | `src/runtime/std/time/calendar.zig` | Converting between epoch milliseconds and calendar fields, in wide integers (section 9) |

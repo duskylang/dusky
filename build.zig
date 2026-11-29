@@ -67,9 +67,23 @@ pub fn build(b: *std.Build) void {
     const fixture_step = b.step("process-fixture", "Build the process test helper");
     fixture_step.dependOn(&install_fixture.step);
 
+    const cli_tests = b.addTest(.{
+        .filters = test_filters,
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("test/cli_test.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    cli_tests.root_module.addImport("timezone_data", timezone_data);
+    cli_tests.root_module.addOptions("test_paths", fixture_paths);
+
     const run_tests = b.addRunArtifact(tests);
+    const run_cli_tests = b.addRunArtifact(cli_tests);
     const test_step = b.step("test", "Run tests");
     test_step.dependOn(&run_tests.step);
+    test_step.dependOn(&run_cli_tests.step);
 
     // clean
     const clean_step = b.step("clean", "Remove .zig-cache and zig-out");

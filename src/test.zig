@@ -5933,10 +5933,6 @@ test "http request parser: smuggling shapes, unknown methods and malformed heads
     }
 }
 
-test {
-    _ = @import("cli_test.zig");
-}
-
 test "cr phase 1: defer re-emission, return try errdefer, when gc, anonymous null aliasing, cyclic defaults" {
     try runCase("defer-reemit-and-tail-call.dsk");
     try runCase("struct-self-member-defaults.dsk");

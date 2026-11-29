@@ -231,7 +231,7 @@ pub const TypeTable = struct {
             .@"union" => |u| u.identifier,
             .slot => |s| s.identifier,
             .schema => |s| s.identifier,
-            .error_union => |eu| std.fmt.allocPrint(allocator, "{s}!{s}", .{ self.errorSetSyntaxName(eu.error_set), try self.syntaxName(eu.payload, allocator) }),
+            .error_union => |eu| std.fmt.allocPrint(allocator, "{s}!{s}", .{ try self.errorSetSyntaxName(eu.error_set, allocator), try self.syntaxName(eu.payload, allocator) }),
         };
     }
 
@@ -278,9 +278,7 @@ pub const TypeTable = struct {
                 return std.fmt.allocPrint(allocator, "{s}enum {s}", .{ prefix, e.identifier });
             },
             .error_union => |eu| {
-                const set = self.getTypePtrById(eu.error_set).kind.@"enum";
-                const set_name = if (set.error_set.?.kind == .inferred) "" else set.identifier;
-                return std.fmt.allocPrint(allocator, "{s}!{s}", .{ set_name, try self.name(eu.payload, allocator) });
+                return std.fmt.allocPrint(allocator, "{s}!{s}", .{ try self.errorSetSyntaxName(eu.error_set, allocator), try self.name(eu.payload, allocator) });
             },
             .@"union" => |u| {
                 return std.fmt.allocPrint(allocator, "{s}union {s}", .{ prefix, u.identifier });
@@ -319,9 +317,25 @@ pub const TypeTable = struct {
         return std.fmt.allocPrint(allocator, "Task[{s}, {s}]", .{ try self.syntaxName(task.payload, allocator), set.identifier });
     }
 
-    fn errorSetSyntaxName(self: *Self, error_set: TypeId) []const u8 {
+    fn errorSetSyntaxName(self: *Self, error_set: TypeId, allocator: std.mem.Allocator) error{OutOfMemory}![]const u8 {
         const set = self.getTypePtrById(error_set).kind.@"enum";
-        return if (set.error_set.?.kind == .inferred) "" else set.identifier;
+        if (set.error_set.?.kind != .inferred) return set.identifier;
+        return self.inferredErrorsText(set.error_set.?, allocator);
+    }
+
+    fn inferredErrorsText(self: *Self, error_set: *const ErrorSet, allocator: std.mem.Allocator) error{OutOfMemory}![]const u8 {
+        const ids = error_set.ids.keys();
+        if (ids.len == 0) return "";
+        var text: std.ArrayList(u8) = .empty;
+        try text.append(allocator, '(');
+        for (ids, 0..) |id, i| {
+            if (i > 0) {
+                try text.appendSlice(allocator, " | ");
+            }
+            try text.appendSlice(allocator, self.error_names.items[@intCast(id)]);
+        }
+        try text.append(allocator, ')');
+        return text.toOwnedSlice(allocator);
     }
 
     pub fn isErrorSet(self: *Self, id: TypeId) bool {

@@ -693,6 +693,11 @@ pub const SemaAnalyzer = struct {
 
     fn addErrorEdge(self: *Self, from: tt.TypeId, to: tt.TypeId, loc: err.Loc) !void {
         try self.error_edges.append(self.allocator, .{ .from = from, .to = to, .loc = loc, .module = self.module });
+        const to_set = self.errorSetOf(to);
+        if (to_set.kind != .inferred) return;
+        for (self.errorSetOf(from).ids.keys()) |id| {
+            try to_set.ids.put(self.allocator, id, {});
+        }
     }
 
     pub fn hoistDeclarations(self: *Self, root: *const ast.Root) !void {

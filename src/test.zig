@@ -4479,6 +4479,10 @@ test "sema error: inferred errors as value explicit slot" {
     try runCaseError("sema/inferred-errors-as-value-explicit-slot.dsk", error.InferredErrorsAsValue);
 }
 
+test "sema error: lambda with inferred errors doesn't fit a function type that can't fail" {
+    try runCaseError("sema/lambda-inferred-errors-func-type-mismatch.dsk", error.InvalidType);
+}
+
 test "for-capture" {
     try runCase("for-capture.dsk");
 }

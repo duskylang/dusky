@@ -5,7 +5,7 @@
     .minimum_zig_version = "0.16.0",
     .dependencies = .{
         .timezone_data = .{
-            .url = "https://github.com/duskylang/timezone-data/archive/refs/tags/v2026f.tar.gz",
+            .url = "https://github.com/duskylang/dusky-timezone-data/archive/refs/tags/v2026f.tar.gz",
             .hash = "dusky_timezone_data-2026.6.0-x6ST00K_BQAQa5a3gBwS0Dpr1hAIOIVwPvkVNoMb_fWk",
         },
         .libuv = .{

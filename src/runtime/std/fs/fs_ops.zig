@@ -254,8 +254,13 @@ fn writeWholeFile(self: *FsJob, open_mode: FsJob.OpenMode) void {
 }
 
 fn writeAtomicFile(self: *FsJob) void {
-    const dir = std.fs.path.dirname(self.path) orelse ".";
     const base = std.fs.path.basename(self.path);
+    const has_trailing_sep = self.path.len == 0 or std.fs.path.isSep(self.path[self.path.len - 1]);
+    if (base.len == 0 or has_trailing_sep) {
+        self.failure = .InvalidPath;
+        return;
+    }
+    const dir = std.fs.path.dirname(self.path) orelse ".";
     const flags = openFlags(.create_new, false);
     const request = self.fsRequest();
     var temp_path: ?[:0]u8 = null;
@@ -263,7 +268,7 @@ fn writeAtomicFile(self: *FsJob) void {
     var seed: u64 = @intFromPtr(self) ^ atomic_temp_seq.fetchAdd(1, .monotonic);
     for (0..16) |attempt| {
         seed = seed *% 6364136223846793005 +% 1442695040888963407 +% @as(u64, attempt);
-        const candidate = std.fmt.allocPrintSentinel(self.allocator, "{s}/.{s}.dusky-tmp-{x}", .{ dir, base, seed }, 0) catch {
+        const candidate = std.fmt.allocPrintSentinel(self.allocator, "{s}/.dusky-tmp-{x:0>16}", .{ dir, seed }, 0) catch {
             self.failure = .Other;
             return;
         };
@@ -290,7 +295,7 @@ fn writeAtomicFile(self: *FsJob) void {
             self.closeFile(file);
         }
         if (!has_renamed) {
-            _ = deleteFile(self, owned_temp.ptr);
+            unlinkIgnoringFailure(self, owned_temp.ptr);
         }
     }
 
@@ -583,6 +588,12 @@ fn deleteFile(self: *FsJob, path: [*:0]const u8) bool {
     if (status >= 0) return true;
     self.failure = failureFromStatus(status);
     return false;
+}
+
+fn unlinkIgnoringFailure(self: *FsJob, path: [*:0]const u8) void {
+    const request = self.fsRequest();
+    defer uv.uv_fs_req_cleanup(request);
+    _ = uv.uv_fs_unlink(self.loop, request, path, null);
 }
 
 fn renamePath(self: *FsJob) void {

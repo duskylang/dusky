@@ -151,6 +151,7 @@ pub const FsJob = struct {
             .open_file => result: {
                 const numbers = self.allocator.alloc(i64, 2) catch {
                     self.closeFile(self.file);
+                    self.file = -1;
                     break :result .{ .value = .{ .int64 = @intFromEnum(FsError.Other) }, .kind = .int64, .has_failed = true, .error_is_relative = true };
                 };
                 numbers[0] = self.file;
@@ -236,6 +237,9 @@ fn onDone(work: *uv.Request, _: c_int) callconv(.c) void {
     }
     const wake_result = job.takeWakeResult();
     job.scheduler.wake(job.task.?, wake_result) catch |failure| {
+        if (job.kind == .open_file and job.failure == null and job.file >= 0) {
+            job.closeFile(job.file);
+        }
         wake_result.payload.free(event_loop.allocator);
         event_loop.callback_failure = failure;
     };

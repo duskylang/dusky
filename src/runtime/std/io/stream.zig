@@ -110,6 +110,12 @@ pub const Stream = struct {
         return stream;
     }
 
+    pub fn openFile(allocator: std.mem.Allocator, event_loop: *EventLoop, scheduler: *Scheduler, loop: *uv.Loop, file: c_int) !*Self {
+        const stream = try allocator.create(Self);
+        stream.* = .{ .allocator = allocator, .event_loop = event_loop, .scheduler = scheduler, .kind = .file, .loop = loop, .file = file };
+        return stream;
+    }
+
     pub fn openTcp(allocator: std.mem.Allocator, event_loop: *EventLoop, scheduler: *Scheduler, loop: *uv.Loop) !*Self {
         const stream = try allocator.create(Self);
         errdefer allocator.destroy(stream);
@@ -215,6 +221,9 @@ pub const Stream = struct {
             };
         }
         stream_tls.close(self);
+        if (self.kind == .file) {
+            self.flushOutputBeforeClose();
+        }
         stream_file.failOutputWaiters(self, .Closed);
         self.is_closed = true;
         self.releaseHostSlot();

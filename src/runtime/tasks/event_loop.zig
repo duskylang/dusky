@@ -3,27 +3,18 @@ const uv = @import("loop/uv.zig");
 const Scheduler = @import("scheduler.zig").Scheduler;
 const TaskState = @import("scheduler.zig").TaskState;
 const v = @import("../value.zig");
-const FsJob = @import("../std/fs/fs_job.zig").FsJob;
 const Stream = @import("../std/io/stream.zig").Stream;
-const Listener = @import("../std/net/tcp.zig").Listener;
-const OpenRequest = @import("../std/net/tcp.zig").OpenRequest;
 const Network = @import("../std/net/net_ev.zig").Network;
 const Compressions = @import("../std/compression/compression_ev.zig").Compressions;
 const HttpConnections = @import("../std/http/http_ev.zig").HttpConnections;
-const SlotWaiter = @import("../std/http/http_ev.zig").SlotWaiter;
 const ResourceRegistry = @import("loop/resource_registry.zig").ResourceRegistry;
 const SlotTable = @import("loop/slot_table.zig").SlotTable;
-const Process = @import("../std/process/process.zig").Process;
-const process_runtime = @import("../std/process/process.zig");
 const Processes = @import("../std/process/process_ev.zig").Processes;
-const Subscription = @import("../std/os/signal.zig").Subscription;
 const Signals = @import("../std/os/os_ev.zig").Signals;
-const TerminalOutput = @import("../std/io/terminal.zig").TerminalOutput;
 const Console = @import("../std/io/io_ev.zig").Console;
 const WorkerDispatch = @import("loop/worker_dispatch.zig").WorkerDispatch;
 const WorkerPool = @import("loop/worker_pool.zig").WorkerPool;
 const Databases = @import("../std/sqlite/sqlite_ev.zig").Databases;
-const SqliteTimer = @import("../std/sqlite/sqlite_ev.zig").OperationTimer;
 const LocalTimezoneLookup = @import("../std/time/time_ev.zig").LocalLookup;
 
 const handle_alignment = std.mem.Alignment.@"16";
@@ -137,20 +128,6 @@ pub const EventLoop = struct {
         self.pending_operations += 1;
     }
 
-    pub fn startFsJob(self: *Self, scheduler: *Scheduler, task: ?*TaskState, job: *FsJob) !void {
-        const loop = try self.ensureLoopStarted();
-        job.event_loop = self;
-        job.scheduler = scheduler;
-        job.task = task;
-        job.loop = loop;
-        const work = job.workRequest();
-        uv.uv_req_set_data(work, job);
-        if (uv.uv_queue_work(loop, work, onFsJobWork, onFsJobDone) != 0) {
-            return error.PoolJobFailed;
-        }
-        self.pending_operations += 1;
-    }
-
     pub fn closeResource(self: *Self, id: v.ResourceId) void {
         const slot = self.resources.take(id) orelse return;
         switch (slot.kind) {
@@ -175,32 +152,8 @@ pub const EventLoop = struct {
         }
     }
 
-    pub fn openFileStream(self: *Self, scheduler: *Scheduler, file: c_int, size: i64, mode: FsJob.OpenMode) !i64 {
-        const loop = try self.ensureLoopStarted();
+    pub fn registerStream(self: *Self, stream: *Stream) !i64 {
         try self.streams.reserve(self.allocator);
-        const stream = try Stream.open(self.allocator, self, scheduler, loop, file);
-        stream.owns_file = true;
-        stream.can_write_file = mode != .read;
-        stream.is_append = mode == .append;
-        stream.file_offset = if (mode == .append) size else 0;
-        const stream_id = self.streams.addAssumeCapacity(stream);
-        stream.id = stream_id;
-        return stream_id;
-    }
-
-    pub fn openTcpStream(self: *Self, scheduler: *Scheduler) !i64 {
-        const loop = try self.ensureLoopStarted();
-        try self.streams.reserve(self.allocator);
-        const stream = try Stream.openTcp(self.allocator, self, scheduler, loop);
-        const stream_id = self.streams.addAssumeCapacity(stream);
-        stream.id = stream_id;
-        return stream_id;
-    }
-
-    pub fn openProcessPipe(self: *Self, scheduler: *Scheduler) !i64 {
-        const loop = try self.ensureLoopStarted();
-        try self.streams.reserve(self.allocator);
-        const stream = try Stream.openProcessPipe(self.allocator, self, scheduler, loop);
         const stream_id = self.streams.addAssumeCapacity(stream);
         stream.id = stream_id;
         return stream_id;
@@ -233,27 +186,18 @@ pub const EventLoop = struct {
 };
 
 pub const HandleOwner = struct {
-    kind: Kind,
+    on_close: *const fn (*HandleOwner) void,
 
-    pub const Kind = enum {
-        process,
-        process_lifetime_timer,
-        process_wait_timer,
-        process_pipe,
-        signal,
-        timer,
-        stream,
-        stream_timer,
-        stream_handshake_timer,
-        stream_write_timer,
-        listener,
-        listener_timer,
-        open_timer,
-        slot_timer,
-        terminal_output,
-        worker_async,
-        sqlite_timer,
-    };
+    pub fn init(comptime Owner: type, comptime field: []const u8, comptime on_close: fn (*Owner) void) HandleOwner {
+        return .{
+            .on_close = struct {
+                fn close(owner: *HandleOwner) void {
+                    const target: *Owner = @alignCast(@fieldParentPtr(field, owner));
+                    on_close(target);
+                }
+            }.close,
+        };
+    }
 
     pub fn of(handle: *uv.Handle) *HandleOwner {
         return @ptrCast(@alignCast(uv.uv_handle_get_data(handle).?));
@@ -267,76 +211,7 @@ fn closeLeftoverHandle(handle: *uv.Handle, _: ?*anyopaque) callconv(.c) void {
 
 pub fn onHandleClosed(handle: *uv.Handle) callconv(.c) void {
     const owner = HandleOwner.of(handle);
-    switch (owner.kind) {
-        .process => {
-            const process: *Process = @alignCast(@fieldParentPtr("owner", owner));
-            process.markHandleClosed();
-        },
-        .process_lifetime_timer => {
-            const process: *Process = @alignCast(@fieldParentPtr("lifetime_timer_owner", owner));
-            process.markHandleClosed();
-        },
-        .process_wait_timer => {
-            const process: *Process = @alignCast(@fieldParentPtr("wait_timer_owner", owner));
-            process.markHandleClosed();
-        },
-        .process_pipe => process_runtime.captureHandleClosed(owner),
-        .signal => {
-            const subscription: *Subscription = @alignCast(@fieldParentPtr("owner", owner));
-            subscription.destroy();
-        },
-        .timer => {
-            const request: *TimerRequest = @alignCast(@fieldParentPtr("owner", owner));
-            const allocator = request.event_loop.allocator;
-            allocator.free(request.timer_memory);
-            allocator.destroy(request);
-        },
-        .stream => {
-            const stream: *Stream = @alignCast(@fieldParentPtr("owner", owner));
-            stream.markHandleClosed();
-        },
-        .terminal_output => {
-            const output: *TerminalOutput = @alignCast(@fieldParentPtr("owner", owner));
-            output.destroy();
-        },
-        .stream_timer => {
-            const stream: *Stream = @alignCast(@fieldParentPtr("timer_owner", owner));
-            stream.markHandleClosed();
-        },
-        .stream_handshake_timer => {
-            const stream: *Stream = @alignCast(@fieldParentPtr("handshake_timer_owner", owner));
-            stream.markHandleClosed();
-        },
-        .stream_write_timer => {
-            const stream: *Stream = @alignCast(@fieldParentPtr("write_timer_owner", owner));
-            stream.markHandleClosed();
-        },
-        .listener => {
-            const listener: *Listener = @alignCast(@fieldParentPtr("owner", owner));
-            listener.markHandleClosed();
-        },
-        .listener_timer => {
-            const listener: *Listener = @alignCast(@fieldParentPtr("timer_owner", owner));
-            listener.markHandleClosed();
-        },
-        .open_timer => {
-            const request: *OpenRequest = @alignCast(@fieldParentPtr("owner", owner));
-            request.markTimerClosed();
-        },
-        .worker_async => {
-            const dispatch: *WorkerDispatch = @alignCast(@fieldParentPtr("owner", owner));
-            dispatch.destroy();
-        },
-        .slot_timer => {
-            const waiter: *SlotWaiter = @alignCast(@fieldParentPtr("owner", owner));
-            waiter.event_loop.http.host_slots.removeWaiter(waiter.event_loop.allocator, waiter.key, waiter);
-            waiter.destroy();
-        },
-        .sqlite_timer => {
-            const timer: *SqliteTimer = @alignCast(@fieldParentPtr("owner", owner));
-            timer.destroy();
-        },
-    }
+    owner.on_close(owner);
 }
 
 fn timerRequestOf(handle: *uv.Handle) *TimerRequest {
@@ -344,7 +219,7 @@ fn timerRequestOf(handle: *uv.Handle) *TimerRequest {
 }
 
 const TimerRequest = struct {
-    owner: HandleOwner = .{ .kind = .timer },
+    owner: HandleOwner = HandleOwner.init(TimerRequest, "owner", destroy),
     event_loop: *EventLoop,
     scheduler: *Scheduler,
     task: *TaskState,
@@ -352,6 +227,12 @@ const TimerRequest = struct {
 
     fn timer(self: *TimerRequest) *uv.Handle {
         return @ptrCast(self.timer_memory.ptr);
+    }
+
+    fn destroy(self: *TimerRequest) void {
+        const allocator = self.event_loop.allocator;
+        allocator.free(self.timer_memory);
+        allocator.destroy(self);
     }
 };
 
@@ -363,50 +244,4 @@ fn onTimer(handle: *uv.Handle) callconv(.c) void {
         event_loop.callback_failure = failure;
     };
     uv.uv_close(handle, onHandleClosed);
-}
-
-fn onFsJobWork(work: *uv.Request) callconv(.c) void {
-    fsJobOf(work).runOnPoolThread();
-}
-
-fn fsJobOf(work: *uv.Request) *FsJob {
-    return @ptrCast(@alignCast(uv.uv_req_get_data(work).?));
-}
-
-fn onFsJobDone(work: *uv.Request, _: c_int) callconv(.c) void {
-    const job = fsJobOf(work);
-    defer job.destroy();
-    const event_loop = job.event_loop;
-    event_loop.pending_operations -= 1;
-    if (event_loop.is_shutting_down) {
-        if (job.kind == .open_file and job.failure == null and job.file >= 0) {
-            job.closeFile(job.file);
-        }
-        if (job.stream) |stream| {
-            if (job.kind == .file_size) {
-                stream.finishRequest();
-            } else if (job.kind == .write_chunk) {
-                stream.finishOutput(job.written_bytes, job.failure != null);
-            } else {
-                stream.finishChunk(job.takeContents(), job.failure != null);
-            }
-        }
-        return;
-    }
-    if (job.stream) |stream| {
-        if (job.kind == .write_chunk) {
-            stream.finishOutput(job.written_bytes, job.failure != null);
-            return;
-        }
-        if (job.kind == .read_chunk) {
-            stream.finishChunk(job.takeContents(), job.failure != null);
-            return;
-        }
-        stream.finishRequest();
-    }
-    const wake_result = job.takeWakeResult();
-    job.scheduler.wake(job.task.?, wake_result) catch |failure| {
-        wake_result.payload.free(event_loop.allocator);
-        event_loop.callback_failure = failure;
-    };
 }

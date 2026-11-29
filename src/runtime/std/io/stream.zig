@@ -41,10 +41,10 @@ pub const Stream = struct {
         mode: ReadMode,
     };
 
-    owner: HandleOwner = .{ .kind = .stream },
-    timer_owner: HandleOwner = .{ .kind = .stream_timer },
-    handshake_timer_owner: HandleOwner = .{ .kind = .stream_handshake_timer },
-    write_timer_owner: HandleOwner = .{ .kind = .stream_write_timer },
+    owner: HandleOwner = HandleOwner.init(Self, "owner", markHandleClosed),
+    timer_owner: HandleOwner = HandleOwner.init(Self, "timer_owner", markHandleClosed),
+    handshake_timer_owner: HandleOwner = HandleOwner.init(Self, "handshake_timer_owner", markHandleClosed),
+    write_timer_owner: HandleOwner = HandleOwner.init(Self, "write_timer_owner", markHandleClosed),
     allocator: std.mem.Allocator,
     event_loop: *EventLoop,
     scheduler: *Scheduler,

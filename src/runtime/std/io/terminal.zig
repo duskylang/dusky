@@ -13,7 +13,7 @@ pub const TerminalSize = struct {
 pub const TerminalOutput = struct {
     const Self = @This();
 
-    owner: HandleOwner = .{ .kind = .terminal_output },
+    owner: HandleOwner = HandleOwner.init(Self, "owner", destroy),
     allocator: std.mem.Allocator,
     handle_memory: []align(16) u8,
     is_closing: bool = false,

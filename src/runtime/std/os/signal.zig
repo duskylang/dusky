@@ -10,7 +10,7 @@ const v = @import("../../value.zig");
 const OsError = @import("os.zig").OsError;
 
 pub const Subscription = struct {
-    owner: HandleOwner = .{ .kind = .signal },
+    owner: HandleOwner = HandleOwner.init(Subscription, "owner", destroy),
     event_loop: *EventLoop,
     scheduler: *Scheduler,
     signal_memory: []align(16) u8,

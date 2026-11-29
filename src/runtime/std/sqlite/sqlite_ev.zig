@@ -300,7 +300,7 @@ pub const Connection = struct {
 };
 
 pub const OperationTimer = struct {
-    owner: HandleOwner = .{ .kind = .sqlite_timer },
+    owner: HandleOwner = HandleOwner.init(OperationTimer, "owner", destroy),
     event_loop: *EventLoop,
     operation: ?*Operation,
     timer_memory: []align(16) u8,

@@ -1,6 +1,7 @@
 const std = @import("std");
 const v = @import("../../value.zig");
 const io = @import("../io/bindings.zig");
+const Stream = @import("../io/stream.zig").Stream;
 const VM = @import("../../vm.zig").VM;
 const native = @import("../../builtins/native.zig");
 const FsJob = @import("fs_job.zig").FsJob;
@@ -58,13 +59,21 @@ pub fn openDescriptor(vm: *VM, args: []v.Value) anyerror!NativeResult {
     job.permissions = permissions;
     job.should_follow_symlinks = args[3].bool;
     const current = vm.running_task.?;
-    try vm.event_loop.startFsJob(&vm.scheduler, current, job);
+    try job.start(&vm.event_loop, &vm.scheduler, current);
     current.park();
     return native.parked();
 }
 
 pub fn fileStream(vm: *VM, args: []v.Value) anyerror!NativeResult {
-    const stream_id = try vm.event_loop.openFileStream(&vm.scheduler, @intCast(args[0].int64), args[1].int64, @enumFromInt(args[2].int64));
+    const mode: FsJob.OpenMode = @enumFromInt(args[2].int64);
+    const loop = try vm.event_loop.ensureLoopStarted();
+    const stream = try Stream.open(vm.event_loop.allocator, &vm.event_loop, &vm.scheduler, loop, @intCast(args[0].int64));
+    errdefer stream.close();
+    stream.owns_file = true;
+    stream.can_write_file = mode != .read;
+    stream.is_append = mode == .append;
+    stream.file_offset = if (mode == .append) args[1].int64 else 0;
+    const stream_id = try vm.event_loop.registerStream(stream);
     return native.ok(.{ .int64 = stream_id });
 }
 
@@ -90,7 +99,7 @@ fn streamFileSize(vm: *VM, args: []v.Value) anyerror!NativeResult {
     stream.requests_in_flight += 1;
     errdefer stream.requests_in_flight -= 1;
     const current = vm.running_task.?;
-    try vm.event_loop.startFsJob(&vm.scheduler, current, job);
+    try job.start(&vm.event_loop, &vm.scheduler, current);
     current.park();
     return native.parked();
 }
@@ -138,7 +147,7 @@ fn makeDir(vm: *VM, args: []v.Value) anyerror!NativeResult {
     errdefer job.destroy();
     job.permissions = permissions;
     const current = vm.running_task.?;
-    try vm.event_loop.startFsJob(&vm.scheduler, current, job);
+    try job.start(&vm.event_loop, &vm.scheduler, current);
     current.park();
     return native.parked();
 }
@@ -162,7 +171,7 @@ fn chmod(vm: *VM, args: []v.Value) anyerror!NativeResult {
     errdefer job.destroy();
     job.permissions = permissions;
     const current = vm.running_task.?;
-    try vm.event_loop.startFsJob(&vm.scheduler, current, job);
+    try job.start(&vm.event_loop, &vm.scheduler, current);
     current.park();
     return native.parked();
 }
@@ -183,7 +192,7 @@ fn startReadJob(vm: *VM, kind: FsJob.Kind, path: []const u8, max_bytes: i64) any
     errdefer job.destroy();
     job.max_bytes = if (max_bytes < 0) null else @intCast(max_bytes);
     const current = vm.running_task.?;
-    try vm.event_loop.startFsJob(&vm.scheduler, current, job);
+    try job.start(&vm.event_loop, &vm.scheduler, current);
     current.park();
     return native.parked();
 }
@@ -198,7 +207,7 @@ fn startWriteJob(vm: *VM, kind: FsJob.Kind, path: []const u8, input: []const u8,
     job.permissions = permissions;
     job.should_follow_symlinks = should_follow_symlinks;
     const current = vm.running_task.?;
-    try vm.event_loop.startFsJob(&vm.scheduler, current, job);
+    try job.start(&vm.event_loop, &vm.scheduler, current);
     current.park();
     return native.parked();
 }
@@ -222,7 +231,7 @@ fn startFsJob(vm: *VM, kind: FsJob.Kind, path: []const u8, input: []const u8) an
     const job = try FsJob.create(vm.event_loop.allocator, kind, path, input);
     errdefer job.destroy();
     const current = vm.running_task.?;
-    try vm.event_loop.startFsJob(&vm.scheduler, current, job);
+    try job.start(&vm.event_loop, &vm.scheduler, current);
     current.park();
     return native.parked();
 }

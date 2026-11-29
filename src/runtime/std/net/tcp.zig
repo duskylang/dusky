@@ -86,7 +86,7 @@ pub fn open(event_loop: *EventLoop, scheduler: *Scheduler, task: *TaskState, pur
 pub const OpenRequest = struct {
     const Self = @This();
 
-    owner: HandleOwner = .{ .kind = .open_timer },
+    owner: HandleOwner = HandleOwner.init(Self, "owner", markTimerClosed),
     allocator: std.mem.Allocator,
     event_loop: *EventLoop,
     scheduler: *Scheduler,
@@ -189,7 +189,7 @@ pub const OpenRequest = struct {
             self.connect_memory = self.allocator.alignedAlloc(u8, handle_alignment, uv.uv_req_size(.connect)) catch return .{ .failed = .Other };
             uv.uv_req_set_data(self.connectRequest(), self);
         }
-        const stream_id = self.event_loop.openTcpStream(self.scheduler) catch return .{ .failed = .Other };
+        const stream_id = openTcpStream(self.event_loop, self.scheduler) catch return .{ .failed = .Other };
         const stream = self.event_loop.streamAt(stream_id).?;
         const status = uv.uv_tcp_connect(self.connectRequest(), stream.uvHandle(), address, onConnect);
         if (status != 0) {
@@ -342,8 +342,8 @@ fn onOpenTimeout(timer: *uv.Handle) callconv(.c) void {
 pub const Listener = struct {
     const Self = @This();
 
-    owner: HandleOwner = .{ .kind = .listener },
-    timer_owner: HandleOwner = .{ .kind = .listener_timer },
+    owner: HandleOwner = HandleOwner.init(Self, "owner", markHandleClosed),
+    timer_owner: HandleOwner = HandleOwner.init(Self, "timer_owner", markHandleClosed),
     allocator: std.mem.Allocator,
     event_loop: *EventLoop,
     scheduler: *Scheduler,
@@ -455,7 +455,7 @@ pub const Listener = struct {
     }
 
     fn acceptConnection(self: *Self) !i64 {
-        const stream_id = try self.event_loop.openTcpStream(self.scheduler);
+        const stream_id = try openTcpStream(self.event_loop, self.scheduler);
         const stream = self.event_loop.streamAt(stream_id).?;
         if (uv.uv_accept(self.uvHandle(), stream.uvHandle()) != 0) {
             self.event_loop.closeStream(stream_id);
@@ -474,7 +474,7 @@ pub const Listener = struct {
             return null;
         }
         const socket = acceptWaitingSocket(listener_socket) orelse return null;
-        const stream_id = self.event_loop.openTcpStream(self.scheduler) catch {
+        const stream_id = openTcpStream(self.event_loop, self.scheduler) catch {
             _ = std.c.close(socket);
             return null;
         };
@@ -685,4 +685,11 @@ fn netFailure(failure: NetError) WakeResult {
 
 fn ioFailure(failure: IoError) WakeResult {
     return .{ .value = .{ .int64 = @intFromEnum(failure) }, .kind = .int64, .has_failed = true, .error_is_relative = true };
+}
+
+fn openTcpStream(event_loop: *EventLoop, scheduler: *Scheduler) !i64 {
+    const loop = try event_loop.ensureLoopStarted();
+    const stream = try Stream.openTcp(event_loop.allocator, event_loop, scheduler, loop);
+    errdefer stream.close();
+    return event_loop.registerStream(stream);
 }

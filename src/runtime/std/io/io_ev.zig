@@ -25,10 +25,9 @@ pub const Console = struct {
             return stream_id;
         }
         const loop = try event_loop.ensureLoopStarted();
-        try event_loop.streams.reserve(event_loop.allocator);
         const stream = try Stream.open(event_loop.allocator, event_loop, scheduler, loop, file);
-        const stream_id = event_loop.streams.addAssumeCapacity(stream);
-        stream.id = stream_id;
+        errdefer stream.close();
+        const stream_id = try event_loop.registerStream(stream);
         self.stdin_stream_id = stream_id;
         return stream_id;
     }

@@ -101,7 +101,7 @@ pub const HttpConnections = struct {
 };
 
 pub const SlotWaiter = struct {
-    owner: HandleOwner = .{ .kind = .slot_timer },
+    owner: HandleOwner = HandleOwner.init(SlotWaiter, "owner", onClosed),
     event_loop: *EventLoop,
     scheduler: *Scheduler,
     task: *TaskState,
@@ -110,6 +110,11 @@ pub const SlotWaiter = struct {
 
     fn timer(self: *SlotWaiter) *uv.Handle {
         return @ptrCast(self.timer_memory.ptr);
+    }
+
+    fn onClosed(self: *SlotWaiter) void {
+        self.event_loop.http.host_slots.removeWaiter(self.event_loop.allocator, self.key, self);
+        self.destroy();
     }
 
     pub fn destroy(self: *SlotWaiter) void {

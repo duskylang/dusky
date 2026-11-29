@@ -12,7 +12,7 @@ const handle_alignment = std.mem.Alignment.@"16";
 pub const WorkerDispatch = struct {
     const Self = @This();
 
-    owner: HandleOwner = .{ .kind = .worker_async },
+    owner: HandleOwner = HandleOwner.init(Self, "owner", destroy),
     event_loop: *EventLoop,
     pool: ?*WorkerPool = null,
     async_memory: []align(16) u8,

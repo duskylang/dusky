@@ -24,7 +24,7 @@ pub fn startChunk(stream: *Stream) !void {
     job.file = stream.file;
     job.offset = if (stream.owns_file) stream.file_offset else -1;
     job.stream = stream;
-    try stream.event_loop.startFsJob(stream.scheduler, null, job);
+    try job.start(stream.event_loop, stream.scheduler, null);
     stream.has_chunk_in_flight = true;
 }
 
@@ -227,7 +227,7 @@ fn startOutputJob(stream: *Stream) !void {
     job.file = stream.file;
     job.offset = if (stream.is_append) -1 else stream.file_offset;
     job.stream = stream;
-    stream.event_loop.startFsJob(stream.scheduler, null, job) catch |failure| {
+    job.start(stream.event_loop, stream.scheduler, null) catch |failure| {
         stream.pending_output = std.ArrayList(u8).fromOwnedSlice(owned_output);
         job.output = null;
         return failure;

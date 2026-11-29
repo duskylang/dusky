@@ -6,6 +6,7 @@ const onHandleClosed = @import("../../tasks/event_loop.zig").onHandleClosed;
 const Scheduler = @import("../../tasks/scheduler.zig").Scheduler;
 const TaskState = @import("../../tasks/scheduler.zig").TaskState;
 const WakeResult = @import("../../tasks/scheduler.zig").WakeResult;
+const Stream = @import("../io/stream.zig").Stream;
 
 pub const ProcessError = enum { InvalidArgument, NotFound, PermissionDenied, InvalidExecutable, ResourceLimit, TimedOut, OutputTooLarge, InvalidUtf8, Unsupported, Other, Busy, Closed, NotPiped, RelativePath };
 
@@ -32,9 +33,9 @@ pub const Launch = struct {
 };
 
 pub const Process = struct {
-    owner: HandleOwner = .{ .kind = .process },
-    lifetime_timer_owner: HandleOwner = .{ .kind = .process_lifetime_timer },
-    wait_timer_owner: HandleOwner = .{ .kind = .process_wait_timer },
+    owner: HandleOwner = HandleOwner.init(Process, "owner", markHandleClosed),
+    lifetime_timer_owner: HandleOwner = HandleOwner.init(Process, "lifetime_timer_owner", markHandleClosed),
+    wait_timer_owner: HandleOwner = HandleOwner.init(Process, "wait_timer_owner", markHandleClosed),
     event_loop: *EventLoop,
     scheduler: *Scheduler,
     id: i64,
@@ -75,9 +76,11 @@ pub const Process = struct {
                 try self.captures[channel - 1].init(loop);
                 pipes[channel] = self.captures[channel - 1].handle();
             } else {
-                const stream_id = try event_loop.openProcessPipe(scheduler);
+                const stream = try Stream.openProcessPipe(allocator, event_loop, scheduler, loop);
+                errdefer stream.close();
+                const stream_id = try event_loop.registerStream(stream);
                 self.pipe_stream_ids[channel] = stream_id;
-                pipes[channel] = event_loop.streamAt(stream_id).?.uvHandle();
+                pipes[channel] = stream.uvHandle();
             }
         }
         self.process_memory = try allocator.alignedAlloc(u8, .@"16", uv.uv_handle_size(.process));
@@ -422,7 +425,7 @@ fn onLookupDone(work: *uv.Request, _: c_int) callconv(.c) void {
 }
 
 const CapturePipe = struct {
-    owner: HandleOwner = .{ .kind = .process_pipe },
+    owner: HandleOwner = HandleOwner.init(CapturePipe, "owner", onClosed),
     process: *Process,
     channel: usize,
     memory: []align(16) u8 = &.{},
@@ -453,12 +456,11 @@ const CapturePipe = struct {
         _ = uv.uv_read_stop(self.handle());
         uv.uv_close(self.handle(), onHandleClosed);
     }
-};
 
-pub fn captureHandleClosed(owner: *HandleOwner) void {
-    const pipe: *CapturePipe = @alignCast(@fieldParentPtr("owner", owner));
-    pipe.process.markHandleClosed();
-}
+    fn onClosed(self: *CapturePipe) void {
+        self.process.markHandleClosed();
+    }
+};
 
 fn onCaptureAlloc(handle: *uv.Handle, _: usize, buffer: *uv.Buffer) callconv(.c) void {
     const pipe: *CapturePipe = @alignCast(@fieldParentPtr("owner", HandleOwner.of(handle)));

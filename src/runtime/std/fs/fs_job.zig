@@ -124,6 +124,20 @@ pub const FsJob = struct {
         allocator.destroy(self);
     }
 
+    pub fn start(self: *Self, event_loop: *EventLoop, scheduler: *Scheduler, task: ?*TaskState) !void {
+        const loop = try event_loop.ensureLoopStarted();
+        self.event_loop = event_loop;
+        self.scheduler = scheduler;
+        self.task = task;
+        self.loop = loop;
+        const work = self.workRequest();
+        uv.uv_req_set_data(work, self);
+        if (uv.uv_queue_work(loop, work, onWork, onDone) != 0) {
+            return error.PoolJobFailed;
+        }
+        event_loop.pending_operations += 1;
+    }
+
     pub fn runOnPoolThread(self: *Self) void {
         switch (self.kind) {
             .exists => self.checkPathExists(),
@@ -958,4 +972,50 @@ fn failureFromStatus(status: c_int) FsError {
         }
     }
     return .Other;
+}
+
+fn jobOf(work: *uv.Request) *FsJob {
+    return @ptrCast(@alignCast(uv.uv_req_get_data(work).?));
+}
+
+fn onWork(work: *uv.Request) callconv(.c) void {
+    jobOf(work).runOnPoolThread();
+}
+
+fn onDone(work: *uv.Request, _: c_int) callconv(.c) void {
+    const job = jobOf(work);
+    defer job.destroy();
+    const event_loop = job.event_loop;
+    event_loop.pending_operations -= 1;
+    if (event_loop.is_shutting_down) {
+        if (job.kind == .open_file and job.failure == null and job.file >= 0) {
+            job.closeFile(job.file);
+        }
+        if (job.stream) |stream| {
+            if (job.kind == .file_size) {
+                stream.finishRequest();
+            } else if (job.kind == .write_chunk) {
+                stream.finishOutput(job.written_bytes, job.failure != null);
+            } else {
+                stream.finishChunk(job.takeContents(), job.failure != null);
+            }
+        }
+        return;
+    }
+    if (job.stream) |stream| {
+        if (job.kind == .write_chunk) {
+            stream.finishOutput(job.written_bytes, job.failure != null);
+            return;
+        }
+        if (job.kind == .read_chunk) {
+            stream.finishChunk(job.takeContents(), job.failure != null);
+            return;
+        }
+        stream.finishRequest();
+    }
+    const wake_result = job.takeWakeResult();
+    job.scheduler.wake(job.task.?, wake_result) catch |failure| {
+        wake_result.payload.free(event_loop.allocator);
+        event_loop.callback_failure = failure;
+    };
 }

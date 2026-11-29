@@ -17,7 +17,7 @@ const Process = @import("../std/process/process.zig").Process;
 const process_runtime = @import("../std/process/process.zig");
 const Subscription = @import("../std/os/signal.zig").Subscription;
 const TerminalOutput = @import("../std/io/terminal.zig").TerminalOutput;
-const TerminalSize = @import("../std/io/terminal.zig").TerminalSize;
+const Console = @import("../std/io/io_ev.zig").Console;
 const WorkerDispatch = @import("loop/worker_dispatch.zig").WorkerDispatch;
 const WorkerPool = @import("loop/worker_pool.zig").WorkerPool;
 const Databases = @import("../std/sqlite/sqlite_ev.zig").Databases;
@@ -44,9 +44,7 @@ pub const EventLoop = struct {
     http: HttpConnections = .{},
     resources: ResourceRegistry = .{},
     compression: Compressions = .{},
-    stdin_stream_id: ?i64 = null,
-    terminal_outputs: [2]?*TerminalOutput = .{ null, null },
-    has_used_raw_terminal: bool = false,
+    console: Console = .{},
 
     worker_dispatches: std.ArrayList(*WorkerDispatch) = .empty,
     sqlite: Databases = .{},
@@ -54,7 +52,7 @@ pub const EventLoop = struct {
 
     pub fn deinit(self: *Self) void {
         self.is_shutting_down = true;
-        self.restoreTerminal();
+        self.console.restoreTerminal();
         for (self.processes.entries.items) |entry| {
             const process = entry orelse continue;
             process.release();
@@ -74,10 +72,7 @@ pub const EventLoop = struct {
             subscription.close();
         }
         defer self.signal_subscriptions.deinit(self.allocator);
-        for (self.terminal_outputs) |entry| {
-            const output = entry orelse continue;
-            output.close();
-        }
+        self.console.closeOutputs();
         for (self.streams.entries.items) |entry| {
             const stream = entry orelse continue;
             stream.releaseAtExit();
@@ -201,19 +196,6 @@ pub const EventLoop = struct {
         }
     }
 
-    pub fn openStdin(self: *Self, scheduler: *Scheduler, file: c_int) !i64 {
-        if (self.stdin_stream_id) |stream_id| {
-            return stream_id;
-        }
-        const loop = try self.ensureLoopStarted();
-        try self.streams.reserve(self.allocator);
-        const stream = try Stream.open(self.allocator, self, scheduler, loop, file);
-        const stream_id = self.streams.addAssumeCapacity(stream);
-        stream.id = stream_id;
-        self.stdin_stream_id = stream_id;
-        return stream_id;
-    }
-
     pub fn openFileStream(self: *Self, scheduler: *Scheduler, file: c_int, size: i64, mode: FsJob.OpenMode) !i64 {
         const loop = try self.ensureLoopStarted();
         try self.streams.reserve(self.allocator);
@@ -243,31 +225,6 @@ pub const EventLoop = struct {
         const stream_id = self.streams.addAssumeCapacity(stream);
         stream.id = stream_id;
         return stream_id;
-    }
-
-    pub fn restoreTerminal(self: *Self) void {
-        if (!self.has_used_raw_terminal) return;
-        _ = uv.uv_tty_reset_mode();
-    }
-
-    pub fn terminalSize(self: *Self, file: c_int) !?TerminalSize {
-        const slot = &self.terminal_outputs[if (file == 2) 1 else 0];
-        if (slot.* == null) {
-            const loop = try self.ensureLoopStarted();
-            slot.* = TerminalOutput.open(self.allocator, loop, file) catch |failure| {
-                if (failure == error.OutOfMemory) {
-                    return failure;
-                }
-                return null;
-            };
-        }
-        return slot.*.?.size();
-    }
-
-    pub fn pauseStdinWhenIdle(self: *Self) void {
-        const stream_id = self.stdin_stream_id orelse return;
-        const stream = self.streamAt(stream_id) orelse return;
-        stream.pauseReadingWhenIdle();
     }
 
     pub fn closeChildPipes(self: *Self) void {

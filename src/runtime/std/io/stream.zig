@@ -345,7 +345,7 @@ pub const Stream = struct {
             return error.Other;
         }
         if (is_raw) {
-            self.event_loop.has_used_raw_terminal = true;
+            self.event_loop.console.has_used_raw_mode = true;
         }
     }
 

@@ -56,7 +56,7 @@ fn eprintln(vm: *VM, args: []v.Value) anyerror!NativeResult {
 }
 
 fn stdinStreamId(vm: *VM, _: []v.Value) anyerror!NativeResult {
-    const stream_id = try vm.event_loop.openStdin(&vm.scheduler, vm.stdin_fd);
+    const stream_id = try vm.event_loop.console.openStdin(&vm.event_loop, &vm.scheduler, vm.stdin_fd);
     return ok(.{ .int64 = stream_id });
 }
 
@@ -115,7 +115,7 @@ pub fn readStream(vm: *VM, stream_id: i64, mode: ReadMode, timeout_ms: i64) anye
             .http_failure => return fail(IoError.Other),
         }
     }
-    const is_stdin = vm.event_loop.stdin_stream_id == stream_id;
+    const is_stdin = vm.event_loop.console.stdin_stream_id == stream_id;
     if (is_stdin) {
         try vm.stdio.flushStdout();
     }
@@ -216,6 +216,6 @@ fn terminalSizeNumbers(vm: *VM, args: []v.Value) anyerror!NativeResult {
     if (!isTerminal(vm, fd)) {
         return ok(v.NULL_VALUE);
     }
-    const size = try vm.event_loop.terminalSize(@intCast(fd)) orelse return ok(v.NULL_VALUE);
+    const size = try vm.event_loop.console.terminalSize(&vm.event_loop, @intCast(fd)) orelse return ok(v.NULL_VALUE);
     return ok(try vm.allocIntArray(&.{ size.columns, size.rows }));
 }

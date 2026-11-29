@@ -252,7 +252,7 @@ fn startProcess(vm: *VM, args: []v.Value) anyerror!NativeResult {
         try vm.stdio.tryFlush(.stderr);
     }
     if (prepared.launch.modes[0] == 0) {
-        vm.event_loop.pauseStdinWhenIdle();
+        vm.event_loop.console.pauseStdinWhenIdle(&vm.event_loop);
     }
     if (prepared.candidates) |candidates| {
         const task = vm.running_task.?;

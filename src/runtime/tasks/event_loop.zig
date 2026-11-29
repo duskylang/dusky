@@ -15,6 +15,7 @@ const ResourceRegistry = @import("loop/resource_registry.zig").ResourceRegistry;
 const SlotTable = @import("loop/slot_table.zig").SlotTable;
 const Process = @import("../std/process/process.zig").Process;
 const process_runtime = @import("../std/process/process.zig");
+const Processes = @import("../std/process/process_ev.zig").Processes;
 const Subscription = @import("../std/os/signal.zig").Subscription;
 const TerminalOutput = @import("../std/io/terminal.zig").TerminalOutput;
 const Console = @import("../std/io/io_ev.zig").Console;
@@ -32,11 +33,10 @@ pub const EventLoop = struct {
     allocator: std.mem.Allocator,
     loop: ?*uv.Loop = null,
     pending_operations: usize = 0,
-    live_processes: usize = 0,
     is_shutting_down: bool = false,
     callback_failure: ?anyerror = null,
 
-    processes: SlotTable(Process) = .{},
+    processes: Processes = .{},
     streams: SlotTable(Stream) = .{},
     signal_subscriptions: SlotTable(Subscription) = .{},
 
@@ -53,11 +53,8 @@ pub const EventLoop = struct {
     pub fn deinit(self: *Self) void {
         self.is_shutting_down = true;
         self.console.restoreTerminal();
-        for (self.processes.entries.items) |entry| {
-            const process = entry orelse continue;
-            process.release();
-        }
-        while (self.live_processes > 0) {
+        self.processes.releaseAll();
+        while (self.processes.hasLive()) {
             _ = uv.uv_run(self.loop.?, .once);
         }
         defer self.processes.deinit(self.allocator);
@@ -184,7 +181,7 @@ pub const EventLoop = struct {
             .listener => self.net.closeListener(slot.table_id),
             .compression => self.compression.closeStream(self.allocator, slot.table_id),
             .process => {
-                const process = self.processAt(slot.table_id) orelse return;
+                const process = self.processes.at(slot.table_id) orelse return;
                 process.releaseOnceExited();
             },
             .signal => self.closeSignal(slot.table_id),
@@ -227,21 +224,6 @@ pub const EventLoop = struct {
         return stream_id;
     }
 
-    pub fn closeChildPipes(self: *Self) void {
-        for (self.processes.entries.items) |entry| {
-            const process = entry orelse continue;
-            process.closePipes();
-        }
-    }
-
-    pub fn processAt(self: *Self, process_id: i64) ?*Process {
-        const process = self.processes.get(process_id) orelse return null;
-        if (process.is_released) {
-            return null;
-        }
-        return process;
-    }
-
     pub fn closeStream(self: *Self, stream_id: i64) void {
         const stream = self.streams.remove(stream_id) orelse return;
         stream.close();
@@ -264,7 +246,7 @@ pub const EventLoop = struct {
     }
 
     pub fn hasPendingOperations(self: *const Self) bool {
-        return self.pending_operations > 0 or self.live_processes > 0;
+        return self.pending_operations > 0 or self.processes.hasLive();
     }
 };
 

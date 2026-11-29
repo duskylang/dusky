@@ -62,11 +62,11 @@ pub const Process = struct {
     pub fn launch(event_loop: *EventLoop, scheduler: *Scheduler, options: Launch) !*Process {
         const loop = try event_loop.ensureLoopStarted();
         const allocator = event_loop.allocator;
-        try event_loop.processes.reserve(allocator);
+        try event_loop.processes.records.reserve(allocator);
         const self = try allocator.create(Process);
         self.* = .{ .event_loop = event_loop, .scheduler = scheduler, .id = 0, .is_captured = options.is_captured, .max_output = options.max_output };
         self.captures = .{ .{ .process = self, .channel = 0 }, .{ .process = self, .channel = 1 } };
-        self.id = event_loop.processes.addAssumeCapacity(self);
+        self.id = event_loop.processes.records.addAssumeCapacity(self);
         errdefer self.release();
         var pipes: [3]?*uv.Handle = .{ null, null, null };
         for (options.modes, 0..) |mode, channel| {
@@ -89,7 +89,7 @@ pub const Process = struct {
             return statusFailure(status);
         }
         self.has_spawned = true;
-        event_loop.live_processes += 1;
+        event_loop.processes.live_count += 1;
         if (self.is_captured) {
             for (&self.captures) |*capture| {
                 if (uv.uv_read_start(capture.handle(), onCaptureAlloc, onCaptureRead) < 0) {
@@ -220,7 +220,7 @@ pub const Process = struct {
         const can_free = self.is_released and self.open_handles == 0;
         if (!can_free) return;
         const allocator = self.event_loop.allocator;
-        _ = self.event_loop.processes.remove(self.id);
+        _ = self.event_loop.processes.records.remove(self.id);
         for (&self.outputs) |*output| {
             output.deinit(allocator);
         }
@@ -497,7 +497,7 @@ fn onExit(handle: *uv.Handle, status: i64, signal: c_int) callconv(.c) void {
     self.has_exited = true;
     self.exit_status = status;
     self.term_signal = signal;
-    self.event_loop.live_processes -= 1;
+    self.event_loop.processes.live_count -= 1;
     if (!self.is_captured) {
         Process.stopTimer(self.lifetime_timer_memory, &self.is_lifetime_timer_running);
     }

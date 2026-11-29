@@ -267,9 +267,9 @@ test "process: failed launches release native records before returning" {
         const result = try native.bindings.get("run_process").?.native(&vm, &args);
         try testing.expect(result.has_failed);
         try testing.expectEqual(@as(i64, @intFromEnum(ProcessError.NotFound)), result.value.int64);
-        try testing.expectEqual(@as(usize, 0), vm.event_loop.live_processes);
+        try testing.expectEqual(@as(usize, 0), vm.event_loop.processes.live_count);
         try testing.expectEqual(@as(usize, 0), vm.event_loop.pending_operations);
-        try testing.expectEqual(@as(usize, 0), vm.event_loop.processes.liveCount());
+        try testing.expectEqual(@as(usize, 0), vm.event_loop.processes.records.liveCount());
     }
 }
 

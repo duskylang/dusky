@@ -266,17 +266,17 @@ fn startProcess(vm: *VM, args: []v.Value) anyerror!NativeResult {
 }
 
 fn captureBytes(vm: *VM, args: []v.Value) anyerror!NativeResult {
-    const child = vm.event_loop.processAt(args[0].int64).?;
+    const child = vm.event_loop.processes.at(args[0].int64).?;
     return native.ok(try vm.allocBytesValue(child.outputs[@intCast(args[1].int64)].items, .buffer));
 }
 
 fn childStatus(vm: *VM, args: []v.Value) anyerror!NativeResult {
-    const child = vm.event_loop.processAt(args[0].int64).?;
+    const child = vm.event_loop.processes.at(args[0].int64).?;
     return native.ok(try vm.allocIntArray(&.{ child.exit_status, child.term_signal }));
 }
 
 fn releaseRun(vm: *VM, args: []v.Value) anyerror!NativeResult {
-    vm.event_loop.processAt(args[0].int64).?.release();
+    vm.event_loop.processes.at(args[0].int64).?.release();
     return native.ok(v.NULL_VALUE);
 }
 
@@ -292,7 +292,7 @@ fn bytesToText(vm: *VM, args: []v.Value) anyerror!NativeResult {
 }
 
 fn childWait(vm: *VM, args: []v.Value) anyerror!NativeResult {
-    const child = vm.event_loop.processAt(args[0].int64) orelse return native.fail(ProcessError.Closed);
+    const child = vm.event_loop.processes.at(args[0].int64) orelse return native.fail(ProcessError.Closed);
     const timeout = args[1].int64;
     if (timeout < -1) {
         return native.fail(ProcessError.InvalidArgument);
@@ -311,13 +311,13 @@ fn childWait(vm: *VM, args: []v.Value) anyerror!NativeResult {
 }
 
 fn childKill(vm: *VM, args: []v.Value) anyerror!NativeResult {
-    const child = vm.event_loop.processAt(args[0].int64) orelse return native.fail(ProcessError.Closed);
+    const child = vm.event_loop.processes.at(args[0].int64) orelse return native.fail(ProcessError.Closed);
     child.kill() catch |failure| return launchFailure(failure);
     return native.ok(v.NULL_VALUE);
 }
 
 fn childPipe(vm: *VM, args: []v.Value) anyerror!NativeResult {
-    const child = vm.event_loop.processAt(args[0].int64) orelse return native.fail(ProcessError.Closed);
+    const child = vm.event_loop.processes.at(args[0].int64) orelse return native.fail(ProcessError.Closed);
     const stream_id = child.pipe_stream_ids[@intCast(args[1].int64)] orelse return native.fail(ProcessError.NotPiped);
     if (vm.event_loop.streamAt(stream_id) == null) {
         return native.fail(ProcessError.Closed);
@@ -326,7 +326,7 @@ fn childPipe(vm: *VM, args: []v.Value) anyerror!NativeResult {
 }
 
 fn childClose(vm: *VM, args: []v.Value) anyerror!NativeResult {
-    const child = vm.event_loop.processAt(args[0].int64) orelse return native.ok(v.NULL_VALUE);
+    const child = vm.event_loop.processes.at(args[0].int64) orelse return native.ok(v.NULL_VALUE);
     if (!child.has_exited) {
         return native.fail(ProcessError.Busy);
     }

@@ -5394,7 +5394,7 @@ test "sema error: unknown return type is reported, not a crash" {
 test "builtins: every extern has a binding and every binding has an extern, per module" {
     const dusky = @import("dusky.zig");
     try expectExternsMatchBindings(dusky.prelude_src, &@import("runtime/builtins/prelude.zig").bindings);
-    for (@import("runtime/builtins/std.zig").modules) |module| {
+    for (@import("runtime/std/std.zig").modules) |module| {
         try expectExternsMatchBindings(module.source, module.bindings);
     }
 }
@@ -5430,7 +5430,7 @@ test "builtins: each native error enum matches its error set, names and order" {
 }
 
 fn stdSource(path: []const u8) []const u8 {
-    return @import("runtime/builtins/std.zig").find(path).?.source;
+    return @import("runtime/std/std.zig").find(path).?.source;
 }
 
 fn findErrorSet(root: @import("compiler/ast.zig").Root, name: []const u8) ?@import("compiler/ast.zig").ErrorSetStmt {

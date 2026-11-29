@@ -15,7 +15,7 @@ The source files involved:
 | `src/runtime/std/io/stdio.zig` | Writing to stdout and stderr (`Stdio.writeBytes`, flush rules) |
 | `src/runtime/runtime_error.zig` | `RuntimeErrorReporter`, the runtime error messages |
 | `src/runtime/builtins/prelude.zig` | Prelude builtins written in Zig |
-| `src/runtime/builtins/std.zig`, `src/runtime/std/*/*_bindings.zig` | Standard library registry and each module's natives |
+| `src/runtime/std/std.zig`, `src/runtime/std/*/*_bindings.zig` | Standard library registry and each module's natives |
 | `src/runtime/builtins/native.zig` | Shared native types (`Binding`, `NativeResult`, the `Intrinsic` table) and helpers |
 | `src/runtime/builtins/prelude.dsk` | The builtins' signatures, compiled before the user's file |
 | `src/runtime/tasks/scheduler.zig` | `Scheduler` (every task, the ready queue) and `TaskState` (a task's stack, frames and result) |

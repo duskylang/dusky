@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const sema = @import("compiler/sema.zig");
 const modules = @import("compiler/modules.zig");
 const bc = @import("runtime/bytecode.zig");
@@ -17,6 +18,12 @@ pub const parse = modules.ModuleLoader.parse;
 
 pub fn stdSource(path: []const u8) []const u8 {
     return @import("runtime/builtins/std.zig").find(path).?.source;
+}
+
+pub fn prepareProcess(io: std.Io) void {
+    openMissingStandardFiles();
+    raiseOpenFileLimit();
+    enableTerminalEscapeCodes(io);
 }
 
 pub const EntryFile = struct {
@@ -93,3 +100,29 @@ pub const Dusky = struct {
         self.exit_code = v.exit_code;
     }
 };
+
+fn openMissingStandardFiles() void {
+    if (builtin.os.tag == .windows) return;
+    for (0..3) |fd| {
+        const is_closed = std.posix.errno(std.c.fcntl(@intCast(fd), std.posix.F.GETFD)) == .BADF;
+        if (is_closed) {
+            _ = std.c.open("/dev/null", .{ .ACCMODE = .RDWR });
+        }
+    }
+}
+
+fn raiseOpenFileLimit() void {
+    if (builtin.os.tag == .windows) return;
+    var limits = std.posix.getrlimit(.NOFILE) catch return;
+    const wanted = if (builtin.os.tag.isDarwin()) @min(limits.max, std.c.OPEN_MAX) else limits.max;
+    if (limits.cur >= wanted) return;
+    limits.cur = wanted;
+    std.posix.setrlimit(.NOFILE, limits) catch return;
+}
+
+fn enableTerminalEscapeCodes(io: std.Io) void {
+    if (builtin.os.tag != .windows) return;
+    for ([_]std.Io.File{ std.Io.File.stdout(), std.Io.File.stderr() }) |file| {
+        file.enableAnsiEscapeCodes(io) catch {};
+    }
+}

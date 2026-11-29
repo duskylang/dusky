@@ -10,8 +10,7 @@ const CompileErrorReporter = @import("compiler/compile_error.zig").CompileErrorR
 const RuntimeErrorReporter = @import("runtime/runtime_error.zig").RuntimeErrorReporter;
 
 pub fn main(init: std.process.Init) !u8 {
-    openMissingStandardFiles();
-    raiseOpenFileLimit();
+    dusky.prepareProcess(init.io);
     const allocator = init.arena.allocator();
     const args = try init.minimal.args.toSlice(allocator);
 
@@ -28,18 +27,7 @@ pub fn main(init: std.process.Init) !u8 {
 
     const is_version_request = args.len >= 2 and std.mem.eql(u8, args[1], "--version");
     if (is_version_request) {
-        stdio.writeLine(.stdout, build_zon.version) catch |failure| {
-            if (failure == error.BrokenPipe) {
-                exitAfterBrokenPipe();
-            }
-            std.process.exit(1);
-        };
-        stdio.flushStdout() catch |failure| {
-            if (failure == error.BrokenPipe) {
-                exitAfterBrokenPipe();
-            }
-            std.process.exit(1);
-        };
+        printVersion(&stdio);
         return 0;
     }
 
@@ -48,7 +36,6 @@ pub fn main(init: std.process.Init) !u8 {
         std.process.exit(1);
     }
 
-    enableTerminalEscapeCodes(init.io);
     const file_name = args[1];
     var dusky_c = Dusky{ .allocator = allocator, .stdio = stdio, .io = init.io, .program_args = args[2..], .environment = init.environ_map };
     dusky_c.runFile(file_name) catch |failure| {
@@ -62,30 +49,18 @@ pub fn main(init: std.process.Init) !u8 {
     return dusky_c.exit_code;
 }
 
-fn enableTerminalEscapeCodes(io: std.Io) void {
-    if (builtin.os.tag != .windows) return;
-    for ([_]std.Io.File{ std.Io.File.stdout(), std.Io.File.stderr() }) |file| {
-        file.enableAnsiEscapeCodes(io) catch {};
-    }
-}
-
-fn openMissingStandardFiles() void {
-    if (builtin.os.tag == .windows) return;
-    for (0..3) |fd| {
-        const is_closed = std.posix.errno(std.c.fcntl(@intCast(fd), std.posix.F.GETFD)) == .BADF;
-        if (is_closed) {
-            _ = std.c.open("/dev/null", .{ .ACCMODE = .RDWR });
+fn printVersion(stdio: *Stdio) void {
+    writeVersion(stdio) catch |failure| {
+        if (failure == error.BrokenPipe) {
+            exitAfterBrokenPipe();
         }
-    }
+        std.process.exit(1);
+    };
 }
 
-fn raiseOpenFileLimit() void {
-    if (builtin.os.tag == .windows) return;
-    var limits = std.posix.getrlimit(.NOFILE) catch return;
-    const wanted = if (builtin.os.tag.isDarwin()) @min(limits.max, std.c.OPEN_MAX) else limits.max;
-    if (limits.cur >= wanted) return;
-    limits.cur = wanted;
-    std.posix.setrlimit(.NOFILE, limits) catch return;
+fn writeVersion(stdio: *Stdio) !void {
+    try stdio.writeLine(.stdout, build_zon.version);
+    try stdio.flushStdout();
 }
 
 fn exitAfterBrokenPipe() noreturn {

@@ -1,7 +1,7 @@
-import @/format
-import std/serialization
-import std/array
-import std/io
+import "@/format"
+import "std/serialization"
+import "std/array"
+import "std/io"
 
 func main() -> !void
     let text = format::sample_text()

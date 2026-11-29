@@ -1,7 +1,7 @@
-import std/serialization
-import std/string
-import std/buffer
-import std/array
+import "std/serialization"
+import "std/string"
+import "std/buffer"
+import "std/array"
 
 struct JsonReader
     text: string
@@ -138,7 +138,6 @@ struct JsonReader
             end
             self.skip_value()
         end
-        return -1
     end
 
     func missing_field(mut self: @, fields: int, index: int) -> serialization::SerializationError!void

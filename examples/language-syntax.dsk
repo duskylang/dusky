@@ -1,11 +1,19 @@
 # Learn dusky in Y minutes
 # A quick tour of the current language. See doc/language-ref.md for details.
-# Run a dusky program with: dusk path/to/file.dsk
+# Run a dusky program with: dusky path/to/file.dsk
 
 # A hash starts a comment that continues to the end of the line.
 #= Multiline comments use these delimiters.
    #= They can nest, too. =#
 =#
+
+# Imports come first. The standard library lives under "std/".
+import "std/io"
+import "std/string"
+import "std/buffer"
+import "std/array": len, append
+import "std/task"
+import "std/time"
 
 # Blocks end with `end`. Indentation makes them easier to read.
 # Execution starts in main; other functions and types can be declared below it.
@@ -27,49 +35,49 @@ func main() -> !void
     # Variables need an initial value and cannot change by default.
     let mut score = 10
     score = score + 5 # 15; reassignment needs `let mut`
-    echo(ANSWER) # 42
-    echo(score) # 15
+    io::println("${ANSWER}") # 42
+    io::println("${score}") # 15
 
     # ------------------------------------------------------------
     # 2. Operators and strings
     # ------------------------------------------------------------
 
-    echo(7 + 2) # 9
-    echo(7 - 2) # 5
-    echo(7 * 2) # 14
-    echo(7 / 2) # 3.5; / always produces a float
-    echo(7 // 2) # 3; // truncates toward zero
-    echo(7 % 2) # 1; % takes the divisor's sign
-    echo(count + ratio) # 4.5; int promotes to float
-    echo(letter) # 97; bytes print as numbers
+    io::println("${7 + 2}") # 9
+    io::println("${7 - 2}") # 5
+    io::println("${7 * 2}") # 14
+    io::println("${7 / 2}") # 3.5; / always produces a float
+    io::println("${7 // 2}") # 3; // truncates toward zero
+    io::println("${7 % 2}") # 1; % takes the divisor's sign
+    io::println("${count + ratio}") # 4.5; int promotes to float
+    io::println("${letter}") # 97; bytes print as numbers
 
-    echo(count == 3) # true
-    echo(count != 0) # true
-    echo(count >= 2) # true
-    echo(!is_ready) # false
+    io::println("${count == 3}") # true
+    io::println("${count != 0}") # true
+    io::println("${count >= 2}") # true
+    io::println("${!is_ready}") # false
     let can_start = is_ready and score > 0
-    echo(can_start or count == 0) # true; and/or short-circuit
+    io::println("${can_start or count == 0}") # true; and/or short-circuit
 
     # `$name` inserts a variable; `${...}` inserts an expression.
-    echo("Hello, $name!") # Hello, dusky!
-    echo("Next score: ${score + 1}") # Next score: 16
-    echo("line one\nline two") # Escapes include \n, \t, \" and \\.
-    echo("Moon: \u{1F319}") # Unicode escapes use hexadecimal digits.
-    echo("Price: \$5") # Escape a dollar sign to keep it literal.
+    io::println("Hello, $name!") # Hello, dusky!
+    io::println("Next score: ${score + 1}") # Next score: 16
+    io::println("line one\nline two") # Escapes include \n, \t, \" and \\.
+    io::println("Moon: \u{1F319}") # Unicode escapes use hexadecimal digits.
+    io::println("Price: \$5") # Escape a dollar sign to keep it literal.
 
     # Triple quotes allow several lines. Closing indentation is stripped.
     let message = """
         Welcome to dusky.
         Enjoy the tour!
         """
-    echo(message)
+    io::println("${message}")
 
-    # Strings are immutable. Use interpolation or string functions to join text.
-    echo(str_concat("good", " morning")) # good morning
-    echo(str_upper(name)) # dusky
-    echo(str_equal(name, "dusky")) # true; string equality uses str_equal
-    echo(str_len("olá")) # 4 bytes
-    echo(str_char_count("olá")) # 3 characters
+    # Strings are immutable. Use interpolation or std/string functions.
+    io::println(string::concat("good", " morning")) # good morning
+    io::println(string::upper(name)) # DUSKY
+    io::println("${name == "dusky"}") # true; strings compare by content
+    io::println("${string::len("olá")}") # 4 bytes
+    io::println("${string::char_count("olá")}") # 3 characters
 
     # ------------------------------------------------------------
     # 3. Arrays, sharing and buffers
@@ -81,27 +89,27 @@ func main() -> !void
     numbers[0] = 5
     append(numbers, 40)
     append(empty, "first")
-    echo(numbers) # [5, 20, 30, 40]
-    echo(len(numbers)) # 4
+    io::println("${numbers}") # [5, 20, 30, 40]
+    io::println("${len(numbers)}") # 4
 
     # Assignment shares arrays, structs, unions and buffers.
-    # `let` prevents changes through that name, but can observe other changes.
+    # `let` prevents changes through that name, but sees changes made elsewhere.
     let view = numbers
     let snapshot = copy(numbers) # An independent, deep copy.
     append(numbers, 50)
-    echo(view) # [5, 20, 30, 40, 50]
-    echo(snapshot) # [5, 20, 30, 40]
-    echo(view == numbers) # true; arrays compare identity
-    echo(snapshot == numbers) # false
+    io::println("${view}") # [5, 20, 30, 40, 50]
+    io::println("${snapshot}") # [5, 20, 30, 40]
+    io::println("${view == numbers}") # true; arrays compare identity
+    io::println("${snapshot == numbers}") # false
 
     # A buffer holds a fixed number of packed bytes.
     # `try` passes a failed call's error to the caller; more on errors below.
-    let mut bytes = try new_buffer(2)
+    let mut bytes = try buffer::new(2)
     bytes[0] = 'h'
     bytes[1] = 'i'
-    echo(buffer_len(bytes)) # 2
-    echo(try string_from(bytes)) # hi
-    echo(buffer_from("hi")) # [104, 105]
+    io::println("${buffer::len(bytes)}") # 2
+    io::println(try string::from_bytes(bytes)) # hi
+    io::println("${buffer::from_string("hi")}") # [104, 105]
 
     # ------------------------------------------------------------
     # 4. Conditions and loops
@@ -109,27 +117,27 @@ func main() -> !void
 
     # Conditions must be bool values.
     if score > 20 then
-        echo("high score")
+        io::println("high score")
     elif score > 0 then
-        echo("keep going")
+        io::println("keep going")
     else
-        echo("start playing")
+        io::println("start playing")
     end
 
     # `if` can also produce a value. Only the chosen branch runs.
     let label = if is_ready then "ready" else "waiting" end
-    echo(label) # ready
+    io::println("${label}") # ready
 
     # A condition loop repeats while its condition is true.
     let mut remaining = 3
     for remaining > 0 do
-        echo(remaining) # 3, then 2, then 1
+        io::println("${remaining}") # 3, then 2, then 1
         remaining = remaining - 1
     end
 
     # Capture loops give the item and, optionally, its zero-based index.
     for numbers: item, index do
-        echo("$index: $item")
+        io::println("$index: $item")
     end
 
     # Ranges include both endpoints. `_` ignores a capture.
@@ -140,7 +148,7 @@ func main() -> !void
         if value == 4 then
             break
         end
-        echo(value) # 1, then 3
+        io::println("${value}") # 1, then 3
     end
 
     # `when` matches values or ranges. Every case has its own `end`.
@@ -155,24 +163,24 @@ func main() -> !void
             "on a roll"
         end
     end
-    echo(category) # on a roll
+    io::println("${category}") # on a roll
 
     # ------------------------------------------------------------
     # 5. Functions and function values
     # ------------------------------------------------------------
 
-    echo(add(2, 3)) # 5; declarations are below main
-    echo(scale(5)) # 10; uses the default factor
-    echo(scale(factor = 3, value = 5)) # 15; all arguments are named
-    echo(5 |> add(1) |> scale(3)) # 18; pipes pass the first argument
+    io::println("${add(2, 3)}") # 5; declarations are below main
+    io::println("${scale(5)}") # 10; uses the default factor
+    io::println("${scale(factor = 3, value = 5)}") # 15; all arguments are named
+    io::println("${5 |> add(1) |> scale(3)}") # 18; pipes pass the first argument
 
     # Functions are values. A function type lists parameter and return types.
     let operation: func(int, int) -> int = add
-    echo(operation(4, 5)) # 9
+    io::println("${operation(4, 5)}") # 9
 
     # Lambdas use `func` without a name. Context can supply parameter types.
     let twice: func(int) -> int = func(value) -> return value * 2
-    echo(twice(6)) # 12
+    io::println("${twice(6)}") # 12
 
     # Closures remember surrounding variables, including later changes.
     let mut total = 0
@@ -181,7 +189,7 @@ func main() -> !void
     end
     accumulate(3)
     accumulate(4)
-    echo(total) # 7
+    io::println("${total}") # 7
 
     # ------------------------------------------------------------
     # 6. Structs, enums and unions
@@ -189,17 +197,17 @@ func main() -> !void
 
     let mut player = Player(name = "Ada")
     player.add_points(5) # A mut self method can change fields.
-    echo(player.describe()) # Ada: 5
+    io::println("${player.describe()}") # Ada: 5
     let guest: Player = @(name = "Guest") # @ uses the expected struct type.
-    echo(guest.points) # 0; a field default
+    io::println("${guest.points}") # 0; a field default
 
     let direction = Direction.North
     when direction
         Direction.North then
-            echo("north")
+            io::println("north")
         end
         Direction.South then
-            echo("south")
+            io::println("south")
         end
     end
 
@@ -207,10 +215,10 @@ func main() -> !void
     let response = Response(success = "saved")
     when response
         success: text then
-            echo(text) # saved
+            io::println("${text}") # saved
         end
         failure: reason then
-            echo(reason)
+            io::println("${reason}")
         end
     end
 
@@ -220,21 +228,21 @@ func main() -> !void
 
     # Prefix a type with ? to allow null. Unwrap before using its value.
     let maybe_count: ?int = null
-    echo(maybe_count orelse 10) # 10; fallback only runs for null
+    io::println("${maybe_count orelse 10}") # 10; fallback only runs for null
 
     let maybe_player: ?Player = player
     if maybe_player: found then
-        echo(found.name) # Ada; found has type Player
+        io::println("${found.name}") # Ada; found has type Player
     else
-        echo("no player")
+        io::println("no player")
     end
 
     # Optional chaining returns null when the receiver is null.
-    echo(maybe_player?.name orelse "Anonymous") # Ada
+    io::println("${maybe_player?.name orelse "Anonymous"}") # Ada
 
     # Reading a union variant also returns a nullable payload.
     if response.success: text then
-        echo(text) # saved
+        io::println("${text}") # saved
     end
 
     # ------------------------------------------------------------
@@ -242,26 +250,26 @@ func main() -> !void
     # ------------------------------------------------------------
 
     # Type slots are filled from arguments or the expected result type.
-    echo(first([10, 20])) # 10; T is int
-    echo(first(["a", "b"])) # a; T is string
+    io::println("${first([10, 20])}") # 10; T is int
+    io::println("${first(["a", "b"])}") # a; T is string
     let box = Box(value = 42) # Box[int]
-    echo(box.value) # 42
+    io::println("${box.value}") # 42
 
     # A trait requires methods; a type fits by providing those methods.
-    echo(describe_value(player)) # Ada: 5
-    echo(sum([1, 2, 3])) # 6; Number limits T to int or float
+    io::println("${describe_value(player)}") # Ada: 5
+    io::println("${sum([1, 2, 3])}") # 6; Number limits T to int or float
 
     # ------------------------------------------------------------
     # 9. Errors
     # ------------------------------------------------------------
 
     # A failing call must use try or catch immediately.
-    echo(try positive(4)) # 4; failure would leave main with its error
-    echo(positive(-1) catch 0) # 0; a fallback handles the failure
-    echo(str_to_int("42") catch 0) # 42; builtins can fail too
+    io::println("${try positive(4)}") # 4; failure would leave main with its error
+    io::println("${positive(-1) catch 0}") # 0; a fallback handles the failure
+    io::println("${string::to_int("42") catch 0}") # 42; builtins can fail too
 
     # A catch block can inspect the error and leave the enclosing function.
-    echo(read_positive(-1)) # missing positive value
+    io::println("${read_positive(-1)}") # missing positive value
 
     # ------------------------------------------------------------
     # 10. Tasks
@@ -269,15 +277,15 @@ func main() -> !void
 
     # spawn schedules a closure and returns a Task holding its future result.
     let task: Task[int] = spawn(func() -> int
-        sleep(1) # Wait for one millisecond.
+        task::sleep(time::milliseconds(1))
         return 42
     end)
-    echo(await(task)) # 42; waits until the task finishes
+    io::println("${await(task)}") # 42; waits until the task finishes
 
     # Tasks share one thread and give way when they wait.
     # Awaiting a task that can fail needs try or catch.
     let checked = spawn(func() -> return try positive(7))
-    echo(try await(checked)) # 7
+    io::println("${try await(checked)}") # 7
 end
 
 # ------------------------------------------------------------
@@ -295,7 +303,8 @@ func scale(value: int, factor = 2) -> return value * factor
 
 
 struct Player
-    hidden name: string
+    # ~ keeps a name inside its file.
+    ~name: string
     points = 0
 
     # @ means the type being defined. self receives the instance.
@@ -350,6 +359,7 @@ error InputError
 end
 
 # E!T means either a successful T or an error from the set E.
+# !T lets the compiler infer the error set, as in main's !void.
 func positive(value: int) -> InputError!int
     if value <= 0 then
         return InputError.NotPositive
@@ -357,7 +367,7 @@ func positive(value: int) -> InputError!int
     return value
 end
 
-# !T lets the compiler infer the error set, as in main's !void.
+# catch can name the error and leave the function from its block.
 func read_positive(value: int) -> string
     let number = positive(value) catch err then
         when err
@@ -368,5 +378,3 @@ func read_positive(value: int) -> string
     end
     return "value: $number"
 end
-
-

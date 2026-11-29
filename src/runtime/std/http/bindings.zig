@@ -209,7 +209,7 @@ fn poolTake(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const event_loop = &vm.event_loop;
     try event_loop.poll();
     const key = bytesArg(args, 0);
-    while (event_loop.connection_pool.takeNewest(event_loop.allocator, key)) |stream_id| {
+    while (event_loop.http.pool.takeNewest(event_loop.allocator, key)) |stream_id| {
         const stream = event_loop.streamAt(stream_id) orelse continue;
         stream.leavePool();
         if (!stream.isReusable()) {
@@ -237,7 +237,7 @@ fn poolPut(vm: *VM, args: []v.Value) anyerror!NativeResult {
         event_loop.closeStream(stream_id);
         return ok(.{ .null = {} });
     };
-    const evicted = event_loop.connection_pool.add(event_loop.allocator, bytesArg(args, 0), stream_id) catch {
+    const evicted = event_loop.http.pool.add(event_loop.allocator, bytesArg(args, 0), stream_id) catch {
         stream.leavePool();
         event_loop.closeStream(stream_id);
         return ok(.{ .null = {} });
@@ -325,22 +325,22 @@ fn markRequestBodyTooLarge(vm: *VM, args: []v.Value) anyerror!NativeResult {
 }
 
 fn serverStateNew(vm: *VM, _: []v.Value) anyerror!NativeResult {
-    return ok(.{ .int64 = try vm.event_loop.addHttpServer() });
+    return ok(.{ .int64 = try vm.event_loop.http.addServer(vm.event_loop.allocator) });
 }
 
 fn serverSetIdle(vm: *VM, args: []v.Value) anyerror!NativeResult {
-    const server = vm.event_loop.httpServerAt(args[0].int64) orelse return ok(.{ .bool = false });
+    const server = vm.event_loop.http.serverAt(args[0].int64) orelse return ok(.{ .bool = false });
     try server.setIdle(vm.event_loop.allocator, args[1].int64, args[2].bool);
     return ok(.{ .bool = true });
 }
 
 fn serverClose(vm: *VM, args: []v.Value) anyerror!NativeResult {
-    vm.event_loop.closeHttpServer(args[0].int64);
+    vm.event_loop.http.closeServer(&vm.event_loop, args[0].int64);
     return ok(.{ .null = {} });
 }
 
 fn serverIsClosing(vm: *VM, args: []v.Value) anyerror!NativeResult {
-    const is_closing = vm.event_loop.httpServerAt(args[0].int64) == null;
+    const is_closing = vm.event_loop.http.serverAt(args[0].int64) == null;
     return ok(.{ .bool = is_closing });
 }
 
@@ -443,12 +443,12 @@ fn hostSlotTake(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const event_loop = &vm.event_loop;
     const host = bytesArg(args, 0);
     const limit: ?usize = if (args[1].int64 <= 0) null else @intCast(args[1].int64);
-    if (try event_loop.host_slots.tryTake(event_loop.allocator, host, limit)) {
+    if (try event_loop.http.host_slots.tryTake(event_loop.allocator, host, limit)) {
         return ok(.{ .null = {} });
     }
     const current = vm.running_task.?;
     const timeout_ms: ?u64 = if (args[2].int64 < 0) null else @intCast(args[2].int64);
-    try event_loop.parkForHostSlot(&vm.scheduler, current, bytesArg(args, 0), timeout_ms);
+    try event_loop.http.parkForHostSlot(event_loop, &vm.scheduler, current, bytesArg(args, 0), timeout_ms);
     current.park();
     return native.parked();
 }
@@ -476,17 +476,17 @@ fn isLoopbackHost(_: *VM, args: []v.Value) anyerror!NativeResult {
 }
 
 fn hostSlotRelease(vm: *VM, args: []v.Value) anyerror!NativeResult {
-    vm.event_loop.releaseHostSlot(bytesArg(args, 0));
+    vm.event_loop.http.releaseHostSlot(&vm.event_loop, bytesArg(args, 0));
     return ok(.{ .null = {} });
 }
 
 fn streamHoldHostSlot(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const stream = vm.event_loop.streamAt(args[0].int64) orelse {
-        vm.event_loop.releaseHostSlot(bytesArg(args, 1));
+        vm.event_loop.http.releaseHostSlot(&vm.event_loop, bytesArg(args, 1));
         return ok(.{ .null = {} });
     };
     stream.holdHostSlot(bytesArg(args, 1)) catch {
-        vm.event_loop.releaseHostSlot(bytesArg(args, 1));
+        vm.event_loop.http.releaseHostSlot(&vm.event_loop, bytesArg(args, 1));
     };
     return ok(.{ .null = {} });
 }

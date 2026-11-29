@@ -53,7 +53,7 @@ pub fn evictIfUnusable(stream: *Stream) void {
 
 pub fn evictFromPool(stream: *Stream) void {
     const key = stream.pool_key orelse return;
-    stream.event_loop.connection_pool.remove(stream.allocator, key, stream.id);
+    stream.event_loop.http.pool.remove(stream.allocator, key, stream.id);
     leavePool(stream);
     stream.event_loop.closeStream(stream.id);
 }

@@ -246,7 +246,7 @@ pub const Stream = struct {
         const key = self.host_key orelse return;
         self.host_key = null;
         defer self.allocator.free(key);
-        self.event_loop.releaseHostSlot(key);
+        self.event_loop.http.releaseHostSlot(self.event_loop, key);
     }
 
     pub fn bufferedBytes(self: *const Self) []const u8 {

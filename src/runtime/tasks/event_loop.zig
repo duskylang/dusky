@@ -9,14 +9,11 @@ const Listener = @import("../std/net/tcp.zig").Listener;
 const OpenRequest = @import("../std/net/tcp.zig").OpenRequest;
 const ServerCertificate = @import("../std/net/tls_layer.zig").ServerCertificate;
 const Compressions = @import("../std/compression/compression_ev.zig").Compressions;
-const HostSlots = @import("../std/http/host_slots.zig").HostSlots;
+const HttpConnections = @import("../std/http/http_ev.zig").HttpConnections;
+const SlotWaiter = @import("../std/http/http_ev.zig").SlotWaiter;
 const ResourceRegistry = @import("loop/resource_registry.zig").ResourceRegistry;
 const SlotTable = @import("loop/slot_table.zig").SlotTable;
-const HttpError = @import("../std/http/http.zig").HttpError;
-const WakeResult = @import("scheduler.zig").WakeResult;
 const TrustStore = @import("../std/net/trust_store.zig").TrustStore;
-const ConnectionPool = @import("../std/http/connection_pool.zig").ConnectionPool;
-const ServerState = @import("../std/http/http_server.zig").ServerState;
 const Process = @import("../std/process/process.zig").Process;
 const process_runtime = @import("../std/process/process.zig");
 const Subscription = @import("../std/os/signal.zig").Subscription;
@@ -44,12 +41,10 @@ pub const EventLoop = struct {
     streams: SlotTable(Stream) = .{},
     listeners: SlotTable(Listener) = .{},
     certificates: SlotTable(ServerCertificate) = .{},
-    http_servers: SlotTable(ServerState) = .{},
     signal_subscriptions: SlotTable(Subscription) = .{},
 
     trust_store: TrustStore = .{},
-    connection_pool: ConnectionPool = .{},
-    host_slots: HostSlots = .{},
+    http: HttpConnections = .{},
     resources: ResourceRegistry = .{},
     compression: Compressions = .{},
     stdin_stream_id: ?i64 = null,
@@ -97,10 +92,8 @@ pub const EventLoop = struct {
         defer self.streams.deinit(self.allocator);
         defer self.listeners.deinit(self.allocator);
         defer self.freeCertificates();
-        defer self.connection_pool.deinit(self.allocator);
-        defer self.freeHttpServers();
+        defer self.http.deinit(self.allocator);
         defer self.compression.deinit(self.allocator);
-        defer self.host_slots.deinit(self.allocator);
         defer self.resources.deinit(self.allocator);
         defer self.local_timezone.deinit(self.allocator);
         const loop = self.loop orelse return;
@@ -191,49 +184,6 @@ pub const EventLoop = struct {
         self.pending_operations += 1;
     }
 
-    pub fn parkForHostSlot(self: *Self, scheduler: *Scheduler, task: *TaskState, key: []const u8, timeout_ms: ?u64) !void {
-        const loop = try self.ensureLoopStarted();
-        const waiter = try self.allocator.create(SlotWaiter);
-        errdefer self.allocator.destroy(waiter);
-        const owned_key = try self.allocator.dupe(u8, key);
-        errdefer self.allocator.free(owned_key);
-        waiter.* = .{ .event_loop = self, .scheduler = scheduler, .task = task, .key = owned_key };
-        try self.host_slots.addWaiter(self.allocator, key, waiter);
-        const ms = timeout_ms orelse return;
-        waiter.timer_memory = self.allocator.alignedAlloc(u8, handle_alignment, uv.uv_handle_size(.timer)) catch |failure| {
-            self.host_slots.removeWaiter(self.allocator, key, waiter);
-            return failure;
-        };
-        if (uv.uv_timer_init(loop, waiter.timer()) != 0) {
-            self.host_slots.removeWaiter(self.allocator, key, waiter);
-            self.allocator.free(waiter.timer_memory);
-            waiter.timer_memory = &.{};
-            return error.TimerFailed;
-        }
-        uv.uv_handle_set_data(waiter.timer(), &waiter.owner);
-        uv.uv_update_time(loop);
-        _ = uv.uv_timer_start(waiter.timer(), onSlotTimeout, ms, 0);
-        self.pending_operations += 1;
-    }
-
-    pub fn releaseHostSlot(self: *Self, key: []const u8) void {
-        const waiter = self.host_slots.release(self.allocator, key) orelse return;
-        self.handSlotToWaiter(waiter);
-    }
-
-    fn handSlotToWaiter(self: *Self, waiter: *SlotWaiter) void {
-        waiter.scheduler.wake(waiter.task, .{ .value = v.NULL_VALUE, .kind = .null }) catch |failure| {
-            self.callback_failure = failure;
-        };
-        if (waiter.timer_memory.len == 0) {
-            waiter.destroy();
-            return;
-        }
-        _ = uv.uv_timer_stop(waiter.timer());
-        self.pending_operations -= 1;
-        uv.uv_close(waiter.timer(), onHandleClosed);
-    }
-
     pub fn closeResource(self: *Self, id: v.ResourceId) void {
         const slot = self.resources.take(id) orelse return;
         switch (slot.kind) {
@@ -254,7 +204,7 @@ pub const EventLoop = struct {
             .database => {
                 _ = self.sqlite.close(self, null, null, slot.table_id) catch false;
             },
-            .http_server => self.closeHttpServer(slot.table_id),
+            .http_server => self.http.closeServer(self, slot.table_id),
         }
     }
 
@@ -387,37 +337,6 @@ pub const EventLoop = struct {
         stream.close();
     }
 
-    pub fn addHttpServer(self: *Self) !i64 {
-        try self.http_servers.reserve(self.allocator);
-        const server = try self.allocator.create(ServerState);
-        server.* = .{};
-        return self.http_servers.addAssumeCapacity(server);
-    }
-
-    pub fn httpServerAt(self: *Self, server_id: i64) ?*ServerState {
-        return self.http_servers.get(server_id);
-    }
-
-    pub fn closeHttpServer(self: *Self, server_id: i64) void {
-        const server = self.http_servers.remove(server_id) orelse return;
-        defer {
-            server.deinit(self.allocator);
-            self.allocator.destroy(server);
-        }
-        for (server.idle_streams.keys()) |stream_id| {
-            self.closeStream(stream_id);
-        }
-    }
-
-    fn freeHttpServers(self: *Self) void {
-        for (self.http_servers.entries.items) |entry| {
-            const server = entry orelse continue;
-            server.deinit(self.allocator);
-            self.allocator.destroy(server);
-        }
-        self.http_servers.deinit(self.allocator);
-    }
-
     pub fn streamAt(self: *Self, stream_id: i64) ?*Stream {
         return self.streams.get(stream_id);
     }
@@ -536,7 +455,7 @@ pub fn onHandleClosed(handle: *uv.Handle) callconv(.c) void {
         },
         .slot_timer => {
             const waiter: *SlotWaiter = @alignCast(@fieldParentPtr("owner", owner));
-            waiter.event_loop.host_slots.removeWaiter(waiter.event_loop.allocator, waiter.key, waiter);
+            waiter.event_loop.http.host_slots.removeWaiter(waiter.event_loop.allocator, waiter.key, waiter);
             waiter.destroy();
         },
         .sqlite_timer => {
@@ -544,40 +463,6 @@ pub fn onHandleClosed(handle: *uv.Handle) callconv(.c) void {
             timer.destroy();
         },
     }
-}
-
-pub const SlotWaiter = struct {
-    owner: HandleOwner = .{ .kind = .slot_timer },
-    event_loop: *EventLoop,
-    scheduler: *Scheduler,
-    task: *TaskState,
-    key: []u8,
-    timer_memory: []align(16) u8 = &.{},
-
-    fn timer(self: *SlotWaiter) *uv.Handle {
-        return @ptrCast(self.timer_memory.ptr);
-    }
-
-    pub fn destroy(self: *SlotWaiter) void {
-        const allocator = self.event_loop.allocator;
-        if (self.timer_memory.len > 0) {
-            allocator.free(self.timer_memory);
-        }
-        allocator.free(self.key);
-        allocator.destroy(self);
-    }
-};
-
-fn onSlotTimeout(handle: *uv.Handle) callconv(.c) void {
-    const waiter: *SlotWaiter = @alignCast(@fieldParentPtr("owner", HandleOwner.of(handle)));
-    const event_loop = waiter.event_loop;
-    event_loop.host_slots.removeWaiter(event_loop.allocator, waiter.key, waiter);
-    event_loop.pending_operations -= 1;
-    const failure: WakeResult = .{ .value = .{ .int64 = @intFromEnum(HttpError.TimedOut) }, .kind = .int64, .has_failed = true, .error_is_relative = true };
-    waiter.scheduler.wake(waiter.task, failure) catch |wake_failure| {
-        event_loop.callback_failure = wake_failure;
-    };
-    uv.uv_close(handle, onHandleClosed);
 }
 
 fn timerRequestOf(handle: *uv.Handle) *TimerRequest {

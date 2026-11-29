@@ -1254,23 +1254,23 @@ test "http server: server table reuses slots, rejects stale ids and closes on re
     const EventLoop = @import("runtime/tasks/event_loop.zig").EventLoop;
     var event_loop: EventLoop = .{ .allocator = testing.allocator };
     defer event_loop.deinit();
-    const first = try event_loop.addHttpServer();
-    const second = try event_loop.addHttpServer();
+    const first = try event_loop.http.addServer(testing.allocator);
+    const second = try event_loop.http.addServer(testing.allocator);
     try testing.expect(first != second);
-    try testing.expect(event_loop.httpServerAt(first) != null);
-    try event_loop.httpServerAt(first).?.setIdle(testing.allocator, 42, true);
-    event_loop.closeHttpServer(first);
-    try testing.expect(event_loop.httpServerAt(first) == null);
-    event_loop.closeHttpServer(first);
-    const third = try event_loop.addHttpServer();
+    try testing.expect(event_loop.http.serverAt(first) != null);
+    try event_loop.http.serverAt(first).?.setIdle(testing.allocator, 42, true);
+    event_loop.http.closeServer(&event_loop, first);
+    try testing.expect(event_loop.http.serverAt(first) == null);
+    event_loop.http.closeServer(&event_loop, first);
+    const third = try event_loop.http.addServer(testing.allocator);
     try testing.expectEqual(first & 0xffff_ffff, third & 0xffff_ffff);
     try testing.expect(third != first);
-    try testing.expect(event_loop.httpServerAt(first) == null);
-    try testing.expect(event_loop.httpServerAt(third) != null);
-    try testing.expectEqual(@as(usize, 2), event_loop.http_servers.entries.items.len);
+    try testing.expect(event_loop.http.serverAt(first) == null);
+    try testing.expect(event_loop.http.serverAt(third) != null);
+    try testing.expectEqual(@as(usize, 2), event_loop.http.servers.entries.items.len);
     const resource_id = try event_loop.resources.add(testing.allocator, .http_server, third);
     event_loop.closeResource(resource_id);
-    try testing.expect(event_loop.httpServerAt(third) == null);
+    try testing.expect(event_loop.http.serverAt(third) == null);
 }
 
 test "bytes and heap: calcSizeChecked and needsCollection do not overflow usize" {

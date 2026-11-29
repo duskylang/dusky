@@ -5393,13 +5393,13 @@ test "sema error: unknown return type is reported, not a crash" {
 
 test "builtins: every extern has a binding and every binding has an extern, per module" {
     const dusky = @import("dusky.zig");
-    try expectExternsMatchBindings(dusky.prelude_src, &@import("runtime/builtins/prelude.zig").bindings);
+    try expectExternsMatchBindings(dusky.prelude_src, &@import("runtime/prelude/prelude.zig").bindings);
     for (@import("runtime/std/std.zig").modules) |module| {
         try expectExternsMatchBindings(module.source, module.bindings);
     }
 }
 
-fn expectExternsMatchBindings(source: []const u8, bindings: *const @import("runtime/builtins/native.zig").BindingMap) !void {
+fn expectExternsMatchBindings(source: []const u8, bindings: *const @import("runtime/native.zig").BindingMap) !void {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const root = try @import("dusky.zig").parse(arena.allocator(), source);

@@ -3,7 +3,7 @@ const ir = @import("ir.zig");
 const v = @import("../runtime/value.zig");
 const tt = @import("type_table.zig");
 const bc = @import("../runtime/bytecode.zig");
-const native = @import("../runtime/builtins/native.zig");
+const native = @import("../runtime/native.zig");
 const err = @import("compile_error.zig");
 const serialization_plan = @import("../runtime/std/serialization/serialization_plan.zig");
 

@@ -1,6 +1,6 @@
 const v = @import("../../value.zig");
 const VM = @import("../../vm.zig").VM;
-const native = @import("../../builtins/native.zig");
+const native = @import("../../native.zig");
 const Binding = native.Binding;
 const NativeResult = native.NativeResult;
 const ok = native.ok;

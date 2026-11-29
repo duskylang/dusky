@@ -1,4 +1,4 @@
-const native = @import("../../builtins/native.zig");
+const native = @import("../../native.zig");
 const json_codec = @import("json_codec.zig");
 const Binding = native.Binding;
 

@@ -6,7 +6,7 @@ const compile_error = @import("compile_error.zig");
 const CompileError = compile_error.CompileError;
 const CompileErrorReporter = compile_error.CompileErrorReporter;
 const std_library = @import("../runtime/std/std.zig");
-const BindingMap = @import("../runtime/builtins/native.zig").BindingMap;
+const BindingMap = @import("../runtime/native.zig").BindingMap;
 
 pub const ModuleLoader = struct {
     const Self = @This();

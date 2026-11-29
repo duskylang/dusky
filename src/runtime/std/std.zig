@@ -1,5 +1,5 @@
 const std = @import("std");
-const native = @import("../builtins/native.zig");
+const native = @import("../native.zig");
 
 pub const Module = struct {
     path: []const u8,

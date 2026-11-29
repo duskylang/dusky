@@ -1,6 +1,6 @@
 const std = @import("std");
-const v = @import("../value.zig");
-const VM = @import("../vm.zig").VM;
+const v = @import("value.zig");
+const VM = @import("vm.zig").VM;
 
 pub const BindingMap = std.StaticStringMap(Binding);
 

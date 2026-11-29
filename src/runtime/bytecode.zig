@@ -1,6 +1,6 @@
 const std = @import("std");
 const v = @import("value.zig");
-const native = @import("builtins/native.zig");
+const native = @import("native.zig");
 
 pub const UnionDescriptor = struct {
     heap_bitmap: u256,

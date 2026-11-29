@@ -6,7 +6,7 @@ const formatIsoMilliseconds = @import("time_format.zig").formatIsoMilliseconds;
 const PatternFormatter = @import("time_format.zig").PatternFormatter;
 const RuntimeError = @import("../../runtime_error.zig").RuntimeError;
 const RuntimeErrorReporter = @import("../../runtime_error.zig").RuntimeErrorReporter;
-const native = @import("../../builtins/native.zig");
+const native = @import("../../native.zig");
 const Binding = native.Binding;
 const NativeResult = native.NativeResult;
 

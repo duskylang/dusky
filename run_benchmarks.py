@@ -32,6 +32,7 @@ BENCH_DIR = ROOT / "benchmarks"
 ASSETS_DIR = BENCH_DIR / "assets"
 RESULTS_DIR = BENCH_DIR / "results"
 DUSKY_BIN = ROOT / "zig-out" / "bin" / "dusky"
+DUSKY_BENCH_BIN = BENCH_DIR / "build" / "dusky"
 VENV_DIR = BENCH_DIR / ".venv_bench"
 JAVA_BUILD = BENCH_DIR / "build" / "java"
 ZIG_BUILD = BENCH_DIR / "build" / "zig"
@@ -57,8 +58,8 @@ BASELINE = "Zig (native)"
 LANGUAGES = [
     {"key": "zig", "label": "Zig (native)", "tool": "zig", "ext": "zig",
      "cmd": ["{file}"]},
-    {"key": "dusky", "label": "Dusky", "tool": str(DUSKY_BIN), "ext": "dsk",
-     "cmd": [str(DUSKY_BIN), "{file}"]},
+    {"key": "dusky", "label": "Dusky", "tool": str(DUSKY_BENCH_BIN), "ext": "dsk",
+     "cmd": [str(DUSKY_BENCH_BIN), "{file}"]},
     {"key": "java", "label": "Java", "tool": "java", "ext": "java",
      "cmd": ["java", "{file}"]},
     {"key": "node", "label": "Node.js", "tool": "node", "ext": "js",
@@ -280,7 +281,9 @@ def build_dusky() -> None:
         print(res.stdout)
         print(res.stderr)
         raise SystemExit("[build] Dusky build failed.")
-    print("[build] ok ->", DUSKY_BIN)
+    DUSKY_BENCH_BIN.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(DUSKY_BIN, DUSKY_BENCH_BIN)
+    print("[build] ok ->", DUSKY_BENCH_BIN)
 
 
 def prepare_java() -> None:
@@ -761,6 +764,9 @@ def main() -> None:
                         help="skip everything (build/compile/verify/benchmark) "
                              "and only re-render charts + benchmark.md from the "
                              "cached results/*.json")
+    parser.add_argument("--only-dusky", action="store_true",
+                        help="re-run only Dusky, merging into cached results/*.json "
+                             "and memory.json, then re-render charts + benchmark.md")
     parser.add_argument("--no-mem", action="store_true",
                         help="skip the peak-memory pass")
     parser.add_argument("--no-verify", action="store_true",
@@ -792,8 +798,49 @@ def main() -> None:
 
     if not args.no_build:
         build_dusky()
-    elif not DUSKY_BIN.exists():
-        build_dusky()
+    elif not DUSKY_BENCH_BIN.exists():
+        if DUSKY_BIN.exists():
+            DUSKY_BENCH_BIN.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(DUSKY_BIN, DUSKY_BENCH_BIN)
+        else:
+            build_dusky()
+
+    if args.only_dusky:
+        if JAVA_BUILD.exists() and any(JAVA_BUILD.glob("*.class")):
+            JAVA_MODE = "precompiled"
+        dusky_langs = [l for l in LANGUAGES if l["key"] == "dusky"]
+        if not args.no_verify and not correctness_pass(dusky_langs):
+            raise SystemExit("[verify] correctness pass failed — aborting.")
+        all_data = {}
+        for bench in BENCHMARKS:
+            jp = RESULTS_DIR / f"{bench['key']}.json"
+            if not jp.exists():
+                raise SystemExit(
+                    f"[only-dusky] missing {jp} — run once without --only-dusky first.")
+            cached = json.loads(jp.read_text())
+            tmp_path = RESULTS_DIR / f".{bench['key']}.dusky.json"
+            cmd = ["hyperfine", "-N", "--warmup", str(WARMUP),
+                   "--min-runs", str(MIN_RUNS),
+                   "--export-json", str(tmp_path),
+                   "-n", "Dusky", " ".join(build_command(dusky_langs[0], bench["key"]))]
+            print(f"\n[bench] {bench['key']} (Dusky only)")
+            subprocess.run(cmd, cwd=str(ROOT), check=True)
+            fresh = json.loads(tmp_path.read_text())["results"][0]
+            tmp_path.unlink(missing_ok=True)
+            cached["results"] = [r for r in cached["results"] if r["command"] != "Dusky"] + [fresh]
+            jp.write_text(json.dumps(cached, indent=2))
+            all_data[bench["key"]] = cached
+        mem_data = {}
+        mem_path = RESULTS_DIR / "memory.json"
+        if not args.no_mem:
+            if mem_path.exists():
+                mem_data = json.loads(mem_path.read_text())
+            fresh_mem = measure_memory(dusky_langs)
+            for key, entry in fresh_mem.items():
+                mem_data.setdefault(key, {}).update(entry)
+            mem_path.write_text(json.dumps(mem_data, indent=2))
+        render_report(all_data, mem_data)
+        return
 
     prepare_java()
     prepare_zig()

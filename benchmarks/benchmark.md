@@ -22,13 +22,13 @@ python3 run_benchmarks.py
 | Cores / Threads | 6 cores / 12 threads |
 | CPU max | 4.65 GHz |
 | Memory | 31.2 GiB total |
-| Date | 2026-11-29 06:39 UTC |
+| Date | 2026-11-29 06:52 UTC |
 
 ## Language toolchains
 
 | Language | Version / mode |
 | --- | --- |
-| **Dusky** | **0.17.0-devel (git db80015) — built with Zig 0.16.0, ReleaseFast** |
+| **Dusky** | **0.17.0-devel (git 1f82acd) — built with Zig 0.16.0, ReleaseFast** |
 | Zig (native) | 0.16.0 — native baseline, build-exe -OReleaseFast |
 | Java | openjdk version 25.0.5 2026-10-20 — precompiled with javac, JVM startup included |
 | Node.js | v22.23.1 |
@@ -59,7 +59,7 @@ Expected output: `9227465`
 | Java | 44.2 ms | 867.1 µs | 41.4 ms | 46.9 ms | 2.25× | 38.1 MiB |
 | Node.js | 151.1 ms | 2.6 ms | 147.0 ms | 156.2 ms | 7.70× | 58.7 MiB |
 | Lua | 469.0 ms | 7.2 ms | 458.8 ms | 477.0 ms | 23.89× | 2.7 MiB |
-| **Dusky** | **537.0 ms** | **11.4 ms** | **524.3 ms** | **555.2 ms** | **27.36×** | **14.0 MiB** |
+| **Dusky** | **561.1 ms** | **30.3 ms** | **525.3 ms** | **602.7 ms** | **28.59×** | **4.9 MiB** |
 | Ruby | 707.8 ms | 9.9 ms | 695.9 ms | 721.5 ms | 36.06× | 14.2 MiB |
 | Python 3 | 925.5 ms | 27.6 ms | 894.1 ms | 955.0 ms | 47.15× | 9.2 MiB |
 
@@ -79,7 +79,7 @@ Expected output: `50049`
 | Java | 32.6 ms | 1.4 ms | 30.7 ms | 35.7 ms | 5.20× | 44.1 MiB |
 | Node.js | 153.1 ms | 3.1 ms | 147.6 ms | 162.5 ms | 24.40× | 85.7 MiB |
 | Lua | 263.9 ms | 5.4 ms | 250.6 ms | 269.1 ms | 42.07× | 21.6 MiB |
-| **Dusky** | **600.5 ms** | **24.4 ms** | **561.5 ms** | **628.9 ms** | **95.73×** | **27.6 MiB** |
+| **Dusky** | **603.0 ms** | **43.9 ms** | **546.8 ms** | **666.8 ms** | **96.13×** | **18.0 MiB** |
 | Ruby | 1.501 s | 19.5 ms | 1.469 s | 1.516 s | 239.25× | 30.7 MiB |
 | Python 3 | 1.579 s | 31.9 ms | 1.540 s | 1.612 s | 251.78× | 34.9 MiB |
 
@@ -97,7 +97,7 @@ Expected output: `9592`
 | --- | --- | --- | --- | --- | --- | --- |
 | Zig (native) | 739.2 µs | 64.2 µs | 609.2 µs | 1.1 ms | 1.00× | 0.8 MiB |
 | Lua | 5.3 ms | 222.5 µs | 4.8 ms | 7.4 ms | 7.15× | 4.7 MiB |
-| **Dusky** | **12.8 ms** | **351.6 µs** | **12.0 ms** | **14.6 ms** | **17.35×** | **15.6 MiB** |
+| **Dusky** | **12.9 ms** | **390.4 µs** | **11.9 ms** | **16.2 ms** | **17.48×** | **6.4 MiB** |
 | Java | 16.7 ms | 561.2 µs | 15.9 ms | 21.2 ms | 22.66× | 37.8 MiB |
 | Python 3 | 23.4 ms | 704.8 µs | 22.1 ms | 26.1 ms | 31.60× | 10.0 MiB |
 | Ruby | 45.7 ms | 996.2 µs | 44.3 ms | 49.8 ms | 61.89× | 15.1 MiB |
@@ -117,7 +117,7 @@ Expected output: `5001`
 | --- | --- | --- | --- | --- | --- | --- |
 | Zig (native) | 682.6 µs | 62.6 µs | 562.8 µs | 1.1 ms | 1.00× | 0.7 MiB |
 | Lua | 3.0 ms | 96.2 µs | 2.8 ms | 4.5 ms | 4.40× | 3.1 MiB |
-| **Dusky** | **6.5 ms** | **255.7 µs** | **5.9 ms** | **9.5 ms** | **9.50×** | **14.2 MiB** |
+| **Dusky** | **6.5 ms** | **270.6 µs** | **6.1 ms** | **9.6 ms** | **9.50×** | **5.1 MiB** |
 | Python 3 | 15.2 ms | 663.7 µs | 14.2 ms | 18.2 ms | 22.23× | 9.7 MiB |
 | Java | 16.7 ms | 655.2 µs | 15.6 ms | 18.8 ms | 24.47× | 38.2 MiB |
 | Ruby | 43.3 ms | 1.8 ms | 40.5 ms | 48.7 ms | 63.41× | 14.4 MiB |
@@ -140,7 +140,7 @@ Expected output: `141554306`
 | Node.js | 387.6 ms | 1.8 ms | 385.9 ms | 390.1 ms | 1.25× | 60.8 MiB |
 | Lua | 4.451 s | 53.7 ms | 4.398 s | 4.537 s | 14.35× | 2.8 MiB |
 | Ruby | 9.901 s | 94.2 ms | 9.759 s | 10.022 s | 31.93× | 14.4 MiB |
-| **Dusky** | **16.113 s** | **129.9 ms** | **16.014 s** | **16.337 s** | **51.96×** | **13.8 MiB** |
+| **Dusky** | **16.128 s** | **146.7 ms** | **15.957 s** | **16.361 s** | **52.01×** | **4.7 MiB** |
 | Python 3 | 39.449 s | 654.9 ms | 38.667 s | 40.136 s | 127.22× | 9.4 MiB |
 
 ![Mandelbrot](assets/mandelbrot.png)
@@ -156,12 +156,12 @@ Expected output: `73037032`
 | Language | Mean | Std dev | Min | Max | Relative | Peak mem |
 | --- | --- | --- | --- | --- | --- | --- |
 | Zig (native) | 88.9 ms | 2.6 ms | 86.0 ms | 94.7 ms | 1.00× | 0.7 MiB |
+| **Dusky** | **283.4 ms** | **5.0 ms** | **277.0 ms** | **290.8 ms** | **3.19×** | **5.9 MiB** |
 | Java | 314.2 ms | 5.1 ms | 307.9 ms | 321.9 ms | 3.53× | 286.3 MiB |
 | Node.js | 438.6 ms | 7.6 ms | 425.9 ms | 448.8 ms | 4.93× | 91.1 MiB |
 | Python 3 | 576.4 ms | 9.5 ms | 567.4 ms | 590.6 ms | 6.48× | 9.2 MiB |
 | Ruby | 922.4 ms | 7.3 ms | 915.5 ms | 931.3 ms | 10.38× | 14.4 MiB |
 | Lua | 1.141 s | 17.3 ms | 1.121 s | 1.161 s | 12.84× | 2.7 MiB |
-| **Dusky** | **3.642 s** | **21.8 ms** | **3.608 s** | **3.664 s** | **40.96×** | **15.2 MiB** |
 
 ![Strings](assets/strings.png)
 
@@ -177,7 +177,7 @@ Expected output: `400000`
 | --- | --- | --- | --- | --- | --- | --- |
 | Node.js | 90.7 ms | 1.5 ms | 87.7 ms | 94.2 ms | 0.14× | 70.7 MiB |
 | Zig (native) | 643.0 ms | 17.1 ms | 628.3 ms | 671.9 ms | 1.00× | 1.4 MiB |
-| **Dusky** | **1.940 s** | **30.2 ms** | **1.911 s** | **1.977 s** | **3.02×** | **15.4 MiB** |
+| **Dusky** | **1.159 s** | **29.0 ms** | **1.135 s** | **1.207 s** | **1.80×** | **6.2 MiB** |
 | Java | 3.291 s | 36.3 ms | 3.253 s | 3.352 s | 5.12× | 569.1 MiB |
 | Python 3 | 3.321 s | 11.1 ms | 3.306 s | 3.333 s | 5.16× | 10.2 MiB |
 | Ruby | 3.487 s | 46.2 ms | 3.450 s | 3.540 s | 5.42× | 78.4 MiB |
@@ -199,9 +199,9 @@ Expected output: `125250000000`
 | Java | 231.0 ms | 2.9 ms | 226.1 ms | 235.4 ms | 4.39× | 259.5 MiB |
 | Node.js | 332.9 ms | 3.7 ms | 326.6 ms | 338.7 ms | 6.33× | 209.4 MiB |
 | Python 3 | 351.6 ms | 8.8 ms | 338.6 ms | 366.3 ms | 6.69× | 88.5 MiB |
+| **Dusky** | **415.2 ms** | **5.5 ms** | **411.8 ms** | **427.3 ms** | **7.89×** | **212.7 MiB** |
 | Lua | 517.0 ms | 3.9 ms | 511.2 ms | 521.4 ms | 9.83× | 82.2 MiB |
 | Ruby | 545.1 ms | 4.4 ms | 540.2 ms | 551.9 ms | 10.36× | 124.6 MiB |
-| **Dusky** | **2.937 s** | **10.8 ms** | **2.923 s** | **2.953 s** | **55.85×** | **227.8 MiB** |
 
 ![CSV Parsing](assets/parse.png)
 
@@ -215,11 +215,11 @@ Expected output: `56833000`
 
 | Language | Mean | Std dev | Min | Max | Relative | Peak mem |
 | --- | --- | --- | --- | --- | --- | --- |
+| **Dusky** | **285.9 ms** | **2.0 ms** | **282.5 ms** | **288.4 ms** | **0.67×** | **6.2 MiB** |
 | Node.js | 409.3 ms | 8.5 ms | 394.3 ms | 422.2 ms | 0.97× | 64.3 MiB |
 | Ruby | 422.2 ms | 4.8 ms | 414.9 ms | 428.7 ms | 1.00× | 15.2 MiB |
 | Zig (native) | 424.1 ms | 2.9 ms | 421.0 ms | 428.7 ms | 1.00× | 1.1 MiB |
 | Python 3 | 732.3 ms | 8.9 ms | 723.7 ms | 747.0 ms | 1.73× | 11.5 MiB |
-| **Dusky** | **3.363 s** | **25.9 ms** | **3.326 s** | **3.392 s** | **7.93×** | **15.9 MiB** |
 
 ![JSON Encode/Decode](assets/json_codec.png)
 

@@ -17,6 +17,7 @@ const Process = @import("../std/process/process.zig").Process;
 const process_runtime = @import("../std/process/process.zig");
 const Processes = @import("../std/process/process_ev.zig").Processes;
 const Subscription = @import("../std/os/signal.zig").Subscription;
+const Signals = @import("../std/os/os_ev.zig").Signals;
 const TerminalOutput = @import("../std/io/terminal.zig").TerminalOutput;
 const Console = @import("../std/io/io_ev.zig").Console;
 const WorkerDispatch = @import("loop/worker_dispatch.zig").WorkerDispatch;
@@ -38,7 +39,7 @@ pub const EventLoop = struct {
 
     processes: Processes = .{},
     streams: SlotTable(Stream) = .{},
-    signal_subscriptions: SlotTable(Subscription) = .{},
+    signals: Signals = .{},
 
     net: Network = .{},
     http: HttpConnections = .{},
@@ -64,11 +65,8 @@ pub const EventLoop = struct {
         }
         self.sqlite.deinit(self.allocator);
         defer self.worker_dispatches.deinit(self.allocator);
-        for (self.signal_subscriptions.entries.items) |entry| {
-            const subscription = entry orelse continue;
-            subscription.close();
-        }
-        defer self.signal_subscriptions.deinit(self.allocator);
+        self.signals.closeAll();
+        defer self.signals.deinit(self.allocator);
         self.console.closeOutputs();
         for (self.streams.entries.items) |entry| {
             const stream = entry orelse continue;
@@ -115,21 +113,6 @@ pub const EventLoop = struct {
         const dispatch = try WorkerDispatch.create(self, options);
         self.worker_dispatches.appendAssumeCapacity(dispatch);
         return dispatch;
-    }
-
-    pub fn watchSignal(self: *Self, scheduler: *Scheduler, signal: i64) !i64 {
-        try self.signal_subscriptions.reserve(self.allocator);
-        const subscription = try Subscription.create(self, scheduler, signal);
-        return self.signal_subscriptions.addAssumeCapacity(subscription);
-    }
-
-    pub fn signalAt(self: *Self, signal_id: i64) ?*Subscription {
-        return self.signal_subscriptions.get(signal_id);
-    }
-
-    pub fn closeSignal(self: *Self, signal_id: i64) void {
-        const subscription = self.signal_subscriptions.remove(signal_id) orelse return;
-        subscription.close();
     }
 
     pub fn startTimer(self: *Self, scheduler: *Scheduler, ms: u64, task: *TaskState) !void {
@@ -184,7 +167,7 @@ pub const EventLoop = struct {
                 const process = self.processes.at(slot.table_id) orelse return;
                 process.releaseOnceExited();
             },
-            .signal => self.closeSignal(slot.table_id),
+            .signal => self.signals.close(slot.table_id),
             .certificate => self.net.closeCertificate(self.allocator, slot.table_id),
             .database => {
                 _ = self.sqlite.close(self, null, null, slot.table_id) catch false;

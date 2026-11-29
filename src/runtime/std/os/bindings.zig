@@ -76,7 +76,7 @@ fn setExitCode(vm: *VM, args: []v.Value) anyerror!NativeResult {
 }
 
 fn watchSignal(vm: *VM, args: []v.Value) anyerror!NativeResult {
-    const signal_id = vm.event_loop.watchSignal(&vm.scheduler, args[0].int64) catch |failure| {
+    const signal_id = vm.event_loop.signals.watch(&vm.event_loop, &vm.scheduler, args[0].int64) catch |failure| {
         if (failure == error.OutOfMemory) {
             return error.OutOfMemory;
         }
@@ -86,7 +86,7 @@ fn watchSignal(vm: *VM, args: []v.Value) anyerror!NativeResult {
 }
 
 fn waitSignal(vm: *VM, args: []v.Value) anyerror!NativeResult {
-    const subscription = vm.event_loop.signalAt(args[0].int64) orelse return native.fail(OsError.Closed);
+    const subscription = vm.event_loop.signals.at(args[0].int64) orelse return native.fail(OsError.Closed);
     const is_parked = subscription.parkWaiter(vm.running_task.?) catch |failure| {
         return native.fail(if (failure == error.Busy) OsError.Busy else OsError.Closed);
     };
@@ -94,6 +94,6 @@ fn waitSignal(vm: *VM, args: []v.Value) anyerror!NativeResult {
 }
 
 fn closeSignal(vm: *VM, args: []v.Value) anyerror!NativeResult {
-    vm.event_loop.closeSignal(args[0].int64);
+    vm.event_loop.signals.close(args[0].int64);
     return native.ok(v.NULL_VALUE);
 }

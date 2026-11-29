@@ -2872,6 +2872,17 @@ test "string interpolation unclosed" {
     try runCaseError("parser/string-interpolation-unclosed.dsk", error.LexerError);
 }
 
+test "number notations" {
+    try runCase("number-notations.dsk");
+    try runCaseError("parser/number-uppercase-prefix.dsk", error.LexerError);
+    try runCaseError("parser/number-double-underscore.dsk", error.LexerError);
+    try runCaseError("parser/number-trailing-underscore.dsk", error.LexerError);
+    try runCaseError("parser/number-underscore-after-prefix.dsk", error.LexerError);
+    try runCaseError("parser/number-invalid-digit.dsk", error.LexerError);
+    try runCaseError("parser/number-prefix-without-digits.dsk", error.LexerError);
+    try runCaseError("parser/number-letter-after.dsk", error.LexerError);
+}
+
 test "string interpolation unknown name" {
     try runCaseError("sema/string-interpolation-unknown-name.dsk", error.NotDefined);
 }

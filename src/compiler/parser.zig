@@ -1027,7 +1027,7 @@ pub const Parser = struct {
                         }
 
                         const value_tk = try self.expect(.int_literal);
-                        const value = std.fmt.parseInt(i64, value_tk.value(self.src), 10) catch {
+                        const value = std.fmt.parseInt(i64, value_tk.value(self.src), 0) catch {
                             return self.err_reporter.invalidSyntax("integer literal", value_tk);
                         };
 
@@ -1752,7 +1752,7 @@ pub const Parser = struct {
                 return self.parseModuleMember(tk);
             },
             .int_literal => {
-                const value = std.fmt.parseInt(i64, tk.value(self.src), 10) catch {
+                const value = std.fmt.parseInt(i64, tk.value(self.src), 0) catch {
                     return self.err_reporter.invalidSyntax("int literal", tk);
                 };
                 return ast.ExpNode.init(self.allocator, .{

@@ -677,12 +677,16 @@ pub const BytecodeGen = struct {
             .@"union" => |@"union"| {
                 const field_name = idx.index.data.i_string;
 
-                if (!@"union".variants.contains(field_name)) return BytecodeError.UndefinedVariable;
+                const variant_payload = @"union".variants.get(field_name) orelse return BytecodeError.UndefinedVariable;
 
                 const union_reg = try self.genValue(idx.target, try self.consumeRegister());
                 defer self.freeRegister();
 
-                try self.genUnionLoad(target_reg, union_reg, idx.target.type_id, field_name);
+                if (variant_payload != null) {
+                    try self.genUnionLoad(target_reg, union_reg, idx.target.type_id, field_name);
+                } else {
+                    try self.genUnionTagMatch(target_reg, union_reg, idx.target.type_id, field_name);
+                }
                 self.register_types[target_reg] = value.type_id;
             },
             else => @panic("genIndexedLoad: type can't be indexed"),
@@ -751,7 +755,18 @@ pub const BytecodeGen = struct {
                 try self.genRegisterNullBox(target_reg, raw_reg, .int64);
             },
 
-            .@"union" => try self.genUnionLoad(target_reg, obj_reg, idx.target.type_id, idx.index.data.i_string),
+            .@"union" => |@"union"| {
+                const variant_name = idx.index.data.i_string;
+                if (@"union".variants.get(variant_name).? != null) {
+                    try self.genUnionLoad(target_reg, obj_reg, idx.target.type_id, variant_name);
+                } else {
+                    const raw_reg = try self.consumeRegister();
+                    defer self.freeRegister();
+                    try self.genUnionTagMatch(raw_reg, obj_reg, idx.target.type_id, variant_name);
+                    self.register_types[raw_reg] = self.type_table.getPrimitive(.boolean);
+                    try self.genRegisterNullBox(target_reg, raw_reg, .bool);
+                }
+            },
             else => @panic("genNullableIndexedLoad: type can't be indexed"),
         }
 
@@ -798,6 +813,19 @@ pub const BytecodeGen = struct {
         try self.recordHeapMap();
     }
 
+    fn genUnionTagMatch(self: *Self, target_reg: u8, union_reg: u8, union_type_id: tt.TypeId, variant_name: []const u8) !void {
+        const tag_index = try self.unionTagIndex(union_type_id, variant_name);
+        const tag_reg = try self.consumeRegister();
+        const expected_reg = try self.consumeRegister();
+        defer self.freeRegisterN(2);
+
+        try self.chunk_instructions.append(self.allocator, .{ .op = .UNION_TAG, .a = tag_reg, .b = union_reg });
+        self.register_types[tag_reg] = self.type_table.getPrimitive(.int);
+        try self.genLoadConst(.{ .value = .{ .int64 = @intCast(tag_index) }, .type = .int64 }, expected_reg);
+        self.register_types[expected_reg] = self.type_table.getPrimitive(.int);
+        try self.chunk_instructions.append(self.allocator, .{ .op = .I_EQ, .a = target_reg, .b = tag_reg, .c = expected_reg });
+    }
+
     fn unionTagIndex(self: *Self, type_id: tt.TypeId, name: []const u8) !u16 {
         _ = try self.getOrCreateUnionDescriptor(type_id);
         const tag_map = self.union_tag_by_type_id.get(type_id).?;
@@ -817,13 +845,16 @@ pub const BytecodeGen = struct {
         for (union_def.variants_in_order, 0..) |variant_name, i| {
             const tag: u16 = @intCast(i);
             try tag_map.put(variant_name, tag);
-            const vt = valueTypeFromTypeId(self.type_table, union_def.variants.get(variant_name).?);
-            variant_kinds[tag] = vt;
-            if (vt.isHeapType()) {
-                bitmap |= @as(u256, 1) << @intCast(tag);
+            if (union_def.variants.get(variant_name).?) |payload_type_id| {
+                const vt = valueTypeFromTypeId(self.type_table, payload_type_id);
+                variant_kinds[tag] = vt;
+                if (vt.isHeapType()) {
+                    bitmap |= @as(u256, 1) << @intCast(tag);
+                } else {
+                    box_bitmap |= @as(u256, 1) << @intCast(tag);
+                }
             } else {
-                // reading a primitive variant yields ?T, which needs a null box
-                box_bitmap |= @as(u256, 1) << @intCast(tag);
+                variant_kinds[tag] = .null;
             }
         }
 
@@ -975,18 +1006,22 @@ pub const BytecodeGen = struct {
         self.register_types[target_reg] = value.type_id;
 
         if (union_init.tag) |tag_name| {
-            if (union_init.value) |payload| {
-                const tag_index = try self.unionTagIndex(value.type_id, tag_name);
-                const value_reg = try self.genValue(payload, try self.consumeRegister());
-                defer self.freeRegister();
+            const tag_index = try self.unionTagIndex(value.type_id, tag_name);
+            const value_reg = try self.consumeRegister();
+            defer self.freeRegister();
 
-                try self.chunk_instructions.append(self.allocator, .{
-                    .op = .UNION_STORE,
-                    .a = target_reg,
-                    .b = @intCast(tag_index),
-                    .c = value_reg,
-                });
+            if (union_init.value) |payload| {
+                _ = try self.genValue(payload, value_reg);
+            } else {
+                try self.genLoadConst(.{ .value = v.NULL_VALUE, .type = .null }, value_reg);
             }
+
+            try self.chunk_instructions.append(self.allocator, .{
+                .op = .UNION_STORE,
+                .a = target_reg,
+                .b = @intCast(tag_index),
+                .c = value_reg,
+            });
         }
     }
 
@@ -1885,7 +1920,7 @@ pub const BytecodeGen = struct {
                     runtime_variant.* = .{
                         .name = try self.allocator.dupe(u8, variant.name),
                         .aliases = try self.copyNames(variant.aliases),
-                        .plan = @intCast(variant.plan.?),
+                        .plan = if (variant.plan) |payload_plan| @intCast(payload_plan) else null,
                         .tag = try self.unionTagIndex(plan.type_id, variant.declared_name),
                         .proxy = try self.runtimeProxySite(variant.proxy_site, funcs),
                     };

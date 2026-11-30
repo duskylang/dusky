@@ -500,7 +500,7 @@ pub const UnionDef = struct {
 
 pub const UnionVariant = struct {
     identifier: []const u8,
-    type: *TypeAnnotation,
+    type: ?*TypeAnnotation,
 };
 
 pub const UnaryOp = enum {

@@ -100,6 +100,7 @@ extern func find_field(fields: int, name: string) -> int
 extern func find_field_in(fields: int, text: string, start: int, stop: int) -> int
 extern func variant_count(variants: int) -> int
 extern func variant_name(variants: int, index: int) -> string
+extern func variant_has_payload(variants: int, index: int) -> bool
 extern func find_variant(variants: int, name: string) -> int
 extern func find_variant_in(variants: int, text: string, start: int, stop: int) -> int
 

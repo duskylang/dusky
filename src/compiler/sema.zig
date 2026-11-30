@@ -346,7 +346,11 @@ pub const SemaAnalyzer = struct {
                 },
                 .@"union" => |un| {
                     if (un.is_file_only) continue;
-                    for (un.def.variants) |variant| try self.checkPublicAnnotation(un.identifier, variant.type);
+                    for (un.def.variants) |variant| {
+                        if (variant.type) |variant_type| {
+                            try self.checkPublicAnnotation(un.identifier, variant_type);
+                        }
+                    }
                     try self.checkPublicFields(un.def.static_fields);
                     try self.checkPublicMethods(un.def.funcs);
                 },
@@ -1286,11 +1290,12 @@ pub const SemaAnalyzer = struct {
             return self.err_reporter.tooManyUnionVariants(union_symbol.identifier, tt.Union.MAX_VARIANTS, loc);
         }
 
-        var variants: std.StringHashMap(tt.TypeId) = .init(self.allocator);
+        var variants: std.StringHashMap(?tt.TypeId) = .init(self.allocator);
 
         const variants_in_order = try self.allocator.alloc([]const u8, union_def.variants.len);
         for (union_def.variants, 0..) |variant, i| {
-            try variants.put(variant.identifier, try self.resolveTypeAnnotation(variant.type, blueprint_type_id));
+            const payload_type = if (variant.type) |annotation| try self.resolveTypeAnnotation(annotation, blueprint_type_id) else null;
+            try variants.put(variant.identifier, payload_type);
             variants_in_order[i] = variant.identifier;
         }
 
@@ -2627,11 +2632,12 @@ pub const SemaAnalyzer = struct {
                 for (fn_call.arguments) |arg| {
                     const name = arg.identifier orelse continue;
                     for (union_def.variants) |variant| {
-                        const needs_inference = std.mem.eql(u8, variant.identifier, name) and mentionsSlot(variant.type, generic.slots) and !areMentionedSlotsBound(variant.type, generic.slots, bindings);
+                        const variant_type = variant.type orelse continue;
+                        const needs_inference = std.mem.eql(u8, variant.identifier, name) and mentionsSlot(variant_type, generic.slots) and !areMentionedSlotsBound(variant_type, generic.slots, bindings);
                         if (!needs_inference) continue;
-                        const value = try self.evalSlotArgument(variant.type, generic.slots, arg.exp);
+                        const value = try self.evalSlotArgument(variant_type, generic.slots, arg.exp);
                         try inferred_values.put(self.allocator, arg.exp, value);
-                        try self.inferSlots(variant.type, value.type_id, generic.slots, bindings, arg.exp.loc);
+                        try self.inferSlots(variant_type, value.type_id, generic.slots, bindings, arg.exp.loc);
                     }
                 }
             },
@@ -3529,7 +3535,7 @@ pub const SemaAnalyzer = struct {
                     continue;
                 },
                 .variant => try self.lowerWhenVariantProng(prong, subject, refs.unwrapped, result),
-                .values => try self.lowerWhenValuesProng(prong, prongs.values[prong_idx], prongs.ranges[prong_idx], refs.unwrapped, result),
+                .values => try self.lowerWhenValuesProng(prong, subject, prongs.values[prong_idx], prongs.ranges[prong_idx], refs.unwrapped, result),
             };
             try branch_states.append(self.allocator, .{ .states = self.var_init_states, .is_leaving = isBlockLeaving(lowered.body) });
             if (unconditional_prong_idx == prong_idx) {
@@ -3669,19 +3675,52 @@ pub const SemaAnalyzer = struct {
                             prong.loc,
                         );
                     }
-                    if (!subject.base_kind.@"union".variants.contains(variant.name)) {
+                    const variant_payload = subject.base_kind.@"union".variants.get(variant.name) orelse {
                         return self.err_reporter.invalidUnionVariant(subject.base_kind.@"union".identifier, variant.name, prong.loc);
+                    };
+                    if (variant_payload == null) {
+                        return self.err_reporter.whenInvalidCase(
+                            try std.fmt.allocPrint(self.allocator, "variant '{s}' has no payload", .{variant.name}),
+                            prong.loc,
+                        );
                     }
                     if (prongs.seen_variants.contains(variant.name)) return self.err_reporter.whenDuplicateCase(variant.name, prong.loc);
                     try prongs.seen_variants.put(variant.name, {});
                 },
                 .values => |exps| {
-                    if (subject.base_kind == .@"union") {
-                        return self.err_reporter.whenInvalidCase("union cases are written as 'variant: capture'", prong.loc);
-                    }
-
                     const values = try self.allocator.alloc(*ir.Value, exps.len);
                     const ranges = try self.allocator.alloc(?WhenRange, exps.len);
+
+                    if (subject.base_kind == .@"union") {
+                        const union_def = subject.base_kind.@"union";
+                        for (exps, 0..) |exp, i| {
+                            if (exp.data != .identifier) {
+                                return self.err_reporter.whenInvalidCase("union cases are written as 'variant' or 'variant: capture'", exp.loc);
+                            }
+                            const variant_name = exp.data.identifier;
+                            const variant_payload = union_def.variants.get(variant_name) orelse {
+                                return self.err_reporter.invalidUnionVariant(union_def.identifier, variant_name, exp.loc);
+                            };
+                            if (variant_payload != null) {
+                                return self.err_reporter.whenInvalidCase(
+                                    try std.fmt.allocPrint(self.allocator, "variant '{s}' has a payload and must be written as '{s}: capture'", .{ variant_name, variant_name }),
+                                    exp.loc,
+                                );
+                            }
+                            if (prongs.seen_variants.contains(variant_name)) {
+                                return self.err_reporter.whenDuplicateCase(variant_name, exp.loc);
+                            }
+                            try prongs.seen_variants.put(variant_name, {});
+                            values[i] = try ir.Value.init(self.allocator, .{
+                                .data = .{ .i_int = @intCast(unionTagIndex(union_def, variant_name)) },
+                                .type_id = self.type_table.getPrimitive(.int),
+                            });
+                            ranges[i] = null;
+                        }
+                        prongs.values[prong_idx] = values;
+                        prongs.ranges[prong_idx] = ranges;
+                        continue;
+                    }
 
                     for (exps, 0..) |exp, i| {
                         if (exp.data == .range) {
@@ -3880,7 +3919,7 @@ pub const SemaAnalyzer = struct {
     fn lowerWhenVariantProng(self: *Self, prong: *const ast.WhenProng, subject: WhenSubject, unwrapped_ref: *ir.Value, result: ?*BranchResult) CompileError!LoweredProng {
         const variant = prong.pattern.variant;
         const union_def = subject.base_kind.@"union";
-        const variant_type_id = union_def.variants.get(variant.name).?;
+        const variant_type_id = union_def.variants.get(variant.name).?.?;
 
         const tag = try ir.Value.init(self.allocator, .{
             .data = .{ .union_tag = unwrapped_ref },
@@ -3924,15 +3963,19 @@ pub const SemaAnalyzer = struct {
         return .{ .condition = condition, .body = try body.toOwnedSlice(self.allocator) };
     }
 
-    fn lowerWhenValuesProng(self: *Self, prong: *const ast.WhenProng, values: []const *ir.Value, ranges: []const ?WhenRange, unwrapped_ref: *ir.Value, result: ?*BranchResult) CompileError!LoweredProng {
+    fn lowerWhenValuesProng(self: *Self, prong: *const ast.WhenProng, subject: WhenSubject, values: []const *ir.Value, ranges: []const ?WhenRange, unwrapped_ref: *ir.Value, result: ?*BranchResult) CompileError!LoweredProng {
+        const compare_ref = if (subject.base_kind == .@"union") try ir.Value.init(self.allocator, .{
+            .data = .{ .union_tag = unwrapped_ref },
+            .type_id = self.type_table.getPrimitive(.int),
+        }) else unwrapped_ref;
         var condition: ?*ir.Value = null;
         for (values, ranges) |value, range| {
             const matches_pattern = if (range) |bounds|
-                try self.lowerWhenRangeCondition(unwrapped_ref, bounds)
+                try self.lowerWhenRangeCondition(compare_ref, bounds)
             else if (value.data == .i_string)
-                try self.strEqual(unwrapped_ref, value)
+                try self.strEqual(compare_ref, value)
             else
-                try self.cmpEq(unwrapped_ref, value);
+                try self.cmpEq(compare_ref, value);
             condition = if (condition) |previous_condition| try ir.Value.init(self.allocator, .{
                 .data = .{ .binary_op = .{ .kind = .b_or, .left = previous_condition, .right = matches_pattern } },
                 .type_id = self.type_table.getPrimitive(.boolean),
@@ -6102,14 +6145,17 @@ pub const SemaAnalyzer = struct {
         }
         try out.appendSlice(self.allocator, "when index\n");
         for (variants, 0..) |variant, i| {
-            const payload_type = tagged.variants.get(variant.declared_name).?;
             try self.emit(out, "{d} then\n", .{i});
-            if (self.type_table.getTypePtrById(payload_type).is_nullable) {
-                try self.emit(out, "let mut payload: {s} = null\n", .{try self.derivedTypeText(payload_type, loc)});
-                try self.emitDecodeInto(out, "payload", payload_type, loc);
-                try self.emit(out, "let result = {s}({s} = payload)\n", .{ type_text, variant.declared_name });
+            if (tagged.variants.get(variant.declared_name).?) |payload_type| {
+                if (self.type_table.getTypePtrById(payload_type).is_nullable) {
+                    try self.emit(out, "let mut payload: {s} = null\n", .{try self.derivedTypeText(payload_type, loc)});
+                    try self.emitDecodeInto(out, "payload", payload_type, loc);
+                    try self.emit(out, "let result = {s}({s} = payload)\n", .{ type_text, variant.declared_name });
+                } else {
+                    try self.emit(out, "let result = {s}({s} = {s})\n", .{ type_text, variant.declared_name, try self.decodeExpression(payload_type, loc) });
+                }
             } else {
-                try self.emit(out, "let result = {s}({s} = {s})\n", .{ type_text, variant.declared_name, try self.decodeExpression(payload_type, loc) });
+                try self.emit(out, "let result = {s}({s})\n", .{ type_text, variant.declared_name });
             }
             try out.appendSlice(self.allocator, "try reader.end_union()\nreturn result\nend\n");
         }
@@ -6248,9 +6294,13 @@ pub const SemaAnalyzer = struct {
         if (variants.len == 0) return;
         try out.appendSlice(self.allocator, "when value\n");
         for (variants, 0..) |variant, i| {
-            try self.emit(out, "{s}: payload then\ntry writer.begin_union({d}, {d})\n", .{ variant.declared_name, plan, i });
-            try self.emitEncode(out, "payload", tagged.variants.get(variant.declared_name).?, 0, loc);
-            try out.appendSlice(self.allocator, "try writer.end_union()\nend\n");
+            if (tagged.variants.get(variant.declared_name).?) |payload_type| {
+                try self.emit(out, "{s}: payload then\ntry writer.begin_union({d}, {d})\n", .{ variant.declared_name, plan, i });
+                try self.emitEncode(out, "payload", payload_type, 0, loc);
+                try out.appendSlice(self.allocator, "try writer.end_union()\nend\n");
+            } else {
+                try self.emit(out, "{s} then\ntry writer.begin_union({d}, {d})\ntry writer.end_union()\nend\n", .{ variant.declared_name, plan, i });
+            }
         }
         try out.appendSlice(self.allocator, "end\n");
     }
@@ -6334,7 +6384,8 @@ pub const SemaAnalyzer = struct {
                 const tagged = type_ptr.kind.@"union";
                 for (@constCast(variants)) |*variant| {
                     const payload_plan = variant.plan orelse continue;
-                    const target = ProxyTarget{ .container = plan.type_id, .place = .payload, .item_type = tagged.variants.get(variant.declared_name).? };
+                    const payload_type = tagged.variants.get(variant.declared_name).? orelse continue;
+                    const target = ProxyTarget{ .container = plan.type_id, .place = .payload, .item_type = payload_type };
                     const proxy_site = try self.proxySiteFor(null, payload_plan, target, schema, loc);
                     variant.proxy_site = proxy_site;
                 }
@@ -6598,16 +6649,16 @@ pub const SemaAnalyzer = struct {
         return .{ .fields = fields.items, .skipped = skipped.items };
     }
 
-    fn planVariants(self: *Self, type_id: tt.TypeId, schema: tt.TypeId, names: []const []const u8, payloads: ?std.StringHashMap(tt.TypeId), path: []const u8, loc: err.Loc) CompileError![]const ir.PlanVariant {
+    fn planVariants(self: *Self, type_id: tt.TypeId, schema: tt.TypeId, names: []const []const u8, payloads: ?std.StringHashMap(?tt.TypeId), path: []const u8, loc: err.Loc) CompileError![]const ir.PlanVariant {
         const rules = try self.validatedRules(type_id, schema);
         const case = self.caseOf(schema);
         const variants = try self.allocator.alloc(ir.PlanVariant, names.len);
         for (names, variants) |name, *variant| {
             const naming = try self.memberNaming(name, case, rules.get(name));
-            const payload_plan: ?usize = if (payloads) |map| blk: {
+            const payload_plan: ?usize = if (payloads) |map| if (map.get(name).?) |payload_type| blk: {
                 const variant_path = if (path.len == 0) name else try allocPrint(self.allocator, "{s}.{s}", .{ path, name });
-                break :blk try self.planIndex(map.get(name).?, schema, variant_path, loc);
-            } else null;
+                break :blk try self.planIndex(payload_type, schema, variant_path, loc);
+            } else null else null;
             variant.* = .{ .name = naming.name, .aliases = naming.aliases, .declared_name = name, .plan = payload_plan };
         }
         const as_fields = try self.allocator.alloc(ir.PlanField, variants.len);
@@ -7199,7 +7250,8 @@ pub const SemaAnalyzer = struct {
                     capabilities.union_path = path;
                 }
                 for (variants) |variant| {
-                    try self.collectCapabilities(variant.plan.?, try allocPrint(self.allocator, "{s}.{s}", .{ path, variant.declared_name }), capabilities, visited);
+                    const payload_plan = variant.plan orelse continue;
+                    try self.collectCapabilities(payload_plan, try allocPrint(self.allocator, "{s}.{s}", .{ path, variant.declared_name }), capabilities, visited);
                 }
             },
         }
@@ -7311,27 +7363,59 @@ pub const SemaAnalyzer = struct {
     ) !*ir.Value {
         const union_def = self.type_table.getTypePtrById(blueprint_type_id).kind.@"union";
 
-        if (arguments.len != 1 or arguments[0].identifier == null) {
+        if (arguments.len != 1) {
             return self.err_reporter.invalidType(
-                "a single named variant argument",
+                "a single variant argument",
                 try self.type_table.name(blueprint_type_id, self.allocator),
                 exp.loc,
             );
         }
 
         const arg = arguments[0];
-        const variant_name = arg.identifier.?;
+        if (arg.identifier) |variant_name| {
+            const variant_payload = union_def.variants.get(variant_name) orelse {
+                return self.err_reporter.invalidUnionVariant(union_def.identifier, variant_name, exp.loc);
+            };
+            const variant_type_id = variant_payload orelse {
+                return self.err_reporter.invalidType(
+                    try allocPrint(self.allocator, "no payload for variant '{s}'", .{variant_name}),
+                    try allocPrint(self.allocator, "'{s} = ...'", .{variant_name}),
+                    exp.loc,
+                );
+            };
 
-        const variant_type_id = union_def.variants.get(variant_name) orelse {
+            const inferred_value = if (inferred_values) |values| values.get(arg.exp) else null;
+            const raw_value = inferred_value orelse try self.evalExpExpecting(arg.exp, variant_type_id);
+            const value = try self.coerceValue(raw_value, variant_type_id, arg.exp.loc);
+
+            return ir.Value.init(self.allocator, .{
+                .data = .{ .union_init = .{ .tag = variant_name, .value = value } },
+                .type_id = blueprint_type_id,
+            });
+        }
+
+        if (arg.exp.data != .identifier) {
+            return self.err_reporter.invalidType(
+                "a single variant argument",
+                try self.type_table.name(blueprint_type_id, self.allocator),
+                exp.loc,
+            );
+        }
+
+        const variant_name = arg.exp.data.identifier;
+        const variant_payload = union_def.variants.get(variant_name) orelse {
             return self.err_reporter.invalidUnionVariant(union_def.identifier, variant_name, exp.loc);
         };
-
-        const inferred_value = if (inferred_values) |values| values.get(arg.exp) else null;
-        const raw_value = inferred_value orelse try self.evalExpExpecting(arg.exp, variant_type_id);
-        const value = try self.coerceValue(raw_value, variant_type_id, arg.exp.loc);
+        if (variant_payload != null) {
+            return self.err_reporter.invalidType(
+                try allocPrint(self.allocator, "'{s} = <value>' (variant requires a payload)", .{variant_name}),
+                variant_name,
+                exp.loc,
+            );
+        }
 
         return ir.Value.init(self.allocator, .{
-            .data = .{ .union_init = .{ .tag = variant_name, .value = value } },
+            .data = .{ .union_init = .{ .tag = variant_name, .value = null } },
             .type_id = blueprint_type_id,
         });
     }
@@ -7758,10 +7842,15 @@ pub const SemaAnalyzer = struct {
                         if (self.definedTypeOf(indexed_exp.target) != null) {
                             return self.err_reporter.invalidStaticUnionField(union_def.identifier, member_name, exp.loc);
                         }
-                        const variant_type_id = union_def.variants.get(member_name) orelse {
+                        const variant_payload = union_def.variants.get(member_name) orelse {
                             return self.err_reporter.invalidUnionMember(union_def.identifier, member_name, exp.loc);
                         };
-                        const result_type = try self.type_table.getOrAddNullable(variant_type_id);
+                        const result_type = if (variant_payload) |variant_type_id|
+                            try self.type_table.getOrAddNullable(variant_type_id)
+                        else if (is_nullable)
+                            try self.type_table.getOrAddNullable(self.type_table.getPrimitive(.boolean))
+                        else
+                            self.type_table.getPrimitive(.boolean);
 
                         return ir.Value.init(self.allocator, .{
                             .data = .{

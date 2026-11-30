@@ -229,6 +229,12 @@ const Encoder = struct {
                         break candidate;
                     }
                 } else return error.InvalidUnion;
+                const payload_plan = variant.plan orelse {
+                    if (mode == .write) {
+                        try writeString(variant.name);
+                    }
+                    return;
+                };
                 if (mode == .write) {
                     try writeByte('{');
                     try writeKey(variant.name, true);
@@ -236,7 +242,7 @@ const Encoder = struct {
                 if (variant.proxy) |proxy_site| {
                     try self.visitProxySite(mode, proxy_site, object.get(variant.tag), depth + 1);
                 } else {
-                    try self.visit(mode, variant.plan, object.get(variant.tag), depth + 1);
+                    try self.visit(mode, payload_plan, object.get(variant.tag), depth + 1);
                 }
                 if (mode == .write) {
                     try writeByte('}');

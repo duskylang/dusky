@@ -3451,6 +3451,10 @@ test "union anonymous syntax" {
     try runCase("union-anonymous.dsk");
 }
 
+test "union payload-less variants" {
+    try runCase("union-unit-variants.dsk");
+}
+
 test "when" {
     try runCase("when.dsk");
 }
@@ -3837,6 +3841,22 @@ test "sema error: union init with positional argument" {
 
 test "sema error: union init with multiple arguments" {
     try runCaseError("sema/union-init-multiple-args.dsk", error.InvalidType);
+}
+
+test "sema error: payload-less union variant with payload" {
+    try runCaseError("sema/union-unit-with-payload.dsk", error.InvalidType);
+}
+
+test "sema error: payload union variant without value" {
+    try runCaseError("sema/union-payload-without-value.dsk", error.InvalidType);
+}
+
+test "sema error: when payload-less union variant with capture" {
+    try runCaseError("sema/when-unit-variant-with-capture.dsk", error.WhenInvalidCase);
+}
+
+test "sema error: when payload-less union variant duplicate" {
+    try runCaseError("sema/when-unit-variant-duplicate.dsk", error.WhenDuplicateCase);
 }
 
 test "sema error: assign to union variant" {

@@ -1744,7 +1744,7 @@ A format is a struct whose methods match traits in `std/serialization`. A type o
 
 Every method takes `mut self: @` and returns `SerializationError!` its result. `byte` values go through `read_int` / `write_int` and are checked against `0..255` (`OutOfRange`).
 
-`fields` and `variants` are plan ids. Read names with `field_count(fields: int) -> int`, `field_name(fields: int, index: int) -> string`, `variant_count(variants: int) -> int` and `variant_name(variants: int, index: int) -> string`, and match input with `find_field(fields: int, name: string) -> int` and `find_variant(variants: int, name: string) -> int`, which accept every outside name, aliases included, and return an index or `-1`. `find_field_in(fields: int, text: string, start: int, stop: int) -> int` and `find_variant_in` (same arguments) match a slice of the input without copying it. `next_field` returns the index of the next known field, or `-1` when the struct ends; unknown names are the format's choice to skip or reject. A format reading rows can match column names once per result and then answer `next_field` by position.
+`fields` and `variants` are plan ids. Read names with `field_count(fields: int) -> int`, `field_name(fields: int, index: int) -> string`, `variant_count(variants: int) -> int`, `variant_name(variants: int, index: int) -> string` and `variant_has_payload(variants: int, index: int) -> bool`, and match input with `find_field(fields: int, name: string) -> int` and `find_variant(variants: int, name: string) -> int`, which accept every outside name, aliases included, and return an index or `-1`. For a payload-less union variant, derived codecs call `begin_union` and `end_union` with no payload read or write in between. `find_field_in(fields: int, text: string, start: int, stop: int) -> int` and `find_variant_in` (same arguments) match a slice of the input without copying it. `next_field` returns the index of the next known field, or `-1` when the struct ends; unknown names are the format's choice to skip or reject. A format reading rows can match column names once per result and then answer `next_field` by position.
 
 ```nim
 import "std/serialization"
@@ -1832,9 +1832,9 @@ Supported types, at the root and inside other values, are the ones `std/serializ
 | `map[string, T]` | Object |
 | Struct | Object with the field names (or the schema's names) |
 | Enum | Variant name as a string |
-| Union | Object with exactly one variant-named member and its payload |
+| Union | Object with one variant-named member and its payload, or the variant name as a string when payload-less |
 
-Concrete generic and recursive types work. A union built as `Response(success = value)` uses `{"success": ...}`. Static fields and methods do not participate.
+Concrete generic and recursive types work. A union built as `Response(success = value)` uses `{"success": ...}`, and a payload-less variant like `Token(eof)` uses `"eof"`. Static fields and methods do not participate.
 
 **Fields and numbers.** Missing fields and defaults follow `std/serialization`: an absent field uses its declared default or fails with `MissingField`, and defaults that call functions run only after the whole document passed. Explicit JSON null is accepted only for nullable fields, regardless of defaults.
 

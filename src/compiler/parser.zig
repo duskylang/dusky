@@ -1095,8 +1095,7 @@ pub const Parser = struct {
                 .identifier => {
                     self.walk();
                     const identifier = tk.value(self.src);
-                    _ = try self.expect(.colon);
-                    const @"type" = try self.parseTypeAnnotation(true);
+                    const @"type" = if (self.match(.colon)) try self.parseTypeAnnotation(true) else null;
 
                     try variants.append(self.allocator, .{ .identifier = identifier, .type = @"type" });
                 },

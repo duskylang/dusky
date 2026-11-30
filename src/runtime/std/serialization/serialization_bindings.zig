@@ -13,6 +13,7 @@ pub const bindings = native.BindingMap.initComptime(.{
     .{ "find_field_in", Binding{ .native = &findFieldIn } },
     .{ "variant_count", Binding{ .native = &variantCount } },
     .{ "variant_name", Binding{ .native = &variantName } },
+    .{ "variant_has_payload", Binding{ .native = &variantHasPayload } },
     .{ "find_variant", Binding{ .native = &findVariant } },
     .{ "find_variant_in", Binding{ .native = &findVariantIn } },
     .{ "plan_of", Binding{ .serialization = .plan_of } },
@@ -69,6 +70,16 @@ fn variantName(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const result = try vm.allocString(name.len);
     @memcpy(result.mutableSlice(), name);
     return native.stringResult(result);
+}
+
+fn variantHasPayload(vm: *VM, args: []v.Value) anyerror!NativeResult {
+    const shape = variantShapeOf(vm, args[0].int64) orelse return native.ok(.{ .bool = false });
+    const index = args[1].int64;
+    const has_payload = switch (shape) {
+        .tagged_union => |tagged| index >= 0 and index < tagged.variants.len and tagged.variants[@intCast(index)].plan != null,
+        else => false,
+    };
+    return native.ok(.{ .bool = has_payload });
 }
 
 fn findVariant(vm: *VM, args: []v.Value) anyerror!NativeResult {

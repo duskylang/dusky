@@ -129,7 +129,7 @@ pub const Union = struct {
     type_id: TypeId,
     identifier: []const u8,
 
-    variants: std.StringHashMap(TypeId),
+    variants: std.StringHashMap(?TypeId),
     funcs: []const Func,
 };
 

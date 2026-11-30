@@ -498,45 +498,51 @@ io::println("${Direction.DEFAULT.is_north()}")
 
 ## 6. Unions
 
-A union holds exactly one of several variants, and each variant carries a value (its payload).
+A union holds exactly one of several variants. A variant can carry a value (its payload) or have no payload at all:
 
 ```nim
-union Response
-    success: string
-    failure: string
+union Token
+    eof
+    number: int
+    ident: string
 end
 
-let ok = Response(success = "saved")
-let failed = Response(failure = "not found")
+let end_tok = Token(eof)
+let num = Token(number = 42)
 ```
 
-Build a union by calling its name with exactly one named variant. Where a union type is expected (annotated `let`, assignment, argument, return value, field or array item), `@(variant = value)` works too:
+Build a union by calling its name with a single variant: `Type(variant = value)` for a payload variant, or `Type(variant)` for a payload-less variant. Where a union type is expected (annotated `let`, assignment, argument, return value, field or array item), `@(variant = value)` and `@(variant)` work too:
 
 ```nim
-func fetch(id: int) -> Response
-    if id == 1 then
-        return @(success = "found")
+func next_token(is_done: bool) -> Token
+    if is_done then
+        return @(eof)
     end
-    return @(failure = "missing")
+    return @(number = 42)
 end
 ```
 
 ### Reading variants
 
-Reading a variant gives a nullable (`?T`): its payload when it's the active variant, `null` otherwise. Capture it with `if`:
+Reading a payload variant gives a nullable (`?T`): its payload when it's the active variant, `null` otherwise. Reading a payload-less variant gives a `bool` (`true` when active, `false` otherwise; through `?.` on a nullable union, `?bool`):
 
 ```nim
-if ok.success: message then
-    io::println(message)
+if num.number: value then
+    io::println("$value")
+end
+
+if end_tok.eof then
+    io::println("done")
 end
 ```
 
 To handle every variant, use [`when`](#when):
 
 ```nim
-when fetch(2)
-    success: message then io::println(message) end
-    failure: reason then io::println(reason) end
+when next_token(false)
+    eof then io::println("done") end
+    number: n then io::println("$n") end
+    ident: name then io::println(name) end
 end
 ```
 
@@ -780,12 +786,13 @@ when command
 end
 ```
 
-Union cases name a variant and capture its payload. Use `_` to ignore it:
+Union cases name a payload variant and capture its payload (`_` ignores it), or name one or more payload-less variants separated by commas:
 
 ```nim
-when shape
-    circle: r then io::println("${3 * r * r}") end
-    square: _ then io::println("square") end
+when token
+    eof, newline then io::println("break") end
+    number: n then io::println("$n") end
+    ident: _ then io::println("identifier") end
 end
 ```
 

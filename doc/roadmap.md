@@ -12,7 +12,7 @@
 - [ ] `std/crypto` (SHA-256/512, HMAC, random bytes, hex/base64 — built on already-linked mbedTLS)
 - [ ] `buffer` support in `std/serialization` (unlocks BLOB columns and `buffer` parameters in `std/sqlite`)
 - [ ] Readable printing/interpolation for structs, unions, enums, and errors (field/variant/error names instead of raw pointers, `<union>`, or numbers)
-- [ ] Generic functions in `via` (so generic containers like `Set[T]` can be serialized)
+- [x] Generic functions in `via` (so generic containers like `Set[T]` can be serialized)
 - [ ] Enum ↔ `int` conversions (e.g. `Color.Red.value()` and `Color.from(n)`) and get name func
 - [x] Enforce the member-order rule in structs, enums, and unions
 - [x] Dead code check after `return`
@@ -24,8 +24,9 @@
 - [x] Schema-level `omit_null` option (`schema Api(omit_null = true)` so nullable fields don't need individual `omit_null` rules)
 - [x] Reject using functions with inferred error sets (`-> !T`) as function values (require an explicit error set `E!T` instead of leaking unresolved placeholder error sets)
 - [x] Show concrete error set names in function-type mismatch diagnostics instead of printing `!T` (avoids confusing `expected 'func(...) -> !void' found 'func(...) -> !void'` errors)
-- [ ] Allow `json::decode[T]` and `json::decode[ApiResponse[T]]` inside generic functions by checking serializability when the concrete type is known
+- [x] Allow `json::decode[T]` and `json::decode[ApiResponse[T]]` inside generic functions by checking serializability when the concrete type is known
 - [x] Support `orelse return`, `orelse break`, and `orelse continue` to unwrap nullable values and exit early when they are `null`
+- [ ] Websockets
 
 ## Version 0.19 - Kageyama
 - Bytecode file generation + caching (Each compilation step)
@@ -38,6 +39,7 @@
 - Native SQL Support:
   - Plan: Postgres, Mysql, Mariadb
 - Worker Threads
+- HTTP/2
 - Improve VM Performance
 - Improve memory usage
   - Special look at compiler phase

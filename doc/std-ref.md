@@ -1715,7 +1715,7 @@ struct Job
 end
 ```
 
-Proxies are how a type with private fields, such as `time::Timestamp`, gets written. Both functions must be named functions, not lambdas or generic functions. A whole-type proxy can't return its own type, since it would apply again. Proxies can chain (a `Stamp` written as a `time::Timestamp`, itself written as text), but not through a nullable: a `via` whose other type is nullable and has its own `via` is `InvalidSchema`.
+Proxies are how a type with private fields, such as `time::Timestamp` or a generic container like `Set[T]`, gets written. Both functions must be named functions (concrete or generic, not lambdas); for a generic function, its type slots are worked out from the target type and the other type. A whole-type proxy can't return its own type, since it would apply again. Proxies can chain (a `Stamp` written as a `time::Timestamp`, itself written as text), but not through a nullable: a `via` whose other type is nullable and has its own `via` is `InvalidSchema`.
 
 #### Writing a format
 

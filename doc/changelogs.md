@@ -6,6 +6,7 @@
 
 - Int literals can be written in hex (`0xFF`), octal (`0o755`) or binary (`0b1010`), float literals can take an exponent (`1e9`, `2.5e-3`), and number literals can group digits with `_` (`1_000_000`, `0xFF80_0000`, `3.141_592`)
 - A `for true` loop without a `break` counts as returning, so a function whose last statement is such a loop no longer needs a `return` after it
+- `via(to, from)` in a schema now accepts generic functions (`Set: via(set_to_array, set_from_array)`), inferring their type slots from the target type and the proxy type so generic containers and wrappers with private storage can be serialized
 - Members of structs, enums and unions must follow the documented order: static fields, then fields or variants, then `schema` sections, then methods. A member out of order is a syntax error naming the two kinds of member
 - Code after a statement that always leaves its block (`return`, `break`, `continue`, an `if` or `when` whose branches all leave, an endless `for true`) is a compile error (`UnreachableCode`)
 - Small helpers: `string::from_byte(b)` turns an ASCII byte into a one-byte string (`StringError.InvalidUtf8` for `128` and above), `string::to_bool(text)` reads `"true"` or `"false"` (`ConversionError.Invalid` otherwise), `math::sum(values)` adds up an `[]int` or `[]float`, and `?[` reads from a nullable buffer (`maybe_data?[0]` is a `?byte`)
@@ -13,6 +14,7 @@
 - Schemas take `omit_null = true` (`schema Api(case = "snake", omit_null = true)`), which leaves out every nullable field that is `null` when writing, so nullable fields don't each need the `omit_null` rule
 - A function that infers its errors (`-> !T`) can't be used as a value (`let f = parse`, a parameter typed `func() -> ParseError!int`), since its errors aren't known yet: name its error set instead (`InferredErrorsAsValue`). Passing it to an error slot (`server.serve(route)`, a generic `func() -> E!T` parameter, field or union variant) still works
 - Type mismatches show the errors a lambda infers instead of a bare `!`: `found 'func(string) -> (ConversionError.Invalid | ConversionError.Overflow)!int'` instead of `found 'func(string) -> !int'`
+- `json::decode[T]` and `json::decode[ApiResponse[T]]` (as well as `json::encode` on generic wrappers and anonymous structs with type slots) now work inside generic functions and generic struct methods, deferring serializability checks until the concrete type is known
 - `orelse` and `catch` take `return`, `break` and `continue` as their fallback, to unwrap a value or leave when it's `null` or the call fails: `let n = name orelse return "nobody"`, `let v = item orelse continue`, `let n = string::to_int(text) catch return 0`
 
 ### Fixes

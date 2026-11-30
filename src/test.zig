@@ -117,6 +117,7 @@ test "json: typed values, containers, enums, unions, defaults and recursion" {
     try runCase("json-errors.dsk");
     try runCase("json-syntax.dsk");
     try runCase("json-encode-numbers.dsk");
+    try runCase("json-generic.dsk");
     try runCase("gc-json.dsk");
     try runCaseOutput("json-defaults.dsk", "name\nitems\nname\nitems\nname\nitems\nname\nitems\n");
 }
@@ -178,6 +179,7 @@ test "json: unsupported types and context-free calls are compile errors" {
     try runCaseError("sema/json-map-key.dsk", error.InvalidType);
     try runCaseError("sema/json-private-field.dsk", error.InvalidType);
     try runCaseError("sema/json-nested-private-field.dsk", error.InvalidType);
+    try runCaseError("sema/json-generic-unserializable.dsk", error.InvalidType);
     try runCaseError("sema/json-untyped-decode.dsk", error.CantInferSlot);
 }
 
@@ -209,11 +211,14 @@ test "serialization: schemas rename, alias, skip and omit fields for each consum
 test "serialization: proxies convert values through two functions" {
     try runCase("serialization-proxies.dsk");
     try runCase("serialization-proxies-parity.dsk");
+    try runCase("serialization-proxies-generic.dsk");
     try runCase("json-proxies-native.dsk");
     try runCaseError("sema/schema-via-wrong-signature.dsk", error.InvalidSchema);
     try runCaseError("sema/schema-via-not-function.dsk", error.InvalidSchema);
     try runCaseError("sema/schema-via-cycle.dsk", error.InvalidSchema);
     try runCaseError("sema/schema-type-line-rule.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-via-generic-uninferrable.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-via-generic-wrong-return.dsk", error.InvalidSchema);
 }
 
 test "serialization: reference formats written in Dusky (JSON-like, record notation, rows)" {

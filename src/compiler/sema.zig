@@ -3223,6 +3223,9 @@ pub const SemaAnalyzer = struct {
 
     fn typeContainsSlot(self: *Self, type_id: tt.TypeId) bool {
         const base_id = self.type_table.typeIdByNullableTypeId.get(type_id) orelse type_id;
+        if (self.copied_types.get(base_id)) |copy| {
+            return self.containsSlot(copy.args);
+        }
         return switch (self.type_table.getTypePtrById(base_id).kind) {
             .slot => true,
             .@"enum" => |e| e.error_set != null and e.error_set.?.kind == .slot,
@@ -3233,6 +3236,9 @@ pub const SemaAnalyzer = struct {
             .func_type => |func| for (func.params) |param| {
                 if (self.typeContainsSlot(param.type_id)) break true;
             } else self.typeContainsSlot(func.return_type_id),
+            .@"struct" => |s| if (std.mem.eql(u8, s.identifier, "@")) for (s.fields_in_order) |field| {
+                if (self.typeContainsSlot(field.type_id)) break true;
+            } else false else false,
             else => false,
         };
     }
@@ -6902,10 +6908,8 @@ pub const SemaAnalyzer = struct {
             return index;
         }
         const via = rule.kind.via;
-        const to = try self.proxyFunction(via.to, module, "to");
-        const from = try self.proxyFunction(via.from, module, "from");
+        const to = try self.proxyFunction(via.to, module, "to", value_type, null);
         const to_type = self.type_table.getTypePtrById(to.type_id).kind.function;
-        const from_type = self.type_table.getTypePtrById(from.type_id).kind.function;
         const value_name = try self.type_table.syntaxName(value_type, self.allocator);
         const is_to_valid = to_type.params.len == 1 and to_type.params[0].type_id == value_type;
         if (!is_to_valid) {
@@ -6918,6 +6922,8 @@ pub const SemaAnalyzer = struct {
         if (!is_proxy_valid) {
             return self.schemaError(module, try allocPrint(self.allocator, "'{s}' must return another type, not '{s}'", .{ to.identifier, try self.type_table.syntaxName(proxy_type, self.allocator) }), via.to.loc);
         }
+        const from = try self.proxyFunction(via.from, module, "from", proxy_type, value_type);
+        const from_type = self.type_table.getTypePtrById(from.type_id).kind.function;
         const from_result = self.type_table.getTypePtrById(from_type.return_type_id);
         const can_fail = from_result.kind == .error_union;
         const from_value = if (can_fail) from_result.kind.error_union.payload else from_type.return_type_id;
@@ -6932,7 +6938,7 @@ pub const SemaAnalyzer = struct {
         return index;
     }
 
-    fn proxyFunction(self: *Self, exp: *const ast.ExpNode, module: *ModuleScope, role: []const u8) CompileError!Symbol {
+    fn proxyFunction(self: *Self, exp: *const ast.ExpNode, module: *ModuleScope, role: []const u8, param_type: tt.TypeId, return_type: ?tt.TypeId) CompileError!Symbol {
         if (exp.data != .identifier) {
             return self.schemaError(module, try allocPrint(self.allocator, "via's '{s}' must name a function", .{role}), exp.loc);
         }
@@ -6940,10 +6946,47 @@ pub const SemaAnalyzer = struct {
         const symbol = module.root.get(name) orelse {
             return self.schemaError(module, try allocPrint(self.allocator, "'{s}' isn't defined", .{name}), exp.loc);
         };
-        if (symbol.kind != .function) {
-            return self.schemaError(module, try allocPrint(self.allocator, "'{s}' isn't a function: via takes two functions", .{name}), exp.loc);
+        if (symbol.kind == .function) {
+            return symbol;
         }
-        return symbol;
+        if (symbol.kind == .generic_function) {
+            return self.instantiateProxyFunction(symbol.kind.generic_function, module, param_type, return_type, exp.loc);
+        }
+        return self.schemaError(module, try allocPrint(self.allocator, "'{s}' isn't a function: via takes two functions", .{name}), exp.loc);
+    }
+
+    fn instantiateProxyFunction(self: *Self, index: usize, module: *ModuleScope, param_type: tt.TypeId, return_type: ?tt.TypeId, loc: err.Loc) CompileError!Symbol {
+        const generic = self.generic_functions.items[index];
+        const func_stmt = generic.func_stmt;
+        if (func_stmt.def.params.len != 1) {
+            const param_name = try self.type_table.syntaxName(param_type, self.allocator);
+            if (return_type) |ret_type| {
+                const return_name = try self.type_table.syntaxName(ret_type, self.allocator);
+                return self.schemaError(module, try allocPrint(self.allocator, "'{s}' must take one '{s}' and return '{s}'", .{ func_stmt.identifier, param_name, return_name }), loc);
+            }
+            return self.schemaError(module, try allocPrint(self.allocator, "'{s}' must take one '{s}'", .{ func_stmt.identifier, param_name }), loc);
+        }
+
+        const bindings = try self.allocator.alloc(?tt.TypeId, func_stmt.slots.len);
+        @memset(bindings, null);
+        const saved_module = self.enterModuleContext(generic.module);
+        defer self.exitModuleContext(saved_module);
+        self.err_reporter.copy_context = null;
+        self.err_reporter.src = module.src;
+        self.err_reporter.file_path = module.file_path;
+
+        if (func_stmt.def.params[0].type_annotation) |param_annotation| {
+            try self.inferSlots(param_annotation, param_type, func_stmt.slots, bindings, loc);
+        }
+        try self.inferSlotsFromExpectedType(func_stmt, func_stmt.slots, return_type, bindings, loc);
+
+        const args = try self.allocator.alloc(tt.TypeId, func_stmt.slots.len);
+        for (bindings, func_stmt.slots, 0..) |binding, slot, slot_index| {
+            args[slot_index] = binding orelse {
+                return self.schemaError(module, try allocPrint(self.allocator, "can't work out '{s}' for '{s}'", .{ slot.identifier, func_stmt.identifier }), loc);
+            };
+        }
+        return self.instantiateGenericFunction(index, args, loc);
     }
 
     fn typeProxy(self: *Self, type_id: tt.TypeId, schema: tt.TypeId) CompileError!?usize {

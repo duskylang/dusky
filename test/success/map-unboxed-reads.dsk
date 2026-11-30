@@ -1,43 +1,111 @@
 enum Color
     Red
+    Green
     Blue
 end
 
-func count_of(counts: map[string, int], name: string) -> int
-    return counts[name] orelse 0
+struct Inventory
+    counts: map[string, int]
+end
+
+func make_ages() -> map[string, int]
+    return {"ana": 31, "bob": 27}
+end
+
+func describe(colors: map[string, Color], key: string) -> string
+    when colors[key]
+        Color.Red then return "red" end
+        Color.Green then return "green" end
+        Color.Blue then return "blue" end
+        null then return "none" end
+    end
+end
+
+func bucket(ages: map[string, int], key: string) -> string
+    when ages[key]
+        0..17 then return "minor" end
+        null then return "missing" end
+        else then return "adult" end
+    end
 end
 
 func main() -> void
-    let counts = {"a": 2}
-    assert(count_of(counts, "a") == 2)
-    assert(count_of(counts, "b") == 0)
-    let mut hits = 0
-    if counts["a"]: n then
-        hits = hits + n
+    let ages = {"ana": 31, "bob": 27, "kid": 9}
+    assert(ages["ana"] != null)
+    assert(ages["zoe"] == null)
+    assert(!(ages["zoe"] != null))
+    assert(null == ages["zoe"])
+    assert(null != ages["bob"])
+
+    assert(ages["ana"] == 31)
+    assert(ages["ana"] != 30)
+    assert(!(ages["zoe"] == 31))
+    assert(ages["zoe"] != 31)
+    assert(31 == ages["ana"])
+    assert(ages["ana"] == ages["ana"])
+    assert(ages["ana"] != ages["bob"])
+    assert(ages["zoe"] == ages["nobody"])
+    assert(ages["zoe"] != ages["ana"])
+    assert(ages["ana"] == 31.0)
+
+    let maybe: ?int = 31
+    assert(ages["ana"] == maybe)
+    let none: ?int = null
+    assert(ages["zoe"] == none)
+    assert(ages["ana"] != none)
+
+    let ratios = {"half": 0.5}
+    assert(ratios["half"] == 0.5)
+    assert(ratios["none"] == null)
+
+    let flags = {"on": true, "off": false}
+    assert(flags["off"] == false)
+    assert(flags["off"] != null)
+    assert(flags["missing"] != true)
+
+    let bytes: map[string, byte] = {"a": 'a'}
+    assert(bytes["a"] == 'a')
+
+    let colors = {"sky": Color.Blue, "leaf": Color.Green}
+    assert(colors["sky"] == Color.Blue)
+    assert(colors["sky"] != Color.Red)
+    assert(colors["sun"] == null)
+    assert(describe(colors, "sky") == "blue")
+    assert(describe(colors, "leaf") == "green")
+    assert(describe(colors, "sun") == "none")
+
+    assert(bucket(ages, "kid") == "minor")
+    assert(bucket(ages, "ana") == "adult")
+    assert(bucket(ages, "zoe") == "missing")
+
+    let inventory = Inventory(counts = {"apple": 3})
+    assert(inventory.counts["apple"] == 3)
+    assert(inventory.counts["pear"] == null)
+    assert(make_ages()["bob"] == 27)
+
+    let label = when ages["bob"]
+        27 then "bob" end
+        null then "none" end
+        else then "other" end
     end
-    if counts["zz"]: n then
-        hits = hits + 100
-    else
-        hits = hits + 1
+    assert(label == "bob")
+
+    let maybes: map[string, ?int] = {"set": 1, "empty": null}
+    assert(maybes["set"] == 1)
+    assert(maybes["empty"] == null)
+    assert(maybes["missing"] == null)
+
+    let names = {"ana": "Ana"}
+    assert(names["ana"] == "Ana")
+    assert(names["zoe"] == null)
+
+    let mut counter: map[int, int] = {}
+    for 0..9: i do
+        if counter[i % 3] == null then
+            counter[i % 3] = 0
+        end
+        counter[i % 3] = (counter[i % 3] orelse 0) + 1
     end
-    assert(hits == 3)
-    let maybe: map[string, ?int] = {"null": null, "one": 1}
-    assert((maybe["null"] orelse 7) == 7)
-    assert((maybe["one"] orelse 7) == 1)
-    assert((maybe["none"] orelse 7) == 7)
-    if maybe["null"]: x then
-        assert(false)
-    end
-    let floats = {"pi": 3.5}
-    assert((floats["pi"] orelse 0.0) == 3.5)
-    let flags = {"on": true}
-    assert(flags["on"] orelse false)
-    assert(!(flags["off"] orelse false))
-    let colors = {"sky": Color.Blue}
-    assert((colors["sky"] orelse Color.Red) == Color.Blue)
-    let names = {1: "one"}
-    assert((names[1] orelse "") == "one")
-    assert((names[2] orelse "none") == "none")
-    let doubled = (counts["a"] orelse 0) * 2
-    assert(doubled == 4)
+    assert(counter[0] == 4)
+    assert(counter[1] == 3)
 end

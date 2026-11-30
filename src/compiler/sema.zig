@@ -3519,13 +3519,8 @@ pub const SemaAnalyzer = struct {
         }
         try self.mergeInitStates(&before_when, branch_states.items);
 
-        const null_check: ?*ir.Value = if (subject.is_nullable) try ir.Value.init(self.allocator, .{
-            .data = .{ .unary_op = .{ .kind = .box_not_null, .right = refs.subject } },
-            .type_id = self.type_table.getPrimitive(.boolean),
-        }) else null;
-
         try instructions.append(self.allocator, .{ .when = .{
-            .null_check = null_check,
+            .null_check = refs.has_value,
             .null_body = null_body,
             .cases = try cases.toOwnedSlice(self.allocator),
             .table = try self.buildJumpTable(when_stmt, subject, prongs, case_of_prong, refs.unwrapped),
@@ -3805,6 +3800,12 @@ pub const SemaAnalyzer = struct {
     }
 
     fn storeWhenSubject(self: *Self, instructions: *std.ArrayList(ir.Instruction), subject: WhenSubject) CompileError!WhenSubjectRefs {
+        if (subject.is_nullable) {
+            if (try self.lowerUnboxedMapRead(instructions, subject.value, subject.base_type)) |read| {
+                return .{ .has_value = read.found, .unwrapped = read.value };
+            }
+        }
+
         const subject_uid = self.scope.genUid();
         try instructions.append(self.allocator, .{ .store_var = .{
             .uid = subject_uid,
@@ -3817,7 +3818,7 @@ pub const SemaAnalyzer = struct {
             .type_id = subject.value.type_id,
         });
 
-        if (!subject.is_nullable) return .{ .subject = subject_ref, .unwrapped = subject_ref };
+        if (!subject.is_nullable) return .{ .has_value = null, .unwrapped = subject_ref };
 
         const unwrapped_uid = self.scope.genUid();
         const unwrapped_ref = try ir.Value.init(self.allocator, .{
@@ -3833,7 +3834,7 @@ pub const SemaAnalyzer = struct {
         else
             .{ .store_var = .{ .uid = unwrapped_uid, .identifier = "when", .type_id = subject.base_type, .value = subject_ref } });
 
-        return .{ .subject = subject_ref, .unwrapped = unwrapped_ref };
+        return .{ .has_value = try self.hasValue(subject_ref), .unwrapped = unwrapped_ref };
     }
 
     fn findUnconditionalProng(prongs: []const ast.WhenProng) ?usize {
@@ -8234,36 +8235,9 @@ pub const SemaAnalyzer = struct {
                 const left_is_null = self.type_table.getTypePtrById(left_type).kind == .null;
                 const right_is_null = self.type_table.getTypePtrById(right_type).kind == .null;
 
-                if (left_is_nullable and right_is_null) {
-                    const nnull = try ir.Value.init(self.allocator, .{
-                        .data = .{ .unary_op = .{ .kind = .box_not_null, .right = left_value } },
-                        .type_id = self.type_table.getPrimitive(.boolean),
-                    });
-
-                    if (bin_exp.op == .eq) {
-                        return ir.Value.init(self.allocator, .{
-                            .data = .{ .unary_op = .{ .kind = .not, .right = nnull } },
-                            .type_id = self.type_table.getPrimitive(.boolean),
-                        });
-                    }
-
-                    return nnull;
-                }
-
-                if (right_is_nullable and left_is_null) {
-                    const nnull = try ir.Value.init(self.allocator, .{
-                        .data = .{ .unary_op = .{ .kind = .box_not_null, .right = right_value } },
-                        .type_id = self.type_table.getPrimitive(.boolean),
-                    });
-
-                    if (bin_exp.op == .eq) {
-                        return ir.Value.init(self.allocator, .{
-                            .data = .{ .unary_op = .{ .kind = .not, .right = nnull } },
-                            .type_id = self.type_table.getPrimitive(.boolean),
-                        });
-                    }
-
-                    return nnull;
+                const null_checked = if (left_is_nullable and right_is_null) left_value else if (right_is_nullable and left_is_null) right_value else null;
+                if (null_checked) |checked| {
+                    return self.lowerNullCheck(bin_exp.op, checked, exp.loc);
                 }
 
                 try self.checkEquality(bin_exp.op, left_type, right_type, exp.loc);
@@ -8471,6 +8445,40 @@ pub const SemaAnalyzer = struct {
         });
     }
 
+    fn lowerNullCheck(self: *Self, op: ast.BinaryOp, checked: *ir.Value, loc: err.Loc) CompileError!*ir.Value {
+        const bool_type = self.type_table.getPrimitive(.boolean);
+        var instructions: std.ArrayList(ir.Instruction) = .empty;
+        const payload_type = self.type_table.typeIdByNullableTypeId.get(checked.type_id).?;
+        const unboxed_read = try self.lowerUnboxedMapRead(&instructions, checked, payload_type);
+        const has_value = if (unboxed_read) |read| read.found else try self.hasValue(checked);
+        const condition = if (op == .not_eq) has_value else try ir.Value.init(self.allocator, .{
+            .data = .{ .unary_op = .{ .kind = .not, .right = has_value } },
+            .type_id = bool_type,
+        });
+        if (unboxed_read == null) return condition;
+
+        var result = BranchResult{ .uid = self.scope.genUid(), .expected_type_id = bool_type, .loc = loc };
+        try instructions.append(self.allocator, try self.storeBranchValue(condition, &result, loc));
+        return self.finishBranchResult(&result, try instructions.toOwnedSlice(self.allocator));
+    }
+
+    const ComparedOperand = struct {
+        has_value: *ir.Value,
+        payload: *ir.Value,
+    };
+
+    fn readComparedOperand(self: *Self, instructions: *std.ArrayList(ir.Instruction), compare_instructions: *std.ArrayList(ir.Instruction), operand: *ir.Value, name: []const u8) CompileError!ComparedOperand {
+        const base = self.type_table.typeIdByNullableTypeId.get(operand.type_id) orelse operand.type_id;
+        if (try self.lowerUnboxedMapRead(instructions, operand, base)) |read| {
+            return .{ .has_value = read.found, .payload = read.value };
+        }
+        const reference = try self.storeTemporaryValue(instructions, name, operand);
+        return .{
+            .has_value = try self.hasValue(reference),
+            .payload = try self.unwrapNullableValue(compare_instructions, reference, base, name),
+        };
+    }
+
     fn lowerNullableEquality(self: *Self, op: ast.BinaryOp, left: *ir.Value, right: *ir.Value, loc: err.Loc) CompileError!*ir.Value {
         const bool_type = self.type_table.getPrimitive(.boolean);
         const left_base = self.type_table.typeIdByNullableTypeId.get(left.type_id) orelse left.type_id;
@@ -8478,27 +8486,24 @@ pub const SemaAnalyzer = struct {
         var result = BranchResult{ .uid = self.scope.genUid(), .expected_type_id = bool_type, .loc = loc };
 
         var instructions: std.ArrayList(ir.Instruction) = .empty;
-        const left_reference = try self.storeTemporaryValue(&instructions, "compared left", left);
-        const right_reference = try self.storeTemporaryValue(&instructions, "compared right", right);
-
         var compare_instructions: std.ArrayList(ir.Instruction) = .empty;
-        const left_payload = try self.unwrapNullableValue(&compare_instructions, left_reference, left_base, "compared left value");
-        const right_payload = try self.unwrapNullableValue(&compare_instructions, right_reference, right_base, "compared right value");
+        const left_operand = try self.readComparedOperand(&instructions, &compare_instructions, left, "compared left");
+        const right_operand = try self.readComparedOperand(&instructions, &compare_instructions, right, "compared right");
         const compared = try ir.Value.init(self.allocator, .{
-            .data = .{ .binary_op = .{ .kind = self.astBinOpToIrBinOpKind(op, left_base, right_base), .left = left_payload, .right = right_payload } },
+            .data = .{ .binary_op = .{ .kind = self.astBinOpToIrBinOpKind(op, left_base, right_base), .left = left_operand.payload, .right = right_operand.payload } },
             .type_id = bool_type,
         });
         try compare_instructions.append(self.allocator, try self.storeBranchValue(compared, &result, loc));
 
         const null_compared = try ir.Value.init(self.allocator, .{
-            .data = .{ .binary_op = .{ .kind = if (op == .eq) .b_cmp_eq else .b_cmp_neq, .left = try self.hasValue(left_reference), .right = try self.hasValue(right_reference) } },
+            .data = .{ .binary_op = .{ .kind = if (op == .eq) .b_cmp_eq else .b_cmp_neq, .left = left_operand.has_value, .right = right_operand.has_value } },
             .type_id = bool_type,
         });
         const null_instructions = try self.allocator.alloc(ir.Instruction, 1);
         null_instructions[0] = try self.storeBranchValue(null_compared, &result, loc);
 
         const both_have_values = try ir.Value.init(self.allocator, .{
-            .data = .{ .binary_op = .{ .kind = .b_and, .left = try self.hasValue(left_reference), .right = try self.hasValue(right_reference) } },
+            .data = .{ .binary_op = .{ .kind = .b_and, .left = left_operand.has_value, .right = right_operand.has_value } },
             .type_id = bool_type,
         });
         try instructions.append(self.allocator, .{ .branch_if = .{
@@ -9337,7 +9342,7 @@ const JumpTableEntry = struct {
 };
 
 const WhenSubjectRefs = struct {
-    subject: *ir.Value,
+    has_value: ?*ir.Value,
     unwrapped: *ir.Value,
 };
 

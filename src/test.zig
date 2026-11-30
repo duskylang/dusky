@@ -2787,6 +2787,19 @@ fn countOps(source: []const u8, function: []const u8, op: @import("runtime/bytec
     return count;
 }
 
+test "map reads compared or matched skip the null box" {
+    try runCase("map-unboxed-reads.dsk");
+    const null_check = "func f(m: map[string, int]) -> bool return m[\"a\"] == null end func main() -> void end";
+    const equality = "func f(m: map[string, int]) -> bool return m[\"a\"] != 3 end func main() -> void end";
+    const matched = "func f(m: map[string, int]) -> int when m[\"a\"] 1 then return 1 end null then return 0 end else then return 2 end end end func main() -> void end";
+    const nullable_values = "func f(m: map[string, ?int]) -> bool return m[\"a\"] == null end func main() -> void end";
+    for ([_][]const u8{ null_check, equality, matched }) |source| {
+        try testing.expectEqual(@as(usize, 1), try countOps(source, "f", .MAP_GET_UNBOXED));
+        try testing.expectEqual(@as(usize, 0), try countOps(source, "f", .MAP_GET));
+    }
+    try testing.expectEqual(@as(usize, 1), try countOps(nullable_values, "f", .MAP_GET));
+}
+
 test "when: dense cases compile to a jump table, sparse ones to compares" {
     try runCaseOutput("when-jump-tables.dsk", "[10, 4, 21, 2, 1]\n[6, 9, 9, 0]\n[A, B, C, F, ?, ?]\n[0, 3, -2]\n[10, 40, 99, 99]\n[-1, 1, 2]\n[1, 2, 3, 4, 5]\n[110, 113, 199, 2, 4, 9]\n");
     const dense = "func f(n: int) -> int let mut out = 0 when n 1 then out = 1 end 2 then out = 2 end 3 then out = 3 end 4 then out = 4 end else then out = 5 end end return out end func main() -> void end";

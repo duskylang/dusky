@@ -1,0 +1,74 @@
+import "std/string"
+import "std/math"
+import "std/buffer"
+
+func from_byte_or(value: byte, fallback: string) -> string
+    return string::from_byte(value) catch e then
+        assert(e == string::StringError.InvalidUtf8)
+        return fallback
+    end
+end
+
+func to_bool_or(text: string) -> ?bool
+    return string::to_bool(text) catch e then
+        assert(e == ConversionError.Invalid)
+        return null
+    end
+end
+
+func main() -> !void
+    assert(try string::from_byte('A') == "A")
+    assert(try string::from_byte(0) == "\u{0}")
+    assert(try string::from_byte(127) == "\u{7f}")
+    assert(from_byte_or(128, "bad") == "bad")
+    assert(from_byte_or(255, "bad") == "bad")
+    let text = "hi!"
+    let mut rebuilt = ""
+    let mut i = 0
+    for i < string::len(text) do
+        rebuilt = "$rebuilt${try string::from_byte(string::byte_at(text, i) orelse 0)}"
+        i = i + 1
+    end
+    assert(rebuilt == text)
+
+    assert(try string::to_bool("true"))
+    assert(try string::to_bool("false") == false)
+    for ["", "True", "TRUE", "1", "0", "t", " true", "false ", "yes"]: t do
+        assert(to_bool_or(t) == null)
+    end
+
+    assert(math::sum([1, 2, 3, 4]) == 10)
+    assert(math::sum([-5, 5]) == 0)
+    let no_ints: []int = []
+    assert(math::sum(no_ints) == 0)
+    assert(math::sum([0.5, 0.25, 1.0]) == 1.75)
+    let no_floats: []float = []
+    assert(math::sum(no_floats) == 0.0)
+    assert(math::is_nan(math::sum([1.0, math::nan])))
+    assert(math::sum([9223372036854775807, -1, 1]) == 9223372036854775807)
+
+    let mut buf = try buffer::new(3)
+    buf[0] = 7
+    buf[2] = 9
+    let present: ?buffer = buf
+    let absent: ?buffer = null
+    assert(present?[0] == 7)
+    assert(present?[2] == 9)
+    assert(absent?[0] == null)
+    let first = present?[0] orelse 0
+    assert(first == 7)
+    if absent?[1]: _ then
+        assert(false)
+    end
+    let mut total = 0
+    let mut j = 0
+    for j < 100000 do
+        let junk = [buffer::from_string("garbage"), buffer::from_string("more")]
+        if present?[2]: b then
+            assert(b == 9)
+            total = total + 9
+        end
+        j = j + 1
+    end
+    assert(total == 900000)
+end

@@ -24,6 +24,7 @@ pub const bindings = native.BindingMap.initComptime(.{
     .{ "join", Binding{ .native = &strJoin } },
     .{ "to_int", Binding{ .native = &strToInt } },
     .{ "to_float", Binding{ .native = &strToFloat } },
+    .{ "to_bool", Binding{ .native = &strToBool } },
     .{ "find", Binding{ .native = &strFind } },
     .{ "find_reverse", Binding{ .native = &strFindReverse } },
     .{ "compare", Binding{ .native = &strCompare } },
@@ -43,6 +44,7 @@ pub const bindings = native.BindingMap.initComptime(.{
     .{ "slice", Binding{ .native = &strSlice } },
     .{ "repeat", Binding{ .native = &strRepeat } },
     .{ "from_bytes", Binding{ .native = &stringFrom } },
+    .{ "from_byte", Binding{ .native = &strFromByte } },
     .{ "from_codepoint", Binding{ .native = &strFromCodepoint } },
 });
 
@@ -51,6 +53,16 @@ fn stringFrom(vm: *VM, args: []v.Value) anyerror!NativeResult {
     if (!std.unicode.utf8ValidateSlice(text)) return fail(StringError.InvalidUtf8);
     const result = try vm.allocString(text.len);
     @memcpy(result.mutableSlice(), bytesArg(args, 0));
+    return stringResult(result);
+}
+
+fn strFromByte(vm: *VM, args: []v.Value) anyerror!NativeResult {
+    const byte: u8 = @intCast(args[0].int64);
+    if (!std.ascii.isAscii(byte)) {
+        return fail(StringError.InvalidUtf8);
+    }
+    const result = try vm.allocString(1);
+    result.mutableSlice()[0] = byte;
     return stringResult(result);
 }
 
@@ -120,6 +132,17 @@ fn strToInt(_: *VM, args: []v.Value) anyerror!NativeResult {
 fn strToFloat(_: *VM, args: []v.Value) anyerror!NativeResult {
     const number = parseFloatText(bytesArg(args, 0)) catch |failure| return conversionFailure(failure);
     return ok(.{ .float64 = number });
+}
+
+fn strToBool(_: *VM, args: []v.Value) anyerror!NativeResult {
+    const text = bytesArg(args, 0);
+    if (std.mem.eql(u8, text, "true")) {
+        return ok(.{ .bool = true });
+    }
+    if (std.mem.eql(u8, text, "false")) {
+        return ok(.{ .bool = false });
+    }
+    return fail(ConversionError.Invalid);
 }
 
 fn strFind(vm: *VM, args: []v.Value) anyerror!NativeResult {

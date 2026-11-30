@@ -69,6 +69,11 @@ test "string: from_codepoint encodes valid Unicode scalars and rejects invalid o
     try runCase("string-from-codepoint.dsk");
 }
 
+test "small helpers: string::from_byte, string::to_bool, math::sum and buffer?[i]" {
+    try runCase("small-helpers.dsk");
+    try runCaseRuntimeError("math-sum-overflow.dsk", error.IntegerOverflow);
+}
+
 test "sema: anonymous coercions preserve private-field visibility" {
     try runCase("anonymous-private-same-module.dsk");
     try runCaseError("sema/time-timestamp-anonymous-forge.dsk", error.NotVisible);

@@ -7579,14 +7579,14 @@ pub const SemaAnalyzer = struct {
             },
             .string => return self.err_reporter.stringIndexing(exp.loc),
             .buffer => {
-                if (is_nullable) return self.err_reporter.invalidType("buffer", try self.type_table.name(target_type, self.allocator), exp.loc);
                 const index = try self.evalExp(indexed_exp.index);
                 if (!self.isIntegerType(index.type_id)) {
                     return self.err_reporter.invalidIndexing("int", try self.type_table.name(index.type_id, self.allocator), exp.loc);
                 }
+                const byte_type = self.type_table.getPrimitive(.byte);
                 return ir.Value.init(self.allocator, .{
                     .data = .{ .indexed = .{ .target = target, .index = index } },
-                    .type_id = self.type_table.getPrimitive(.byte),
+                    .type_id = if (is_nullable) try self.type_table.getOrAddNullable(byte_type) else byte_type,
                 });
             },
             .@"struct" => {

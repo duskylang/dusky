@@ -138,7 +138,9 @@ Positions are **byte offsets**, the same unit as `string::len(s)` and `string::b
 | `slice(text: string, start: int, stop: int)` | `StringError!string` | The bytes from `start` up to, not including, `stop`: `string::slice(s, 0, string::len(s))` is all of `s`. |
 | `to_int(text: string)` | `ConversionError!int` | Reads an int written like a Dusky literal. |
 | `to_float(text: string)` | `ConversionError!float` | Reads a float (or int) written like a Dusky literal. |
+| `to_bool(text: string)` | `ConversionError!bool` | `true` for `"true"`, `false` for `"false"`; anything else (`"True"`, `"1"`, `" true"`) fails with `ConversionError.Invalid`. |
 | `from_bytes(data: buffer)` | `StringError!string` | Copies a buffer into a new string; fails with `StringError.InvalidUtf8` if it isn't valid UTF-8. |
+| `from_byte(value: byte)` | `StringError!string` | A one-byte string holding `value`: `string::from_byte('A')` is `"A"`. Fails with `StringError.InvalidUtf8` for `128` and above, which aren't text on their own; use `from_codepoint` for those characters. |
 | `from_codepoint(codepoint: int)` | `StringError!string` | Encodes a Unicode scalar value (`0`..`0x10FFFF`, excluding surrogates `0xD800`..`0xDFFF`) as a 1-to-4-byte UTF-8 string; fails with `StringError.InvalidUtf8` otherwise. |
 
 Use `string::compare` for string fields in custom sorting: `array::sort_by(players, func(a, b) -> return string::compare(a.name, b.name) < 0)`. It compares bytes without case folding or locale rules.
@@ -659,6 +661,7 @@ Numbers. Import with `import "std/math"`.
 | `pi`, `tau`, `e` | `float` | The constants π, 2π and e. |
 | `inf`, `nan` | `float` | Positive infinity and not-a-number. |
 | `min(values: []T)`, `max(values: []T)` | `MathError!T` | The smallest or largest item of an `[]int` or `[]float`; fails with `MathError.Empty` for an empty array. |
+| `sum(values: []T)` | `T` | The total of an `[]int` or `[]float`; `0` for an empty array. An `int` total that doesn't fit stops the program, like `+`. |
 | `abs(value: int)` | `int` | Absolute value of an `int`. `abs` of the smallest `int` doesn't fit and stops the program, like any integer overflow. |
 | `f_abs(value: float)` | `float` | Absolute value of a `float`. |
 | `clamp(value: int, lower: int, upper: int)`, `f_clamp(value: float, lower: float, upper: float)` | `MathError!int` / `MathError!float` | `value` limited to `lower..upper`; fails with `MathError.InvalidBounds` when `lower > upper` (or a bound is `nan`). `f_clamp` keeps a `nan` value as it is. |

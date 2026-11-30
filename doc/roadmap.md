@@ -17,7 +17,7 @@
 - [x] Enforce the member-order rule in structs, enums, and unions
 - [x] Dead code check after `return`
 - [ ] `std/time` calendar fields (year/month/day/hour/minute/second/weekday, date-only ISO parsing, building timestamps from fields)
-- [ ] Small missing helpers (`string::from_byte`, `string::to_bool`, `math::sum`, `buffer?[i]` optional indexing)
+- [x] Small missing helpers (`string::from_byte`, `string::to_bool`, `math::sum`, `buffer?[i]` optional indexing)
 - [ ] Zero-copy views over byte ranges in strings and buffers (`string::view` and `buffer::view`)
 - [ ] Source line numbers in runtime errors (instruction-to-line map in bytecode)
 - [x] More unboxed map reads (`m[k] == null`, `m[k] == val`, `when m[k]`)

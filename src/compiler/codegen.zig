@@ -633,7 +633,7 @@ pub const BytecodeGen = struct {
             const is_instance_member = switch (target_type.kind) {
                 .@"struct" => |s| s.field_index_by_name.contains(idx.index.data.i_string),
                 .@"union" => |u| u.variants.contains(idx.index.data.i_string),
-                .array, .map => true,
+                .array, .map, .buffer => true,
                 else => false,
             };
             if (is_instance_member) {
@@ -741,6 +741,15 @@ pub const BytecodeGen = struct {
             },
 
             .map => try self.genMapLoad(target_reg, obj_reg, idx.index),
+
+            .buffer => {
+                const raw_reg = try self.consumeRegister();
+                const index_reg = try self.genValue(idx.index, try self.consumeRegister());
+                defer self.freeRegisterN(2);
+                try self.chunk_instructions.append(self.allocator, .{ .op = .BYTES_GET, .a = raw_reg, .b = obj_reg, .c = index_reg });
+                self.register_types[raw_reg] = self.type_table.getPrimitive(.byte);
+                try self.genRegisterNullBox(target_reg, raw_reg, .int64);
+            },
 
             .@"union" => try self.genUnionLoad(target_reg, obj_reg, idx.target.type_id, idx.index.data.i_string),
             else => @panic("genNullableIndexedLoad: type can't be indexed"),

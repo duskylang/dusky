@@ -6,12 +6,14 @@ end
 
 extern func len(text: string) -> int
 extern func from_bytes(data: buffer) -> StringError!string
+extern func from_byte(value: byte) -> StringError!string
 extern func from_codepoint(codepoint: int) -> StringError!string
 extern func char_count(text: string) -> int
 extern func concat(a: string, b: string) -> string
 extern func join(parts: []string, sep: string = "") -> string
 extern func to_int(text: string) -> ConversionError!int
 extern func to_float(text: string) -> ConversionError!float
+extern func to_bool(text: string) -> ConversionError!bool
 extern func find(text: string, needle: string, start: int = 0) -> ?int
 extern func find_reverse(text: string, needle: string, start: ?int = null) -> ?int
 extern func compare(a: string, b: string) -> int

@@ -5437,8 +5437,9 @@ test "generics: append and copy are generic prelude functions" {
     try runCaseError("sema/len-not-array.dsk", error.InvalidType);
 }
 
-test "generics: type lists constrain a slot to primitives" {
+test "generics: type lists constrain a slot to listed types" {
     try runCase("generics-type-lists.dsk");
+    try runCase("generics-type-list-any.dsk");
     try runCaseError("parser/generic-list-trailing-bar.dsk", error.ParserError);
     try runCaseError("parser/trait-missing-eq.dsk", error.ParserError);
     try runCaseError("sema/generic-list-doesnt-fit.dsk", error.TypeDoesntFitSlot);
@@ -5447,8 +5448,9 @@ test "generics: type lists constrain a slot to primitives" {
     try runCaseError("sema/generic-list-operator-member.dsk", error.SlotOperatorNotAllowed);
     try runCaseError("sema/generic-list-result-differs.dsk", error.SlotResultDiffers);
     try runCaseError("sema/generic-list-literal-doesnt-fit.dsk", error.InvalidType);
-    try runCaseError("sema/generic-list-not-primitive.dsk", error.TypeListNotPrimitive);
-    try runCaseError("sema/generic-list-nullable-member.dsk", error.TypeListNotPrimitive);
+    try runCaseError("sema/generic-list-nullable-member.dsk", error.InvalidTypeListMember);
+    try runCaseError("sema/generic-list-union-eq.dsk", error.CantCompare);
+    try runCaseError("sema/generic-list-enum-int-eq.dsk", error.CantCompare);
     try runCaseError("sema/trait-list-cycle.dsk", error.TraitRefersToItself);
     try runCaseError("sema/trait-used-as-type.dsk", error.TraitUsedAsType);
     try runCaseError("sema/trait-used-as-value.dsk", error.TraitUsedAsType);
@@ -5491,7 +5493,7 @@ test "builtins: insert, remove and clear change arrays in place" {
 
 test "builtins: reverse, slice, index_of and contains" {
     try runCase("array-search-reverse-slice.dsk");
-    try runCaseError("sema/contains-struct.dsk", error.TypeDoesntFitSlot);
+    try runCaseError("sema/contains-union.dsk", error.CantCompare);
 }
 
 test "sema error: unknown return type is reported, not a crash" {

@@ -642,9 +642,9 @@ pub const CompileErrorReporter = struct {
         return error.TypeDoesntFitSlot;
     }
 
-    pub fn typeListNotPrimitive(self: *Self, type_name: []const u8, loc: Loc) CompileError {
-        self.log(try allocPrint(self.allocator, "Type lists only hold int, float, byte, string and bool, found '{s}'", .{type_name}), loc);
-        return error.TypeListNotPrimitive;
+    pub fn invalidTypeListMember(self: *Self, type_name: []const u8, loc: Loc) CompileError {
+        self.log(try allocPrint(self.allocator, "Type lists can't hold '{s}'", .{type_name}), loc);
+        return error.InvalidTypeListMember;
     }
 
     pub fn traitRefersToItself(self: *Self, identifier: []const u8, loc: Loc) CompileError {
@@ -1276,7 +1276,7 @@ pub const CompileError = error{
     ModuleNotImported,
     SlotResultDiffers,
     TypeDoesntFitSlot,
-    TypeListNotPrimitive,
+    InvalidTypeListMember,
     TraitRefersToItself,
     TraitUsedAsType,
     DoesntFitTrait,

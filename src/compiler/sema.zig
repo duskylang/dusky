@@ -78,6 +78,7 @@ pub const SemaAnalyzer = struct {
     serialization_module: ?*ModuleScope = null,
     serialization_operation_by_uid: std.AutoHashMapUnmanaged(usize, native.SerializationOperation) = .empty,
     serialization_operation_by_generic: std.AutoHashMapUnmanaged(usize, native.SerializationOperation) = .empty,
+    comparable_slot_generics: std.AutoHashMapUnmanaged(usize, void) = .empty,
     serialization_plans: std.ArrayList(ir.Plan) = .empty,
     plan_by_key: std.AutoHashMapUnmanaged(PlanKey, usize) = .empty,
     derived_names: std.AutoHashMapUnmanaged(DerivedKey, []const u8) = .empty,
@@ -267,7 +268,13 @@ pub const SemaAnalyzer = struct {
                 continue;
             }
             if (symbol.kind == .generic_function) {
-                const generic_extern = try self.genericExtern(symbol.kind.generic_function, binding);
+                const generic_index = symbol.kind.generic_function;
+                const is_std_array = std.mem.eql(u8, self.module.path, "std/array");
+                const is_array_search = is_std_array and (std.mem.eql(u8, func_stmt.identifier, "index_of") or std.mem.eql(u8, func_stmt.identifier, "contains"));
+                if (is_array_search) {
+                    try self.comparable_slot_generics.put(self.allocator, generic_index, {});
+                }
+                const generic_extern = try self.genericExtern(generic_index, binding);
                 try self.extern_uids.put(self.allocator, generic_extern.uid, {});
                 try self.externs.append(self.allocator, generic_extern);
                 continue;
@@ -2221,6 +2228,9 @@ pub const SemaAnalyzer = struct {
             }
             args[slot_index] = binding orelse return self.err_reporter.cantInferSlot(slot.identifier, func_stmt.identifier, loc);
         }
+        if (self.comparable_slot_generics.contains(index) and args.len > 0) {
+            try self.checkComparableSlotArg(args[0], loc);
+        }
         if (self.serialization_operation_by_generic.get(index)) |operation| {
             if (!self.containsSlot(args)) {
                 return self.instantiateDerivedFunction(operation, args, loc);
@@ -2843,7 +2853,7 @@ pub const SemaAnalyzer = struct {
             }
             const member = try self.resolveTypeAnnotation(annotation, null);
             if (!self.isTypeListMember(member)) {
-                return self.err_reporter.typeListNotPrimitive(try self.type_table.syntaxName(member, self.allocator), annotation.loc);
+                return self.err_reporter.invalidTypeListMember(try self.type_table.syntaxName(member, self.allocator), annotation.loc);
             }
             if (std.mem.indexOfScalar(tt.TypeId, members.items, member) == null) try members.append(self.allocator, member);
         }
@@ -2979,9 +2989,24 @@ pub const SemaAnalyzer = struct {
         const type_ptr = self.type_table.getTypePtrById(type_id);
         if (type_ptr.is_nullable) return false;
         return switch (type_ptr.kind) {
-            .int, .float, .byte, .string, .boolean => true,
+            .int, .float, .byte, .string, .boolean, .buffer, .@"struct", .@"union", .array, .map, .func_type, .task => true,
+            .@"enum" => |e| e.error_set == null or e.error_set.?.kind != .slot,
             else => false,
         };
+    }
+
+    fn checkComparableSlotArg(self: *Self, type_id: tt.TypeId, loc: err.Loc) CompileError!void {
+        if (self.slotBase(type_id)) |slot_id| {
+            const type_list = self.type_table.getTypePtrById(slot_id).kind.slot.type_list;
+            if (type_list.len == 0) return;
+            for (type_list) |member| {
+                const substituted = try self.substituteSlot(type_id, member);
+                try self.checkEquality(.eq, substituted, substituted, loc);
+            }
+            return;
+        }
+        if (self.typeContainsSlot(type_id)) return;
+        try self.checkEquality(.eq, type_id, type_id, loc);
     }
 
     fn checkSlotFits(self: *Self, slot: ast.Slot, type_id: tt.TypeId, loc: err.Loc) CompileError!void {
@@ -8403,6 +8428,9 @@ pub const SemaAnalyzer = struct {
                 if (is_same_slot and left_index != right_index) continue;
                 const left = try self.substituteSlot(left_type, left_member);
                 const right = try self.substituteSlot(right_type, right_member);
+                if (is_equality) {
+                    try self.checkEquality(op, left, right, loc);
+                }
                 const slot_type = if (self.slotBase(left_type) != null) left_type else right_type;
                 const member = if (self.slotBase(left_type) != null) left_member else right_member;
                 const result = self.binaryOpType(op, left, right) orelse return self.err_reporter.slotOperatorNotAllowedOn(

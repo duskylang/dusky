@@ -1408,7 +1408,7 @@ error: in first[[]int] (created at line 7): ...
 
 ### Type lists
 
-A slot can be limited to some primitives with `|`. Members are `int`, `float`, `byte`, `string` and `bool`. A `trait` with `=` names a list, and lists can include other named lists.
+A slot can be limited to a fixed list of non-nullable types with `|` (primitives, enums, structs, unions, arrays, maps, buffers, functions or tasks). A `trait` with `=` names a list, and lists can include other named lists.
 
 ```nim
 trait Number = int | float
@@ -1996,4 +1996,4 @@ These are known gaps in v0.18. Most are planned in the [roadmap](roadmap.md).
 - **Function values**: builtins and bound instance methods can't be used as values (`let f = string::len`, `let f = point.length`): use `Type.method` for unbound methods or wrap the call in a lambda. A lambda can use at most 255 variables from the functions around it.
 - **Lambda parameter types**: in a generic call, a slot that only the expected result type fills (`let xs: []string = make(func(x) -> ...)`) doesn't reach a lambda's parameters, so that lambda needs its parameter types written.
 - **Tasks**: all tasks share one thread, and a task only gives way when it waits (`await`, `task::sleep`, or a call that waits on files, streams, the network, child processes, signals or SQLite). A running task can't be stopped from outside.
-- **Generics**: traits can't require static methods, methods with their own slots or fields, and type lists hold primitives only. A generic copy calling itself with a bigger type (`f([x])` inside `f[T]`) stops after 64 nested copies.
+- **Generics**: traits can't require static methods, methods with their own slots or fields. A generic copy calling itself with a bigger type (`f([x])` inside `f[T]`) stops after 64 nested copies.

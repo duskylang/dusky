@@ -4,6 +4,7 @@
 
 ### Features
 
+- Type lists in generic slots and `trait Name = ...` accept any non-nullable concrete type (enums, structs, unions, arrays, maps, buffers, functions and tasks, in addition to primitives), checking operators and `==`/`!=` against every member; `array::index_of` and `array::contains` now accept any comparable type (including enums, structs, arrays, buffers and nullables) and reject uncomparable types (`CantCompare`)
 - Int literals can be written in hex (`0xFF`), octal (`0o755`) or binary (`0b1010`), float literals can take an exponent (`1e9`, `2.5e-3`), and number literals can group digits with `_` (`1_000_000`, `0xFF80_0000`, `3.141_592`)
 - A `for true` loop without a `break` counts as returning, so a function whose last statement is such a loop no longer needs a `return` after it
 - `via(to, from)` in a schema now accepts generic functions (`Set: via(set_to_array, set_from_array)`), inferring their type slots from the target type and the proxy type so generic containers and wrappers with private storage can be serialized

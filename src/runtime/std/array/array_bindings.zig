@@ -134,9 +134,56 @@ fn isSameItem(kind: v.ValueType, left: v.Value, right: v.Value) bool {
         .int64 => left.int64 == right.int64,
         .float64 => left.float64 == right.float64,
         .bool => left.bool == right.bool,
-        .string => std.mem.eql(u8, v.HeapValue.getParentPtr(v.Bytes, left.heap_obj).slice(), v.HeapValue.getParentPtr(v.Bytes, right.heap_obj).slice()),
-        else => left.heap_obj == right.heap_obj,
+        .string => areStringsEqual(left, right),
+        .array => areArraysEqual(left, right),
+        .nullable => areNullBoxesEqual(left, right),
+        else => @as(u64, @bitCast(left)) == @as(u64, @bitCast(right)),
     };
+}
+
+fn areStringsEqual(left: v.Value, right: v.Value) bool {
+    const left_bits: u64 = @bitCast(left);
+    const right_bits: u64 = @bitCast(right);
+    if (left_bits == right_bits) {
+        return true;
+    }
+    const is_either_null = left_bits == 0 or right_bits == 0;
+    if (is_either_null) {
+        return false;
+    }
+    const left_bytes = v.HeapValue.getParentPtr(v.Bytes, left.heap_obj).slice();
+    const right_bytes = v.HeapValue.getParentPtr(v.Bytes, right.heap_obj).slice();
+    return std.mem.eql(u8, left_bytes, right_bytes);
+}
+
+fn areArraysEqual(left: v.Value, right: v.Value) bool {
+    const left_bits: u64 = @bitCast(left);
+    const right_bits: u64 = @bitCast(right);
+    if (left_bits == right_bits) {
+        return true;
+    }
+    const is_either_null = left_bits == 0 or right_bits == 0;
+    if (is_either_null) {
+        return false;
+    }
+    const left_array = v.HeapValue.getParentPtr(v.Array, left.heap_obj).newestCopy();
+    const right_array = v.HeapValue.getParentPtr(v.Array, right.heap_obj).newestCopy();
+    return left_array == right_array;
+}
+
+fn areNullBoxesEqual(left: v.Value, right: v.Value) bool {
+    const left_bits: u64 = @bitCast(left);
+    const right_bits: u64 = @bitCast(right);
+    if (left_bits == right_bits) {
+        return true;
+    }
+    const is_either_null = left_bits == 0 or right_bits == 0;
+    if (is_either_null) {
+        return false;
+    }
+    const left_box = v.HeapValue.getParentPtr(v.NullBox, left.heap_obj);
+    const right_box = v.HeapValue.getParentPtr(v.NullBox, right.heap_obj);
+    return isSameItem(left_box.kind, left_box.value, right_box.value);
 }
 
 fn arrayArg(args: []v.Value, index: usize) *v.Array {

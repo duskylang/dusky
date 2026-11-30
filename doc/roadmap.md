@@ -3,7 +3,7 @@
 > This is a moving target and can change anytime
 
 ## Version 0.18 - Toji
-- [ ] Type lists take any type (`[T: int | Color]`, structs, arrays, unions; unlocks `array::index_of` / `array::contains` on enums)
+- [x] Type lists take any type (`[T: int | Color]`, structs, arrays, unions; unlocks `array::index_of` / `array::contains` on enums)
 - [ ] Payload-less union variants (`union Token eof; number: int end`)
 - [ ] Bitwise operators (`&`, `|`, `^`, `<<`, `>>`)
 - [x] Auxiliary number notations

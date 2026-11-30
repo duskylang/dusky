@@ -11,8 +11,8 @@ extern func remove[T](mut array: []T, index: int) -> ArrayError!T
 extern func sort[T: int | float | byte | string](mut array: []T) -> []T
 extern func extend[T](mut array: []T, items: []T) -> []T
 extern func clear[T](mut array: []T) -> []T
-extern func index_of[T: int | float | byte | bool | string](array: []T, value: T) -> ?int
-extern func contains[T: int | float | byte | bool | string](array: []T, value: T) -> bool
+extern func index_of[T](array: []T, value: T) -> ?int
+extern func contains[T](array: []T, value: T) -> bool
 
 func pop_or_null[T](mut arr: []T) -> ?T
     return pop(arr) catch null

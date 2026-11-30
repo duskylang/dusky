@@ -1,0 +1,11 @@
+import "std/array": contains
+
+union Token
+    number: int
+    text: string
+end
+
+func main() -> void
+    let tokens = [Token(number = 1)]
+    let _ = contains(tokens, Token(number = 1))
+end

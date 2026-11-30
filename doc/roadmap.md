@@ -26,7 +26,6 @@
 - [ ] `buffer` support in `std/serialization` (unlocks BLOB columns and `buffer` parameters in `std/sqlite`)
 - [ ] Readable printing/interpolation for structs, unions, enums, and errors (field/variant/error names instead of raw pointers, `<union>`, or numbers)
 - [ ] Enum ↔ `int` conversions (e.g. `Color.Red.value()` and `Color.from(n)`) and get name func
-- [ ] Bitwise operators (`&`, `|`, `^`, `<<`, `>>`)
 
 ## Version 0.19 - Kageyama
 - Bytecode file generation + caching (Each compilation step)
@@ -53,4 +52,5 @@
 - Language Server
 - Fuzz testing
 - Channels between tasks, cancelling a task, timeouts
+- Bitwise operators (`&`, `|`, `^`, `~`, `<<`, `>>`)
 

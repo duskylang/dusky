@@ -809,6 +809,14 @@ pub const VM = struct {
         return result;
     }
 
+    pub fn allocBuffer(self: *Self, len: usize) !*v.Bytes {
+        const size = try v.Bytes.calcSizeChecked(len);
+        try self.maybeCollectGarbage(size);
+        const result = try v.Bytes.initUndefined(self.getCurrentHeapAllocator(), len, .buffer);
+        self.increaseHeapAllocationCount(size);
+        return result;
+    }
+
     pub fn allocNullBox(self: *Self, value: v.Value, kind: v.ValueType) !v.Value {
         const size = v.NullBox.calc_size();
         try self.maybeCollectGarbage(size);

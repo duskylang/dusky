@@ -11,6 +11,7 @@ Each module is imported with `import "std/<name>"` and used through its name (`i
 - [std/string](#stdstring)
 - [std/buffer](#stdbuffer)
 - [std/compression](#stdcompression)
+- [std/encoding](#stdencoding)
 - [std/process](#stdprocess)
 - [std/random](#stdrandom)
 - [std/path](#stdpath)
@@ -303,6 +304,31 @@ let copied = try io::copy(plain, io::stdout())
 A `Writer` has `write(text: string)`, `write_bytes(data: buffer)`, `flush()` (also flushes `inner`) and `finish()`, which ends the compressed stream and must be called last; it doesn't close `inner`. A `Reader` has `read_bytes(max: int)`, returning `null` after the end of the compressed stream, and `close()`. Errors are `io::IoError`: input that ends before the compressed stream does is `UnexpectedEnd`, bad data or going past `max` is `Other`, and writing after `finish` is `Closed`.
 
 The module declares the error set `CompressionError` (`InvalidData`, `TooLarge`, `InvalidLevel`, `Finished`, `Other`). It uses a bundled zlib-ng.
+
+## std/encoding
+
+Writing bytes as text and reading them back, in hex or base64. Import with `import "std/encoding"`.
+
+| Function | Returns | Description |
+| :------- | :------ | :---------- |
+| `to_hex(data: T)` | `string` | Two lowercase hex digits per byte (`"Hi!"` gives `"486921"`). |
+| `from_hex(text: string)` | `EncodingError!buffer` | Reads hex digits in either case back into bytes. |
+| `to_base64(data: T, url_safe: bool = false, padding: bool = true)` | `string` | Base64 text (`"foo"` gives `"Zm9v"`). |
+| `from_base64(text: string, url_safe: bool = false)` | `EncodingError!buffer` | Reads base64 text back into bytes. |
+
+`data` is a `string` or a `buffer` (`T: string | buffer`). Decoding gives a `buffer`; use `string::from_bytes` when it holds text.
+
+The default base64 alphabet uses `+` and `/` and pads the text with `=` to a multiple of four characters. `url_safe = true` uses `-` and `_` instead, so the text fits in URLs and file names; `padding = false` leaves out the `=` (tokens and URLs usually have neither). `from_base64` takes the text with or without padding, but only in the alphabet `url_safe` picks.
+
+```nim
+let token = encoding::to_base64(try random::secure_bytes(32), url_safe = true, padding = false)
+let header = "Basic ${encoding::to_base64("${user}:${password}")}"
+let data = try encoding::from_base64(text)
+```
+
+Decoding is strict: anything outside the alphabet, whitespace and line breaks included, fails with `InvalidCharacter`. Odd-length hex fails with `InvalidLength`. Base64 with the wrong number of `=`, text after `=`, a length that can't come from encoding, or unused bits that aren't zero fails with `InvalidPadding`, so each value has one accepted text apart from the padding.
+
+The module declares the error set `EncodingError` (`InvalidCharacter`, `InvalidLength`, `InvalidPadding`).
 
 ## std/process
 

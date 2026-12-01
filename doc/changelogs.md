@@ -21,6 +21,7 @@
 - Type mismatches show the errors a lambda infers instead of a bare `!`: `found 'func(string) -> (ConversionError.Invalid | ConversionError.Overflow)!int'` instead of `found 'func(string) -> !int'`
 - `json::decode[T]` and `json::decode[ApiResponse[T]]` (as well as `json::encode` on generic wrappers and anonymous structs with type slots) now work inside generic functions and generic struct methods, deferring serializability checks until the concrete type is known
 - `orelse` and `catch` take `return`, `break` and `continue` as their fallback, to unwrap a value or leave when it's `null` or the call fails: `let n = name orelse return "nobody"`, `let v = item orelse continue`, `let n = string::to_int(text) catch return 0`
+- `std/encoding`: `encoding::to_hex(data)` / `from_hex(text)` and `encoding::to_base64(data, url_safe = false, padding = true)` / `from_base64(text, url_safe = false)` write bytes as text and read them back; `data` is a `string` or a `buffer`, and decoding is strict (`EncodingError`: `InvalidCharacter`, `InvalidLength`, `InvalidPadding`)
 
 ### Fixes
 

@@ -23,7 +23,6 @@
 
 - HTTP server handlers returning an informational status (`100–199`) are now rejected as invalid responses (`500`) instead of being sent as final responses on a kept-alive connection, and the default failure logger replaces control characters in `request.path` with `?`
 - TLS client handshakes now reject an empty host string instead of passing it to certificate verification
-- `url::parse` rejects malformed host names (`...`, `-`, `a..b`, a label starting or ending with `-`, a label over 63 characters or a name over 253) with `Invalid` instead of returning them as the host
 
 ## v0.17 - Fujiwara
 

@@ -4,8 +4,6 @@ pub const UrlError = enum { Invalid, InvalidPort, InvalidEncoding };
 
 const max_port_digits = 5;
 const max_port = 65535;
-const max_host_length = 253;
-const max_label_length = 63;
 pub const max_ip6_text = 45;
 pub const hex_digits = "0123456789ABCDEF";
 
@@ -107,7 +105,7 @@ fn splitAuthority(text: []const u8, authority: Range) SplitError!Authority {
     const colon = std.mem.lastIndexOfScalar(u8, raw, ':');
     const host_end = if (colon) |index| authority.start + index else authority.end;
     const host: Range = .{ .start = authority.start, .end = host_end };
-    try checkHostSyntax(host.of(text));
+    try checkHostCharacters(host.of(text));
     const port_text = if (colon) |index| raw[index + 1 ..] else "";
     return .{ .host = host, .port = try parsePort(port_text) };
 }
@@ -136,27 +134,12 @@ fn splitBracketedAuthority(text: []const u8, authority: Range) SplitError!Author
     return .{ .host = host, .port = try parsePort(rest[1..]) };
 }
 
-fn checkHostSyntax(host: []const u8) SplitError!void {
-    const name = if (std.mem.endsWith(u8, host, ".")) host[0 .. host.len - 1] else host;
-    if (name.len == 0 or name.len > max_host_length) {
+fn checkHostCharacters(host: []const u8) SplitError!void {
+    if (host.len == 0) {
         return error.Invalid;
     }
-    var labels = std.mem.splitScalar(u8, name, '.');
-    while (labels.next()) |label| {
-        try checkHostLabel(label);
-    }
-}
-
-fn checkHostLabel(label: []const u8) SplitError!void {
-    if (label.len == 0 or label.len > max_label_length) {
-        return error.Invalid;
-    }
-    const has_edge_hyphen = label[0] == '-' or label[label.len - 1] == '-';
-    if (has_edge_hyphen) {
-        return error.Invalid;
-    }
-    for (label) |char| {
-        const is_host_char = std.ascii.isAlphanumeric(char) or char == '-' or char == '_' or char == '~';
+    for (host) |char| {
+        const is_host_char = std.ascii.isAlphanumeric(char) or char == '-' or char == '.' or char == '_' or char == '~';
         if (!is_host_char) {
             return error.Invalid;
         }

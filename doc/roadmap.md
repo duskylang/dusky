@@ -17,13 +17,7 @@
 - [x] Show concrete error set names in function-type mismatch diagnostics instead of printing `!T` (avoids confusing `expected 'func(...) -> !void' found 'func(...) -> !void'` errors)
 - [x] Allow `json::decode[T]` and `json::decode[ApiResponse[T]]` inside generic functions by checking serializability when the concrete type is known
 - [x] Support `orelse return`, `orelse break`, and `orelse continue` to unwrap nullable values and exit early when they are `null`
-- [ ] Websockets
-- [ ] Zero-copy views over byte ranges in strings and buffers (`string::view` and `buffer::view`)
-- [ ] Source line numbers in runtime errors (instruction-to-line map in bytecode)
-- [ ] `std/time` calendar fields (year/month/day/hour/minute/second/weekday, date-only ISO parsing, building timestamps from fields)
-- [ ] `task::all` and `task::race`
 - [ ] `std/crypto` (SHA-256/512, HMAC, random bytes, hex/base64 — built on already-linked mbedTLS)
-- [ ] `buffer` support in `std/serialization` (unlocks BLOB columns and `buffer` parameters in `std/sqlite`)
 - [ ] Readable printing/interpolation for structs, unions, enums, and errors (field/variant/error names instead of raw pointers, `<union>`, or numbers)
 - [ ] Enum ↔ `int` conversions (e.g. `Color.Red.value()` and `Color.from(n)`) and get name func
 
@@ -37,15 +31,24 @@
 ## Version 0.20 - Shouyou
 - Native SQL Support:
   - Plan: Postgres, Mysql, Mariadb
+- `buffer` support in `std/serialization` (unlocks BLOB columns and `buffer` parameters in `std/sqlite`)
+- `std/time` calendar fields (year/month/day/hour/minute/second/weekday, date-only ISO parsing, building timestamps from fields)
 - Worker Threads
 - HTTP/2
+- Websockets
+
+## Version 0.21 - Gon Freecs
 - Improve VM Performance
 - Improve memory usage
   - Special look at compiler phase
-
-## Version 0.21 - Gon Freecs
 - Test suite platform
 - Auto gen docs
+
+## Version 0.22
+- `task::all` and `task::race`
+- Zero-copy views over byte ranges in strings and buffers (`string::view` and `buffer::view`)
+- Source line numbers in runtime errors (instruction-to-line map in bytecode)
+
 
 ## Backlog
 

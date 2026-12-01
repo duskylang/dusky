@@ -1,4 +1,5 @@
 import "std/array": len
+import "std/string"
 import "std/url"
 
 func expect_parse_error(text: string, expected: url::UrlError) -> void
@@ -204,9 +205,38 @@ func check_parse_query() -> !void
     assert(false)
 end
 
+func check_host_names() -> !void
+    let fqdn = try url::parse("http://Example.COM./x")
+    assert(fqdn.host == "example.com.")
+    let parts = try url::parse("http://my_host.internal-1.example/")
+    assert(parts.host == "my_host.internal-1.example")
+    let label = try string::repeat("a", 63)
+    let longest_label = try url::parse("http://$label.com/")
+    assert(longest_label.host == "$label.com")
+    let name = "${try string::repeat("abcdefghi.", 25)}abc"
+    assert(string::len(name) == 253)
+    let longest = try url::parse("http://$name/")
+    assert(longest.host == name)
+    let longest_fqdn = try url::parse("http://$name./")
+    assert(longest_fqdn.host == "$name.")
+
+    expect_parse_error("http://.../", url::UrlError.Invalid)
+    expect_parse_error("http://./", url::UrlError.Invalid)
+    expect_parse_error("http://-/", url::UrlError.Invalid)
+    expect_parse_error("http://a..b/", url::UrlError.Invalid)
+    expect_parse_error("http://.example.com/", url::UrlError.Invalid)
+    expect_parse_error("http://example.com../", url::UrlError.Invalid)
+    expect_parse_error("http://-example.com/", url::UrlError.Invalid)
+    expect_parse_error("http://example-.com/", url::UrlError.Invalid)
+    expect_parse_error("http://a.-b.com:80/", url::UrlError.Invalid)
+    expect_parse_error("http://${label}a.com/", url::UrlError.Invalid)
+    expect_parse_error("http://${name}a/", url::UrlError.Invalid)
+end
+
 func main() -> !void
     try check_parse()
     check_parse_errors()
+    try check_host_names()
     try check_resolve()
     try check_ip_hosts()
     try check_encoding()

@@ -1234,11 +1234,20 @@ end
 - `parse` only takes absolute URLs with `scheme://`. The path, query and fragment are kept as written, already encoded: they may hold printable ASCII characters other than space, `"`, `<`, `>`, `\`, `^`, the backquote, `{`, `|` and `}`, and `%` must be followed by two hex digits. Text with spaces or non-ASCII characters has to be encoded first (`url::encode`).
 - A user name and password in the URL (`https://user:secret@host/`) aren't supported: `parse` fails with `Invalid`.
 - A host written as an IP address is rewritten to its usual form, the address a connection to it reaches: `127.1`, `0177.0.0.1`, `0x7f.0.0.1` and `2130706433` all give `host == "127.0.0.1"`, and `[0:0:0:0:0:0:0:1]` gives `"::1"`. A host that ends in a number but isn't a valid address (`1.2.3.4.5`, `256.0.0.1`, `1.2.3.09`) fails with `Invalid`, and an IPv6 address can only hold an IPv4 part in the `::ffff:` form (`::ffff:127.0.0.1`, which is the IPv4 address `127.0.0.1`). Names stay as written: `host` doesn't tell which address a name (`localhost.`, `internal.example.com`) leads to, so a check on `host` can only block addresses written as addresses.
+- A host name is made of labels separated by dots. Each label is 1 to 63 characters long, holds letters, digits, `-`, `_` and `~`, and doesn't start or end with `-`. The whole name is at most 253 characters, plus an optional final dot (`example.com.`). Names like `...`, `-`, `a..b` and `-example.com` fail with `Invalid`.
 - Ports go from `1` to `65535`.
+
+When a URL or a part of one comes from outside the program, these are the checks `std/url` leaves to you:
+
+- `parse` takes any scheme, not only `http` and `https`: `javascript://x/` and `file://localhost/etc/passwd` both parse. Check `scheme` before you follow or fetch a URL you were given.
+- `parse` keeps the path as written, `.` and `..` segments included (`/a/../b`, `/%2e%2e/c`). Only `resolve` removes them. Don't compare a parsed path against an allowed prefix; resolve it first, or use `fs::resolve_under` for files.
+- A path can start with `//` (`http://a.com//evil.com/x` has the path `//evil.com/x`). Sent back as a `Location` or a link, a path like that is read as a different host. Check that a path you echo back starts with a single `/`.
+- `resolve` with a full URL (`ftp://evil.com/x`) or a `//host/path` reference leaves the base's host and scheme. When the reference comes from outside, check `host` and `scheme` on the result.
+- `decode` turns `%00` into a zero byte and `%0d%0a` into a line break, since both are valid UTF-8. Check decoded text before you put it in a header, a file path, a log line or an SQL statement built by hand.
 
 | `url::UrlError` | When |
 | :-------------- | :--- |
-| `Invalid` | Not an absolute URL, an empty or invalid host, a user name and password, or a character that must be encoded |
+| `Invalid` | Not an absolute URL, an empty or invalid host (see the host name rules above), a user name and password, or a character that must be encoded |
 | `InvalidPort` | A port that isn't a number from `1` to `65535` |
 | `InvalidEncoding` | `decode` got a `%` without two hex digits after it, or bytes that aren't valid UTF-8 |
 

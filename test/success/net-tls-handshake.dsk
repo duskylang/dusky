@@ -22,6 +22,7 @@ func io_error_name(e: io::IoError) -> string
     return when e
         io::IoError.HandshakeFailed then "handshake" end
         io::IoError.TimedOut then "timed out" end
+        io::IoError.UnexpectedEnd then "unexpected end" end
         else then "other" end
     end
 end
@@ -73,6 +74,95 @@ func partial_hello() -> buffer::BufferError!buffer
     data[4] = 200
     data[5] = 1
     return data
+end
+
+func joined(a: buffer, b: buffer) -> buffer::BufferError!buffer
+    let mut both = try buffer::new(buffer::len(a) + buffer::len(b))
+    try buffer::put_bytes(both, 0, a)
+    try buffer::put_bytes(both, buffer::len(a), b)
+    return both
+end
+
+func record_size(data: buffer) -> buffer::BufferError!int
+    if buffer::len(data) < 5 then
+        return -1
+    end
+    return 5 + try buffer::read_u16(data, 3, buffer::Order.Big)
+end
+
+func drain(from: net::TcpConn, to: net::TcpConn) -> void
+    for true do
+        let chunk = from.read_bytes(4096) catch e then
+            return
+        end orelse return
+        to.write_bytes(chunk) catch e then
+            continue
+        end
+    end
+end
+
+func relay_cutting_last_record(relay: net::TcpListener, port: int, kept: int) -> !void
+    let upstream = try net::tcp_connect("127.0.0.1", port)
+    let client = try relay.accept()
+    let back = spawn(func() -> return drain(upstream, client))
+    let mut pending = try buffer::new(0)
+    let mut held: ?buffer = null
+    let mut is_first = true
+    for true do
+        let chunk = client.read_bytes(4096) catch e then
+            break
+        end orelse break
+        pending = try joined(pending, chunk)
+        for true do
+            let size = try record_size(pending)
+            if size < 0 or buffer::len(pending) < size then
+                break
+            end
+            let mut record = try buffer::slice(pending, 0, size)
+            pending = try buffer::slice(pending, size, buffer::len(pending))
+            if is_first then
+                is_first = false
+                try upstream.write_bytes(record)
+                continue
+            end
+            if held: previous then
+                try upstream.write_bytes(previous)
+            end
+            held = record
+        end
+    end
+    if held: last then
+        if kept > 0 then
+            try upstream.write_bytes(try buffer::slice(last, 0, kept))
+        end
+    end
+    task::sleep(time::milliseconds(50))
+    upstream.close()
+    await(back)
+    client.close()
+end
+
+func read_all_outcome(listener: net::TcpListener) -> io::IoError!string
+    let conn = try listener.accept()
+    let text = conn.read_all(timeout = time::seconds(5)) catch e then
+        conn.close()
+        return io_error_name(e)
+    end
+    conn.close()
+    return text
+end
+
+func send_through_cutting_relay(listener: net::TcpListener, port: int, ca: string, kept: int) -> !string
+    let relay = try net::tcp_listen("127.0.0.1", 0)
+    let relay_task = spawn(func() -> return try relay_cutting_last_record(relay, port, kept))
+    let reader = spawn(func() -> return try read_all_outcome(listener))
+    let client = try net::tls_connect("localhost", relay.port(), ca = ca)
+    try client.write("all of it")
+    client.close()
+    let outcome = try await(reader)
+    try await(relay_task)
+    relay.close()
+    return outcome
 end
 
 func main() -> !void
@@ -188,6 +278,9 @@ func main() -> !void
     try await(split_server)
     try await(relay_task)
     relay.close()
+
+    assert(try send_through_cutting_relay(listener, port, ca, 0) == "all of it")
+    assert(try send_through_cutting_relay(listener, port, ca, 1) == "unexpected end")
     listener.close()
 
     let silent = try net::tcp_listen("127.0.0.1", 0)

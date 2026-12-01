@@ -46,11 +46,18 @@ typedef struct {
 } DuskyTlsConfig;
 
 typedef struct {
+    unsigned char header[DUSKY_TLS_RECORD_HEADER_LENGTH];
+    size_t header_filled;
+    size_t body_remaining;
+} RecordFraming;
+
+typedef struct {
     mbedtls_ssl_context ssl;
     DuskyTlsConfig *config;
     int is_set_up;
     ByteQueue input;
     ByteQueue output;
+    RecordFraming framing;
 } DuskyTlsSession;
 
 static int byte_queue_append(ByteQueue *queue, const unsigned char *data, size_t length) {
@@ -298,8 +305,38 @@ DuskyTlsSession *dusky_tls_session_new(DuskyTlsConfig *config, const char *host,
     return session;
 }
 
+static void track_record_framing(RecordFraming *framing, const unsigned char *data, size_t length) {
+    size_t index = 0;
+    while (index < length) {
+        if (framing->body_remaining > 0) {
+            size_t available = length - index;
+            size_t taken = available < framing->body_remaining ? available : framing->body_remaining;
+            framing->body_remaining -= taken;
+            index += taken;
+            continue;
+        }
+        framing->header[framing->header_filled] = data[index];
+        framing->header_filled += 1;
+        index += 1;
+        if (framing->header_filled < DUSKY_TLS_RECORD_HEADER_LENGTH) {
+            continue;
+        }
+        framing->body_remaining = ((size_t)framing->header[3] << 8) | framing->header[4];
+        framing->header_filled = 0;
+    }
+}
+
 int dusky_tls_feed(DuskyTlsSession *session, const unsigned char *data, size_t length) {
-    return byte_queue_append(&session->input, data, length);
+    int status = byte_queue_append(&session->input, data, length);
+    if (status != DUSKY_TLS_DONE) {
+        return status;
+    }
+    track_record_framing(&session->framing, data, length);
+    return DUSKY_TLS_DONE;
+}
+
+int dusky_tls_has_partial_record(const DuskyTlsSession *session) {
+    return session->framing.header_filled > 0 || session->framing.body_remaining > 0;
 }
 
 size_t dusky_tls_output_length(const DuskyTlsSession *session) {

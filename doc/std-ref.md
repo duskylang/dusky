@@ -1174,6 +1174,8 @@ end
 
 **When the handshake happens.** `tls_connect` and `start_tls` return once it's done. On the server, `accept` returns right away, and the handshake runs in the connection's own task on its first read or write, so a slow or hostile client can't hold up the others. A server that writes first (a greeting) waits for the handshake before its bytes go out. Reads and writes on a connection whose handshake failed fail with `io::IoError.HandshakeFailed`. `conn.handshake()` waits for it explicitly and reports why it failed as a `NetError`; with `timeout`, a handshake that takes too long fails with `TimedOut`, and the connection can't be used anymore.
 
+**The end of a connection.** `close()` on a TLS connection sends a closing message first, so the other side can tell a finished connection from a cut one. A connection that stops in the middle of a TLS record fails the read with `UnexpectedEnd`. One that stops between records without that message still counts as the end, since many servers don't send it: someone on the network who cuts the connection there can make `read_all` return a shorter text that looks complete. A protocol that matters should say how long its data is (a length prefix, HTTP's `Content-Length` or chunked bodies) instead of reading until the connection closes.
+
 #### Errors
 
 Opening (`tcp_connect`, `tcp_listen`, `tls_connect`, `tls_listen`, `certificate`) and the handshake calls (`start_tls`, `accept_tls`, `handshake`) fail with `NetError`; using a listener or a connection fails with `io::IoError` (see [std/io](#stdio)), so generic code like `io::copy` has one error type.

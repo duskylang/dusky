@@ -298,6 +298,8 @@ let mut plain = try compression::reader(source, compression::Format.Gzip, max = 
 let copied = try io::copy(plain, io::stdout())
 ```
 
+**Limits.** `decompress`, `Decompressor` and `compression::reader` have no output limit by default (`max = -1`). A few KB of compressed data can expand to gigabytes, so pass a `max` whenever the data comes from outside the program (an upload, a download, a file you didn't write). `http::request` and `http::open` already limit what they decompress with `max_body`.
+
 A `Writer` has `write(text: string)`, `write_bytes(data: buffer)`, `flush()` (also flushes `inner`) and `finish()`, which ends the compressed stream and must be called last; it doesn't close `inner`. A `Reader` has `read_bytes(max: int)`, returning `null` after the end of the compressed stream, and `close()`. Errors are `io::IoError`: input that ends before the compressed stream does is `UnexpectedEnd`, bad data or going past `max` is `Other`, and writing after `finish` is `Closed`.
 
 The module declares the error set `CompressionError` (`InvalidData`, `TooLarge`, `InvalidLevel`, `Finished`, `Other`). It uses a bundled zlib-ng.
@@ -1277,7 +1279,7 @@ end
 | Function | Returns |
 | :------- | :------ |
 | `request(url: string, method: string = "GET", headers: map[string, string] = {}, body: ?Body = null, query: map[string, string] = {}, timeout: ?time::Duration = null, max_redirects: int = 10, max_body: int = 67108864, ca: ?string = null, verify: bool = true)` | `HttpError!Response` |
-| `open(url: string, method: string = "GET", headers: map[string, string] = {}, body: ?Body = null, query: map[string, string] = {}, timeout: ?time::Duration = null, max_redirects: int = 10, ca: ?string = null, verify: bool = true)` | `HttpError!ResponseStream` |
+| `open(url: string, method: string = "GET", headers: map[string, string] = {}, body: ?Body = null, query: map[string, string] = {}, timeout: ?time::Duration = null, max_redirects: int = 10, max_body: int = 67108864, ca: ?string = null, verify: bool = true)` | `HttpError!ResponseStream` |
 
 | Parameter | Description |
 | :-------- | :---------- |
@@ -1288,7 +1290,7 @@ end
 | `query` | Entries to add to the URL's query, encoded with `url::encode`: `query = {"q": "dusky lang"}` on `https://example.com/search?lang=en` asks for `/search?lang=en&q=dusky%20lang`. |
 | `timeout` | The time the whole call may take: looking up the name, connecting, the TLS handshake, sending the request, every redirect, and for `request`, reading the whole body. `null` waits forever; zero or negative expires at once; positive sub-millisecond durations round up to 1 ms. |
 | `max_redirects` | How many redirects to follow (see below). |
-| `max_body` | The largest body `request` reads, in bytes, after decompression (64 MiB by default). A larger one fails with `BodyTooLarge`. |
+| `max_body` | The largest body `request` reads, in bytes, after decompression (64 MiB by default). A larger one fails with `BodyTooLarge`. For `open`, it's the limit of each `ResponseStream` read that doesn't pass its own `max` (see below). `-1` means no limit. |
 | `ca`, `verify` | How `https` servers are checked, as for `net::tls_connect` (see [TLS](#tls)): `ca` trusts only the authorities in that PEM text, `verify = false` skips the check. |
 
 **`Body`** is a union with one variant per kind of body, named like the server's response builders. Where a `Body` is expected, `@(...)` builds one: `body = @(text = json)`.
@@ -1327,14 +1329,14 @@ A status code is never an error: a `404` or a `500` is a normal `Response`. Call
 | `entries()` | `[]Header` | Every header, as `Header(name, value)`, in order. |
 | `set(name: string, value: string)`, `add(name: string, value: string)`, `remove(name: string)` | `void` | Change the headers (see Building responses). |
 
-**`ResponseStream`**, from `http::open`, has `status`, `reason`, `headers` and `url` like a `Response`, and reads its body like a `TcpConn`. Each read takes its own `timeout`, and reading fails with `io::IoError` like any connection, so a `ResponseStream` fits `io::Reader` and works with `io::copy`.
+**`ResponseStream`**, from `http::open`, has `status`, `reason`, `headers` and `url` like a `Response`, and reads its body like a `TcpConn`. Each read takes its own `timeout`, and reading fails with `io::IoError` like any connection, so a `ResponseStream` fits `io::Reader` and works with `io::copy`. A `read_line`, `read_all` or `read_all_bytes` called without `max` stops at the `max_body` given to `open` (64 MiB by default), counted after decompression, so a small compressed body can't fill memory: pass a `max` to that read, or `max_body = -1` to `open`, for a larger one.
 
 | Method | Returns | Description |
 | :----- | :------ | :---------- |
 | `read_bytes(max: int)` | `io::IoError!?buffer` | Up to `max` bytes of the body; `null` once the body is over. Uses the timeout from `set_read_timeout`. |
-| `read_line(max: int = -1, timeout: ?time::Duration = null)` | `io::IoError!?string` | The next line of the body, without its `\n` or `\r\n`; `null` once the body is over. Fails with `LineTooLong` past `max` bytes. |
-| `read_all(max_bytes: int = -1, timeout: ?time::Duration = null)` | `io::IoError!string` | The rest of the body, as text (fails with `TooLarge` past `max_bytes`). |
-| `read_all_bytes(max_bytes: int = -1, timeout: ?time::Duration = null)` | `io::IoError!buffer` | The rest of the body, as bytes (fails with `TooLarge` past `max_bytes`). |
+| `read_line(max: int = -1, timeout: ?time::Duration = null)` | `io::IoError!?string` | The next line of the body, without its `\n` or `\r\n`; `null` once the body is over. Fails with `LineTooLong` past `max` bytes (`-1`: `max_body`). |
+| `read_all(max_bytes: int = -1, timeout: ?time::Duration = null)` | `io::IoError!string` | The rest of the body, as text (fails with `TooLarge` past `max_bytes`; `-1`: `max_body`). |
+| `read_all_bytes(max_bytes: int = -1, timeout: ?time::Duration = null)` | `io::IoError!buffer` | The rest of the body, as bytes (fails with `TooLarge` past `max_bytes`; `-1`: `max_body`). |
 | `set_read_timeout(timeout: ?time::Duration)` | `void` | Sets the default timeout for `read_bytes` (`null`, the default: wait forever). |
 | `close()` | `void` | Done with the response. Reads after it fail with `Closed`. |
 

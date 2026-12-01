@@ -1041,6 +1041,41 @@ func check_gzip(listener: net::TcpListener) -> !void
     expect_error(http::HttpError.BodyTooLarge, func() -> return try http::request(base(listener), max_body = 100000))
     await(bomb_server)
 
+    let streamed_bomb_server = serve_body_once(listener, encoded_head("gzip", zeros), zeros)
+    let mut streamed_bomb = try http::open(base(listener), max_body = 100000)
+    expect_read_error(io::IoError.TooLarge, func() -> return try streamed_bomb.read_all())
+    streamed_bomb.close()
+    await(streamed_bomb_server)
+
+    let bomb_bytes_server = serve_body_once(listener, encoded_head("gzip", zeros), zeros)
+    let small_client = http::Client(max_body = 100000)
+    let mut bomb_bytes = try small_client.open(base(listener))
+    let mut bytes_failure: ?io::IoError = null
+    bomb_bytes.read_all_bytes() catch e then
+        bytes_failure = e
+    end
+    assert(bytes_failure == io::IoError.TooLarge)
+    bomb_bytes.close()
+    await(bomb_bytes_server)
+
+    let bomb_line_server = serve_body_once(listener, encoded_head("gzip", zeros), zeros)
+    let mut bomb_line = try small_client.open(base(listener))
+    expect_read_error(io::IoError.LineTooLong, func() -> return try bomb_line.read_line() orelse "")
+    bomb_line.close()
+    await(bomb_line_server)
+
+    let explicit_server = serve_body_once(listener, encoded_head("gzip", zeros), zeros)
+    let mut explicit = try small_client.open(base(listener))
+    assert(buffer::len(try explicit.read_all_bytes(max_bytes = 2000000)) == 1048576)
+    explicit.close()
+    await(explicit_server)
+
+    let unlimited_server = serve_body_once(listener, encoded_head("gzip", zeros), zeros)
+    let mut unlimited = try small_client.open(base(listener), max_body = -1)
+    assert(buffer::len(try unlimited.read_all_bytes()) == 1048576)
+    unlimited.close()
+    await(unlimited_server)
+
     let zeros_server = serve_body_once(listener, encoded_head("gzip", zeros), zeros)
     let unpacked = try http::request(base(listener))
     assert(buffer::len(unpacked.body) == 1048576)

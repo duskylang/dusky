@@ -636,6 +636,10 @@ pub const SemaAnalyzer = struct {
         if (are_tasks) {
             return self.canCoerceTask(from_kind.task, to_kind.task, loc);
         }
+        const are_function_types = from_kind == .func_type and to_kind == .func_type;
+        if (are_function_types) {
+            return self.canCoerceFuncType(from_kind.func_type, to_kind.func_type, loc);
+        }
         const are_error_sets = self.type_table.isErrorSet(from_base) and self.type_table.isErrorSet(to_base);
         if (!are_error_sets) {
             return false;
@@ -670,6 +674,21 @@ pub const SemaAnalyzer = struct {
         if (from.payload != to.payload) return false;
         if (from.error_set == to.error_set) return true;
         return self.canCoerce(from.error_set, to.error_set, loc);
+    }
+
+    fn canCoerceFuncType(self: *Self, from: tt.FuncType, to: tt.FuncType, loc: err.Loc) CompileError!bool {
+        if (from.params.len != to.params.len) return false;
+        for (from.params, to.params) |from_param, to_param| {
+            const is_same_param = from_param.type_id == to_param.type_id and from_param.is_mut == to_param.is_mut;
+            if (!is_same_param) return false;
+        }
+        if (from.return_type_id == to.return_type_id) return true;
+        const from_return = self.type_table.getTypePtrById(from.return_type_id).kind;
+        const to_return = self.type_table.getTypePtrById(to.return_type_id).kind;
+        const are_both_failing = from_return == .error_union and to_return == .error_union;
+        if (!are_both_failing) return false;
+        if (from_return.error_union.payload != to_return.error_union.payload) return false;
+        return self.canCoerce(from_return.error_union.error_set, to_return.error_union.error_set, loc);
     }
 
     fn canCoerceThroughTypeList(self: *Self, from: tt.TypeId, to: tt.TypeId) CompileError!bool {

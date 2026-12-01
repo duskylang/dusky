@@ -1181,6 +1181,8 @@ A type's method without parentheses (`Type.method` or `mod::Type.method`, on str
 
 A function that infers its errors (`-> !T`) can't be used as a value (`InferredErrorsAsValue`): name its error set (`-> ParseError!T`) instead. The one exception is passing it straight to a parameter or field whose function type has an [error slot](#error-slots) (`server.serve(route)`, `map(items, parse)`), which takes the function's errors as they are. Lambdas that infer their errors are values as usual.
 
+A function value fits a function type whose error set holds every error it can return, when its parameters and payload type are the same: `func() -> ParseError!int` fits `func() -> LoadError!int` when `LoadError = ParseError | IoError`, and a lambda written as `func() -> !int` that only returns `ParseError.Empty` fits a `func() -> ParseError!int` parameter. A lambda that can return an error outside the expected set is `ErrorNotInSet`.
+
 A generic function becomes a value when a function type fills its slots: `let same: func(int) -> int = id` makes `id[int]`. Without one, `let f = id` is an error. Builtins can't be used as values: call the builtin from a lambda or a function and use that instead.
 
 Functions can't be compared with `==` or `!=`. Interpolating a named function gives `<func add>`, a type method gives `<func Counter.get>`, and a lambda gives `<func>`.

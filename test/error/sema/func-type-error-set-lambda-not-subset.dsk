@@ -1,0 +1,17 @@
+error ParseError
+    Empty
+end
+
+error IoError
+    NotFound
+end
+
+func run(f: func() -> ParseError!int) -> int
+    return f() catch -1
+end
+
+func main() -> void
+    let n = run(func() -> !int
+        return IoError.NotFound
+    end)
+end

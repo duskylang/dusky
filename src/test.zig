@@ -4184,6 +4184,16 @@ test "default values allow catch and failing lambdas using try" {
     try runCase("default-catch-and-lambda-try.dsk");
 }
 
+test "function values fit function types whose error set holds theirs" {
+    try runCase("func-type-error-set-subset.dsk");
+}
+
+test "sema error: function value's error set doesn't fit the function type" {
+    try runCaseError("sema/func-type-error-set-not-subset.dsk", error.InvalidType);
+    try runCaseError("sema/func-type-error-set-payload-differs.dsk", error.InvalidType);
+    try runCaseError("sema/func-type-error-set-lambda-not-subset.dsk", error.ErrorNotInSet);
+}
+
 test "sema error: try inside struct field or parameter default" {
     try runCaseError("sema/default-try-struct-failing-caller.dsk", error.TryInsideDefault);
     try runCaseError("sema/default-try-struct-non-failing-caller.dsk", error.TryInsideDefault);

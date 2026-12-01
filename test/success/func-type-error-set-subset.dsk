@@ -1,0 +1,77 @@
+error ParseError
+    Empty
+    BadDigit
+end
+
+error IoError
+    NotFound
+end
+
+error LoadError = ParseError | IoError
+
+struct Loader
+    load: func(int) -> LoadError!int
+end
+
+func parse(n: int) -> ParseError!int
+    if n == 0 then
+        return ParseError.Empty
+    end
+    if n < 0 then
+        return ParseError.BadDigit
+    end
+    return n
+end
+
+func run(f: func() -> ParseError!int) -> int
+    return f() catch e then
+        when e
+            ParseError.Empty then return -1 end
+            ParseError.BadDigit then return -2 end
+        end
+    end
+end
+
+func load_with(f: func(int) -> LoadError!int, n: int) -> int
+    return f(n) catch e then
+        when e
+            ParseError.Empty then return -1 end
+            ParseError.BadDigit then return -2 end
+            IoError.NotFound then return -3 end
+        end
+    end
+end
+
+func main() -> void
+    assert(run(func() -> !int
+        return ParseError.Empty
+    end) == -1)
+    assert(run(func() -> !int
+        return try parse(-5)
+    end) == -2)
+    assert(run(func() -> !int
+        return 4
+    end) == 4)
+
+    let typed: func() -> ParseError!int = func() -> !int
+        return ParseError.BadDigit
+    end
+    assert(run(typed) == -2)
+
+    assert(load_with(parse, 0) == -1)
+    assert(load_with(parse, 9) == 9)
+    assert(load_with(func(n: int) -> !int
+        if n > 100 then
+            return IoError.NotFound
+        end
+        return try parse(n)
+    end, 200) == -3)
+
+    let maybe: ?func(int) -> LoadError!int = parse
+    if maybe: f then
+        assert(load_with(f, -1) == -2)
+    end
+
+    let loader = Loader(load = parse)
+    assert(load_with(loader.load, 7) == 7)
+end

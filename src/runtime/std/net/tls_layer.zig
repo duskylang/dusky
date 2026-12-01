@@ -20,7 +20,6 @@ pub const TlsLayer = struct {
     handshake_failure: NetError = .HandshakeFailed,
     handshake_bytes_received: usize = 0,
     handshake_waiters: std.ArrayList(HandshakeWaiter) = .empty,
-    cipher_scratch: [cipher_chunk_size]u8 = undefined,
 
     pub fn createClient(allocator: std.mem.Allocator, config: *tls.Config, owns_config: bool, host: []const u8) !*Self {
         const session = tls.dusky_tls_session_new(config, host.ptr, host.len) orelse return error.TlsSessionFailed;

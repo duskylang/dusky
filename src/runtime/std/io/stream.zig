@@ -9,7 +9,6 @@ const WakeResult = @import("../../tasks/scheduler.zig").WakeResult;
 const tls = @import("../net/tls.zig");
 const TlsLayer = @import("../net/tls_layer.zig").TlsLayer;
 const ServerCertificate = @import("../net/tls_layer.zig").ServerCertificate;
-const cipher_chunk_size = @import("../net/tls_layer.zig").cipher_chunk_size;
 const HttpReader = @import("../http/http_reader.zig").HttpReader;
 const MessageKind = @import("../http/http_reader.zig").MessageKind;
 const stream_read = @import("stream_read.zig");
@@ -698,12 +697,12 @@ fn onReadTimeout(timer: *uv.Handle) callconv(.c) void {
 
 fn onAlloc(handle: *uv.Handle, _: usize, buffer: *uv.Buffer) callconv(.c) void {
     const stream = streamOf(handle);
-    if (stream.tunnel_layer) |tunnel| {
-        buffer.* = .{ .base = &tunnel.cipher_scratch, .len = cipher_chunk_size };
-        return;
-    }
-    if (stream.tls_layer) |layer| {
-        buffer.* = .{ .base = &layer.cipher_scratch, .len = cipher_chunk_size };
+    if (stream.tls_layer != null) {
+        const cipher_buffer = stream.event_loop.net.cipherReadBuffer(stream.event_loop.allocator) orelse {
+            buffer.* = .{ .base = undefined, .len = 0 };
+            return;
+        };
+        buffer.* = .{ .base = cipher_buffer.ptr, .len = @intCast(cipher_buffer.len) };
         return;
     }
     stream.buffered.ensureUnusedCapacity(stream.allocator, read_chunk_size) catch {
@@ -714,15 +713,15 @@ fn onAlloc(handle: *uv.Handle, _: usize, buffer: *uv.Buffer) callconv(.c) void {
     buffer.* = .{ .base = free_space.ptr, .len = @intCast(free_space.len) };
 }
 
-fn onRead(handle: *uv.Handle, read_count: isize, _: *const uv.Buffer) callconv(.c) void {
+fn onRead(handle: *uv.Handle, read_count: isize, buffer: *const uv.Buffer) callconv(.c) void {
     const stream = streamOf(handle);
     if (stream.tunnel_layer) |tunnel| {
-        stream_tls.receiveTunnelRead(stream, tunnel, read_count);
+        stream_tls.receiveTunnelRead(stream, tunnel, buffer.base, read_count);
         stream_http.evictIfUnusable(stream);
         return;
     }
     if (stream.tls_layer) |layer| {
-        stream_tls.receiveTlsRead(stream, layer, read_count);
+        stream_tls.receiveTlsRead(stream, layer, buffer.base, read_count);
         stream_http.evictIfUnusable(stream);
         return;
     }

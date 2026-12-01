@@ -4,6 +4,7 @@ const Scheduler = @import("../../tasks/scheduler.zig").Scheduler;
 const SlotTable = @import("../../tasks/loop/slot_table.zig").SlotTable;
 const Listener = @import("tcp.zig").Listener;
 const ServerCertificate = @import("tls_layer.zig").ServerCertificate;
+const cipher_chunk_size = @import("tls_layer.zig").cipher_chunk_size;
 const TrustStore = @import("trust_store.zig").TrustStore;
 
 pub const Network = struct {
@@ -12,8 +13,12 @@ pub const Network = struct {
     listeners: SlotTable(Listener) = .{},
     certificates: SlotTable(ServerCertificate) = .{},
     trust_store: TrustStore = .{},
+    cipher_read_buffer: ?*[cipher_chunk_size]u8 = null,
 
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
+        if (self.cipher_read_buffer) |buffer| {
+            allocator.destroy(buffer);
+        }
         self.listeners.deinit(allocator);
         for (self.certificates.entries.items) |entry| {
             const certificate = entry orelse continue;
@@ -58,5 +63,14 @@ pub const Network = struct {
     pub fn closeCertificate(self: *Self, allocator: std.mem.Allocator, certificate_id: i64) void {
         const certificate = self.certificates.remove(certificate_id) orelse return;
         certificate.release(allocator);
+    }
+
+    pub fn cipherReadBuffer(self: *Self, allocator: std.mem.Allocator) ?[]u8 {
+        if (self.cipher_read_buffer) |buffer| {
+            return buffer;
+        }
+        const buffer = allocator.create([cipher_chunk_size]u8) catch return null;
+        self.cipher_read_buffer = buffer;
+        return buffer;
     }
 };

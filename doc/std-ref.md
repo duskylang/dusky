@@ -14,6 +14,7 @@ Each module is imported with `import "std/<name>"` and used through its name (`i
 - [std/crypto](#stdcrypto)
 - [std/encoding](#stdencoding)
 - [std/enum](#stdenum)
+- [std/fmt](#stdfmt)
 - [std/process](#stdprocess)
 - [std/random](#stdrandom)
 - [std/path](#stdpath)
@@ -430,6 +431,37 @@ let parsed = try enum::from_name[HttpStatus]("NotFound")
 Names match exactly: `from_name` is case-sensitive and doesn't trim spaces. When two variants share a number (`Low = 1`, `Minimal = 1`), they are the same value, so `name` gives the first one declared and `from_name` accepts both. Anything other than an enum, including a nullable enum or an error, is a compile error (`NotAnEnum`); unwrap a nullable first.
 
 The functions work inside generic functions too: `enum::name(value)` with `value: T` is checked when `T` is known. `to_int` costs nothing at run time, and `name` returns a string that is never allocated.
+
+## std/fmt
+
+Turns values into text for people to read. Every function returns a `string`, to print, log or put in an interpolation. Import with `import "std/fmt"`.
+
+| Function | Returns | Description |
+| :------- | :------ | :---------- |
+| `inspect(value: T, depth: int = 4, max_items: int = 100, max_string: int = 10000)` | `string` | `value` laid out for reading, shortened past the limits. |
+
+`inspect` writes values like [interpolation](#stdio) does (`User(id = 1, name = "alice")`, `Token(eof)`, `Green`), with three differences:
+
+- **It's shortened.** Arrays, buffers and maps show at most `max_items` items (`[0, 1, 2, ... 997 more items]`, `{"a": 1, ... 2 more entries}`), strings at most `max_string` characters (`"abcde"... 5 more characters`), and values nested deeper than `depth` show as `User(...)`, `[...]` or `{...}`. `-1` means no limit; `depth` stops at 32 either way.
+- **It's laid out.** A value that fits in 80 columns stays on one line. A longer one puts each field or entry on its own line, indented by four spaces, and an array of numbers, strings or enums fills each line before starting the next.
+- **A string is quoted**, even on its own: `fmt::inspect("hi")` is `"hi"`.
+
+```nim
+import "std/fmt"
+import "std/io"
+
+io::println(fmt::inspect(user))
+# User(
+#     id = 1,
+#     name = "alice",
+#     roles = ["admin", "dev"],
+#     address = Address(street = "Rua A", city = "Recife"),
+# )
+
+io::println("ids: ${fmt::inspect(ids, max_items = 3)}")   # ids: [1, 2, 3, ... 997 more items]
+```
+
+Interpolation is the exact form and is never shortened: `"$ids"` has every item. Use `inspect` for logs and debugging output, where a huge value shouldn't flood the screen.
 
 ## std/process
 
@@ -852,7 +884,7 @@ Interpolation formats every value completely, on one line:
 | nullables | the value, or `null` |
 | functions, tasks | `<func name>` (`<func>` for a lambda), `<task>` or `<task done>` |
 
-A value that contains itself prints `<cycle>` where it repeats (`Node(value = 1, next = <cycle>)`), and values nested more than 32 levels deep print `...` past that depth.
+A value that contains itself prints `<cycle>` where it repeats (`Node(value = 1, next = <cycle>)`), and values nested more than 32 levels deep are cut at that depth: `Node(...)`, `[...]`, `{...}`.
 
 #### Reading stdin
 

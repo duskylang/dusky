@@ -3,33 +3,50 @@ const v = @import("value.zig");
 const bc = @import("bytecode.zig");
 
 pub const max_depth = 32;
+const line_width = 80;
+const indent_width = 4;
 
 const Error = std.Io.Writer.Error;
 
-pub fn printValue(writer: *std.Io.Writer, program: *const bc.Program, value: v.Value, format_id: u16) Error!void {
-    var printer = Printer{ .writer = writer, .program = program };
-    try printer.print(value, format_id, false);
+pub const Options = struct {
+    depth: usize = max_depth,
+    max_items: ?usize = null,
+    max_string: ?usize = null,
+    is_inspect: bool = false,
+};
+
+pub fn printValue(writer: *std.Io.Writer, program: *const bc.Program, value: v.Value, format_id: u16, options: Options) Error!void {
+    var printer = Printer{ .writer = writer, .program = program, .options = options };
+    try printer.print(value, format_id, options.is_inspect);
 }
+
+const Layout = enum { flat, lines, filled };
 
 const Printer = struct {
     const Self = @This();
 
     writer: *std.Io.Writer,
     program: *const bc.Program,
+    options: Options,
     depth: usize = 0,
+    indent: usize = 0,
+    is_flattening: bool = false,
     ancestors: [max_depth]*const v.HeapValue = undefined,
 
     fn print(self: *Self, value: v.Value, format_id: u16, is_nested: bool) Error!void {
-        switch (self.program.format_types[format_id]) {
-            .value => |kind| try self.printPlain(value, kind, is_nested),
-            .enumeration => |names| try self.printEnum(value.int64, names),
-            .error_value => try self.printError(value.int64),
-            .nullable => |inner| try self.printNullable(value, inner, is_nested),
-            .array => |item| try self.printArray(value, item),
-            .map => |map| try self.printMap(value, map),
-            .structure => |structure| try self.printStruct(value, structure),
-            .tagged_union => |tagged_union| try self.printUnion(value, tagged_union),
+        const format_type = self.program.format_types[format_id];
+        switch (format_type) {
+            .value => |kind| return self.printPlain(value, kind, is_nested),
+            .enumeration => |names| return self.printEnum(value.int64, names),
+            .error_value => return self.printError(value.int64),
+            .nullable => |inner| return self.printNullable(value, inner, is_nested),
+            .array, .map, .structure, .tagged_union => {},
         }
+        if (isNull(value)) {
+            try self.writer.writeAll("null");
+            return;
+        }
+        try self.printComposite(value, format_type);
     }
 
     fn printPlain(self: *Self, value: v.Value, kind: v.ValueType, is_nested: bool) Error!void {
@@ -49,22 +66,14 @@ const Printer = struct {
                     try w.writeAll(text);
                     return;
                 }
-                try writeQuoted(w, text);
+                try self.printQuoted(text);
             },
             .buffer => {
                 if (isNull(value)) {
                     try w.writeAll("null");
                     return;
                 }
-                const bytes = v.HeapValue.getParentPtr(v.Bytes, value.heap_obj).slice();
-                try w.writeByte('[');
-                for (bytes, 0..) |byte, i| {
-                    if (i > 0) {
-                        try w.writeAll(", ");
-                    }
-                    try w.print("{d}", .{byte});
-                }
-                try w.writeByte(']');
+                try self.printBuffer(v.HeapValue.getParentPtr(v.Bytes, value.heap_obj).slice());
             },
             .resource => try w.writeAll(if (isNull(value)) "null" else "<resource>"),
             .task => {
@@ -89,6 +98,98 @@ const Printer = struct {
             },
             .array, .map, .@"struct", .@"union", .nullable, .cell => @panic("printPlain: composite kinds have their own format"),
         }
+    }
+
+    fn printQuoted(self: *Self, text: []const u8) Error!void {
+        const max_string = self.options.max_string orelse return writeQuoted(self.writer, text);
+        const shown_end = byteOffsetOfCharacter(text, max_string);
+        try writeQuoted(self.writer, text[0..shown_end]);
+        if (shown_end == text.len) return;
+        try self.writer.print("... {d} more characters", .{countCharacters(text[shown_end..])});
+    }
+
+    fn printBuffer(self: *Self, bytes: []const u8) Error!void {
+        const items = ByteItems{ .bytes = bytes };
+        const can_break = self.options.is_inspect and !self.is_flattening;
+        if (!can_break) {
+            try self.printBracketed(items, bytes.len, .flat);
+            return;
+        }
+        const start = self.writer.end;
+        self.is_flattening = true;
+        try self.printBracketed(items, bytes.len, .flat);
+        self.is_flattening = false;
+        if (self.fitsOnLine(start)) return;
+        self.writer.end = start;
+        self.indent += 1;
+        defer self.indent -= 1;
+        try self.printBracketed(items, bytes.len, .filled);
+    }
+
+    fn printBracketed(self: *Self, items: anytype, count: usize, layout: Layout) Error!void {
+        try self.writer.writeByte('[');
+        const shown = self.shownItemCount(count);
+        for (0..shown) |i| {
+            const start = self.writer.end;
+            try self.beginMember(layout, i);
+            try items.printItem(self, i);
+            try self.endMember(layout);
+            const needs_new_line = layout == .filled and i > 0 and !self.fitsOnLine(start);
+            if (needs_new_line) {
+                self.writer.end = start;
+                try self.beginMember(.lines, i);
+                try items.printItem(self, i);
+                try self.endMember(layout);
+            }
+        }
+        if (shown < count) {
+            try self.beginMember(if (layout == .flat) .flat else .lines, shown);
+            try self.writer.print("... {d} more items", .{count - shown});
+        }
+        try self.closeMembers(layout, count);
+        try self.writer.writeByte(']');
+    }
+
+    fn shownItemCount(self: *Self, count: usize) usize {
+        const max_items = self.options.max_items orelse return count;
+        return @min(count, max_items);
+    }
+
+    fn beginMember(self: *Self, layout: Layout, index: usize) Error!void {
+        const starts_line = layout == .lines or (layout == .filled and index == 0);
+        if (starts_line) {
+            try self.writer.writeByte('\n');
+            try self.writeIndent();
+            return;
+        }
+        if (index == 0) return;
+        try self.writer.writeAll(if (layout == .filled) " " else ", ");
+    }
+
+    fn writeIndent(self: *Self) Error!void {
+        try self.writer.splatByteAll(' ', self.indent * indent_width);
+    }
+
+    fn endMember(self: *Self, layout: Layout) Error!void {
+        if (layout == .flat) return;
+        try self.writer.writeByte(',');
+    }
+
+    fn closeMembers(self: *Self, layout: Layout, count: usize) Error!void {
+        const has_members_on_lines = layout != .flat and count > 0;
+        if (!has_members_on_lines) return;
+        try self.writer.writeByte('\n');
+        self.indent -= 1;
+        defer self.indent += 1;
+        try self.writeIndent();
+    }
+
+    fn fitsOnLine(self: *Self, start: usize) bool {
+        const written = self.writer.buffered();
+        const line_start = if (std.mem.lastIndexOfScalar(u8, written[0..start], '\n')) |i| i + 1 else 0;
+        const line = written[line_start..];
+        const has_line_break = std.mem.indexOfScalar(u8, line, '\n') != null;
+        return !has_line_break and countCharacters(line) <= line_width;
     }
 
     fn printEnum(self: *Self, number: i64, names: []const bc.EnumName) Error!void {
@@ -123,103 +224,34 @@ const Printer = struct {
         try self.print(value, inner, is_nested);
     }
 
-    fn printArray(self: *Self, value: v.Value, item: u16) Error!void {
-        if (isNull(value)) {
-            try self.writer.writeAll("null");
-            return;
-        }
-        const array = v.HeapValue.getParentPtr(v.Array, value.heap_obj).newestCopy();
-        if (!try self.enterObject(&array.obj)) return;
+    fn printComposite(self: *Self, value: v.Value, format_type: bc.FormatType) Error!void {
+        const obj = compositeObject(value, format_type);
+        if (!try self.enterObject(obj, format_type)) return;
         defer self.leaveObject();
 
-        const items = array.getDataPtr()[0..array.len];
-        try self.writer.writeByte('[');
-        for (items, 0..) |entry, i| {
-            if (i > 0) {
-                try self.writer.writeAll(", ");
-            }
-            try self.print(entry, item, true);
-        }
-        try self.writer.writeByte(']');
-    }
-
-    fn printMap(self: *Self, value: v.Value, map_format: bc.MapFormat) Error!void {
-        if (isNull(value)) {
-            try self.writer.writeAll("null");
+        const can_break = self.options.is_inspect and !self.is_flattening;
+        if (!can_break) {
+            try self.printMembers(value, format_type, .flat);
             return;
         }
-        const map = v.HeapValue.getParentPtr(v.Map, value.heap_obj);
-        if (!try self.enterObject(&map.obj)) return;
-        defer self.leaveObject();
-
-        try self.writer.writeByte('{');
-        const storage = map.getStorage();
-        const entries = if (storage) |known| known.usedEntries() else &.{};
-        var is_first = true;
-        for (entries) |entry| {
-            if (entry.isRemoved()) continue;
-            if (!is_first) {
-                try self.writer.writeAll(", ");
-            }
-            is_first = false;
-            try self.print(entry.key, map_format.key, true);
-            try self.writer.writeAll(": ");
-            try self.print(entry.value, map_format.value, true);
-        }
-        try self.writer.writeByte('}');
+        const start = self.writer.end;
+        self.is_flattening = true;
+        try self.printMembers(value, format_type, .flat);
+        self.is_flattening = false;
+        if (self.fitsOnLine(start)) return;
+        self.writer.end = start;
+        try self.printMembers(value, format_type, .lines);
     }
 
-    fn printStruct(self: *Self, value: v.Value, structure: bc.StructFormat) Error!void {
-        if (isNull(value)) {
-            try self.writer.writeAll("null");
-            return;
-        }
-        const instance = v.HeapValue.getParentPtr(v.Struct, value.heap_obj);
-        if (!try self.enterObject(&instance.obj)) return;
-        defer self.leaveObject();
-
-        try self.writer.writeAll(structure.name);
-        try self.writer.writeByte('(');
-        for (structure.fields, 0..) |field, i| {
-            if (i > 0) {
-                try self.writer.writeAll(", ");
-            }
-            try self.writer.print("{s} = ", .{field.name});
-            try self.print(instance.get(field.slot), field.format, true);
-        }
-        try self.writer.writeByte(')');
-    }
-
-    fn printUnion(self: *Self, value: v.Value, tagged_union: bc.UnionFormat) Error!void {
-        if (isNull(value)) {
-            try self.writer.writeAll("null");
-            return;
-        }
-        const instance = v.HeapValue.getParentPtr(v.Union, value.heap_obj);
-        if (!try self.enterObject(&instance.obj)) return;
-        defer self.leaveObject();
-
-        try self.writer.writeAll(tagged_union.name);
-        try self.writer.writeByte('(');
-        if (instance.active_tag < tagged_union.variants.len) {
-            const variant = tagged_union.variants[instance.active_tag];
-            try self.writer.writeAll(variant.name);
-            if (variant.payload) |payload| {
-                try self.writer.writeAll(" = ");
-                try self.print(instance.get(instance.active_tag), payload, true);
-            }
-        }
-        try self.writer.writeByte(')');
-    }
-
-    fn enterObject(self: *Self, obj: *const v.HeapValue) Error!bool {
+    fn enterObject(self: *Self, obj: *const v.HeapValue, format_type: bc.FormatType) Error!bool {
         for (self.ancestors[0..self.depth]) |ancestor| {
             if (ancestor != obj) continue;
             try self.writer.writeAll("<cycle>");
             return false;
         }
-        if (self.depth == max_depth) {
-            try self.writer.writeAll("...");
+        const depth_limit = @min(self.options.depth, max_depth);
+        if (self.depth >= depth_limit) {
+            try self.printElided(format_type);
             return false;
         }
         self.ancestors[self.depth] = obj;
@@ -227,10 +259,119 @@ const Printer = struct {
         return true;
     }
 
+    fn printElided(self: *Self, format_type: bc.FormatType) Error!void {
+        switch (format_type) {
+            .array => try self.writer.writeAll("[...]"),
+            .map => try self.writer.writeAll("{...}"),
+            .structure => |structure| try self.writer.print("{s}(...)", .{structure.name}),
+            .tagged_union => |tagged_union| try self.writer.print("{s}(...)", .{tagged_union.name}),
+            else => try self.writer.writeAll("..."),
+        }
+    }
+
     fn leaveObject(self: *Self) void {
         self.depth -= 1;
     }
+
+    fn printMembers(self: *Self, value: v.Value, format_type: bc.FormatType, layout: Layout) Error!void {
+        const saved_indent = self.indent;
+        defer self.indent = saved_indent;
+        if (layout != .flat) {
+            self.indent += 1;
+        }
+        switch (format_type) {
+            .array => |item| try self.printArray(value, item, layout),
+            .map => |map| try self.printMap(value, map, layout),
+            .structure => |structure| try self.printStruct(value, structure, layout),
+            .tagged_union => |tagged_union| try self.printUnion(value, tagged_union, layout),
+            else => unreachable,
+        }
+    }
+
+    fn printArray(self: *Self, value: v.Value, item: u16, layout: Layout) Error!void {
+        const array = v.HeapValue.getParentPtr(v.Array, value.heap_obj).newestCopy();
+        const items = ArrayItems{ .values = array.getDataPtr()[0..array.len], .format_id = item };
+        const can_fill = layout == .lines and self.isScalarFormat(item);
+        try self.printBracketed(items, array.len, if (can_fill) .filled else layout);
+    }
+
+    fn isScalarFormat(self: *Self, format_id: u16) bool {
+        return switch (self.program.format_types[format_id]) {
+            .value => |kind| kind != .buffer,
+            .enumeration, .error_value => true,
+            .nullable => |inner| self.isScalarFormat(inner),
+            .array, .map, .structure, .tagged_union => false,
+        };
+    }
+
+    fn printMap(self: *Self, value: v.Value, map_format: bc.MapFormat, layout: Layout) Error!void {
+        const map = v.HeapValue.getParentPtr(v.Map, value.heap_obj);
+        const entries = if (map.getStorage()) |storage| storage.usedEntries() else &.{};
+        const count = map.count();
+        const shown = self.shownItemCount(count);
+        try self.writer.writeByte('{');
+        var printed: usize = 0;
+        for (entries) |entry| {
+            if (entry.isRemoved()) continue;
+            if (printed == shown) break;
+            try self.beginMember(layout, printed);
+            try self.print(entry.key, map_format.key, true);
+            try self.writer.writeAll(": ");
+            try self.print(entry.value, map_format.value, true);
+            try self.endMember(layout);
+            printed += 1;
+        }
+        if (shown < count) {
+            try self.beginMember(layout, shown);
+            try self.writer.print("... {d} more entries", .{count - shown});
+        }
+        try self.closeMembers(layout, count);
+        try self.writer.writeByte('}');
+    }
+
+    fn printStruct(self: *Self, value: v.Value, structure: bc.StructFormat, layout: Layout) Error!void {
+        const instance = v.HeapValue.getParentPtr(v.Struct, value.heap_obj);
+        try self.writer.writeAll(structure.name);
+        try self.writer.writeByte('(');
+        for (structure.fields, 0..) |field, i| {
+            try self.beginMember(layout, i);
+            try self.writer.print("{s} = ", .{field.name});
+            try self.print(instance.get(field.slot), field.format, true);
+            try self.endMember(layout);
+        }
+        try self.closeMembers(layout, structure.fields.len);
+        try self.writer.writeByte(')');
+    }
+
+    fn printUnion(self: *Self, value: v.Value, tagged_union: bc.UnionFormat, layout: Layout) Error!void {
+        const instance = v.HeapValue.getParentPtr(v.Union, value.heap_obj);
+        try self.writer.writeAll(tagged_union.name);
+        try self.writer.writeByte('(');
+        const is_known_tag = instance.active_tag < tagged_union.variants.len;
+        if (!is_known_tag) {
+            try self.writer.writeByte(')');
+            return;
+        }
+        const variant = tagged_union.variants[instance.active_tag];
+        const payload = variant.payload orelse {
+            try self.writer.print("{s})", .{variant.name});
+            return;
+        };
+        try self.beginMember(layout, 0);
+        try self.writer.print("{s} = ", .{variant.name});
+        try self.print(instance.get(instance.active_tag), payload, true);
+        try self.endMember(layout);
+        try self.closeMembers(layout, 1);
+        try self.writer.writeByte(')');
+    }
 };
+
+fn compositeObject(value: v.Value, format_type: bc.FormatType) *const v.HeapValue {
+    if (format_type == .array) {
+        return &v.HeapValue.getParentPtr(v.Array, value.heap_obj).newestCopy().obj;
+    }
+    return value.heap_obj;
+}
 
 fn isNull(value: v.Value) bool {
     const raw: u64 = @bitCast(value);
@@ -252,3 +393,43 @@ fn writeQuoted(w: *std.Io.Writer, text: []const u8) Error!void {
     }
     try w.writeByte('"');
 }
+
+fn byteOffsetOfCharacter(text: []const u8, character_index: usize) usize {
+    var seen: usize = 0;
+    for (text, 0..) |byte, i| {
+        if (isContinuationByte(byte)) continue;
+        if (seen == character_index) return i;
+        seen += 1;
+    }
+    return text.len;
+}
+
+fn countCharacters(text: []const u8) usize {
+    var count: usize = 0;
+    for (text) |byte| {
+        if (isContinuationByte(byte)) continue;
+        count += 1;
+    }
+    return count;
+}
+
+fn isContinuationByte(byte: u8) bool {
+    return byte & 0xC0 == 0x80;
+}
+
+const ArrayItems = struct {
+    values: []const v.Value,
+    format_id: u16,
+
+    fn printItem(self: ArrayItems, printer: *Printer, index: usize) Error!void {
+        try printer.print(self.values[index], self.format_id, true);
+    }
+};
+
+const ByteItems = struct {
+    bytes: []const u8,
+
+    fn printItem(self: ByteItems, printer: *Printer, index: usize) Error!void {
+        try printer.writer.print("{d}", .{self.bytes[index]});
+    }
+};

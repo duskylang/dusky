@@ -286,6 +286,7 @@ pub const Value = struct {
         i_bool: bool,
         i_string: []const u8,
         string_interpolation: []const *Value,
+        format_of: TypeId,
         i_void: void,
         i_null: void,
         i_array: Array,

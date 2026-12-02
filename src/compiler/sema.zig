@@ -76,6 +76,7 @@ pub const SemaAnalyzer = struct {
     lambda_binding: ?[]const u8 = null,
     serialization_module: ?*ModuleScope = null,
     serialization_operation_by_uid: std.AutoHashMapUnmanaged(usize, native.SerializationOperation) = .empty,
+    format_of_uids: std.AutoHashMapUnmanaged(usize, void) = .empty,
     serialization_operation_by_generic: std.AutoHashMapUnmanaged(usize, native.SerializationOperation) = .empty,
     comparable_slot_generics: std.AutoHashMapUnmanaged(usize, void) = .empty,
     serialization_plans: std.ArrayList(ir.Plan) = .empty,
@@ -272,6 +273,10 @@ pub const SemaAnalyzer = struct {
                 if (symbol.kind == .generic_function) {
                     try self.serialization_operation_by_generic.put(self.allocator, symbol.kind.generic_function, binding.serialization);
                 }
+                continue;
+            }
+            if (binding == .format_of) {
+                try self.format_of_uids.put(self.allocator, symbol.uid, {});
                 continue;
             }
             if (binding == .enum_conversion) {
@@ -5494,6 +5499,10 @@ pub const SemaAnalyzer = struct {
                     }
                 }
 
+                if (self.format_of_uids.contains(symbol.uid)) {
+                    return self.evalFormatOf(fn_call);
+                }
+
                 if (self.enum_conversion_by_uid.get(symbol.uid)) |conversion| {
                     const is_retype = conversion == .to_int or conversion == .unchecked_from_int;
                     if (is_retype and fn_call.arguments.len == 1) {
@@ -6033,6 +6042,15 @@ pub const SemaAnalyzer = struct {
             },
             .array_len, .bytes_len, .new_buffer, .to_byte, .to_int, .append, .task_spawn, .strings_equal => null,
         };
+    }
+
+    fn evalFormatOf(self: *Self, fn_call: ast.FnCall) CompileError!*ir.Value {
+        const type_id = try self.resolveTypeAnnotation(fn_call.type_arguments[0], null);
+        const int_type = self.type_table.getPrimitive(.int);
+        if (self.typeContainsSlot(type_id)) {
+            return ir.Value.init(self.allocator, .{ .data = .{ .i_int = 0 }, .type_id = int_type });
+        }
+        return ir.Value.init(self.allocator, .{ .data = .{ .format_of = type_id }, .type_id = int_type });
     }
 
     fn evalSerializationValue(self: *Self, operation: native.SerializationOperation, fn_call: ast.FnCall, loc: err.Loc) CompileError!*ir.Value {

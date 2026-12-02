@@ -9,6 +9,7 @@ pub const Binding = union(enum) {
     intrinsic: Intrinsic,
     serialization: SerializationOperation,
     enum_conversion: EnumConversion,
+    format_of,
 };
 
 pub const SerializationOperation = enum {

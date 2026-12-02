@@ -109,8 +109,8 @@ func main() -> void
         i = i + 1
     end
     let deep = "$head"
-    assert(string::count(deep, "Node(") == 32)
-    assert(string::contains(deep, "next = ...)"))
+    assert(string::count(deep, "Node(") == 33)
+    assert(string::contains(deep, "next = Node(...))"))
 
     let holder = Holder(run = double, maybe = Color.Blue, flag = true)
     assert("$holder" == "Holder(run = <func double>, maybe = Blue, flag = true)")

@@ -166,6 +166,7 @@ pub const BytecodeGen = struct {
             },
             .serialization => @panic("bindExtern: serialization externs are replaced by sema"),
             .enum_conversion => @panic("bindExtern: std/enum externs are replaced by sema"),
+            .format_of => @panic("bindExtern: fmt::format_of is replaced by sema"),
         };
         return .{ .uid = ext.uid, .name = try self.allocator.dupe(u8, ext.identifier), .kind = kind };
     }
@@ -348,6 +349,12 @@ pub const BytecodeGen = struct {
             },
 
             .string_interpolation => |parts| try self.genStringBuild(parts, value.type_id, target_reg),
+
+            .format_of => |type_id| {
+                const format_id = try self.formatTypeId(type_id);
+                try self.genLoadConst(.{ .value = .{ .int64 = format_id }, .type = .int64 }, target_reg);
+                self.register_types[target_reg] = value.type_id;
+            },
 
             .indexed => |idx| {
                 try self.genIndexedLoad(idx, value, target_reg);
@@ -1576,7 +1583,7 @@ pub const BytecodeGen = struct {
             .union_tag, .union_payload, .int_to_float, .array_length, .bytes_length => |inner| readsVariable(inner, uid),
             .map_advance, .map_entry_key, .map_entry_value => |map_cursor| readsVariable(map_cursor.map, uid) or readsVariable(map_cursor.cursor, uid),
             .try_call, .catch_call, .block_value => true,
-            .i_float, .i_int, .i_bool, .i_string, .i_void, .i_null, .func_ref => false,
+            .i_float, .i_int, .i_bool, .i_string, .i_void, .i_null, .func_ref, .format_of => false,
         };
     }
 

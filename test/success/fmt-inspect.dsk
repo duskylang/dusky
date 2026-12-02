@@ -1,0 +1,105 @@
+import "std/array": append
+import "std/fmt"
+import "std/string"
+import "std/buffer"
+
+enum Color
+    Red
+    Green
+end
+
+struct Address
+    street: string
+    city: string
+end
+
+struct User
+    id: int
+    name: string
+    roles: []string
+    address: Address
+    color: Color
+end
+
+struct Node
+    value: int
+    next: ?@
+end
+
+union Shape
+    empty
+    circle: float
+end
+
+func main() -> void
+    let user = User(id = 1, name = "alice", roles = ["admin", "dev"], address = Address(street = "Rua A", city = "Recife"), color = Color.Green)
+    assert(fmt::inspect(user) == """
+        User(
+            id = 1,
+            name = "alice",
+            roles = ["admin", "dev"],
+            address = Address(street = "Rua A", city = "Recife"),
+            color = Green,
+        )
+        """)
+
+    assert(fmt::inspect([1, 2, 3]) == "[1, 2, 3]")
+    assert(fmt::inspect("top") == "\"top\"")
+    assert(fmt::inspect(Color.Red) == "Red")
+    assert(fmt::inspect(Shape(empty)) == "Shape(empty)")
+    assert(fmt::inspect(Shape(circle = 1.5)) == "Shape(circle = 1.5)")
+    assert(fmt::inspect({"a": [1, 2], "b": [3]}) == "{\"a\": [1, 2], \"b\": [3]}")
+    let nothing: ?User = null
+    assert(fmt::inspect(nothing) == "null")
+
+    let mut numbers: []int = []
+    let mut i = 0
+    for i < 1000 do
+        append(numbers, i)
+        i = i + 1
+    end
+    assert(fmt::inspect(numbers, max_items = 3) == "[0, 1, 2, ... 997 more items]")
+    assert(fmt::inspect(numbers, max_items = 0) == "[... 1000 more items]")
+    let shortened = fmt::inspect(numbers)
+    assert(string::starts_with(shortened, "[\n    0, 1, 2, 3,"))
+    assert(string::ends_with(shortened, "97, 98, 99,\n    ... 900 more items\n]"))
+    for string::split(shortened, "\n"): line do
+        assert(string::char_count(line) <= 80)
+    end
+    let everything = fmt::inspect(numbers, max_items = -1)
+    assert(string::ends_with(everything, "998, 999,\n]"))
+
+    let counts = {"a": 1, "b": 2, "c": 3}
+    assert(fmt::inspect(counts, max_items = 1) == "{\"a\": 1, ... 2 more entries}")
+
+    assert(fmt::inspect("abcdefghij", max_string = 5) == "\"abcde\"... 5 more characters")
+    assert(fmt::inspect(["olá mundo"], max_string = 3) == "[\"olá\"... 6 more characters]")
+    assert(fmt::inspect("short", max_string = 10) == "\"short\"")
+
+    let mut head = Node(value = 0, next = null)
+    i = 1
+    for i < 10 do
+        head = Node(value = i, next = head)
+        i = i + 1
+    end
+    assert(fmt::inspect(head, depth = 2) == "Node(value = 9, next = Node(value = 8, next = Node(...)))")
+    assert(fmt::inspect(head, depth = 0) == "Node(...)")
+    assert(fmt::inspect([[1], [2]], depth = 1) == "[[...], [...]]")
+    assert(fmt::inspect(head) == """
+        Node(
+            value = 9,
+            next = Node(
+                value = 8,
+                next = Node(value = 7, next = Node(value = 6, next = Node(...))),
+            ),
+        )
+        """)
+
+    let mut looped = Node(value = 1, next = null)
+    looped.next = looped
+    assert(fmt::inspect(looped) == "Node(value = 1, next = <cycle>)")
+
+    let data = buffer::from_string("abc")
+    assert(fmt::inspect(data) == "[97, 98, 99]")
+    assert(fmt::inspect(data, max_items = 1) == "[97, ... 2 more items]")
+end

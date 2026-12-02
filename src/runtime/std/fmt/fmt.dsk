@@ -1,0 +1,6 @@
+extern func ~format_of[T]() -> int
+extern func ~inspect_text[T](value: T, format_id: int, depth: int, max_items: int, max_string: int) -> string
+
+func inspect[T](value: T, depth: int = 4, max_items: int = 100, max_string: int = 10000) -> string
+    return inspect_text(value, format_of[T](), depth, max_items, max_string)
+end

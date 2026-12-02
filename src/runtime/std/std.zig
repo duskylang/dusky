@@ -31,6 +31,7 @@ pub const modules = [_]Module{
     .{ .path = "encoding", .source = @embedFile("encoding/encoding.dsk"), .bindings = &@import("encoding/encoding_bindings.zig").bindings },
     .{ .path = "crypto", .source = @embedFile("crypto/crypto.dsk"), .bindings = &@import("crypto/crypto_bindings.zig").bindings },
     .{ .path = "enum", .source = @embedFile("enum/enum.dsk"), .bindings = &@import("enum/enum_bindings.zig").bindings },
+    .{ .path = "fmt", .source = @embedFile("fmt/fmt.dsk"), .bindings = &@import("fmt/fmt_bindings.zig").bindings },
 };
 
 pub fn find(path: []const u8) ?*const Module {

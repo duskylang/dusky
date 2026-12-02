@@ -225,7 +225,7 @@ pub const VM = struct {
 
                 .TO_STRING => {
                     current_frame.cur_inst = cur_instruction;
-                    stack[stack_base + inst.a] = try self.toString(stack[stack_base + inst.a], inst.bEx());
+                    stack[stack_base + inst.a] = try self.toString(stack[stack_base + inst.a], inst.bEx(), .{});
                 },
 
                 .STR_BUILD => {
@@ -793,9 +793,9 @@ pub const VM = struct {
         }
     }
 
-    noinline fn toString(self: *Self, value: v.Value, format_id: u16) !v.Value {
+    pub noinline fn toString(self: *Self, value: v.Value, format_id: u16, options: format.Options) !v.Value {
         self.scratch.clearRetainingCapacity();
-        format.printValue(&self.scratch.writer, self.program, value, format_id) catch return error.OutOfMemory;
+        format.printValue(&self.scratch.writer, self.program, value, format_id, options) catch return error.OutOfMemory;
         const bytes = self.scratch.written();
         const result = try self.allocString(bytes.len);
         @memcpy(result.mutableSlice(), bytes);
@@ -865,7 +865,7 @@ pub const VM = struct {
                 self.scratch.writer.writeAll(v.HeapValue.getParentPtr(v.Bytes, part.heap_obj).slice()) catch return error.OutOfMemory;
                 continue;
             }
-            format.printValue(&self.scratch.writer, self.program, part, format_id) catch return error.OutOfMemory;
+            format.printValue(&self.scratch.writer, self.program, part, format_id, .{}) catch return error.OutOfMemory;
         }
         const bytes = self.scratch.written();
         const result = try self.allocString(bytes.len);

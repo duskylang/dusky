@@ -19,7 +19,7 @@
 - [x] Support `orelse return`, `orelse break`, and `orelse continue` to unwrap nullable values and exit early when they are `null`
 - [x] `std/crypto` (SHA-256/384/512, MD5/SHA-1, HMAC, constant-time compare, streaming hashers, argon2id/bcrypt password hashing — built on Zig's `std.crypto`) and `std/encoding` (hex/base64); random bytes stay in `random::secure_bytes`
 - [ ] Readable printing/interpolation for structs, unions, enums, and errors (field/variant/error names instead of raw pointers, `<union>`, or numbers)
-- [ ] Enum ↔ `int` conversions (e.g. `Color.Red.value()` and `Color.from(n)`) and get name func
+- [x] Enum ↔ `int` and name conversions in `std/enum` (`enum::to_int`, `enum::name`, `enum::from_int[T]`, `enum::from_name[T]`)
 
 ## Version 0.19 - Kageyama
 - Bytecode file generation + caching (Each compilation step)

@@ -17,7 +17,7 @@
 - [x] Show concrete error set names in function-type mismatch diagnostics instead of printing `!T` (avoids confusing `expected 'func(...) -> !void' found 'func(...) -> !void'` errors)
 - [x] Allow `json::decode[T]` and `json::decode[ApiResponse[T]]` inside generic functions by checking serializability when the concrete type is known
 - [x] Support `orelse return`, `orelse break`, and `orelse continue` to unwrap nullable values and exit early when they are `null`
-- [ ] `std/crypto` (SHA-256/512, HMAC, random bytes, hex/base64 — built on already-linked mbedTLS)
+- [x] `std/crypto` (SHA-256/384/512, MD5/SHA-1, HMAC, constant-time compare, streaming hashers, argon2id/bcrypt password hashing — built on Zig's `std.crypto`) and `std/encoding` (hex/base64); random bytes stay in `random::secure_bytes`
 - [ ] Readable printing/interpolation for structs, unions, enums, and errors (field/variant/error names instead of raw pointers, `<union>`, or numbers)
 - [ ] Enum ↔ `int` conversions (e.g. `Color.Red.value()` and `Color.from(n)`) and get name func
 

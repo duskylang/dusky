@@ -748,8 +748,9 @@ A `Duration` is a length of time in nanoseconds, positive or negative, up to abo
 | `seconds()` | `float` | Seconds with a fraction (very long durations lose some precision). |
 | `add(other: Duration)` / `subtract(other: Duration)` | `TimeError!Duration` | The sum or difference. |
 | `is_equal(other: Duration)` / `is_less_than(other: Duration)` / `is_greater_than(other: Duration)` | `bool` | Compares two lengths. |
+| `to_string()` | `string` | The length for people: `1h2m3.5s`, `1m1s`, `1.5s`, `300ms`, `250us`, `40ns`, `0s`, `-1.5s`. |
 
-`task::sleep` takes a `Duration`: `task::sleep(time::milliseconds(250))`.
+`task::sleep` takes a `Duration`: `task::sleep(time::milliseconds(250))`. Interpolating a `Duration` shows its field (`Duration(~nanosecond_count = 1500000000)`); call `to_string()` for the readable form: `"took ${elapsed.to_string()}"`.
 
 ### Measuring elapsed time
 

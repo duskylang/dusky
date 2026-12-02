@@ -82,6 +82,10 @@ struct Duration
     func is_greater_than(self: @, other: Duration) -> bool
         return self.nanosecond_count > other.nanosecond_count
     end
+
+    func to_string(self: @) -> string
+        return duration_text(self.nanosecond_count)
+    end
 end
 
 struct Instant
@@ -174,6 +178,7 @@ extern func ~subtract_nanoseconds(left: int, right: int) -> TimeError!int
 extern func ~add_timestamp_duration(milliseconds: int, nanoseconds: int) -> TimeError!int
 extern func ~subtract_timestamp_duration(milliseconds: int, nanoseconds: int) -> TimeError!int
 extern func ~timestamp_difference_nanoseconds(left: int, right: int) -> TimeError!int
+extern func ~duration_text(nanoseconds: int) -> string
 
 func fixed_timezone(offset_seconds: int) -> TimeError!TimeZone
     let is_valid_offset = offset_seconds > -86400 and offset_seconds < 86400

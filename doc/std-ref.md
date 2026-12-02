@@ -332,6 +332,26 @@ Check a received MAC, token or password digest with `crypto::equal`, not `==` or
 
 Hashing runs on the calling task without waiting on the event loop: a few hundred megabytes take a noticeable fraction of a second, and other tasks wait for it.
 
+**Hashing in pieces.** For data that arrives in parts (a file read in chunks, a body as it streams), `crypto::hasher(algorithm: Hash)` and `crypto::hmac_hasher(key: K, algorithm: Hash)` return a `crypto::Hasher` that takes the data piece by piece and gives the same result as hashing it all at once.
+
+| Method | Returns | Description |
+| :----- | :------ | :---------- |
+| `Hasher.update(data: T)` | `void` | Adds `data` (a `string` or a `buffer`). |
+| `Hasher.digest()` | `buffer` | The digest (or HMAC) of everything added so far. |
+
+```nim
+let mut hasher = crypto::hasher(crypto::Hash.Sha256)
+let mut file = try fs::open("backup.tar")
+for true do
+    let chunk = try file.read_bytes(65536) orelse break
+    hasher.update(chunk)
+end
+try file.close()
+io::println(encoding::to_hex(hasher.digest()))
+```
+
+`digest()` doesn't end the hasher: it can keep taking data, and a later `digest()` covers everything added. A `Hasher` is an ordinary value: `copy(hasher)` gives an independent hasher with the same data so far (useful for digests of several messages that share a prefix), while `let other = hasher` refers to the same one.
+
 ## std/encoding
 
 Writing bytes as text and reading them back, in hex or base64. Import with `import "std/encoding"`.

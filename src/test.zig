@@ -1160,6 +1160,14 @@ test "sema error: std/crypto data that is not a string or buffer" {
     try runCaseError("sema/crypto-hash-wrong-data-type.dsk", error.TypeDoesntFitSlot);
 }
 
+test "std/crypto: streaming Hasher and HMAC hasher (chunks match one-shot, digest keeps state, copies, GC moves)" {
+    try runCase("crypto-hasher.dsk");
+}
+
+test "sema error: a crypto::Hasher can't be built outside std/crypto" {
+    try runCaseError("sema/crypto-hasher-private-state.dsk", error.CantBuildOutsideModule);
+}
+
 test "compression: streamed Compressor and Decompressor (pieces of any size, flush, finish, gzip members, Finished, bad data, max across writes, slot reuse, many live streams)" {
     try runCase("compression-stream.dsk");
 }

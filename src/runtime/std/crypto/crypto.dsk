@@ -9,3 +9,30 @@ end
 extern func hash[T: string | buffer](data: T, algorithm: Hash) -> buffer
 extern func hmac[T: string | buffer, K: string | buffer](data: T, key: K, algorithm: Hash) -> buffer
 extern func equal[A: string | buffer, B: string | buffer](a: A, b: B) -> bool
+
+struct Hasher
+    ~algorithm: Hash
+    ~is_hmac: bool
+    ~state: buffer
+
+    func update[T: string | buffer](mut self: @, data: T) -> void
+        hasher_update(self.algorithm, self.is_hmac, self.state, data)
+    end
+
+    func digest(self: @) -> buffer
+        return hasher_digest(self.algorithm, self.is_hmac, self.state)
+    end
+end
+
+func hasher(algorithm: Hash) -> Hasher
+    return Hasher(algorithm = algorithm, is_hmac = false, state = hasher_state(algorithm))
+end
+
+func hmac_hasher[K: string | buffer](key: K, algorithm: Hash) -> Hasher
+    return Hasher(algorithm = algorithm, is_hmac = true, state = hmac_state(key, algorithm))
+end
+
+extern func ~hasher_state(algorithm: Hash) -> buffer
+extern func ~hmac_state[K: string | buffer](key: K, algorithm: Hash) -> buffer
+extern func ~hasher_update[T: string | buffer](algorithm: Hash, is_hmac: bool, mut state: buffer, data: T) -> void
+extern func ~hasher_digest(algorithm: Hash, is_hmac: bool, state: buffer) -> buffer

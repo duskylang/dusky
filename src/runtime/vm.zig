@@ -796,6 +796,10 @@ pub const VM = struct {
     pub noinline fn toString(self: *Self, value: v.Value, format_id: u16, options: format.Options) !v.Value {
         self.scratch.clearRetainingCapacity();
         format.printValue(&self.scratch.writer, self.program, value, format_id, options) catch return error.OutOfMemory;
+        return self.stringFromScratch();
+    }
+
+    pub fn stringFromScratch(self: *Self) !v.Value {
         const bytes = self.scratch.written();
         const result = try self.allocString(bytes.len);
         @memcpy(result.mutableSlice(), bytes);
@@ -867,11 +871,7 @@ pub const VM = struct {
             }
             format.printValue(&self.scratch.writer, self.program, part, format_id, .{}) catch return error.OutOfMemory;
         }
-        const bytes = self.scratch.written();
-        const result = try self.allocString(bytes.len);
-        @memcpy(result.mutableSlice(), bytes);
-        self.releaseLargeScratch();
-        return .{ .heap_obj = &result.obj };
+        return self.stringFromScratch();
     }
 
     fn releaseLargeScratch(self: *Self) void {

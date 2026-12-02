@@ -1,0 +1,64 @@
+import "std/fmt"
+import "std/math"
+
+func main() -> !void
+    assert(try fmt::fixed(19.5, 2) == "19.50")
+    assert(try fmt::fixed(2.675, 2) == "2.68")
+    assert(try fmt::fixed(-1.25, 1) == "-1.3")
+    assert(try fmt::fixed(3.7, 0) == "4")
+    assert(try fmt::fixed(7, 2) == "7.00")
+    assert(try fmt::fixed(-7, 0) == "-7")
+    assert(try fmt::fixed(9007199254740993, 1) == "9007199254740993.0")
+    assert(try fmt::fixed(0.1, 20) == "0.10000000000000000000")
+    let not_a_number = math::sqrt(-1.0)
+    assert(try fmt::fixed(not_a_number, 2) == "$not_a_number")
+
+    assert(try fmt::scientific(1234.5, 2) == "1.23e3")
+    assert(try fmt::scientific(0.00123, 1) == "1.2e-3")
+    assert(try fmt::scientific(1234.5, 0) == "1e3")
+    assert(try fmt::scientific(5, 2) == "5.00e0")
+    assert(try fmt::scientific(-250, 1) == "-2.5e2")
+
+    assert(try fmt::base(255, 16) == "ff")
+    assert(try fmt::base(-255, 16) == "-ff")
+    assert(try fmt::base(5, 2) == "101")
+    assert(try fmt::base(35, 36) == "z")
+    assert(try fmt::base(0, 8) == "0")
+
+    assert(fmt::grouped(1234567) == "1,234,567")
+    assert(fmt::grouped(-1234) == "-1,234")
+    assert(fmt::grouped(999) == "999")
+    assert(fmt::grouped(1234567.891) == "1,234,567.891")
+    assert(fmt::grouped(1000000, separator = ".") == "1.000.000")
+    assert(fmt::grouped(1000000, separator = "") == "1000000")
+    assert(fmt::grouped(9223372036854775807) == "9,223,372,036,854,775,807")
+
+    assert(fmt::size(512) == "512 B")
+    assert(fmt::size(0) == "0 B")
+    assert(fmt::size(1536) == "1.5 KiB")
+    assert(fmt::size(1536, binary = false) == "1.5 kB")
+    assert(fmt::size(82854982) == "79 MiB")
+    assert(fmt::size(1073741824) == "1.0 GiB")
+    assert(fmt::size(-2048) == "-2.0 KiB")
+    assert(fmt::size(9223372036854775807) == "8.0 EiB")
+
+    let mut failures = 0
+    fmt::fixed(1.0, -1) catch e then
+        assert(e == fmt::FmtError.OutOfRange)
+        failures = failures + 1
+    end
+    fmt::fixed(1.0, 21) catch e then
+        failures = failures + 1
+    end
+    fmt::scientific(1.0, 21) catch e then
+        failures = failures + 1
+    end
+    fmt::base(10, 1) catch e then
+        failures = failures + 1
+    end
+    fmt::base(10, 37) catch e then
+        assert("$e" == "fmt::FmtError.OutOfRange")
+        failures = failures + 1
+    end
+    assert(failures == 5)
+end

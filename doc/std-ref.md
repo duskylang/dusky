@@ -434,13 +434,27 @@ The functions work inside generic functions too: `enum::name(value)` with `value
 
 ## std/fmt
 
-Turns values into text for people to read. Every function returns a `string`, to print, log or put in an interpolation. Import with `import "std/fmt"`.
+Turns values into text for people to read. Every function returns a `string`, to print, log or put in an interpolation. Import with `import "std/fmt"`. Functions whose arguments can be out of range fail with `FmtError.OutOfRange`.
 
 | Function | Returns | Description |
 | :------- | :------ | :---------- |
-| `inspect(value: T, depth: int = 4, max_items: int = 100, max_string: int = 10000)` | `string` | `value` laid out for reading, shortened past the limits. |
+| `inspect(value: T, depth: int = 4, max_items: int = 100, max_string: int = 10000)` | `string` | `value` laid out for reading, shortened past the limits (below). |
+| `fixed(value: T, decimals: int)` | `FmtError!string` | The number with exactly `decimals` digits after the point (`0..20`): `fixed(19.5, 2)` is `19.50`. |
+| `scientific(value: T, decimals: int)` | `FmtError!string` | The number as a digit, `decimals` more digits (`0..20`) and a power of ten: `scientific(1234.5, 2)` is `1.23e3`. |
+| `base(value: int, radix: int)` | `FmtError!string` | The integer in base `radix` (`2..36`), lowercase, without a prefix: `base(255, 16)` is `ff`, `base(-5, 2)` is `-101`. |
+| `grouped(value: T, separator: string = ",")` | `string` | The number with its whole part in groups of three: `grouped(1234567)` is `1,234,567`, `grouped(1000000, separator = ".")` is `1.000.000`. |
+| `size(bytes: int, binary: bool = true)` | `string` | A byte count for people: `512 B`, `1.5 KiB`, `79 MiB`. `binary = false` counts in thousands: `1.5 kB`. |
 
-`inspect` writes values like [interpolation](#stdio) does (`User(id = 1, name = "alice")`, `Token(eof)`, `Green`), with three differences:
+**Numbers.** `T` is `int` or `float`. `fixed` and `scientific` round the number as it prints (`fixed(2.675, 2)` is `2.68`, halves away from zero); an `int` keeps every digit (`fixed(7, 2)` is `7.00`). `scientific` writes the exponent like a float literal, so the result reads back with `string::to_float`. NaN and infinities stay `nan`, `inf` and `-inf`. `size` shows one decimal below 10 units and none from 10 up, up to `EiB` / `EB`.
+
+```nim
+io::println("total: ${try fmt::fixed(total, 2)}")    # total: 19.50
+io::println("${fmt::grouped(downloads)} downloads")  # 1,234,567 downloads
+io::println("cache: ${fmt::size(cache_bytes)}")      # cache: 79 MiB
+let color = try fmt::base(0xff8800, 16)               # ff8800
+```
+
+**Inspecting values.** `inspect` writes values like [interpolation](#stdio) does (`User(id = 1, name = "alice")`, `Token(eof)`, `Green`), with three differences:
 
 - **It's shortened.** Arrays, buffers and maps show at most `max_items` items (`[0, 1, 2, ... 997 more items]`, `{"a": 1, ... 2 more entries}`), strings at most `max_string` characters (`"abcde"... 5 more characters`), and values nested deeper than `depth` show as `User(...)`, `[...]` or `{...}`. `-1` means no limit; `depth` stops at 32 either way.
 - **It's laid out.** A value that fits in 80 columns stays on one line. A longer one puts each field or entry on its own line, indented by four spaces, and an array of numbers, strings or enums fills each line before starting the next.

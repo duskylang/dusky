@@ -1152,6 +1152,14 @@ test "std/encoding: hex and base64 round trips, RFC 4648 vectors and strict deco
     try runCase("encoding.dsk");
 }
 
+test "std/crypto: MD5, SHA-1 and SHA-2 hashes, HMACs (RFC 2202 and RFC 4231 vectors) and constant-time equal" {
+    try runCase("crypto-hash.dsk");
+}
+
+test "sema error: std/crypto data that is not a string or buffer" {
+    try runCaseError("sema/crypto-hash-wrong-data-type.dsk", error.TypeDoesntFitSlot);
+}
+
 test "compression: streamed Compressor and Decompressor (pieces of any size, flush, finish, gzip members, Finished, bad data, max across writes, slot reuse, many live streams)" {
     try runCase("compression-stream.dsk");
 }

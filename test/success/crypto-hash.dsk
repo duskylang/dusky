@@ -1,0 +1,82 @@
+import "std/buffer"
+import "std/crypto"
+import "std/encoding"
+import "std/string"
+
+func hex_hash(data: string, algorithm: crypto::Hash) -> string
+    return encoding::to_hex(crypto::hash(data, algorithm))
+end
+
+func hex_hmac(data: string, key: buffer, algorithm: crypto::Hash) -> string
+    return encoding::to_hex(crypto::hmac(data, key, algorithm))
+end
+
+func repeated(byte_value: byte, count: int) -> !buffer
+    let mut data = try buffer::new(count)
+    let mut i = 0
+    for i < count do
+        data[i] = byte_value
+        i = i + 1
+    end
+    return data
+end
+
+func check_hashes() -> !void
+    assert(hex_hash("", crypto::Hash.Md5) == "d41d8cd98f00b204e9800998ecf8427e")
+    assert(hex_hash("abc", crypto::Hash.Md5) == "900150983cd24fb0d6963f7d28e17f72")
+    assert(hex_hash("", crypto::Hash.Sha1) == "da39a3ee5e6b4b0d3255bfef95601890afd80709")
+    assert(hex_hash("abc", crypto::Hash.Sha1) == "a9993e364706816aba3e25717850c26c9cd0d89d")
+    assert(hex_hash("", crypto::Hash.Sha256) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+    assert(hex_hash("abc", crypto::Hash.Sha256) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    assert(hex_hash("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", crypto::Hash.Sha256) == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1")
+    assert(hex_hash("abc", crypto::Hash.Sha384) == "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7")
+    assert(hex_hash("abc", crypto::Hash.Sha512) == "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f")
+
+    let million = try repeated(97, 1000000)
+    assert(encoding::to_hex(crypto::hash(million, crypto::Hash.Sha256)) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0")
+
+    assert(buffer::equal(crypto::hash(buffer::from_string("abc"), crypto::Hash.Sha256), crypto::hash("abc", crypto::Hash.Sha256)))
+    assert(buffer::len(crypto::hash("x", crypto::Hash.Md5)) == 16)
+    assert(buffer::len(crypto::hash("x", crypto::Hash.Sha1)) == 20)
+    assert(buffer::len(crypto::hash("x", crypto::Hash.Sha256)) == 32)
+    assert(buffer::len(crypto::hash("x", crypto::Hash.Sha384)) == 48)
+    assert(buffer::len(crypto::hash("x", crypto::Hash.Sha512)) == 64)
+end
+
+func check_hmacs() -> !void
+    let jefe = buffer::from_string("Jefe")
+    let question = "what do ya want for nothing?"
+    assert(hex_hmac(question, jefe, crypto::Hash.Md5) == "750c783e6ab0b503eaa86e310a5db738")
+    assert(hex_hmac(question, jefe, crypto::Hash.Sha1) == "effcdf6ae5eb2fa2d27416d5f184df9c259a7c79")
+    assert(hex_hmac(question, jefe, crypto::Hash.Sha256) == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843")
+    assert(hex_hmac(question, jefe, crypto::Hash.Sha384) == "af45d2e376484031617f78d2b58a6b1b9c7ef464f5a01b47e42ec3736322445e8e2240ca5e69e2c78b3239ecfab21649")
+    assert(hex_hmac(question, jefe, crypto::Hash.Sha512) == "164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea2505549758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737")
+    assert(encoding::to_hex(crypto::hmac(question, "Jefe", crypto::Hash.Sha256)) == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843")
+
+    assert(hex_hmac("Hi There", try repeated(11, 20), crypto::Hash.Sha256) == "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7")
+    let long_key = try repeated(170, 131)
+    assert(hex_hmac("Test Using Larger Than Block-Size Key - Hash Key First", long_key, crypto::Hash.Sha256) == "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54")
+    assert(buffer::len(crypto::hmac("", "", crypto::Hash.Sha512)) == 64)
+end
+
+func check_equal() -> !void
+    assert(crypto::equal("", ""))
+    assert(crypto::equal("token", "token"))
+    assert(!crypto::equal("token", "tokem"))
+    assert(!crypto::equal("token", "token!"))
+    assert(!crypto::equal("", "a"))
+    assert(crypto::equal("abc", buffer::from_string("abc")))
+    let expected = crypto::hmac("payload", "secret", crypto::Hash.Sha256)
+    let received = try encoding::from_hex(encoding::to_hex(expected))
+    assert(crypto::equal(expected, received))
+    let mut tampered = copy(received)
+    let last: int = tampered[31]
+    tampered[31] = try to_byte((last + 1) % 256)
+    assert(!crypto::equal(expected, tampered))
+end
+
+func main() -> !void
+    try check_hashes()
+    try check_hmacs()
+    try check_equal()
+end

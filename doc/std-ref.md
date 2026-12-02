@@ -11,6 +11,7 @@ Each module is imported with `import "std/<name>"` and used through its name (`i
 - [std/string](#stdstring)
 - [std/buffer](#stdbuffer)
 - [std/compression](#stdcompression)
+- [std/crypto](#stdcrypto)
 - [std/encoding](#stdencoding)
 - [std/process](#stdprocess)
 - [std/random](#stdrandom)
@@ -304,6 +305,32 @@ let copied = try io::copy(plain, io::stdout())
 A `Writer` has `write(text: string)`, `write_bytes(data: buffer)`, `flush()` (also flushes `inner`) and `finish()`, which ends the compressed stream and must be called last; it doesn't close `inner`. A `Reader` has `read_bytes(max: int)`, returning `null` after the end of the compressed stream, and `close()`. Errors are `io::IoError`: input that ends before the compressed stream does is `UnexpectedEnd`, bad data or going past `max` is `Other`, and writing after `finish` is `Closed`.
 
 The module declares the error set `CompressionError` (`InvalidData`, `TooLarge`, `InvalidLevel`, `Finished`, `Other`). It uses a bundled zlib-ng.
+
+## std/crypto
+
+Hashes, message authentication codes and comparing secrets. Import with `import "std/crypto"`.
+
+| Function | Returns | Description |
+| :------- | :------ | :---------- |
+| `hash(data: T, algorithm: Hash)` | `buffer` | The digest of `data`. |
+| `hmac(data: T, key: K, algorithm: Hash)` | `buffer` | The HMAC of `data` with `key`, which proves who wrote `data` to anyone who has the key. |
+| `equal(a: A, b: B)` | `bool` | Whether `a` and `b` hold the same bytes, taking the same time wherever they differ. |
+
+`data`, `key`, `a` and `b` are each a `string` or a `buffer`. `algorithm` is a `crypto::Hash`: `Sha256` (32 bytes), `Sha384` (48), `Sha512` (64), or `Md5` (16) and `Sha1` (20). Use `Md5` and `Sha1` only to match existing formats (checksums, old protocols): collisions for both can be made on purpose, so they don't protect against tampering. Results are raw bytes; [`encoding::to_hex`](#stdencoding) or `encoding::to_base64` turn them into text.
+
+```nim
+let digest = encoding::to_hex(crypto::hash("hello", crypto::Hash.Sha256))
+
+let signature = crypto::hmac(body, secret, crypto::Hash.Sha256)
+let received = try encoding::from_hex(header)
+if !crypto::equal(signature, received) then
+    return http::text("bad signature", status = 401)
+end
+```
+
+Check a received MAC, token or password digest with `crypto::equal`, not `==` or `buffer::equal`: those stop at the first byte that differs, so how long they take tells an attacker how much of a guess is right. `equal` returns `false` right away when the lengths differ, since lengths aren't secret.
+
+Hashing runs on the calling task without waiting on the event loop: a few hundred megabytes take a noticeable fraction of a second, and other tasks wait for it.
 
 ## std/encoding
 

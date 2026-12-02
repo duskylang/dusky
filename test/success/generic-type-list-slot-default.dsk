@@ -1,0 +1,54 @@
+import "std/buffer"
+import "std/string"
+
+func label[T: string | buffer](suffix: ?T = null) -> string
+    if suffix == null then
+        return "plain"
+    end
+    return "with suffix"
+end
+
+func zero[T: int | float]() -> T
+    return 0
+end
+
+func size_of[A: string | buffer, B: buffer | string](first: ?A = null, second: ?B = null) -> int
+    let mut total = 0
+    if first: text then
+        total = total + 1
+    end
+    if second: data then
+        total = total + 10
+    end
+    return total
+end
+
+struct Holder[T: int | float]
+    value: ?T
+
+    func is_empty(self: @) -> bool
+        return self.value == null
+    end
+end
+
+func main() -> !void
+    assert(label() == "plain")
+    assert(label("x") == "with suffix")
+    assert(label(buffer::from_string("x")) == "with suffix")
+
+    let n = zero()
+    let as_int: int = n
+    assert(as_int == 0)
+    let f: float = zero()
+    assert(f == 0.0)
+
+    assert(size_of() == 0)
+    assert(size_of("a") == 1)
+    assert(size_of(second = buffer::from_string("b")) == 10)
+    assert(size_of(buffer::from_string("a"), "b") == 11)
+
+    let holder = Holder(value = null)
+    assert(holder.is_empty())
+    let full = Holder(value = 2.5)
+    assert(!full.is_empty())
+end

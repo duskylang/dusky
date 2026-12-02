@@ -2280,11 +2280,8 @@ pub const SemaAnalyzer = struct {
                 args[slot_index] = try self.defaultSchemaType();
                 continue;
             }
-            if (binding == null and slot.is_error_set) {
-                args[slot_index] = self.none_error_set;
-                continue;
-            }
-            args[slot_index] = binding orelse return self.err_reporter.cantInferSlot(slot.identifier, func_stmt.identifier, loc);
+            const slot_default = if (binding == null) try self.defaultSlotType(slot) else null;
+            args[slot_index] = binding orelse slot_default orelse return self.err_reporter.cantInferSlot(slot.identifier, func_stmt.identifier, loc);
         }
         if (self.comparable_slot_generics.contains(index) and args.len > 0) {
             try self.checkComparableSlotArg(args[0], loc);
@@ -2714,11 +2711,8 @@ pub const SemaAnalyzer = struct {
 
         const args = try self.allocator.alloc(tt.TypeId, bindings.len);
         for (bindings, generic.slots, 0..) |binding, slot, slot_index| {
-            if (binding == null and slot.is_error_set) {
-                args[slot_index] = self.none_error_set;
-                continue;
-            }
-            args[slot_index] = binding orelse return self.err_reporter.cantInferSlot(slot.identifier, generic.identifier, loc);
+            const slot_default = if (binding == null) try self.defaultSlotType(slot) else null;
+            args[slot_index] = binding orelse slot_default orelse return self.err_reporter.cantInferSlot(slot.identifier, generic.identifier, loc);
         }
         return self.instantiateGenericType(index, args, loc);
     }
@@ -2876,6 +2870,16 @@ pub const SemaAnalyzer = struct {
         }
         self.type_table.getTypePtrById(slot_type_id).kind.slot.methods = methods;
         return slot_type_id;
+    }
+
+    fn defaultSlotType(self: *Self, slot: ast.Slot) CompileError!?tt.TypeId {
+        if (slot.is_error_set) {
+            return self.none_error_set;
+        }
+        if (slot.constraint.len == 0) return null;
+        const constraint = try self.resolveConstraint(slot);
+        if (constraint.type_list.len == 0) return null;
+        return constraint.type_list[0];
     }
 
     fn resolveConstraint(self: *Self, slot: ast.Slot) CompileError!Constraint {
@@ -5882,11 +5886,8 @@ pub const SemaAnalyzer = struct {
 
         const args = try self.allocator.alloc(tt.TypeId, bindings.len);
         for (bindings, generic.slots, 0..) |binding, slot, slot_index| {
-            if (binding == null and slot.is_error_set) {
-                args[slot_index] = self.none_error_set;
-                continue;
-            }
-            args[slot_index] = binding orelse return self.err_reporter.cantInferSlot(slot.identifier, generic.identifier, loc);
+            const slot_default = if (binding == null) try self.defaultSlotType(slot) else null;
+            args[slot_index] = binding orelse slot_default orelse return self.err_reporter.cantInferSlot(slot.identifier, generic.identifier, loc);
         }
         const copy_symbol = try self.instantiateGenericType(generic_type_index, args, loc);
         return copy_symbol.kind.defined_type.blueprint_type_id;
@@ -7913,11 +7914,8 @@ pub const SemaAnalyzer = struct {
 
         const args = try self.allocator.alloc(tt.TypeId, bindings.len);
         for (bindings, generic.slots, 0..) |binding, slot, slot_index| {
-            if (binding == null and slot.is_error_set) {
-                args[slot_index] = self.none_error_set;
-                continue;
-            }
-            args[slot_index] = binding orelse return self.err_reporter.cantInferSlot(slot.identifier, member_name, loc);
+            const slot_default = if (binding == null) try self.defaultSlotType(slot) else null;
+            args[slot_index] = binding orelse slot_default orelse return self.err_reporter.cantInferSlot(slot.identifier, member_name, loc);
         }
         const copy_symbol = try self.instantiateGenericType(generic_type_index, args, loc);
         return copy_symbol.kind.defined_type.blueprint_type_id;
@@ -8318,11 +8316,8 @@ pub const SemaAnalyzer = struct {
 
         const args = try self.allocator.alloc(tt.TypeId, bindings.len);
         for (bindings, func_stmt.slots, 0..) |binding, slot, slot_index| {
-            if (binding == null and slot.is_error_set) {
-                args[slot_index] = self.none_error_set;
-                continue;
-            }
-            args[slot_index] = binding orelse return self.err_reporter.cantInferSlot(slot.identifier, func_stmt.identifier, exp.loc);
+            const slot_default = if (binding == null) try self.defaultSlotType(slot) else null;
+            args[slot_index] = binding orelse slot_default orelse return self.err_reporter.cantInferSlot(slot.identifier, func_stmt.identifier, exp.loc);
         }
         const copy_symbol = try self.instantiateGenericFunction(index, args, exp.loc);
         return self.evalFuncRef(copy_symbol.type_id, exp.loc);

@@ -5472,6 +5472,10 @@ test "generics: calls fill the slots from the arguments and compile one copy per
     try runCaseError("sema/generic-copy-too-deep.dsk", error.GenericCopyTooDeep);
 }
 
+test "generics: a type-list slot nothing fills takes the list's first type" {
+    try runCase("generic-type-list-slot-default.dsk");
+}
+
 test "generics: explicit call types and indexed function calls" {
     try runCase("generics-explicit-calls.dsk");
     try runModuleCase("generic-calls/main.dsk");

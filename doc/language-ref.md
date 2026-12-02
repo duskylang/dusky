@@ -1447,6 +1447,22 @@ Each operator on `T` is checked for every member with the usual rules. It's allo
 
 A value converts to or from `T` when it converts for every member: `let total: T = 0` works for `Number` (`0` fits `int` and `float`), `let x: T = 2.5` doesn't. `==` and `!=` on `T` compare each member like they do outside a generic (strings by content). `x == null` works on any `?T`.
 
+A slot with a type list that nothing fills takes the list's first type. That lets a param whose type uses the slot be left out:
+
+```nim
+func label[T: string | buffer](suffix: ?T = null) -> string
+    if suffix == null then
+        return "plain"
+    end
+    return "with suffix"
+end
+
+io::println(label())            # plain, T is string
+io::println(label(data))        # with suffix, T is buffer
+```
+
+A slot without a type list still has to be filled (`Can't work out 'T'`).
+
 ### Error slots
 
 A slot marked `: error` holds an error set. Written before `!`, it lets a generic function take functions that can fail and pass their errors on:
@@ -1516,7 +1532,7 @@ let user = try load[User, Api](text)
 let plain = try load[User](text)
 ```
 
-A schema slot that nothing fills means the names as declared, so `json::decode[User](text)` needs no schema. It's the only kind of slot with a default, and an explicit type list may leave trailing schema slots out.
+A schema slot that nothing fills means the names as declared, so `json::decode[User](text)` needs no schema. An explicit type list may leave trailing schema slots out.
 
 ### Traits
 

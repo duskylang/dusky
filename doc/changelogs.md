@@ -30,6 +30,7 @@
 - `time::Duration.to_string()` gives a duration for people to read: `1h2m3.5s`, `1.5s`, `300ms`, `250us`, `0s`
 - `assert(cond, message)` takes an optional `?string` message that is included in the runtime error when the assertion fails
 - `http::test_request(target, method = "GET", headers = {}, body = null, max_body = 1048576, remote_address = ...)` constructs an in-memory `http::Request` for testing HTTP handlers without opening a socket
+- A generic slot with a type list that nothing fills takes the list's first type, so a param typed with it can be left at its `null` default: `func label[T: string | buffer](suffix: ?T = null)` can be called as `label()`
 - `void` is now a first-class unit type and value (`let u = void`, `Box.init(void)`, `map[string, void]`, `func(int, void) -> int` with `_` parameters), unconstrained `E: error` generic slots default to `none`, and an already-bound error slot accepts subset error sets (including `none`) during generic method inference
 
 ### Fixes

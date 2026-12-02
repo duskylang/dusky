@@ -225,13 +225,13 @@ pub const VM = struct {
 
                 .TO_STRING => {
                     current_frame.cur_inst = cur_instruction;
-                    stack[stack_base + inst.a] = try self.toString(stack[stack_base + inst.b], @enumFromInt(inst.c));
+                    stack[stack_base + inst.a] = try self.toString(stack[stack_base + inst.a], inst.bEx());
                 },
 
                 .STR_BUILD => {
                     current_frame.cur_inst = cur_instruction;
-                    const kinds = current_frame.function.kind.dusky.build_recipes[inst.bEx()];
-                    stack[stack_base + inst.a] = try self.buildString(stack[stack_base + inst.a + 1 ..][0..kinds.len], kinds);
+                    const format_ids = current_frame.function.kind.dusky.build_recipes[inst.bEx()];
+                    stack[stack_base + inst.a] = try self.buildString(stack[stack_base + inst.a + 1 ..][0..format_ids.len], format_ids);
                 },
 
                 .LOAD => {
@@ -793,9 +793,9 @@ pub const VM = struct {
         }
     }
 
-    noinline fn toString(self: *Self, value: v.Value, kind: v.ValueType) !v.Value {
+    noinline fn toString(self: *Self, value: v.Value, format_id: u16) !v.Value {
         self.scratch.clearRetainingCapacity();
-        format.printValue(&self.scratch.writer, value, kind) catch return error.OutOfMemory;
+        format.printValue(&self.scratch.writer, self.program, value, format_id) catch return error.OutOfMemory;
         const bytes = self.scratch.written();
         const result = try self.allocString(bytes.len);
         @memcpy(result.mutableSlice(), bytes);
@@ -856,14 +856,16 @@ pub const VM = struct {
         self.heap.countAllocation(bytes);
     }
 
-    noinline fn buildString(self: *Self, parts: []const v.Value, kinds: []const v.ValueType) !v.Value {
+    noinline fn buildString(self: *Self, parts: []const v.Value, format_ids: []const u16) !v.Value {
         self.scratch.clearRetainingCapacity();
-        for (parts, kinds) |part, kind| {
-            if (kind == .string) {
+        for (parts, format_ids) |part, format_id| {
+            const format_type = self.program.format_types[format_id];
+            const is_plain_string = format_type == .value and format_type.value == .string;
+            if (is_plain_string) {
                 self.scratch.writer.writeAll(v.HeapValue.getParentPtr(v.Bytes, part.heap_obj).slice()) catch return error.OutOfMemory;
                 continue;
             }
-            format.printValue(&self.scratch.writer, part, kind) catch return error.OutOfMemory;
+            format.printValue(&self.scratch.writer, self.program, part, format_id) catch return error.OutOfMemory;
         }
         const bytes = self.scratch.written();
         const result = try self.allocString(bytes.len);

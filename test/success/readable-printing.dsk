@@ -1,0 +1,122 @@
+import "std/fs"
+import "std/string"
+
+enum Color
+    Red
+    Green
+    Blue
+end
+
+enum Status
+    Ok = 200
+    Fine = 200
+    Missing = 404
+end
+
+union Token
+    eof
+    number: int
+    ident: string
+end
+
+struct Box[T]
+    value: T
+end
+
+struct User
+    id: int
+    name: string
+    color: Color
+    tags: []string
+    ~secret = "x"
+end
+
+struct Node
+    value: int
+    next: ?@
+end
+
+struct Holder
+    run: func(int) -> int
+    maybe: ?Color
+    flag: ?bool
+end
+
+error ParseError
+    Empty
+    BadDigit
+end
+
+error AppError = ParseError | fs::FsError
+
+func fail_parse() -> AppError!int
+    return ParseError.Empty
+end
+
+func wrap[T](value: T) -> string
+    return "<$value>"
+end
+
+func double(x: int) -> int
+    return x * 2
+end
+
+func main() -> void
+    let user = User(id = 1, name = "alice", color = Color.Green, tags = ["a", "b"])
+    assert("$user" == "User(id = 1, name = \"alice\", color = Green, tags = [\"a\", \"b\"], ~secret = \"x\")")
+
+    assert("${Token(number = 42)}" == "Token(number = 42)")
+    assert("${Token(eof)}" == "Token(eof)")
+    assert("${Token(ident = "x")}" == "Token(ident = \"x\")")
+    let maybe_token: ?Token = Token(eof)
+    let no_token: ?Token = null
+    assert("$maybe_token $no_token" == "Token(eof) null")
+
+    assert("${Color.Blue}" == "Blue")
+    assert("${Status.Fine} ${Status.Missing}" == "Ok Missing")
+    let maybe_color: ?Color = Color.Red
+    let no_color: ?Color = null
+    assert("$maybe_color $no_color" == "Red null")
+    assert("${[Color.Red, Color.Green]}" == "[Red, Green]")
+    assert("${{"a": Color.Red, "b": Color.Blue}}" == "{\"a\": Red, \"b\": Blue}")
+    let empty: map[string, int] = {}
+    assert("$empty" == "{}")
+    assert("${{1: "one"}}" == "{1: \"one\"}")
+
+    assert("${Box(value = 1)} ${Box(value = "s")}" == "Box[int](value = 1) Box[string](value = \"s\")")
+    let point = @(x = 1, y = "z")
+    assert("$point" == "(x = 1, y = \"z\")")
+
+    let mut caught = ""
+    fail_parse() catch e then
+        caught = "$e"
+    end
+    assert(caught == "ParseError.Empty")
+
+    assert("${["a\"b", "c\\d", "e\nf", "g\th", "\u{1}"]}" == "[\"a\\\"b\", \"c\\\\d\", \"e\\nf\", \"g\\th\", \"\\u{1}\"]")
+    let top: ?string = "top"
+    assert("$top" == "top")
+    assert("${Box(value = top)}" == "Box[?string](value = \"top\")")
+
+    let mut node = Node(value = 1, next = null)
+    node.next = node
+    assert("$node" == "Node(value = 1, next = <cycle>)")
+
+    let mut head = Node(value = 0, next = null)
+    let mut i = 1
+    for i < 40 do
+        head = Node(value = i, next = head)
+        i = i + 1
+    end
+    let deep = "$head"
+    assert(string::count(deep, "Node(") == 32)
+    assert(string::contains(deep, "next = ...)"))
+
+    let holder = Holder(run = double, maybe = Color.Blue, flag = true)
+    assert("$holder" == "Holder(run = <func double>, maybe = Blue, flag = true)")
+
+    assert(wrap(Color.Blue) == "<Blue>")
+    assert(wrap("raw") == "<raw>")
+    assert(wrap(["x"]) == "<[\"x\"]>")
+    assert(wrap(user.tags) == "<[\"a\", \"b\"]>")
+end

@@ -1100,7 +1100,7 @@ test "io: print and println write to stdout, eprint and eprintln to stderr" {
         .io = testing.io,
     };
     try dusky.compileAndRun(source);
-    try testing.expectEqualStrings("hello\nno newline\nDusky\n42 1.5 true [1, 2, 3] null { 1, 2 }\n", stdout.written());
+    try testing.expectEqualStrings("hello\nno newline\nDusky\n42 1.5 true [1, 2, 3] null Point(x = 1, y = 2)\n", stdout.written());
     try testing.expectEqualStrings("this goes to stderr\nso does this", stderr.written());
 }
 
@@ -2789,14 +2789,18 @@ test "string interpolation" {
         "Escaped: $name ${a + b} $name $ $5\n" ++
         "Backslash: \\Dusky; Unicode: 🌙 🌙\n#= } =#\n" ++
         "Controls: a\x00b\n\t\nold!\n1 2 3\n[1, 2] 7 [9, 2]\nHello, World!\ndefault\n" ++
-        "true 1.5 null 7 1.5 true text null\n3 26 [1, 2] { 9 }\n<union>\n");
+        "true 1.5 null 7 1.5 true text null\nRed Fault.Bad [1, 2] Pair(value = 9)\nChoice(number = 4)\n");
+}
+
+test "readable printing: names, quoted nested strings, cycles and depth" {
+    try runCase("readable-printing.dsk");
 }
 
 test "string interpolation in batches" {
     try runCaseOutput("string-interpolation-large.dsk", "0=0 1=1 2=2 3=3 4=4 5=5 6=6 7=7 8=8 9=9 10=10 11=11 12=12 13=13 14=14 15=15 16=16 17=17 18=18 19=19 20=20 21=21 22=22 23=23 24=24 25=25 26=26 27=27 28=28 29=29 30=30 31=31 32=32 33=33 34=34 35=35 36=36 37=37 38=38 39=39\ntrue 1.5 [1, 2] 5 null done\n");
     try runCase("string-interpolation-large-scratch.dsk");
-    try runCaseOutput("string-interpolation-build-gc.dsk", "[item 5000: [5000, 5001] 5000 nested 5000 1.5 true, item 10000: [10000, 10001] 10000 nested 10000 1.5 true, " ++
-        "item 15000: [15000, 15001] 15000 nested 15000 1.5 true, item 20000: [20000, 20001] 20000 nested 20000 1.5 true]\n1034474\n");
+    try runCaseOutput("string-interpolation-build-gc.dsk", "[\"item 5000: [5000, 5001] 5000 nested 5000 1.5 true\", \"item 10000: [10000, 10001] 10000 nested 10000 1.5 true\", " ++
+        "\"item 15000: [15000, 15001] 15000 nested 15000 1.5 true\", \"item 20000: [20000, 20001] 20000 nested 20000 1.5 true\"]\n1034474\n");
 }
 
 test "string interpolation compiles to one STR_BUILD" {
@@ -2855,7 +2859,7 @@ test "map reads compared or matched skip the null box" {
 }
 
 test "when: dense cases compile to a jump table, sparse ones to compares" {
-    try runCaseOutput("when-jump-tables.dsk", "[10, 4, 21, 2, 1]\n[6, 9, 9, 0]\n[A, B, C, F, ?, ?]\n[0, 3, -2]\n[10, 40, 99, 99]\n[-1, 1, 2]\n[1, 2, 3, 4, 5]\n[110, 113, 199, 2, 4, 9]\n");
+    try runCaseOutput("when-jump-tables.dsk", "[10, 4, 21, 2, 1]\n[6, 9, 9, 0]\n[\"A\", \"B\", \"C\", \"F\", \"?\", \"?\"]\n[0, 3, -2]\n[10, 40, 99, 99]\n[-1, 1, 2]\n[1, 2, 3, 4, 5]\n[110, 113, 199, 2, 4, 9]\n");
     const dense = "func f(n: int) -> int let mut out = 0 when n 1 then out = 1 end 2 then out = 2 end 3 then out = 3 end 4 then out = 4 end else then out = 5 end end return out end func main() -> void end";
     const sparse = "func f(n: int) -> int let mut out = 0 when n 1 then out = 1 end 100 then out = 2 end 3 then out = 3 end 4 then out = 4 end else then out = 5 end end return out end func main() -> void end";
     const few = "func f(n: int) -> int let mut out = 0 when n 1 then out = 1 end 2 then out = 2 end else then out = 5 end end return out end func main() -> void end";
@@ -2890,7 +2894,7 @@ fn runLongWhen(step: usize, expected: []const u8) !void {
 }
 
 test "arrays print their items after growing, and a one-item array grows" {
-    try runCaseOutput("array-growth-printing.dsk", "[1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]\n[1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]\n[a, b, c]\n");
+    try runCaseOutput("array-growth-printing.dsk", "[1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]\n[1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]\n[\"a\", \"b\", \"c\"]\n");
 }
 
 test "tail calls: return try f(x) reuses the frame when the success types match" {
@@ -2907,7 +2911,7 @@ test "catch: a null fallback makes the result nullable when a nullable is expect
 }
 
 test "string interpolation GC" {
-    try runCaseOutput("string-interpolation-gc.dsk", "value=12000 / nested value=12001 / [first, second] / 42\n[first, second] 42\n");
+    try runCaseOutput("string-interpolation-gc.dsk", "value=12000 / nested value=12001 / [\"first\", \"second\"] / 42\n[\"first\", \"second\"] 42\n");
 }
 
 test "string interpolation control flow" {
@@ -3086,7 +3090,7 @@ test "string constants outlive compilation and source storage" {
 }
 
 test "maps: types and literals" {
-    try runCaseOutput("map-literals.dsk", "<map>\n<map> null\n");
+    try runCaseOutput("map-literals.dsk", "{\"ana\": 31, \"bob\": 27}\n{} null\n");
     try runCase("map-name-not-reserved.dsk");
     try runCaseError("sema/map-invalid-key.dsk", error.InvalidMapKey);
     try runCaseError("sema/map-nullable-key.dsk", error.InvalidMapKey);
@@ -3203,10 +3207,10 @@ test "string split limit" {
 }
 
 test "string transforms" {
-    try runCaseOutput("string-transform.dsk", "[hello world]\n[]\n[none]\n[x]\n[\u{A0}x\u{A0}]\n[a, b, , c]\n[abc]\n1\n[a, b, c]\n[ol\u{E1}, mundo]\n" ++
+    try runCaseOutput("string-transform.dsk", "[hello world]\n[]\n[none]\n[x]\n[\u{A0}x\u{A0}]\n[\"a\", \"b\", \"\", \"c\"]\n[\"abc\"]\n1\n[\"a\", \"b\", \"c\"]\n[\"ol\u{E1}\", \"mundo\"]\n" ++
         "a+b+c\nbbbbbb\nheo\nabc\nHELLO, A\u{C7}\u{C3}O! \u{DF} \u{FF} \u{D7} \u{F7} \u{3B1}\nhello, a\u{E7}\u{E3}o! \u{17D} \u{3A9}\n" ++
-        "ababab\n[]\n[]\n[o, l, \u{E1}]\n0\n[a, b]\nabc\nnegative count\nabab\n[a,  b , c]\n");
-    try runCaseOutput("string-transform-gc.dsk", "[KEY5000v5000,  extra, KEY10000v10000,  extra, KEY15000v15000,  extra, KEY20000v20000,  extra]\n317788\n");
+        "ababab\n[]\n[]\n[\"o\", \"l\", \"\u{E1}\"]\n0\n[\"a\", \"b\"]\nabc\nnegative count\nabab\n[\"a\", \" b \", \"c\"]\n");
+    try runCaseOutput("string-transform-gc.dsk", "[\"KEY5000v5000\", \" extra\", \"KEY10000v10000\", \" extra\", \"KEY15000v15000\", \" extra\", \"KEY20000v20000\", \" extra\"]\n317788\n");
     try runCaseError("sema/str-trim-int.dsk", error.InvalidType);
     try runCaseError("sema/str-repeat-string-count.dsk", error.InvalidType);
     try runCaseRuntimeError("str-repeat-unhandled.dsk", error.UnhandledError);
@@ -3229,7 +3233,7 @@ test "equality: only same types (or numbers) compare, unions can't" {
 }
 
 test "string literal pool" {
-    try runCaseOutput("string-literal-pool.dsk", "hello\nfield text\nstatic text\n[kept, kept, kept]\n");
+    try runCaseOutput("string-literal-pool.dsk", "hello\nfield text\nstatic text\n[\"kept\", \"kept\", \"kept\"]\n");
 }
 
 test "more than 65536 distinct string literals are rejected" {

@@ -837,7 +837,22 @@ Output is buffered. On a terminal, stdout shows at the end of each line. When st
 
 Printing never needs `try`. If the program reading the output stops early (`dusky app.dsk | head -1`), the program ends quietly, like other command-line tools; any other failure to write is a runtime error (`can't write to stdout: NoSpaceLeft`).
 
-Interpolation formats primitives, arrays and nullables as their values. It formats enums as their number, unions as `<union>`, maps as `<map>`, functions as `<func name>` (`<func>` for a lambda), tasks as `<task>` or `<task done>`, and structs as their raw values.
+Interpolation formats every value completely, on one line:
+
+| Value | Text |
+| :---- | :--- |
+| numbers, `bool`, `null` | as written: `42`, `1.5`, `true`, `null` |
+| `string` | as is; inside another value, quoted with escapes: `["a", "b\n"]` |
+| arrays, buffers | `[1, 2, 3]` |
+| maps | `{"ana": 31, "bob": 27}`, in the order entries were added |
+| structs | `User(id = 1, name = "alice")`, every field including file-only ones; anonymous: `(x = 1)` |
+| unions | `Token(number = 42)`, `Token(eof)` |
+| enums | the variant's name: `Green` |
+| errors | `ParseError.Empty`, `fs::FsError.NotFound` |
+| nullables | the value, or `null` |
+| functions, tasks | `<func name>` (`<func>` for a lambda), `<task>` or `<task done>` |
+
+A value that contains itself prints `<cycle>` where it repeats (`Node(value = 1, next = <cycle>)`), and values nested more than 32 levels deep print `...` past that depth.
 
 #### Reading stdin
 

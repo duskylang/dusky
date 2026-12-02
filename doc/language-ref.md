@@ -352,7 +352,7 @@ io::println("${ages["zoe"] orelse 0}")    # 0
 - `m[k] = v` adds an entry or replaces its value. It needs a mutable map, like changing an array.
 - `m?[k]` reads from a nullable map, so lookups chain: `grid[1]?[2]` on a `map[int, map[int, string]]`.
 - Entries keep the order they were added in, for loops, `map::keys` and `map::values`. Replacing a value keeps its place.
-- `==` compares identity, and interpolating a map gives `<map>`.
+- `==` compares identity, and interpolating a map gives its entries in the order they were added: `{"ana": 31, "bob": 27}`.
 
 The other map functions (`map::len`, `map::remove`, ...) are in [std/map](std-ref.md#stdmap). `map` is a built-in type name: a struct, enum or union can't be called `map`, but functions and variables can.
 
@@ -392,6 +392,8 @@ user.change_id("100")
 ```
 
 Methods can also be called through the type, passing the instance first: `User.display_name(user)`.
+
+Interpolating a struct gives its name and every field, file-only ones included, in the order they're declared: `"$user"` is `User(id = "100", username = "geromel", auth_method = "DUSK")`. A generic struct shows its slots (`Box[int](value = 1)`), and an anonymous one has no name (`(x = 1, y = 2)`).
 
 ### Static fields
 
@@ -494,7 +496,7 @@ io::println("${Direction.DEFAULT.is_north()}")
 
 - Enums support `==` and `!=`, but not `<`, `>` or arithmetic.
 - An enum is a different type from `int`: `Color.Red == 0` is a type error.
-- Interpolating an enum gives its number, not its name.
+- Interpolating an enum gives its name (`Green`). When several variants share a number, it gives the first one declared.
 - [`std/enum`](std-ref.md#stdenum) converts an enum to and from its number (`enum::to_int`, `enum::from_int[T]`) and its name (`enum::name`, `enum::from_name[T]`).
 
 ## 6. Unions
@@ -593,7 +595,7 @@ io::println("${Shape(square = 3).area()}")
 ```
 
 - `==` and `!=` can't compare unions: check the variant with `when` or `if u.variant: value then ... end`.
-- Interpolating a union gives `<union>`.
+- Interpolating a union gives its type and active variant: `Token(number = 42)`, or `Token(eof)` for a payload-less variant.
 
 ## 7. Nullables
 
@@ -1591,7 +1593,7 @@ error ParseError
 end
 ```
 
-An error is written like an enum variant (`ParseError.Empty`). It can be stored in variables, fields, arrays and nullables (`?ParseError`), passed around, and compared with `==` and `!=`, also against errors from other sets. Interpolating an error gives its number.
+An error is written like an enum variant (`ParseError.Empty`). It can be stored in variables, fields, arrays and nullables (`?ParseError`), passed around, and compared with `==` and `!=`, also against errors from other sets. Interpolating an error gives its set and name: `ParseError.Empty`, or `fs::FsError.NotFound` for a set from a module.
 
 An error set can also be declared as the union of existing error sets with `= ... | ...` (no `end`), including module-qualified names and other merged error sets:
 
@@ -1998,7 +2000,6 @@ These are known gaps in v0.18. Most are planned in the [roadmap](roadmap.md).
 - **Function size**: a function can compile to at most 65,535 bytecode instructions. Going over is a compile error; split the code into smaller functions.
 - **Call depth**: at most 100,000 nested calls. Going deeper stops the program with a runtime error. A call returned directly (`return f(x)`, also in a `void` function) is a tail call: it reuses the current call instead of nesting, so tail-recursive functions can run any number of steps. In a function that can fail, `return try f(x)` is a tail call too when `f` succeeds with the same type (a `-> E!?int` function returning `try` of an `E!int` call isn't, since the result is converted first).
 - **String literals**: a program can have at most 65,536 different string literals.
-- **Formatting**: interpolating a struct shows its raw values, not its field names, and interpolating a union doesn't show which variant is active.
 - **Read-only values**: a function call counts as a new value, so a function that returns its own non-`mut` parameter (`func keep(items: []int) -> []int return items end`) lets `let mut y = keep(frozen)` change `frozen`.
 - **Union size**: a union can have at most 256 variants.
 - **Maps**: keys can't be floats, nullables, arrays, maps, buffers, unions or functions, and struct keys match by identity only. There's no content comparison for maps (`==` is identity).

@@ -25,7 +25,9 @@ pub const BytecodeGen = struct {
     const_id_by_value: std.HashMap(TypedValue, u32, TypedValueHashContext, 80),
 
     string_texts: std.ArrayList([]const u8),
-    chunk_build_recipes: std.ArrayList([]const v.ValueType) = .empty,
+    chunk_build_recipes: std.ArrayList([]const u16) = .empty,
+    format_types: std.ArrayList(bc.FormatType) = .empty,
+    format_id_by_type_id: std.AutoHashMapUnmanaged(tt.TypeId, u16) = .empty,
     chunk_jump_tables: std.ArrayList(bc.JumpTable) = .empty,
     string_id_by_text: std.StringHashMap(u16),
 
@@ -149,6 +151,7 @@ pub const BytecodeGen = struct {
             .struct_descriptors = try self.struct_descriptors.toOwnedSlice(self.allocator),
             .union_descriptors = try self.union_descriptors.toOwnedSlice(self.allocator),
             .error_names = try self.copyNames(program.error_names),
+            .format_types = try self.format_types.toOwnedSlice(self.allocator),
             .serialization_plans = serialization_plans,
         };
     }
@@ -534,40 +537,44 @@ pub const BytecodeGen = struct {
         }
         const build_reg = try self.consumeRegister();
         defer self.freeRegister();
-        var kinds: std.ArrayList(v.ValueType) = .empty;
-        defer kinds.deinit(self.allocator);
+        const string_format = try self.formatTypeId(self.type_table.getPrimitive(.string));
+        var format_ids: std.ArrayList(u16) = .empty;
+        defer format_ids.deinit(self.allocator);
         var index: usize = 0;
         var has_previous = false;
 
         while (index < parts.len) {
             const saved_next_free = self.next_free_register;
-            kinds.clearRetainingCapacity();
+            format_ids.clearRetainingCapacity();
             if (has_previous) {
                 const previous_reg = try self.consumeRegister();
                 try self.chunk_instructions.append(self.allocator, .{ .op = .LOAD, .a = previous_reg, .b = build_reg });
                 self.register_types[previous_reg] = result_type;
-                try kinds.append(self.allocator, .string);
+                try format_ids.append(self.allocator, string_format);
             }
 
             while (index < parts.len) : (index += 1) {
-                const is_build_full = kinds.items.len == max_str_build_parts;
+                const is_build_full = format_ids.items.len == max_str_build_parts;
                 if (is_build_full) break;
                 const part_reg = try self.genValue(parts[index], try self.consumeRegister());
                 const kind = valueTypeFromTypeId(self.type_table, parts[index].type_id);
+                const format_id = try self.formatTypeId(parts[index].type_id);
                 const needs_format_now = !kind.isImmutable();
                 if (needs_format_now) {
-                    try self.chunk_instructions.append(self.allocator, .{ .op = .TO_STRING, .a = part_reg, .b = part_reg, .c = @intFromEnum(kind) });
+                    var to_string = bc.Instruction{ .op = .TO_STRING, .a = part_reg };
+                    to_string.putBEx(format_id);
+                    try self.chunk_instructions.append(self.allocator, to_string);
                     try self.recordHeapMap();
                     self.register_types[part_reg] = result_type;
-                    try kinds.append(self.allocator, .string);
+                    try format_ids.append(self.allocator, string_format);
                     continue;
                 }
-                try kinds.append(self.allocator, kind);
+                try format_ids.append(self.allocator, format_id);
             }
 
             var build = bc.Instruction{ .op = .STR_BUILD, .a = build_reg };
             build.putBEx(@intCast(self.chunk_build_recipes.items.len));
-            try self.chunk_build_recipes.append(self.allocator, try self.allocator.dupe(v.ValueType, kinds.items));
+            try self.chunk_build_recipes.append(self.allocator, try self.allocator.dupe(u16, format_ids.items));
             try self.chunk_instructions.append(self.allocator, build);
             try self.recordHeapMap();
             self.register_types[build_reg] = result_type;
@@ -577,6 +584,85 @@ pub const BytecodeGen = struct {
 
         try self.chunk_instructions.append(self.allocator, .{ .op = .LOAD, .a = target_reg, .b = build_reg });
         self.register_types[target_reg] = result_type;
+    }
+
+    fn formatTypeId(self: *Self, type_id: tt.TypeId) anyerror!u16 {
+        if (self.format_id_by_type_id.get(type_id)) |id| {
+            return id;
+        }
+        if (self.format_types.items.len > std.math.maxInt(u16)) {
+            return self.err_reporter.tooManyFormatTypes();
+        }
+        const id: u16 = @intCast(self.format_types.items.len);
+        try self.format_types.append(self.allocator, .{ .value = .null });
+        try self.format_id_by_type_id.put(self.allocator, type_id, id);
+        const format_type = try self.describeFormatType(type_id);
+        self.format_types.items[id] = format_type;
+        return id;
+    }
+
+    fn describeFormatType(self: *Self, type_id: tt.TypeId) !bc.FormatType {
+        const ty = self.type_table.getTypePtrById(type_id);
+        if (ty.is_nullable) {
+            const inner = self.type_table.typeIdByNullableTypeId.get(type_id) orelse return .{ .value = .null };
+            return .{ .nullable = try self.formatTypeId(inner) };
+        }
+        return switch (ty.kind) {
+            .array => |item| .{ .array = try self.formatTypeId(item) },
+            .map => |map| .{ .map = .{ .key = try self.formatTypeId(map.key), .value = try self.formatTypeId(map.value) } },
+            .@"enum" => |enumeration| if (enumeration.error_set != null) .error_value else .{ .enumeration = try self.enumNames(enumeration) },
+            .@"struct" => |structure| .{ .structure = try self.structFormat(structure) },
+            .@"union" => |tagged_union| .{ .tagged_union = try self.unionFormat(tagged_union) },
+            else => .{ .value = valueTypeFromTypeId(self.type_table, type_id) },
+        };
+    }
+
+    fn enumNames(self: *Self, enumeration: tt.Enum) ![]const bc.EnumName {
+        var names: std.ArrayList(bc.EnumName) = .empty;
+        outer: for (enumeration.variants_in_order) |variant| {
+            const number = enumeration.variants.get(variant).?;
+            for (names.items) |known| {
+                if (known.value == number) continue :outer;
+            }
+            try names.append(self.allocator, .{ .value = number, .name = try self.allocator.dupe(u8, variant) });
+        }
+        return names.toOwnedSlice(self.allocator);
+    }
+
+    fn structFormat(self: *Self, structure: tt.Struct) !bc.StructFormat {
+        const fields = try self.allocator.alloc(bc.FieldFormat, structure.field_index_by_name.count());
+        var it = structure.field_index_by_name.iterator();
+        while (it.next()) |entry| {
+            const field = structure.fields.get(entry.key_ptr.*).?;
+            const prefix = if (field.is_file_only) "~" else "";
+            fields[entry.value_ptr.*] = .{
+                .name = try std.fmt.allocPrint(self.allocator, "{s}{s}", .{ prefix, entry.key_ptr.* }),
+                .slot = entry.value_ptr.*,
+                .format = try self.formatTypeId(field.type_id),
+            };
+        }
+        return .{ .name = try self.displayTypeName(structure.identifier), .fields = fields };
+    }
+
+    fn unionFormat(self: *Self, tagged_union: tt.Union) !bc.UnionFormat {
+        const variants = try self.allocator.alloc(bc.VariantFormat, tagged_union.variants_in_order.len);
+        for (tagged_union.variants_in_order, variants) |name, *variant| {
+            const payload_type = tagged_union.variants.get(name).?;
+            variant.* = .{
+                .name = try self.allocator.dupe(u8, name),
+                .payload = if (payload_type) |payload| try self.formatTypeId(payload) else null,
+            };
+        }
+        return .{ .name = try self.displayTypeName(tagged_union.identifier), .variants = variants };
+    }
+
+    fn displayTypeName(self: *Self, identifier: []const u8) ![]const u8 {
+        if (std.mem.eql(u8, identifier, "@")) {
+            return "";
+        }
+        const base_end = std.mem.indexOfScalar(u8, identifier, '[') orelse identifier.len;
+        const module_end = if (std.mem.lastIndexOf(u8, identifier[0..base_end], "::")) |i| i + 2 else 0;
+        return self.allocator.dupe(u8, identifier[module_end..]);
     }
 
     fn consumeRegister(self: *Self) !u8 {

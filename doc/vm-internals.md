@@ -282,7 +282,7 @@ Mixed int/float arithmetic is lowered with `I_TO_F` on the int operand first (`g
 | Instruction | Effect |
 |---|---|
 | `STR_BUILD R[a] RECIPE[bEx]` | formats `R[a+1 ..]` using the recipe's kinds into one new string (section 6.4) |
-| `TO_STRING R[a] R[b] T[c]` | formats `R[b]` as kind `c` into a new string |
+| `TO_STRING R[a] FORMAT[b]` | formats `R[a]` with format type `b` (16-bit) into a new string, in place |
 | `BYTES_NEW R[a] R[b]` | new zeroed buffer of length `R[b]` |
 | `BYTES_LEN R[a] R[b]` | length of a string or buffer |
 | `STR_EQ R[a] R[b] R[c]` | `R[b]` and `R[c]` are `?string`: `true` when both are `null` or have the same bytes. Same pointer is `true` right away, so a string compared with itself or with the same literal (string pool) skips the byte comparison |
@@ -367,10 +367,12 @@ Between collections the old copies stay in the heap, and an array that grows man
 
 ### 6.4 Strings and interpolation
 
-`"a {x} b {y}"` compiles to its parts in consecutive registers followed by `STR_BUILD R[a] RECIPE[i]`. The recipe is the list of each part's `ValueType`. `buildString` formats every part into `VM.scratch`, a reused buffer, then allocates the result once and copies it in. A buffer that grew past 64 KiB is freed after the copy (`releaseLargeScratch`, also after `TO_STRING`), so one large interpolation doesn't keep its memory for the rest of the program.
+`"a {x} b {y}"` compiles to its parts in consecutive registers followed by `STR_BUILD R[a] RECIPE[i]`. The recipe is the list of each part's format type id. `buildString` formats every part into `VM.scratch`, a reused buffer, then allocates the result once and copies it in. A buffer that grew past 64 KiB is freed after the copy (`releaseLargeScratch`, also after `TO_STRING`), so one large interpolation doesn't keep its memory for the rest of the program.
 
 - Parts of mutable types (arrays, structs, unions, buffers, nullables) get a `TO_STRING` right after they are evaluated. That way a later part that changes them can't change how an earlier part prints.
 - A build holds at most 32 parts. Longer interpolations become several builds, each starting with the previous result as its first part.
+
+**Format types.** The runtime kind of a value can't tell an enum or an error from an `int`, or `[]Color` from `[]int`, and struct objects don't record their field kinds. So codegen describes each interpolated type once in `Program.format_types` (`formatTypeId`, interned by type id when a part of that type is first compiled; only those types and the types they contain are listed). A `bc.FormatType` is one of: `value` (a plain `ValueType`: numbers, `bool`, strings, buffers, functions, tasks, resources), `enumeration` (each number with its first declared name), `error_value` (names from `Program.error_names`), `array`, `map`, `nullable` (the inner type's id), `structure` (display name, and each field's name, slot and id) and `tagged_union` (display name, and each variant's name and payload id, indexed by tag). `format.printValue` walks that table: strings print as they are at the top and quoted inside other values; a fixed stack of the structs, unions, arrays and maps being printed gives `<cycle>` for one already on it and `...` past 32 levels. It writes only into `VM.scratch`, so nothing is allocated on the Dusky heap during the walk.
 
 ### 6.5 `when`
 

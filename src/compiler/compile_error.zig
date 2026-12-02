@@ -1087,6 +1087,11 @@ pub const CompileErrorReporter = struct {
         return error.TooManyStrings;
     }
 
+    pub fn tooManyFormatTypes(self: *Self) error{TooManyFormatTypes} {
+        self.logAt("the program interpolates more than 65536 different types", null);
+        return error.TooManyFormatTypes;
+    }
+
     fn logAt(self: *Self, message: []const u8, loc: ?Loc) void {
         if (loc) |known| return self.log(message, known);
         if (builtin.is_test) return;

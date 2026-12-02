@@ -6,7 +6,7 @@ end
 extern func ~unchecked_to_byte(value: int) -> byte
 extern func ~unchecked_to_int(value: float) -> int
 extern func to_float[T: int | byte | float](value: T) -> float
-extern func assert(cond: bool) -> void
+extern func assert(cond: bool, message: ?string = null) -> void
 extern func copy[T](value: T) -> T
 extern func spawn[T, E: error](body: func() -> E!T) -> Task[T, E]
 extern func await[T, E: error](task: Task[T, E]) -> E!T

@@ -1955,7 +1955,7 @@ The **prelude** is always available. Everything else is in the **standard librar
 
 | Function   | Signature                                         | Description                                                                          |
 | :--------- | :------------------------------------------------ | :----------------------------------------------------------------------------------- |
-| `assert`   | `assert(cond: bool) -> void`                      | Stops the program with an error if `cond` is false.                                  |
+| `assert`   | `assert(cond: bool, message: ?string = null) -> void` | Stops the program with an error if `cond` is false, including `message` when given.  |
 | `copy`     | `copy(value: T) -> T`                             | Returns a deep copy of an array, map, buffer, struct or union (see below).           |
 | `to_byte`  | `to_byte(value: int) -> ConversionError!byte`     | Converts an `int` or `byte` to `byte`; fails with `ConversionError.Overflow` outside `0..255`. |
 | `to_float` | `to_float(value: int \| byte \| float) -> float` | Converts an `int`, `byte` or `float` to `float`. Also takes a `T` whose type list only has `int`, `byte` and `float` (`[T: int \| float]`). |

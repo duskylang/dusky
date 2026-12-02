@@ -1,0 +1,65 @@
+import "std/buffer"
+import "std/http"
+import "std/net"
+
+func main() -> !void
+    assert(true, "should not fail")
+
+    let simple = http::test_request("/health")
+    assert(simple.method == "GET")
+    assert(simple.target == "/health")
+    assert(simple.path == "/health")
+    assert(simple.query == null)
+    assert(simple.remote_address.host == "127.0.0.1")
+    assert(simple.remote_address.port == 0)
+    assert((try simple.text()) == "")
+
+    let with_query = http::test_request("/users/ada%20lovelace?role=admin&page=2", headers = {"X-Token": "abc"})
+    assert(with_query.path == "/users/ada lovelace")
+    assert(with_query.query == "role=admin&page=2")
+    assert(with_query.query_param("role") == "admin")
+    assert(with_query.query_param("page") == "2")
+    assert(with_query.query_param("missing") == null)
+    assert(with_query.headers.get("x-token") == "abc")
+
+    let full_url = http::test_request("http://example.com/items?limit=5")
+    assert(full_url.path == "/items")
+    assert(full_url.query == "limit=5")
+    assert(full_url.query_param("limit") == "5")
+
+    let post = http::test_request(
+        "/users",
+        method = "POST",
+        headers = {"Content-Type": "application/json"},
+        body = http::Body(text = "{\"name\":\"ada\"}"),
+        remote_address = net::Address(host = "10.0.0.5", port = 4321),
+    )
+    assert(post.method == "POST")
+    assert(post.remote_address.host == "10.0.0.5")
+    assert(post.remote_address.port == 4321)
+    assert((try post.text()) == "{\"name\":\"ada\"}")
+    post.set_read_timeout(null)
+
+    let streamed = http::test_request("/stream", method = "POST", body = http::Body(text = "abcdef"))
+    let first = (try streamed.read_bytes(2)) orelse buffer::from_string("")
+    let second = (try streamed.read_bytes(10)) orelse buffer::from_string("")
+    let third = try streamed.read_bytes(4)
+    assert(buffer::equal(first, buffer::from_string("ab")))
+    assert(buffer::equal(second, buffer::from_string("cdef")))
+    assert(third == null)
+
+    let mut raw = buffer::from_string("hello")
+    let binary = http::test_request("/bin", method = "PUT", body = http::Body(bytes = raw))
+    try buffer::fill(raw, try to_byte(0), 0, 5)
+    assert((try binary.text()) == "hello")
+
+    let limited = http::test_request("/big", method = "POST", body = http::Body(text = "12345"), max_body = 4)
+    assert(text_error(limited) == http::HttpError.BodyTooLarge)
+end
+
+func text_error(req: http::Request) -> ?http::HttpError
+    let _ = req.text() catch e then
+        return e
+    end
+    return null
+end

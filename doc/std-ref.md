@@ -1519,6 +1519,8 @@ Here Ctrl+C lets the requests in flight finish, then `log.close()` writes what's
 
 The body is read only when the handler asks for it. `text` and `bytes` fail with `BodyTooLarge` past `max_body` bytes, and with `InvalidRequest` when the client sends a broken body.
 
+**Testing handlers.** `http::test_request(target, method = "GET", headers = {}, body = null, max_body = 1048576, remote_address = net::Address(host = "127.0.0.1", port = 0))` builds an in-memory `Request` so a handler can be called directly in tests without opening a socket. `target` splits `path` and `query` (percent-decoding `path`), and `body` accepts `http::Body(text = ...)` or `http::Body(bytes = ...)`, readable through `text()`, `bytes()` and `read_bytes(max)`.
+
 **Building responses.** A handler returns a `Response`, the same type `http::request` returns, usually made with one of these:
 
 | Function | Response |

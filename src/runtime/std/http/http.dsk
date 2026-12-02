@@ -429,6 +429,8 @@ struct Request
     ~keeps_alive: bool
     ~max_body: int
     ~expects_continue: bool
+    ~test_body: ?buffer = null
+    ~test_read: ?func(int) -> ?buffer = null
 
     func query_param(self: @, name: string) -> ?string
         if self.query: text then
@@ -450,6 +452,12 @@ struct Request
     end
 
     func bytes(self: @, timeout: ?time::Duration = null) -> HttpError!buffer
+        if self.test_body: data then
+            if self.max_body >= 0 and buffer::len(data) > self.max_body then
+                return HttpError.BodyTooLarge
+            end
+            return copy(data)
+        end
         if self.is_declared_too_large() then
             mark_request_body_too_large(self.stream_id)
             return HttpError.BodyTooLarge
@@ -461,6 +469,9 @@ struct Request
     end
 
     func read_bytes(self: @, max: int) -> io::IoError!?buffer
+        if self.test_read: read_chunk then
+            return read_chunk(max)
+        end
         if self.is_declared_too_large() then
             mark_request_body_too_large(self.stream_id)
             return io::IoError.Other
@@ -470,6 +481,9 @@ struct Request
     end
 
     func set_read_timeout(self: @, timeout: ?time::Duration) -> void
+        if self.stream_id < 0 then
+            return
+        end
         stream_set_read_timeout(self.stream_id, timeout_ms(timeout))
     end
 
@@ -1411,6 +1425,68 @@ end
 
 func ~response_with(code: int, content_type: string, body: buffer) -> Response
     return Response(status = code, reason = "", headers = Headers(items = [Header(name = "Content-Type", value = content_type)], lowered = ["content-type"]), body = body, url = "")
+end
+
+func test_request(target: string, method: string = "GET", headers: map[string, string] = {}, body: ?Body = null, max_body: int = 1048576, remote_address: net::Address = net::Address(host = "127.0.0.1", port = 0)) -> Request
+    let mut raw_path = target
+    let mut query: ?string = null
+    if string::starts_with(target, "/") then
+        let question = string::find(target, "?") orelse -1
+        if question >= 0 then
+            raw_path = string::slice(target, 0, question) catch target
+            query = string::slice(target, question + 1, string::len(target)) catch ""
+        end
+    elif target != "*" then
+        if parsed_test_url(target): absolute then
+            raw_path = absolute.path
+            query = absolute.query
+        else
+            let question = string::find(target, "?") orelse -1
+            if question >= 0 then
+                raw_path = string::slice(target, 0, question) catch target
+                query = string::slice(target, question + 1, string::len(target)) catch ""
+            end
+        end
+    end
+    let path = url::decode(raw_path) catch raw_path
+    let mut parsed_headers = Headers(items = [], lowered = [])
+    for headers: value, name do
+        parsed_headers.add(name, value)
+    end
+    let body_bytes = test_body_bytes(body)
+    let mut offset = 0
+    let read_chunk = func(max: int) -> ?buffer
+        if max <= 0 then
+            return buffer::from_string("")
+        end
+        let total = buffer::len(body_bytes)
+        if offset >= total then
+            return null
+        end
+        let remaining = total - offset
+        let take = if max < remaining then max else remaining end
+        let chunk = buffer::slice(body_bytes, offset, offset + take) catch buffer::from_string("")
+        offset = offset + take
+        return chunk
+    end
+    return Request(method = method, target = target, path = path, query = query, headers = parsed_headers, remote_address = remote_address, stream_id = -1, keeps_alive = false, max_body = max_body, expects_continue = false, test_body = body_bytes, test_read = read_chunk)
+end
+
+func ~parsed_test_url(target: string) -> ?url::Url
+    return url::parse(target) catch e then
+        return null
+    end
+end
+
+func ~test_body_bytes(body: ?Body) -> buffer
+    if body: payload then
+        when payload
+            text: text then return buffer::from_string(text) end
+            bytes: data then return copy(data) end
+            stream: _ then return buffer::from_string("") end
+        end
+    end
+    return buffer::from_string("")
 end
 
 func listen(host: string, port: int, cert: ?net::Certificate = null, max_body: int = 1048576, head_timeout: ?time::Duration = time::seconds(10), body_timeout: ?time::Duration = time::seconds(30), idle_timeout: ?time::Duration = time::seconds(30), backlog: int = 1024, max_connections: int = -1, write_timeout: ?time::Duration = time::seconds(30), compress: bool = true, compression_level: int = 6, stop_on_signal: bool = true, shutdown_timeout: ?time::Duration = time::seconds(10), reuse_port: bool = false) -> HttpError!Server

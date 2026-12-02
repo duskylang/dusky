@@ -1324,6 +1324,10 @@ test "http server: response compression (gzip when accepted, q-values, compressi
     try runCaseRuntimeError("http-compression-level.dsk", error.HttpInvalidCompressionLevel);
 }
 
+test "http: test_request builds in-memory Request values for handler tests" {
+    try runCase("http-test-request.dsk");
+}
+
 test "http server: routing, helpers, headers, failures, HEAD, keep-alive, raw and malformed requests, request bodies, limits, 100-continue, timeouts, shutdown" {
     try runCase("http-server.dsk");
 }
@@ -4719,6 +4723,7 @@ test "runtime error: call depth exceeded" {
 
 test "runtime error: a failed assert" {
     try runCaseRuntimeError("assert-failed.dsk", error.AssertionFailed);
+    try runCaseRuntimeError("assert-failed-message.dsk", error.AssertionFailed);
 }
 
 test "min" {

@@ -13,6 +13,25 @@ struct Loader
     load: func(int) -> LoadError!int
 end
 
+struct Job
+    run: func() -> LoadError!int
+end
+
+union Step
+    go: func() -> ParseError!int
+    stop: int
+end
+
+func make_empty() -> func() -> ParseError!int
+    return func() -> !int
+        return ParseError.Empty
+    end
+end
+
+func call(f: func() -> LoadError!int) -> int
+    return f() catch -1
+end
+
 func parse(n: int) -> ParseError!int
     if n == 0 then
         return ParseError.Empty
@@ -74,4 +93,42 @@ func main() -> void
 
     let loader = Loader(load = parse)
     assert(load_with(loader.load, 7) == 7)
+
+    assert((make_empty()() catch -1) == -1)
+
+    let job = Job(run = func() -> !int
+        return ParseError.BadDigit
+    end)
+    assert(call(job.run) == -1)
+
+    let jobs: []func() -> LoadError!int = [func() -> !int
+        return IoError.NotFound
+    end, func() -> !int
+        return 2
+    end]
+    assert(call(jobs[0]) == -1)
+    assert(call(jobs[1]) == 2)
+
+    let step = Step(go = func() -> !int
+        return ParseError.Empty
+    end)
+    when step
+        go: f then assert((f() catch -3) == -3) end
+        stop: _ then assert(false) end
+    end
+
+    let mut later: ?func() -> ParseError!int = null
+    later = func() -> !int
+        return 5
+    end
+    if later: f then
+        assert((f() catch 0) == 5)
+    end
+
+    assert(call(func() -> !int
+        let inner: func() -> ParseError!int = func() -> !int
+            return ParseError.Empty
+        end
+        return try inner()
+    end) == -1)
 end

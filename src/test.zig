@@ -1168,6 +1168,10 @@ test "sema error: a crypto::Hasher can't be built outside std/crypto" {
     try runCaseError("sema/crypto-hasher-private-state.dsk", error.CantBuildOutsideModule);
 }
 
+test "std/crypto: hash_password and verify_password (argon2id, bcrypt, hashes from other programs, options, invalid hashes, parallel logins)" {
+    try runCase("crypto-password.dsk");
+}
+
 test "compression: streamed Compressor and Decompressor (pieces of any size, flush, finish, gzip members, Finished, bad data, max across writes, slot reuse, many live streams)" {
     try runCase("compression-stream.dsk");
 }
@@ -5592,6 +5596,7 @@ test "builtins: each native error enum matches its error set, names and order" {
     try expectErrorEnumsMatchSets(stdSource("buffer"), @import("runtime/std/buffer/buffer_bindings.zig").error_sets);
     try expectErrorEnumsMatchSets(stdSource("compression"), @import("runtime/std/compression/compression_bindings.zig").error_sets);
     try expectErrorEnumsMatchSets(stdSource("encoding"), @import("runtime/std/encoding/encoding_bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(stdSource("crypto"), @import("runtime/std/crypto/crypto_bindings.zig").error_sets);
 }
 
 fn stdSource(path: []const u8) []const u8 {

@@ -352,6 +352,30 @@ io::println(encoding::to_hex(hasher.digest()))
 
 `digest()` doesn't end the hasher: it can keep taking data, and a later `digest()` covers everything added. A `Hasher` is an ordinary value: `copy(hasher)` gives an independent hasher with the same data so far (useful for digests of several messages that share a prefix), while `let other = hasher` refers to the same one.
 
+**Passwords.** Never store a password, or a plain hash of one: `hash_password` turns it into a slow, salted hash, and `verify_password` checks a password against it.
+
+| Function | Returns | Description |
+| :------- | :------ | :---------- |
+| `hash_password(password: T, algorithm: Password = Password.Argon2id, memory_cost: int = 19456, time_cost: int = 2, cost: int = 10)` | `CryptoError!string` | A new hash of `password`, with a random salt. |
+| `verify_password(password: T, hash: string)` | `CryptoError!bool` | Whether `password` is the one `hash` was made from. |
+
+```nim
+let stored = try crypto::hash_password(form.password)
+try db.execute_with("insert into users (name, password) values (:name, :password)", @(name = form.name, password = stored))
+
+if !try crypto::verify_password(form.password, user.password) then
+    return http::text("wrong name or password", status = 401)
+end
+```
+
+`algorithm` is a `crypto::Password`: `Argon2id` (the default, and the better choice for new programs) or `Bcrypt` (to match systems that already use it). The result is text that holds the algorithm, its settings, the salt and the hash (`$argon2id$v=19$m=19456,t=2,p=1$...` or `$2b$10$...`), so store it whole: `verify_password` reads everything it needs from it, and hashes made with other settings, or by other programs (argon2id, argon2i, argon2d, and bcrypt's `$2a$`, `$2b$`, `$2y$`), keep working. Hashing the same password twice gives different text, because the salt is new each time. A wrong password returns `false`; text that isn't a hash these algorithms can read fails with `InvalidHash`.
+
+The settings decide how long each hash takes, which is what makes guessing slow. For `Argon2id`, `memory_cost` is the memory each hash uses, in KiB (at least 8), and `time_cost` how many passes it makes over it (at least 1); the defaults are the minimum OWASP recommends, a few tens of milliseconds. For `Bcrypt`, `cost` goes from `4` to `31`, and each step doubles the time; `10` is the usual default. Settings outside these ranges, or that need more memory than the system can give, fail with `InvalidOptions`. The options of the algorithm not chosen are ignored. Bcrypt only reads the first 72 bytes of a password, so `hash_password` fails with `PasswordTooLong` for longer ones instead of silently ignoring the rest; `verify_password` reads the first 72 bytes, like other bcrypt programs.
+
+Hashing and verifying run on background threads (up to four): only the calling task waits, and other tasks keep running. Up to 1024 calls can wait for a thread; past that they fail with `Busy`. `verify_password` uses the settings written in the hash, so the hashes it checks must come from storage the program controls: a hash written by someone else can ask for any amount of time and memory.
+
+The module declares the error set `CryptoError` (`InvalidHash`, `InvalidOptions`, `PasswordTooLong`, `Busy`).
+
 ## std/encoding
 
 Writing bytes as text and reading them back, in hex or base64. Import with `import "std/encoding"`.

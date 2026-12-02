@@ -1,3 +1,10 @@
+error CryptoError
+    InvalidHash
+    InvalidOptions
+    PasswordTooLong
+    Busy
+end
+
 enum Hash
     Md5
     Sha1
@@ -6,9 +13,16 @@ enum Hash
     Sha512
 end
 
+enum Password
+    Argon2id
+    Bcrypt
+end
+
 extern func hash[T: string | buffer](data: T, algorithm: Hash) -> buffer
 extern func hmac[T: string | buffer, K: string | buffer](data: T, key: K, algorithm: Hash) -> buffer
 extern func equal[A: string | buffer, B: string | buffer](a: A, b: B) -> bool
+extern func hash_password[T: string | buffer](password: T, algorithm: Password = Password.Argon2id, memory_cost: int = 19456, time_cost: int = 2, cost: int = 10) -> CryptoError!string
+extern func verify_password[T: string | buffer](password: T, hash: string) -> CryptoError!bool
 
 struct Hasher
     ~algorithm: Hash

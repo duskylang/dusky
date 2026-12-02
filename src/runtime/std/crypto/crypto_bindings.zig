@@ -2,16 +2,28 @@ const std = @import("std");
 const v = @import("../../value.zig");
 const VM = @import("../../vm.zig").VM;
 const crypto = @import("crypto.zig");
+const PasswordJob = @import("password_job.zig").PasswordJob;
 const native = @import("../../native.zig");
 const Binding = native.Binding;
 const NativeResult = native.NativeResult;
 const ok = native.ok;
+const fail = native.fail;
 const bytesArg = native.bytesArg;
+const CryptoError = crypto.CryptoError;
+
+const argon2_min_memory_kib = 8;
+const bcrypt_min_cost = 4;
+const bcrypt_max_cost = 31;
+const bcrypt_max_password_length = 72;
+
+pub const error_sets = .{CryptoError};
 
 pub const bindings = native.BindingMap.initComptime(.{
     .{ "hash", Binding{ .native = &hash } },
     .{ "hmac", Binding{ .native = &hmac } },
     .{ "equal", Binding{ .native = &equal } },
+    .{ "hash_password", Binding{ .native = &hashPassword } },
+    .{ "verify_password", Binding{ .native = &verifyPassword } },
     .{ "hasher_state", Binding{ .native = &hasherState } },
     .{ "hmac_state", Binding{ .native = &hmacState } },
     .{ "hasher_update", Binding{ .native = &hasherUpdate } },
@@ -34,6 +46,48 @@ fn hmac(vm: *VM, args: []v.Value) anyerror!NativeResult {
 
 fn equal(_: *VM, args: []v.Value) anyerror!NativeResult {
     return ok(.{ .bool = crypto.isEqualInConstantTime(bytesArg(args, 0), bytesArg(args, 1)) });
+}
+
+fn hashPassword(vm: *VM, args: []v.Value) anyerror!NativeResult {
+    const algorithm: crypto.Password = @enumFromInt(args[1].int64);
+    const request = passwordRequest(algorithm, args[2].int64, args[3].int64, args[4].int64) orelse return fail(CryptoError.InvalidOptions);
+    const is_too_long_for_bcrypt = algorithm == .bcrypt and bytesArg(args, 0).len > bcrypt_max_password_length;
+    if (is_too_long_for_bcrypt) {
+        return fail(CryptoError.PasswordTooLong);
+    }
+    return startPasswordJob(vm, request, bytesArg(args, 0), "");
+}
+
+fn passwordRequest(algorithm: crypto.Password, memory_cost: i64, time_cost: i64, cost: i64) ?PasswordJob.Request {
+    switch (algorithm) {
+        .argon2id => {
+            const memory = std.math.cast(u32, memory_cost) orelse return null;
+            const passes = std.math.cast(u32, time_cost) orelse return null;
+            const are_valid = memory >= argon2_min_memory_kib and passes >= 1;
+            if (!are_valid) return null;
+            return .{ .hash_argon2id = .{ .t = passes, .m = memory, .p = 1 } };
+        },
+        .bcrypt => {
+            const is_valid = cost >= bcrypt_min_cost and cost <= bcrypt_max_cost;
+            if (!is_valid) return null;
+            return .{ .hash_bcrypt = @intCast(cost) };
+        },
+    }
+}
+
+fn verifyPassword(vm: *VM, args: []v.Value) anyerror!NativeResult {
+    return startPasswordJob(vm, .verify, bytesArg(args, 0), bytesArg(args, 1));
+}
+
+fn startPasswordJob(vm: *VM, request: PasswordJob.Request, password: []const u8, stored_hash: []const u8) anyerror!NativeResult {
+    const io = vm.io orelse return error.IoUnavailable;
+    const current = vm.running_task.?;
+    vm.event_loop.crypto.startJob(&vm.event_loop, &vm.scheduler, current, io, request, password, stored_hash) catch |failure| switch (failure) {
+        error.QueueFull, error.ShuttingDown => return fail(CryptoError.Busy),
+        else => return failure,
+    };
+    current.park();
+    return native.parked();
 }
 
 fn hasherState(vm: *VM, args: []v.Value) anyerror!NativeResult {

@@ -6,6 +6,10 @@ pub const max_digest_length = 64;
 
 pub const Hash = enum { md5, sha1, sha256, sha384, sha512 };
 
+pub const Password = enum { argon2id, bcrypt };
+
+pub const CryptoError = enum { InvalidHash, InvalidOptions, PasswordTooLong, Busy };
+
 pub fn HashType(comptime algorithm: Hash) type {
     return switch (algorithm) {
         .md5 => hash.Md5,

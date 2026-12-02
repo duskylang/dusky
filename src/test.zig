@@ -2796,6 +2796,10 @@ test "readable printing: names, quoted nested strings, cycles and depth" {
     try runCase("readable-printing.dsk");
 }
 
+test "std/uuid: v4 and v7 shapes, v7 timestamps, RFC 9562 examples, byte round trips and strict parsing" {
+    try runCase("uuid.dsk");
+}
+
 test "fmt: inspect shortens values and breaks them across lines" {
     try runCase("fmt-inspect.dsk");
 }
@@ -5622,6 +5626,7 @@ test "builtins: each native error enum matches its error set, names and order" {
     try expectErrorEnumsMatchSets(stdSource("encoding"), @import("runtime/std/encoding/encoding_bindings.zig").error_sets);
     try expectErrorEnumsMatchSets(stdSource("crypto"), @import("runtime/std/crypto/crypto_bindings.zig").error_sets);
     try expectErrorEnumsMatchSets(stdSource("fmt"), @import("runtime/std/fmt/fmt_bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(stdSource("uuid"), @import("runtime/std/uuid/uuid_bindings.zig").error_sets);
 }
 
 fn stdSource(path: []const u8) []const u8 {

@@ -26,6 +26,7 @@ Each module is imported with `import "std/<name>"` and used through its name (`i
 - [std/fs](#stdfs)
 - [std/net](#stdnet)
 - [std/url](#stdurl)
+- [std/uuid](#stduuid)
 - [std/http](#stdhttp)
 - [std/serialization](#stdserialization)
 - [std/json](#stdjson)
@@ -1442,6 +1443,39 @@ When a URL or a part of one comes from outside the program, these are the checks
 | `Invalid` | Not an absolute URL, an empty or invalid host, a user name and password, or a character that must be encoded |
 | `InvalidPort` | A port that isn't a number from `1` to `65535` |
 | `InvalidEncoding` | `decode` got a `%` without two hex digits after it, or bytes that aren't valid UTF-8 |
+
+## std/uuid
+
+Unique ids in the standard 36-character text form (`"0192f4a3-6c1e-7b52-9d3f-2a8e4c6b1f07"`), random (version 4) or ordered by creation time (version 7). Import with `import "std/uuid"`.
+
+| Function | Returns | Description |
+| :------- | :------ | :---------- |
+| `v4()` | `UuidError!string` | A random id: 122 bits from the system's secure random source. |
+| `v7()` | `UuidError!string` | An id that starts with the current Unix time in milliseconds, followed by 74 secure random bits. |
+| `is_valid(text: string)` | `bool` | Whether `text` is an id in the standard form. |
+| `to_bytes(text: string)` | `UuidError!buffer` | The id's 16 bytes. |
+| `from_bytes(data: buffer)` | `UuidError!string` | The text form of 16 bytes. |
+
+Ids are written in lowercase, as `8-4-4-4-12` hex digits separated by `-`. Ids from `v7` sort in creation order when compared as text or bytes, a millisecond at a time: two ids made in the same millisecond can sort either way. They suit database keys, where new rows land next to each other; they also show when the id was made, so use `v4` when that must stay hidden.
+
+Reading is strict: `is_valid` and `to_bytes` take exactly 36 characters, hex digits in either case with `-` at the four standard places, and nothing around them (no braces, no `urn:uuid:` prefix, no form without hyphens). Any hex digits are accepted, whatever version they claim, so the all-zero and all-`f` ids are valid too.
+
+```nim
+let id = try uuid::v7()
+let key = try uuid::to_bytes(id)
+assert(try uuid::from_bytes(key) == id)
+if !uuid::is_valid(text) then
+    return null
+end
+```
+
+The module declares the error set `UuidError`:
+
+| Variant | When |
+| :------ | :--- |
+| `InvalidUuid` | `to_bytes` with a character out of place: not a hex digit, or no `-` where one belongs |
+| `InvalidLength` | `to_bytes` with text that isn't 36 characters, or `from_bytes` with a buffer that isn't 16 bytes |
+| `EntropyUnavailable` | `v4` or `v7` when the system's secure random source failed or isn't available |
 
 ## std/http
 

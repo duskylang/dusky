@@ -1,0 +1,127 @@
+import "std/array"
+import "std/buffer"
+import "std/string"
+import "std/time"
+import "std/uuid"
+
+func failure_of_to_bytes(text: string) -> ?uuid::UuidError
+    let bytes = uuid::to_bytes(text) catch e then
+        return e
+    end
+    return null
+end
+
+func failure_of_from_bytes(data: buffer) -> ?uuid::UuidError
+    let text = uuid::from_bytes(data) catch e then
+        return e
+    end
+    return null
+end
+
+func check_shape(id: string, version: string) -> !void
+    assert(string::len(id) == 36)
+    assert(uuid::is_valid(id))
+    assert(id == string::lower(id))
+    let parts = string::split(id, "-")
+    assert(array::len(parts) == 5)
+    assert(string::len(parts[0]) == 8)
+    assert(string::len(parts[1]) == 4)
+    assert(string::len(parts[2]) == 4)
+    assert(string::len(parts[3]) == 4)
+    assert(string::len(parts[4]) == 12)
+    assert(string::starts_with(parts[2], version))
+    let variant = try string::slice(parts[3], 0, 1)
+    assert(variant == "8" or variant == "9" or variant == "a" or variant == "b")
+end
+
+func check_v4() -> !void
+    let first = try uuid::v4()
+    try check_shape(first, "4")
+    let mut seen: map[string, bool] = {}
+    let mut i = 0
+    for i < 1000 do
+        let id = try uuid::v4()
+        try check_shape(id, "4")
+        assert(seen[id] == null)
+        seen[id] = true
+        i = i + 1
+    end
+end
+
+func check_v7() -> !void
+    let before = time::to_unix_ms(time::now())
+    let id = try uuid::v7()
+    let after = time::to_unix_ms(time::now())
+    try check_shape(id, "7")
+    let bytes = try uuid::to_bytes(id)
+    let high = try buffer::read_u16(bytes, 0, buffer::Order.Big)
+    let low = try buffer::read_u32(bytes, 2, buffer::Order.Big)
+    let stamp = high * 4294967296 + low
+    assert(stamp >= before and stamp <= after)
+
+    let mut previous = try uuid::v7()
+    let mut i = 0
+    for i < 200 do
+        let next = try uuid::v7()
+        let previous_ms = string::slice(previous, 0, 13) catch return
+        let next_ms = string::slice(next, 0, 13) catch return
+        assert(string::compare(previous_ms, next_ms) <= 0)
+        assert(previous != next)
+        previous = next
+        i = i + 1
+    end
+end
+
+func check_rfc_examples() -> !void
+    let v4_example = "919108f7-52d1-4320-9bac-f847db4148a8"
+    let v7_example = "017f22e2-79b0-7cc3-98c4-dc0c0c07398f"
+    assert(uuid::is_valid(v4_example))
+    assert(uuid::is_valid(v7_example))
+    let bytes = try uuid::to_bytes(v7_example)
+    assert(buffer::len(bytes) == 16)
+    assert(bytes[0] == 1)
+    assert(bytes[1] == 127)
+    assert(bytes[15] == 143)
+    assert(try buffer::read_u16(bytes, 0, buffer::Order.Big) * 4294967296 + try buffer::read_u32(bytes, 2, buffer::Order.Big) == 1645557742000)
+    assert(try uuid::from_bytes(bytes) == v7_example)
+    assert(try uuid::from_bytes(try uuid::to_bytes(v4_example)) == v4_example)
+
+    let upper = "919108F7-52D1-4320-9BAC-F847DB4148A8"
+    assert(uuid::is_valid(upper))
+    assert(try uuid::from_bytes(try uuid::to_bytes(upper)) == v4_example)
+
+    let nil = "00000000-0000-0000-0000-000000000000"
+    assert(uuid::is_valid(nil))
+    assert(try uuid::from_bytes(try buffer::new(16)) == nil)
+    assert(uuid::is_valid("ffffffff-ffff-ffff-ffff-ffffffffffff"))
+end
+
+func check_strict_parsing() -> !void
+    assert(!uuid::is_valid(""))
+    assert(!uuid::is_valid("919108f752d143209bacf847db4148a8"))
+    assert(!uuid::is_valid("{919108f7-52d1-4320-9bac-f847db4148a8}"))
+    assert(!uuid::is_valid("urn:uuid:919108f7-52d1-4320-9bac-f847db4148a8"))
+    assert(!uuid::is_valid("919108f7-52d1-4320-9bac-f847db4148a"))
+    assert(!uuid::is_valid("919108f7-52d1-4320-9bac-f847db4148a8 "))
+    assert(!uuid::is_valid("919108f7_52d1-4320-9bac-f847db4148a8"))
+    assert(!uuid::is_valid("919108f7-52d14-320-9bac-f847db4148a8"))
+    assert(!uuid::is_valid("919108g7-52d1-4320-9bac-f847db4148a8"))
+    assert(!uuid::is_valid("919108f7-52d1-4320-9bac-f847db4148-8"))
+
+    assert(failure_of_to_bytes("") == uuid::UuidError.InvalidLength)
+    assert(failure_of_to_bytes("919108f752d143209bacf847db4148a8") == uuid::UuidError.InvalidLength)
+    assert(failure_of_to_bytes("919108g7-52d1-4320-9bac-f847db4148a8") == uuid::UuidError.InvalidUuid)
+    assert(failure_of_to_bytes("919108f7-52d14-320-9bac-f847db4148a8") == uuid::UuidError.InvalidUuid)
+    assert(failure_of_to_bytes("919108f7-52d1-4320-9bac-f847db4148a8") == null)
+
+    assert(failure_of_from_bytes(try buffer::new(0)) == uuid::UuidError.InvalidLength)
+    assert(failure_of_from_bytes(try buffer::new(15)) == uuid::UuidError.InvalidLength)
+    assert(failure_of_from_bytes(try buffer::new(17)) == uuid::UuidError.InvalidLength)
+end
+
+func main() -> !void
+    try check_v4()
+    try check_v7()
+    try check_rfc_examples()
+    try check_strict_parsing()
+end

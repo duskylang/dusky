@@ -1,0 +1,11 @@
+error UuidError
+    InvalidUuid
+    InvalidLength
+    EntropyUnavailable
+end
+
+extern func v4() -> UuidError!string
+extern func v7() -> UuidError!string
+extern func is_valid(text: string) -> bool
+extern func to_bytes(text: string) -> UuidError!buffer
+extern func from_bytes(data: buffer) -> UuidError!string

@@ -677,17 +677,29 @@ pub const SemaAnalyzer = struct {
     }
 
     fn canCoerceFuncType(self: *Self, from: tt.FuncType, to: tt.FuncType, loc: err.Loc) CompileError!bool {
-        if (from.params.len != to.params.len) return false;
+        if (from.params.len != to.params.len) {
+            return false;
+        }
         for (from.params, to.params) |from_param, to_param| {
             const is_same_param = from_param.type_id == to_param.type_id and from_param.is_mut == to_param.is_mut;
-            if (!is_same_param) return false;
+            if (!is_same_param) {
+                return false;
+            }
         }
-        if (from.return_type_id == to.return_type_id) return true;
+        if (from.return_type_id == to.return_type_id) {
+            return true;
+        }
         const from_return = self.type_table.getTypePtrById(from.return_type_id).kind;
         const to_return = self.type_table.getTypePtrById(to.return_type_id).kind;
-        const are_both_failing = from_return == .error_union and to_return == .error_union;
-        if (!are_both_failing) return false;
-        if (from_return.error_union.payload != to_return.error_union.payload) return false;
+        if (to_return != .error_union) {
+            return false;
+        }
+        if (from_return != .error_union) {
+            return from.return_type_id == to_return.error_union.payload;
+        }
+        if (from_return.error_union.payload != to_return.error_union.payload) {
+            return false;
+        }
         return self.canCoerce(from_return.error_union.error_set, to_return.error_union.error_set, loc);
     }
 
@@ -2230,7 +2242,7 @@ pub const SemaAnalyzer = struct {
                 has_lambda_args = true;
                 continue;
             }
-            const value = try self.evalSlotArgument(annotation, slots, arg_exp);
+            const value = inferred_values.get(arg_exp) orelse try self.evalSlotArgument(annotation, slots, arg_exp);
             try inferred_values.put(self.allocator, arg_exp, value);
             try self.inferSlots(annotation, value.type_id, slots, bindings, arg_exp.loc);
         }
@@ -3128,12 +3140,12 @@ pub const SemaAnalyzer = struct {
             is_void = metadata.return_type_id == self.type_table.getPrimitive(.void);
             needs_mut_self = metadata.params.len > 0 and metadata.params[0].is_mut;
         } else if (self.genericMethodOf(base_type, member_name)) |generic_index| {
-            const def = self.generic_functions.items[generic_index].func_stmt.def;
+            const generic = self.generic_functions.items[generic_index];
+            const def = generic.func_stmt.def;
             if (def.return_type) |ret| {
                 is_void = ret.type == .primitive and std.mem.eql(u8, ret.type.primitive, "void") and !ret.is_nullable;
             }
-            const owner_name = self.definedTypeName(base_type);
-            needs_mut_self = isSelfParam(def, owner_name) and def.params[0].is_mut;
+            needs_mut_self = try self.genericMethodTakesSelf(generic, base_type) and def.params[0].is_mut;
         } else {
             const base_ptr = self.type_table.getTypePtrById(base_type);
             if (base_ptr.kind == .@"struct") {
@@ -5545,20 +5557,22 @@ pub const SemaAnalyzer = struct {
             .indexed => |indexed| if (indexed.is_bracket or indexed.index.data != .identifier) {
                 callee = try self.evalCallee(fn_call.target);
             } else {
-                const target = try self.evalExp(indexed.target);
-                try self.ensureStructMembers(target.type_id);
                 const fn_name = indexed.index.data.identifier;
-                if (self.genericMethodOf(target.type_id, fn_name)) |index| {
+                const static_owner = try self.resolveStaticCallOwner(indexed.target, fn_name, fn_call, expected_type, exp.loc, &inferred_values);
+                const target: ?*ir.Value = if (static_owner != null) null else try self.evalExp(indexed.target);
+                const owner_type_id = static_owner orelse target.?.type_id;
+                try self.ensureStructMembers(owner_type_id);
+                if (self.genericMethodOf(owner_type_id, fn_name)) |index| {
                     const generic = self.generic_functions.items[index];
-                    try self.checkMemberVisible(target.type_id, fn_name, generic.func_stmt.is_file_only, exp.loc);
-                    const takes_self = isSelfParam(generic.func_stmt.def, self.definedTypeName(target.type_id)) and self.shouldAutoBindSelf(target);
+                    try self.checkMemberVisible(owner_type_id, fn_name, generic.func_stmt.is_file_only, exp.loc);
+                    const takes_self = target != null and try self.genericMethodTakesSelf(generic, owner_type_id) and self.shouldAutoBindSelf(target.?);
                     const copy_symbol = try self.callGenericFunction(index, fn_call, @intFromBool(takes_self), expected_type, exp.loc, &inferred_values);
                     const fn_metadata = self.type_table.getTypePtrById(copy_symbol.type_id).kind.function;
                     if (takes_self) {
                         if (fn_metadata.params[0].is_mut) {
                             try self.ensureMutable(indexed.target);
                         }
-                        try fn_call_arguments_values.append(self.allocator, target);
+                        try fn_call_arguments_values.append(self.allocator, target.?);
                     }
                     params = fn_metadata.params;
                     return_type = fn_metadata.return_type_id;
@@ -5568,29 +5582,29 @@ pub const SemaAnalyzer = struct {
                 }
                 if (fn_call.type_arguments.len > 0) {
                     const is_bracket_index = exp.data.fn_call.target.data == .indexed;
-                    if (is_bracket_index) {
+                    if (is_bracket_index and target != null) {
                         callee = try self.evalCallee(exp.data.fn_call.target);
                         break :resolve;
                     }
                     return self.err_reporter.wrongSlotCount(fn_name, 0, fn_call.type_arguments.len, exp.loc);
                 }
-                if (self.methodTypeOf(target.type_id, fn_name) == null) {
-                    try self.ensureStructFields(target.type_id);
-                    if (try self.fieldCallee(fn_call.target, target)) |field| {
+                if (self.methodTypeOf(owner_type_id, fn_name) == null and target != null) {
+                    try self.ensureStructFields(owner_type_id);
+                    if (try self.fieldCallee(fn_call.target, target.?)) |field| {
                         callee = field;
                         break :resolve;
                     }
                 }
-                const fn_type_id = try self.methodOrError(target.type_id, fn_name, exp.loc);
-                try self.checkMemberVisible(target.type_id, fn_name, self.file_only_methods.contains(fn_type_id), exp.loc);
+                const fn_type_id = try self.methodOrError(owner_type_id, fn_name, exp.loc);
+                try self.checkMemberVisible(owner_type_id, fn_name, self.file_only_methods.contains(fn_type_id), exp.loc);
                 const fn_metadata = self.type_table.getTypePtrById(fn_type_id).kind.function;
-                const is_slot = self.type_table.getTypePtrById(target.type_id).kind == .slot;
-                const takes_self = is_slot or (fn_metadata.params.len > 0 and target.type_id == fn_metadata.params[0].type_id);
-                if (takes_self and self.shouldAutoBindSelf(target)) {
+                const is_slot = self.type_table.getTypePtrById(owner_type_id).kind == .slot;
+                const takes_self = is_slot or (fn_metadata.params.len > 0 and owner_type_id == fn_metadata.params[0].type_id);
+                if (takes_self and target != null and self.shouldAutoBindSelf(target.?)) {
                     if (fn_metadata.params[0].is_mut) {
                         try self.ensureMutable(indexed.target);
                     }
-                    try fn_call_arguments_values.append(self.allocator, target);
+                    try fn_call_arguments_values.append(self.allocator, target.?);
                 }
                 params = fn_metadata.params;
                 return_type = fn_metadata.return_type_id;
@@ -5714,6 +5728,108 @@ pub const SemaAnalyzer = struct {
                 .type_id = return_type,
             },
         );
+    }
+
+    fn genericMethodTakesSelf(self: *Self, generic: GenericFunction, owner_type_id: tt.TypeId) CompileError!bool {
+        const def = generic.func_stmt.def;
+        if (def.params.len == 0) {
+            return false;
+        }
+        const annotation = def.params[0].type_annotation orelse return false;
+        if (annotation.is_nullable) {
+            return false;
+        }
+        if (annotation.type == .type_self) {
+            return true;
+        }
+        if (annotation.type != .@"struct") {
+            return false;
+        }
+        if (mentionsSlot(annotation, generic.func_stmt.slots)) {
+            return false;
+        }
+        const saved_module = self.enterModuleContext(generic.module);
+        defer self.exitModuleContext(saved_module);
+        const saved_table = try self.enterSlotScope(generic.outer_slots, generic.outer_args);
+        defer self.scope.symbol_table = saved_table;
+        const first_param_type = try self.resolveTypeAnnotation(annotation, owner_type_id);
+        return first_param_type == owner_type_id;
+    }
+
+    fn resolveStaticCallOwner(
+        self: *Self,
+        target_exp: *const ast.ExpNode,
+        fn_name: []const u8,
+        fn_call: ast.FnCall,
+        expected_type: ?tt.TypeId,
+        loc: err.Loc,
+        inferred_values: *std.AutoHashMapUnmanaged(*const ast.ExpNode, *ir.Value),
+    ) CompileError!?tt.TypeId {
+        if (try self.resolveStaticTypeTarget(target_exp)) |owner_type_id| {
+            return owner_type_id;
+        }
+        const generic_index = self.genericTypeIndexOf(target_exp) orelse return null;
+        return try self.inferGenericTypeForCall(generic_index, fn_name, fn_call, expected_type, loc, inferred_values);
+    }
+
+    fn inferGenericTypeForCall(
+        self: *Self,
+        generic_type_index: usize,
+        member_name: []const u8,
+        fn_call: ast.FnCall,
+        expected_type: ?tt.TypeId,
+        loc: err.Loc,
+        inferred_values: *std.AutoHashMapUnmanaged(*const ast.ExpNode, *ir.Value),
+    ) CompileError!tt.TypeId {
+        const generic = self.generic_types.items[generic_type_index];
+        const funcs = switch (generic.def) {
+            .@"struct" => |s| s.funcs,
+            .@"union" => |u| u.funcs,
+        };
+        const method_stmt: ast.FuncStmt = for (funcs) |func_node| {
+            if (std.mem.eql(u8, func_node.data.func.identifier, member_name)) {
+                break func_node.data.func;
+            }
+        } else {
+            const opaque_copy = generic.opaque_copy orelse @panic("inferGenericTypeForCall: generic type has no opaque copy");
+            return opaque_copy.kind.defined_type.blueprint_type_id;
+        };
+
+        const bindings = try self.allocator.alloc(?tt.TypeId, generic.slots.len);
+        @memset(bindings, null);
+
+        const param_names = try self.allocator.alloc([]const u8, method_stmt.def.params.len);
+        for (method_stmt.def.params, param_names) |param, *name| {
+            name.* = param.identifier;
+        }
+        const matched = try self.matchArguments(fn_call.arguments, param_names, 0);
+        for (method_stmt.def.params, 0..) |param, param_index| {
+            const annotation = param.type_annotation orelse continue;
+            const is_self_or_slot = annotation.type == .type_self or mentionsSlot(annotation, generic.slots);
+            const is_already_bound = annotation.type != .type_self and areMentionedSlotsBound(annotation, generic.slots, bindings);
+            const should_skip = !is_self_or_slot or is_already_bound or mentionsSlot(annotation, method_stmt.slots);
+            if (should_skip) continue;
+            const arg_exp = matched[param_index] orelse continue;
+            if (arg_exp.data == .lambda) continue;
+            const value = try self.evalExpExpecting(arg_exp, null);
+            try inferred_values.put(self.allocator, arg_exp, value);
+            try self.inferGenericTypeMethodSlots(annotation, value.type_id, generic_type_index, generic.slots, bindings, arg_exp.loc);
+        }
+
+        if (expected_type) |expected| {
+            if (method_stmt.def.return_type) |return_annotation| {
+                const return_type = self.type_table.getTypePtrById(expected);
+                const expected_return = if (return_type.kind == .error_union) return_type.kind.error_union.payload else expected;
+                try self.inferGenericTypeMethodSlots(return_annotation, expected_return, generic_type_index, generic.slots, bindings, loc);
+            }
+        }
+
+        const args = try self.allocator.alloc(tt.TypeId, bindings.len);
+        for (bindings, generic.slots, 0..) |binding, slot, slot_index| {
+            args[slot_index] = binding orelse return self.err_reporter.cantInferSlot(slot.identifier, generic.identifier, loc);
+        }
+        const copy_symbol = try self.instantiateGenericType(generic_type_index, args, loc);
+        return copy_symbol.kind.defined_type.blueprint_type_id;
     }
 
     fn resolveCallTypeArguments(self: *Self, original: ast.FnCall, loc: err.Loc) CompileError!ast.FnCall {
@@ -9374,25 +9490,6 @@ const GenericFunction = struct {
     outer_args: []const tt.TypeId = &.{},
     copies: std.ArrayList(GenericCopy) = .empty,
 };
-
-fn isSelfParam(fn_def: ast.FnDef, owner_name: ?[]const u8) bool {
-    if (fn_def.params.len == 0) {
-        return false;
-    }
-    const annotation = fn_def.params[0].type_annotation orelse return false;
-    if (annotation.is_nullable) {
-        return false;
-    }
-    if (annotation.type == .type_self) {
-        return true;
-    }
-    if (owner_name) |name| {
-        if (annotation.type == .@"struct") {
-            return std.mem.eql(u8, annotation.type.@"struct", name);
-        }
-    }
-    return false;
-}
 
 fn isAnyMemberAccess(exp: *const ast.ExpNode) bool {
     if (exp.data != .indexed) {

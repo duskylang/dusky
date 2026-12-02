@@ -17,7 +17,7 @@
 - Comparing a map read (`m[k] == null`, `m[k] == 3`, `m[k] != Color.Red`) or matching it with `when m[k]` no longer allocates when the map holds `int`, `float`, `bool`, `byte` or enum values
 - Schemas take `omit_null = true` (`schema Api(case = "snake", omit_null = true)`), which leaves out every nullable field that is `null` when writing, so nullable fields don't each need the `omit_null` rule
 - A function that infers its errors (`-> !T`) can't be used as a value (`let f = parse`, a parameter typed `func() -> ParseError!int`), since its errors aren't known yet: name its error set instead (`InferredErrorsAsValue`). Passing it to an error slot (`server.serve(route)`, a generic `func() -> E!T` parameter, field or union variant) still works
-- A function value fits a function type with a larger error set when its parameters and payload type are the same: a lambda `func() -> !int` that returns only `ParseError.Empty` can be passed as a `func() -> ParseError!int`, and a `func() -> ParseError!int` can be stored as a `func() -> LoadError!int` when `LoadError` includes `ParseError`
+- A function value fits a function type with a larger error set when its parameters and payload type are the same: a non-failing function (`func() -> int` or `func() -> none!int`), a lambda `func() -> !int` that returns only `ParseError.Empty`, or a `func() -> ParseError!int` can be passed or stored where `func() -> LoadError!int` is expected when `LoadError` includes `ParseError`
 - Type mismatches show the errors a lambda infers instead of a bare `!`: `found 'func(string) -> (ConversionError.Invalid | ConversionError.Overflow)!int'` instead of `found 'func(string) -> !int'`
 - `json::decode[T]` and `json::decode[ApiResponse[T]]` (as well as `json::encode` on generic wrappers and anonymous structs with type slots) now work inside generic functions and generic struct methods, deferring serializability checks until the concrete type is known
 - `orelse` and `catch` take `return`, `break` and `continue` as their fallback, to unwrap a value or leave when it's `null` or the call fails: `let n = name orelse return "nobody"`, `let v = item orelse continue`, `let n = string::to_int(text) catch return 0`
@@ -31,6 +31,8 @@
 - A TLS connection that ends in the middle of a record fails the read with `UnexpectedEnd` instead of returning the data before it as if it were complete
 - HTTP server handlers returning an informational status (`100–199`) are now rejected as invalid responses (`500`) instead of being sent as final responses on a kept-alive connection, and the default failure logger replaces control characters in `request.path` with `?`
 - TLS client handshakes now reject an empty host string instead of passing it to certificate verification
+- Generic instance methods on structs (including generic structs and `mut self`) now bind `self` implicitly and infer method type parameters from function-typed arguments
+- Static methods on generic structs now work with explicit type arguments (`Tree[int].new()`) or inferred from arguments and the expected type (`let t: Tree[int] = Tree.new()`), and uninferrable calls on bare generic types report `CantInferSlot` instead of panicking in codegen
 
 ## v0.17 - Fujiwara
 

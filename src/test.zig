@@ -6177,3 +6177,17 @@ test "http reader: decodeBody clamps output room to limit" {
     try reader.decodeBody(250);
     try testing.expectEqual(@as(usize, 250), reader.pendingBody().len);
 }
+
+test "generics: instance methods with own type params bind self and infer from function args" {
+    try runCase("generics-instance-methods.dsk");
+}
+
+test "generics: static methods on generic structs with explicit or inferred type args" {
+    try runCase("generics-static-methods.dsk");
+    try runCaseError("sema/generic-static-method-uninferrable.dsk", error.CantInferSlot);
+}
+
+test "func-type: non-failing and none!T functions coerce to E!T function types" {
+    try runCase("func-type-nonfailing-coercion.dsk");
+    try runCaseError("sema/func-type-failing-to-nonfailing.dsk", error.InvalidType);
+}

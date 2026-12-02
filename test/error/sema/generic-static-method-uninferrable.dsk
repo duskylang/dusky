@@ -1,0 +1,11 @@
+struct Tree[H]
+    items: []H
+
+    func new[T]() -> Tree[T]
+        return Tree[T](items = [])
+    end
+end
+
+func main() -> void
+    let _ = Tree.new[int]()
+end

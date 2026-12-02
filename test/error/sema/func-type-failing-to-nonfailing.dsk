@@ -1,0 +1,18 @@
+error AppError
+    failed
+end
+
+func failing_handler(x: int) -> AppError!string
+    if x == 0 then
+        return AppError.failed
+    end
+    return "ok"
+end
+
+func take_plain(h: func(int) -> string) -> string
+    return h(1)
+end
+
+func main() -> void
+    let _ = take_plain(failing_handler)
+end

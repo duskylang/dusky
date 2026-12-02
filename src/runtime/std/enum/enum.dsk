@@ -1,0 +1,5 @@
+extern func to_int[T](value: T) -> int
+extern func name[T](value: T) -> string
+extern func from_int[T](value: int) -> ConversionError!T
+extern func from_name[T](text: string) -> ConversionError!T
+extern func ~unchecked_from_int[T](value: int) -> T

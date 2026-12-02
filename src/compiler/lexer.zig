@@ -80,7 +80,7 @@ pub const Lexer = struct {
             }
         }
         const keyword_tag = keywords.get(name) orelse return true;
-        return keyword_tag == .string_kw or keyword_tag == .buffer_kw;
+        return keyword_tag == .string_kw or keyword_tag == .buffer_kw or keyword_tag == .enum_kw;
     }
 
     pub fn list(self: *Self) err.CompileError!std.ArrayList(Token) {

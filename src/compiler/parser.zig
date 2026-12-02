@@ -215,7 +215,9 @@ pub const Parser = struct {
             },
             .func_kw => {
                 const is_lambda_branch = self.branch_depth > 0 and self.peekNext().tag == .l_paren;
-                if (is_lambda_branch) return self.parseIdentifierStmt();
+                if (is_lambda_branch) {
+                    return self.parseIdentifierStmt();
+                }
                 const func_stmt_value = try self.parseFuncStmt();
                 return ast.StatementNode{
                     .data = .{ .func = func_stmt_value },
@@ -237,6 +239,9 @@ pub const Parser = struct {
                 };
             },
             .enum_kw => {
+                if (self.peekNext().tag == .double_colon) {
+                    return self.parseIdentifierStmt();
+                }
                 const enum_stmt_value = try self.parseEnumStmt();
                 return ast.StatementNode{
                     .data = .{ .@"enum" = enum_stmt_value },
@@ -306,7 +311,8 @@ pub const Parser = struct {
                 self.walk();
                 const next = self.peekCurrent();
                 const can_defer = switch (next.tag) {
-                    .defer_kw, .errdefer_kw, .return_kw, .break_kw, .continue_kw, .let_kw, .func_kw, .extern_kw, .struct_kw, .enum_kw, .union_kw, .error_kw, .schema_kw, .trait_kw, .import_kw, .end_kw, .eof => false,
+                    .enum_kw => self.peekNext().tag == .double_colon,
+                    .defer_kw, .errdefer_kw, .return_kw, .break_kw, .continue_kw, .let_kw, .func_kw, .extern_kw, .struct_kw, .union_kw, .error_kw, .schema_kw, .trait_kw, .import_kw, .end_kw, .eof => false,
                     else => true,
                 };
                 if (!can_defer) {
@@ -328,7 +334,10 @@ pub const Parser = struct {
                 return self.err_reporter.invalidSyntax("unexpected keyword", tk);
             },
             else => {
-                if (self.branch_depth > 0 and self.canStartExpression(tk.tag)) return self.parseIdentifierStmt();
+                const is_branch_expression = self.branch_depth > 0 and self.canStartExpression();
+                if (is_branch_expression) {
+                    return self.parseIdentifierStmt();
+                }
                 return self.err_reporter.invalidSyntax("let, if, for, return ...", tk);
             },
         }
@@ -1378,7 +1387,11 @@ pub const Parser = struct {
         return args.toOwnedSlice(self.allocator);
     }
 
-    fn canStartExpression(_: *Self, tag: Tag) bool {
+    fn canStartExpression(self: *Self) bool {
+        const tag = self.peekCurrent().tag;
+        if (tag == .enum_kw) {
+            return self.peekNext().tag == .double_colon;
+        }
         return switch (tag) {
             .identifier,
             .int_literal,
@@ -1410,7 +1423,7 @@ pub const Parser = struct {
         self.walk();
         const cur_tk = self.peekCurrent();
 
-        if (cur_tk.tag == .eof or !self.canStartExpression(cur_tk.tag)) {
+        if (cur_tk.tag == .eof or !self.canStartExpression()) {
             return ast.ReturnStmt{ .exp = null };
         }
 
@@ -1501,7 +1514,7 @@ pub const Parser = struct {
             .return_kw => {
                 self.walk();
                 const next = self.peekCurrent();
-                const has_value = self.canStartExpression(next.tag) and self.areOnSameLine(tk, next);
+                const has_value = self.canStartExpression() and self.areOnSameLine(tk, next);
                 const value = if (has_value) try self.parseExp(0) else null;
                 statement.* = .{
                     .data = .{ .@"return" = .{ .exp = value } },
@@ -1785,7 +1798,7 @@ pub const Parser = struct {
                     .loc = tk.loc,
                 });
             },
-            .string_kw, .buffer_kw => {
+            .string_kw, .buffer_kw, .enum_kw => {
                 if (self.peekCurrent().tag != .double_colon) {
                     return self.err_reporter.invalidSyntax("valid expression", tk);
                 }

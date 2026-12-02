@@ -511,6 +511,11 @@ pub const CompileErrorReporter = struct {
         return error.CantCompare;
     }
 
+    pub fn notAnEnum(self: *Self, function: []const u8, type_name: []const u8, loc: Loc) CompileError {
+        self.log(try allocPrint(self.allocator, "enum::{s} takes an enum, found '{s}'", .{ function, type_name }), loc);
+        return error.NotAnEnum;
+    }
+
     pub fn unawaitedTaskCanFail(self: *Self, loc: Loc) CompileError {
         self.log("this task's result isn't used, so it can't fail: handle its errors inside it with catch", loc);
         return error.UnawaitedTaskCanFail;
@@ -1276,6 +1281,7 @@ pub const CompileError = error{
     ModuleNotImported,
     SlotResultDiffers,
     TypeDoesntFitSlot,
+    NotAnEnum,
     InvalidTypeListMember,
     TraitRefersToItself,
     TraitUsedAsType,

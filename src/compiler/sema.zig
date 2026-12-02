@@ -84,6 +84,11 @@ pub const SemaAnalyzer = struct {
     derived_names: std.AutoHashMapUnmanaged(DerivedKey, []const u8) = .empty,
     derived_functions: std.AutoHashMapUnmanaged(DerivedKey, usize) = .empty,
     derived_type_names: std.AutoHashMapUnmanaged(tt.TypeId, []const u8) = .empty,
+    enum_module: ?*ModuleScope = null,
+    enum_conversion_by_uid: std.AutoHashMapUnmanaged(usize, native.EnumConversion) = .empty,
+    enum_conversion_by_generic: std.AutoHashMapUnmanaged(usize, native.EnumConversion) = .empty,
+    enum_functions: std.AutoHashMapUnmanaged(EnumFunctionKey, usize) = .empty,
+    enum_type_names: std.AutoHashMapUnmanaged(tt.TypeId, []const u8) = .empty,
     loaded_modules: []const *ModuleScope = &.{},
     schemas: std.ArrayList(SchemaEntry) = .empty,
     default_schema_type: ?tt.TypeId = null,
@@ -140,6 +145,9 @@ pub const SemaAnalyzer = struct {
             root_table.module = module_scopes[i];
             if (std.mem.eql(u8, module.path, "std/serialization")) {
                 self.serialization_module = module_scopes[i];
+            }
+            if (std.mem.eql(u8, module.path, "std/enum")) {
+                self.enum_module = module_scopes[i];
             }
             _ = self.enterModuleContext(module_scopes[i]);
             self.scope.symbol_table = root_table;
@@ -264,6 +272,13 @@ pub const SemaAnalyzer = struct {
                 try self.serialization_operation_by_uid.put(self.allocator, symbol.uid, binding.serialization);
                 if (symbol.kind == .generic_function) {
                     try self.serialization_operation_by_generic.put(self.allocator, symbol.kind.generic_function, binding.serialization);
+                }
+                continue;
+            }
+            if (binding == .enum_conversion) {
+                try self.enum_conversion_by_uid.put(self.allocator, symbol.uid, binding.enum_conversion);
+                if (symbol.kind == .generic_function) {
+                    try self.enum_conversion_by_generic.put(self.allocator, symbol.kind.generic_function, binding.enum_conversion);
                 }
                 continue;
             }
@@ -2270,6 +2285,11 @@ pub const SemaAnalyzer = struct {
         if (self.serialization_operation_by_generic.get(index)) |operation| {
             if (!self.containsSlot(args)) {
                 return self.instantiateDerivedFunction(operation, args, loc);
+            }
+        }
+        if (self.enum_conversion_by_generic.get(index)) |conversion| {
+            if (!self.containsSlot(args)) {
+                return self.instantiateEnumFunction(conversion, args[0], loc);
             }
         }
         return self.instantiateGenericFunction(index, args, loc);
@@ -5465,6 +5485,13 @@ pub const SemaAnalyzer = struct {
                     }
                 }
 
+                if (self.enum_conversion_by_uid.get(symbol.uid)) |conversion| {
+                    const is_retype = conversion == .to_int or conversion == .unchecked_from_int;
+                    if (is_retype and fn_call.arguments.len == 1) {
+                        return self.evalEnumRetype(conversion, fn_call);
+                    }
+                }
+
                 if (self.intrinsic_by_uid.get(symbol.uid)) |intrinsic| {
                     if (try self.evalIntrinsicCall(intrinsic, symbol, fn_call)) |value| {
                         return value;
@@ -6035,6 +6062,131 @@ pub const SemaAnalyzer = struct {
         _ = try self.derivedFunctionName(key, loc);
         const index = self.derived_functions.get(key) orelse @panic("instantiateDerivedFunction: derived function wasn't registered");
         return self.instantiateGenericFunction(index, args[1..2], loc);
+    }
+
+    fn evalEnumRetype(self: *Self, conversion: native.EnumConversion, fn_call: ast.FnCall) CompileError!*ir.Value {
+        const argument = fn_call.arguments[0].exp;
+        if (conversion == .unchecked_from_int) {
+            const enum_type = try self.resolveTypeAnnotation(fn_call.type_arguments[0], null);
+            const number = try self.evalExpExpecting(argument, self.type_table.getPrimitive(.int));
+            return self.retypedValue(number, enum_type);
+        }
+        const value = try self.evalExp(argument);
+        if (!self.typeContainsSlot(value.type_id)) {
+            try self.checkIsEnum("to_int", value.type_id, argument.loc);
+        }
+        return self.retypedValue(value, self.type_table.getPrimitive(.int));
+    }
+
+    fn retypedValue(self: *Self, value: *ir.Value, type_id: tt.TypeId) CompileError!*ir.Value {
+        const retyped = try ir.Value.init(self.allocator, value.*);
+        retyped.type_id = type_id;
+        return retyped;
+    }
+
+    fn checkIsEnum(self: *Self, function: []const u8, type_id: tt.TypeId, loc: err.Loc) CompileError!void {
+        const type_ptr = self.type_table.getTypePtrById(type_id);
+        const is_plain_enum = !type_ptr.is_nullable and type_ptr.kind == .@"enum" and type_ptr.kind.@"enum".error_set == null;
+        if (is_plain_enum) return;
+        return self.err_reporter.notAnEnum(function, try self.type_table.name(type_id, self.allocator), loc);
+    }
+
+    fn instantiateEnumFunction(self: *Self, conversion: native.EnumConversion, enum_type: tt.TypeId, loc: err.Loc) CompileError!Symbol {
+        try self.checkIsEnum(@tagName(conversion), enum_type, loc);
+        const key = EnumFunctionKey{ .conversion = conversion, .type_id = enum_type };
+        const index = self.enum_functions.get(key) orelse blk: {
+            const source = try self.enumFunctionSource(key);
+            const registered = try self.registerEnumFunction(source);
+            try self.enum_functions.put(self.allocator, key, registered);
+            break :blk registered;
+        };
+        return self.instantiateGenericFunction(index, &.{}, loc);
+    }
+
+    fn enumFunctionSource(self: *Self, key: EnumFunctionKey) CompileError![]const u8 {
+        const enumeration = self.type_table.getTypePtrById(key.type_id).kind.@"enum";
+        const type_name = try self.enumTypeName(key.type_id);
+        const name = try allocPrint(self.allocator, "enum_{s}_{d}", .{ @tagName(key.conversion), self.enum_functions.count() });
+        var out: std.ArrayList(u8) = .empty;
+        var written_values: std.AutoHashMapUnmanaged(i64, void) = .empty;
+        switch (key.conversion) {
+            .name => {
+                try self.emit(&out, "func {s}(value: {s}) -> string\n", .{ name, type_name });
+                for (enumeration.variants_in_order) |variant| {
+                    const number = enumeration.variants.get(variant).?;
+                    if (written_values.contains(number)) continue;
+                    try written_values.put(self.allocator, number, {});
+                    try self.emit(&out, "if value == {s}.{s} then\nreturn \"{s}\"\nend\n", .{ type_name, variant, variant });
+                }
+                try out.appendSlice(self.allocator, "return \"\"\nend\n");
+            },
+            .from_name => {
+                try self.emit(&out, "func {s}(text: string) -> ConversionError!{s}\n", .{ name, type_name });
+                for (enumeration.variants_in_order) |variant| {
+                    try self.emit(&out, "if text == \"{s}\" then\nreturn {s}.{s}\nend\n", .{ variant, type_name, variant });
+                }
+                try out.appendSlice(self.allocator, "return ConversionError.Invalid\nend\n");
+            },
+            .from_int => {
+                try self.emit(&out, "func {s}(value: int) -> ConversionError!{s}\n", .{ name, type_name });
+                if (isNumberedInOrder(enumeration)) {
+                    try self.emit(&out, "if value < 0 or value >= {d} then\nreturn ConversionError.Invalid\nend\nreturn unchecked_from_int[{s}](value)\nend\n", .{ enumeration.variants_in_order.len, type_name });
+                } else {
+                    for (enumeration.variants_in_order) |variant| {
+                        const number = enumeration.variants.get(variant).?;
+                        if (written_values.contains(number)) continue;
+                        try written_values.put(self.allocator, number, {});
+                        try self.emit(&out, "if value == {d} then\nreturn {s}.{s}\nend\n", .{ number, type_name, variant });
+                    }
+                    try out.appendSlice(self.allocator, "return ConversionError.Invalid\nend\n");
+                }
+            },
+            .to_int, .unchecked_from_int => @panic("enumFunctionSource: retypes are lowered at the call"),
+        }
+        return out.toOwnedSlice(self.allocator);
+    }
+
+    fn isNumberedInOrder(enumeration: tt.Enum) bool {
+        for (enumeration.variants_in_order, 0..) |variant, position| {
+            if (enumeration.variants.get(variant).? != position) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    fn enumTypeName(self: *Self, type_id: tt.TypeId) CompileError![]const u8 {
+        if (self.enum_type_names.get(type_id)) |name| {
+            return name;
+        }
+        const module = self.enum_module orelse @panic("enumTypeName: std/enum isn't loaded");
+        const name = try allocPrint(self.allocator, "enum_type_{d}", .{type_id});
+        try module.root.put(.{
+            .identifier = name,
+            .uid = self.scope.genUid(),
+            .type_id = self.type_table.getPrimitive(.meta),
+            .kind = .{ .defined_type = .{ .blueprint_type_id = type_id } },
+            .is_file_only = true,
+        });
+        try self.enum_type_names.put(self.allocator, type_id, name);
+        return name;
+    }
+
+    fn registerEnumFunction(self: *Self, source: []const u8) CompileError!usize {
+        const enum_module = self.enum_module orelse @panic("registerEnumFunction: std/enum isn't loaded");
+        const module = try self.allocator.create(ModuleScope);
+        module.* = enum_module.*;
+        module.src = source;
+        module.file_path = "generated enum code";
+        const saved_module = self.enterModuleContext(module);
+        defer self.exitModuleContext(saved_module);
+        const root = try self.allocator.create(ast.Root);
+        root.* = try modules.ModuleLoader.parse(self.allocator, source);
+        const stmt = &root.statements.items[0];
+        var symbol = try self.createGenericFuncSymbol(&stmt.data.func, stmt.loc);
+        symbol.is_file_only = true;
+        try module.root.put(symbol);
+        return symbol.kind.generic_function;
     }
 
     fn resolveSchemaArgument(self: *Self, annotation: *ast.TypeAnnotation) CompileError!tt.TypeId {
@@ -9412,6 +9564,11 @@ const ProxyEncoderKey = struct {
     value_type: tt.TypeId,
     first_proxy: usize,
     raw_type: tt.TypeId,
+};
+
+const EnumFunctionKey = struct {
+    conversion: native.EnumConversion,
+    type_id: tt.TypeId,
 };
 
 const DerivedKey = struct {

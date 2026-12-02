@@ -495,6 +495,7 @@ io::println("${Direction.DEFAULT.is_north()}")
 - Enums support `==` and `!=`, but not `<`, `>` or arithmetic.
 - An enum is a different type from `int`: `Color.Red == 0` is a type error.
 - Interpolating an enum gives its number, not its name.
+- [`std/enum`](std-ref.md#stdenum) converts an enum to and from its number (`enum::to_int`, `enum::from_int[T]`) and its name (`enum::name`, `enum::from_name[T]`).
 
 ## 6. Unions
 

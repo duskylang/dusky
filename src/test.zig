@@ -1172,6 +1172,21 @@ test "std/crypto: hash_password and verify_password (argon2id, bcrypt, hashes fr
     try runCase("crypto-password.dsk");
 }
 
+test "std/enum: to_int, name, from_int and from_name (values in order, explicit and shared values, generics, file-only enums, enum:: in statements and returns)" {
+    try runCase("enum-conversions.dsk");
+}
+
+test "std/enum: conversions on enums from another module and on a file-only enum inside its module" {
+    try runModuleCase("enum-conversions/main.dsk");
+}
+
+test "sema error: std/enum functions take a plain enum" {
+    try runCaseError("sema/enum-name-not-an-enum.dsk", error.NotAnEnum);
+    try runCaseError("sema/enum-from-int-not-an-enum.dsk", error.NotAnEnum);
+    try runCaseError("sema/enum-to-int-error-set.dsk", error.NotAnEnum);
+    try runCaseError("sema/enum-name-nullable.dsk", error.NotAnEnum);
+}
+
 test "compression: streamed Compressor and Decompressor (pieces of any size, flush, finish, gzip members, Finished, bad data, max across writes, slot reuse, many live streams)" {
     try runCase("compression-stream.dsk");
 }

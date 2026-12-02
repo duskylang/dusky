@@ -8,6 +8,7 @@ pub const Binding = union(enum) {
     native: NativeFnPtr,
     intrinsic: Intrinsic,
     serialization: SerializationOperation,
+    enum_conversion: EnumConversion,
 };
 
 pub const SerializationOperation = enum {
@@ -18,6 +19,14 @@ pub const SerializationOperation = enum {
     plan_of,
     is_proxied,
     has_proxies,
+};
+
+pub const EnumConversion = enum {
+    to_int,
+    name,
+    from_int,
+    from_name,
+    unchecked_from_int,
 };
 
 pub const NativeFnPtr = *const fn (vm: *VM, args: []v.Value) anyerror!NativeResult;

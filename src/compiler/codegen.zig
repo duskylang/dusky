@@ -162,6 +162,7 @@ pub const BytecodeGen = struct {
                 break :blk .{ .intrinsic = intrinsic };
             },
             .serialization => @panic("bindExtern: serialization externs are replaced by sema"),
+            .enum_conversion => @panic("bindExtern: std/enum externs are replaced by sema"),
         };
         return .{ .uid = ext.uid, .name = try self.allocator.dupe(u8, ext.identifier), .kind = kind };
     }

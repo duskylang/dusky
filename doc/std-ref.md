@@ -13,6 +13,7 @@ Each module is imported with `import "std/<name>"` and used through its name (`i
 - [std/compression](#stdcompression)
 - [std/crypto](#stdcrypto)
 - [std/encoding](#stdencoding)
+- [std/enum](#stdenum)
 - [std/process](#stdprocess)
 - [std/random](#stdrandom)
 - [std/path](#stdpath)
@@ -400,6 +401,35 @@ let data = try encoding::from_base64(text)
 Decoding is strict: anything outside the alphabet, whitespace and line breaks included, fails with `InvalidCharacter`. Odd-length hex fails with `InvalidLength`. Base64 with the wrong number of `=`, text after `=`, a length that can't come from encoding, or unused bits that aren't zero fails with `InvalidPadding`, so each value has one accepted text apart from the padding.
 
 The module declares the error set `EncodingError` (`InvalidCharacter`, `InvalidLength`, `InvalidPadding`).
+
+## std/enum
+
+Converting enums to and from their numbers and names. Import with `import "std/enum"`.
+
+| Function | Returns | Description |
+| :------- | :------ | :---------- |
+| `to_int(value: T)` | `int` | The variant's number: its position from `0`, or its explicit value. |
+| `name(value: T)` | `string` | The variant's name, as declared. |
+| `from_int[T](value: int)` | `ConversionError!T` | The variant with that number. |
+| `from_name[T](text: string)` | `ConversionError!T` | The variant with that name. |
+
+`T` is an enum. A number or name no variant has fails with `ConversionError.Invalid`.
+
+```nim
+enum HttpStatus
+    Ok = 200
+    NotFound = 404
+end
+
+let code = enum::to_int(HttpStatus.NotFound)                 # 404
+io::println(enum::name(HttpStatus.Ok))                       # Ok
+let status = enum::from_int[HttpStatus](code) catch HttpStatus.Ok
+let parsed = try enum::from_name[HttpStatus]("NotFound")
+```
+
+Names match exactly: `from_name` is case-sensitive and doesn't trim spaces. When two variants share a number (`Low = 1`, `Minimal = 1`), they are the same value, so `name` gives the first one declared and `from_name` accepts both. Anything other than an enum, including a nullable enum or an error, is a compile error (`NotAnEnum`); unwrap a nullable first.
+
+The functions work inside generic functions too: `enum::name(value)` with `value: T` is checked when `T` is known. `to_int` costs nothing at run time, and `name` returns a string that is never allocated.
 
 ## std/process
 

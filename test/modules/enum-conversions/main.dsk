@@ -1,0 +1,11 @@
+import "std/enum"
+import "@/palette"
+
+func main() -> !void
+    assert(enum::name(palette::Shade.Dark) == "Dark")
+    assert(enum::to_int(palette::Shade.Light) == 10)
+    assert(try enum::from_int[palette::Shade](20) == palette::Shade.Dark)
+    assert(try enum::from_name[palette::Shade]("Light") == palette::Shade.Light)
+    assert(palette::secret_name(1) == "Shown")
+    assert(palette::secret_name(9) == "Hidden")
+end

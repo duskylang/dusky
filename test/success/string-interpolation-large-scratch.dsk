@@ -1,0 +1,23 @@
+import "std/array"
+import "std/string"
+
+func main() -> void
+    let mut items: []int = []
+    let mut count = 0
+    for count < 30000 do
+        array::append(items, 1000)
+        count = count + 1
+    end
+    let listed = "$items"
+    assert(string::len(listed) == 30000 * 6)
+    assert(string::starts_with(listed, "[1000, 1000"))
+    assert(string::ends_with(listed, "1000]"))
+
+    let small = "${[1, 2]} ${3}"
+    assert(small == "[1, 2] 3")
+
+    let built = "<$listed>"
+    assert(string::len(built) == 30000 * 6 + 2)
+    assert(string::ends_with(built, "1000]>"))
+    assert("${4} $small" == "4 [1, 2] 3")
+end

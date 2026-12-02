@@ -19,6 +19,7 @@ pub const VM = struct {
     const MAX_CALL_DEPTH = 100_000;
     const STACK_SLOTS = 4_000_000;
     const MAX_FRAME_REGISTERS = 256;
+    const MAX_RETAINED_SCRATCH_BYTES = 64 * 1024;
 
     program: *const bc.Program,
     running_task: ?*TaskState = null,
@@ -798,6 +799,7 @@ pub const VM = struct {
         const bytes = self.scratch.written();
         const result = try self.allocString(bytes.len);
         @memcpy(result.mutableSlice(), bytes);
+        self.releaseLargeScratch();
         return .{ .heap_obj = &result.obj };
     }
 
@@ -866,7 +868,14 @@ pub const VM = struct {
         const bytes = self.scratch.written();
         const result = try self.allocString(bytes.len);
         @memcpy(result.mutableSlice(), bytes);
+        self.releaseLargeScratch();
         return .{ .heap_obj = &result.obj };
+    }
+
+    fn releaseLargeScratch(self: *Self) void {
+        if (self.scratch.writer.buffer.len <= MAX_RETAINED_SCRATCH_BYTES) return;
+        self.scratch.deinit();
+        self.scratch = .init(std.heap.page_allocator);
     }
 
     fn getArrayFromHeapValuePtr(stack: []v.Value, stack_base: usize, reg_idx: u8) *v.Array {

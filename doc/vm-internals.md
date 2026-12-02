@@ -367,7 +367,7 @@ Between collections the old copies stay in the heap, and an array that grows man
 
 ### 6.4 Strings and interpolation
 
-`"a {x} b {y}"` compiles to its parts in consecutive registers followed by `STR_BUILD R[a] RECIPE[i]`. The recipe is the list of each part's `ValueType`. `buildString` formats every part into `VM.scratch`, a reused buffer, then allocates the result once and copies it in.
+`"a {x} b {y}"` compiles to its parts in consecutive registers followed by `STR_BUILD R[a] RECIPE[i]`. The recipe is the list of each part's `ValueType`. `buildString` formats every part into `VM.scratch`, a reused buffer, then allocates the result once and copies it in. A buffer that grew past 64 KiB is freed after the copy (`releaseLargeScratch`, also after `TO_STRING`), so one large interpolation doesn't keep its memory for the rest of the program.
 
 - Parts of mutable types (arrays, structs, unions, buffers, nullables) get a `TO_STRING` right after they are evaluated. That way a later part that changes them can't change how an earlier part prints.
 - A build holds at most 32 parts. Longer interpolations become several builds, each starting with the previous result as its first part.

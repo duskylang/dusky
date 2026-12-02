@@ -311,7 +311,7 @@ The module declares the error set `CompressionError` (`InvalidData`, `TooLarge`,
 
 ## std/crypto
 
-Hashes, message authentication codes and comparing secrets. Import with `import "std/crypto"`.
+Hashes, message authentication codes, comparing secrets, encryption, key derivation and password hashing. Import with `import "std/crypto"`.
 
 | Function | Returns | Description |
 | :------- | :------ | :---------- |
@@ -355,6 +355,48 @@ io::println(encoding::to_hex(hasher.digest()))
 
 `digest()` doesn't end the hasher: it can keep taking data, and a later `digest()` covers everything added. A `Hasher` is an ordinary value: `copy(hasher)` gives an independent hasher with the same data so far (useful for digests of several messages that share a prefix), while `let other = hasher` refers to the same one.
 
+**Encryption.** `encrypt` hides data from anyone without the key and seals it, so `decrypt` notices any change made to it.
+
+| Function | Returns | Description |
+| :------- | :------ | :---------- |
+| `encrypt(plaintext: T, key: K, nonce: N, algorithm: Aead = Aead.Aes256Gcm, aad: ?A = null)` | `CryptoError!buffer` | The encrypted data followed by a 16-byte tag. |
+| `decrypt(ciphertext: buffer, key: K, nonce: N, algorithm: Aead = Aead.Aes256Gcm, aad: ?A = null)` | `CryptoError!buffer` | The original data, after checking the tag. |
+
+`plaintext`, `key`, `nonce` and `aad` are each a `string` or a `buffer`. `algorithm` is a `crypto::Aead`: `Aes256Gcm` (the default, fast where the processor has AES instructions) or `ChaCha20Poly1305` (fast everywhere). Both take a 32-byte key and a 12-byte nonce; other lengths fail with `InvalidKey` or `InvalidNonce`. The result is `plaintext.len + 16` bytes: the encrypted bytes, then the tag that `decrypt` checks.
+
+```nim
+let key = try random::secure_bytes(32)
+let nonce = try random::secure_bytes(12)
+let sealed = try crypto::encrypt(session_json, key, nonce)
+let cookie = "${encoding::to_base64(nonce, url_safe = true, padding = false)}.${encoding::to_base64(sealed, url_safe = true, padding = false)}"
+
+let opened = crypto::decrypt(sealed, key, nonce) catch e then
+    return http::text("bad cookie", status = 400)
+end
+```
+
+A nonce must never be used twice with the same key: two messages sealed with the same pair give away how they differ, and with `Aes256Gcm` let anyone forge new ones. Take a fresh `random::secure_bytes(12)` for each message and store or send it next to the result, as above (it isn't secret). With random nonces, change the key before it has sealed a few billion messages.
+
+`aad` (additional authenticated data) is data the tag covers without being encrypted, such as a header, a user id or a version: `decrypt` must be given the same `aad`, so a sealed value can't be moved to another context. `decrypt` fails with `AuthenticationFailed` when the tag doesn't match: the data, the tag, the key, the nonce or the `aad` differ from the ones `encrypt` used, or `ciphertext` is shorter than 16 bytes. It never returns data that didn't pass the check.
+
+**Deriving keys.** `hkdf` turns a secret that is already strong (a random key, a key exchange result) into one or more keys for different uses. `pbkdf2` and `scrypt` turn a password into a key; prefer `hash_password` below for storing passwords, and use these to match formats that need them or to encrypt with a key made from a password.
+
+| Function | Returns | Description |
+| :------- | :------ | :---------- |
+| `hkdf(ikm: I, length: int, algorithm: Hash = Hash.Sha256, salt: ?S = null, info: ?F = null)` | `CryptoError!buffer` | `length` bytes derived from `ikm`. |
+| `pbkdf2(password: P, salt: S, iterations: int, length: int, algorithm: Hash = Hash.Sha256)` | `CryptoError!buffer` | `length` bytes derived from `password` with `iterations` rounds of HMAC. |
+| `scrypt(password: P, salt: S, length: int, n: int = 16384, r: int = 8, p: int = 1)` | `CryptoError!buffer` | `length` bytes derived from `password` with scrypt. |
+
+Every input is a `string` or a `buffer`. For `hkdf`, `info` tells keys apart: the same secret with `info = "cookies"` and `info = "tokens"` gives two unrelated keys. `salt` is optional (leaving it out is the same as an empty one). `length` goes from 1 to 255 digests (8160 bytes with `Sha256`), and `Md5` isn't allowed; anything else fails with `InvalidOptions`.
+
+```nim
+let cookie_key = try crypto::hkdf(master, 32, info = "cookies")
+let file_key = try crypto::scrypt(password, salt, 32)
+let legacy = try crypto::pbkdf2(password, salt, 600000, 32)
+```
+
+`pbkdf2` takes `iterations` from 1 to 4294967295 (OWASP suggests 600000 with `Sha256`) and any `Hash`. `scrypt`'s `n` is the cost (a power of two, at least 2), `r` the block size and `p` how many times the work is repeated, each at least 1; the defaults use 16 MiB (`128 * n * r` bytes). Both need a `length` of at least 1. Settings outside these ranges, or that need more memory than the system can give, fail with `InvalidOptions`. Use a random salt per password (`random::secure_bytes(16)`) and store it with the result. `pbkdf2` and `scrypt` run on the same background threads as password hashing (below), so only the calling task waits, and fail with `Busy` like it; `hkdf` is fast and runs on the calling task.
+
 **Passwords.** Never store a password, or a plain hash of one: `hash_password` turns it into a slow, salted hash, and `verify_password` checks a password against it.
 
 | Function | Returns | Description |
@@ -377,7 +419,7 @@ The settings decide how long each hash takes, which is what makes guessing slow.
 
 Hashing and verifying run on background threads (up to four): only the calling task waits, and other tasks keep running. Up to 1024 calls can wait for a thread; past that they fail with `Busy`. `verify_password` uses the settings written in the hash, so the hashes it checks must come from storage the program controls: a hash written by someone else can ask for any amount of time and memory.
 
-The module declares the error set `CryptoError` (`InvalidHash`, `InvalidOptions`, `PasswordTooLong`, `Busy`).
+The module declares the error set `CryptoError` (`InvalidHash`, `InvalidOptions`, `PasswordTooLong`, `Busy`, `InvalidKey`, `InvalidNonce`, `AuthenticationFailed`).
 
 ## std/encoding
 

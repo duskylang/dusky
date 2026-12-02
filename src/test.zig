@@ -1168,6 +1168,14 @@ test "sema error: a crypto::Hasher can't be built outside std/crypto" {
     try runCaseError("sema/crypto-hasher-private-state.dsk", error.CantBuildOutsideModule);
 }
 
+test "std/crypto: encrypt and decrypt with AES-256-GCM and ChaCha20-Poly1305 (NIST and RFC 8439 vectors, aad, tampering, key and nonce checks)" {
+    try runCase("crypto-aead.dsk");
+}
+
+test "std/crypto: hkdf, pbkdf2 and scrypt (RFC 5869, RFC 6070 and RFC 7914 vectors, option checks, parallel jobs)" {
+    try runCase("crypto-kdf.dsk");
+}
+
 test "std/crypto: hash_password and verify_password (argon2id, bcrypt, hashes from other programs, options, invalid hashes, parallel logins)" {
     try runCase("crypto-password.dsk");
 }

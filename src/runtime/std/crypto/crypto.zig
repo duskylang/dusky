@@ -1,14 +1,22 @@
 const std = @import("std");
 const hash = std.crypto.hash;
 const Hmac = std.crypto.auth.hmac.Hmac;
+const Hkdf = std.crypto.kdf.hkdf.Hkdf;
+const pbkdf2 = std.crypto.pwhash.pbkdf2;
 
 pub const max_digest_length = 64;
+pub const aead_key_length = 32;
+pub const aead_nonce_length = 12;
+pub const aead_tag_length = 16;
+pub const max_hkdf_blocks = 255;
 
 pub const Hash = enum { md5, sha1, sha256, sha384, sha512 };
 
 pub const Password = enum { argon2id, bcrypt };
 
-pub const CryptoError = enum { InvalidHash, InvalidOptions, PasswordTooLong, Busy };
+pub const Aead = enum { aes256gcm, chacha20poly1305 };
+
+pub const CryptoError = enum { InvalidHash, InvalidOptions, PasswordTooLong, Busy, InvalidKey, InvalidNonce, AuthenticationFailed };
 
 pub fn HashType(comptime algorithm: Hash) type {
     return switch (algorithm) {
@@ -37,6 +45,54 @@ pub fn hmacInto(algorithm: Hash, data: []const u8, key: []const u8, out: *[max_d
             Mac.create(out[0..Mac.mac_length], data, key);
             return out[0..Mac.mac_length];
         },
+    }
+}
+
+pub fn digestLength(algorithm: Hash) usize {
+    return switch (algorithm) {
+        inline else => |known| HashType(known).digest_length,
+    };
+}
+
+pub fn AeadType(comptime algorithm: Aead) type {
+    return switch (algorithm) {
+        .aes256gcm => std.crypto.aead.aes_gcm.Aes256Gcm,
+        .chacha20poly1305 => std.crypto.aead.chacha_poly.ChaCha20Poly1305,
+    };
+}
+
+pub fn seal(algorithm: Aead, out: []u8, plaintext: []const u8, aad: []const u8, nonce: [aead_nonce_length]u8, key: [aead_key_length]u8) void {
+    std.debug.assert(out.len == plaintext.len + aead_tag_length);
+    switch (algorithm) {
+        inline else => |known| {
+            const Cipher = AeadType(known);
+            Cipher.encrypt(out[0..plaintext.len], out[plaintext.len..][0..aead_tag_length], plaintext, aad, nonce, key);
+        },
+    }
+}
+
+pub fn open(algorithm: Aead, out: []u8, sealed: []const u8, aad: []const u8, nonce: [aead_nonce_length]u8, key: [aead_key_length]u8) error{AuthenticationFailed}!void {
+    std.debug.assert(out.len + aead_tag_length == sealed.len);
+    const tag = sealed[out.len..][0..aead_tag_length].*;
+    switch (algorithm) {
+        inline else => |known| try AeadType(known).decrypt(out, sealed[0..out.len], tag, aad, nonce, key),
+    }
+}
+
+pub fn hkdfInto(algorithm: Hash, out: []u8, ikm: []const u8, salt: []const u8, info: []const u8) void {
+    switch (algorithm) {
+        inline else => |known| {
+            const Kdf = Hkdf(Hmac(HashType(known)));
+            var prk = Kdf.extract(salt, ikm);
+            defer std.crypto.secureZero(u8, &prk);
+            Kdf.expand(out, info, prk);
+        },
+    }
+}
+
+pub fn pbkdf2Into(algorithm: Hash, out: []u8, password: []const u8, salt: []const u8, iterations: u32) !void {
+    switch (algorithm) {
+        inline else => |known| try pbkdf2(out, password, salt, iterations, Hmac(HashType(known))),
     }
 }
 

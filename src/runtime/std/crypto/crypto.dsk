@@ -3,6 +3,9 @@ error CryptoError
     InvalidOptions
     PasswordTooLong
     Busy
+    InvalidKey
+    InvalidNonce
+    AuthenticationFailed
 end
 
 enum Hash
@@ -18,9 +21,19 @@ enum Password
     Bcrypt
 end
 
+enum Aead
+    Aes256Gcm
+    ChaCha20Poly1305
+end
+
 extern func hash[T: string | buffer](data: T, algorithm: Hash) -> buffer
 extern func hmac[T: string | buffer, K: string | buffer](data: T, key: K, algorithm: Hash) -> buffer
 extern func equal[A: string | buffer, B: string | buffer](a: A, b: B) -> bool
+extern func encrypt[T: string | buffer, K: string | buffer, N: string | buffer, A: string | buffer](plaintext: T, key: K, nonce: N, algorithm: Aead = Aead.Aes256Gcm, aad: ?A = null) -> CryptoError!buffer
+extern func decrypt[K: string | buffer, N: string | buffer, A: string | buffer](ciphertext: buffer, key: K, nonce: N, algorithm: Aead = Aead.Aes256Gcm, aad: ?A = null) -> CryptoError!buffer
+extern func hkdf[I: string | buffer, S: string | buffer, F: string | buffer](ikm: I, length: int, algorithm: Hash = Hash.Sha256, salt: ?S = null, info: ?F = null) -> CryptoError!buffer
+extern func pbkdf2[P: string | buffer, S: string | buffer](password: P, salt: S, iterations: int, length: int, algorithm: Hash = Hash.Sha256) -> CryptoError!buffer
+extern func scrypt[P: string | buffer, S: string | buffer](password: P, salt: S, length: int, n: int = 16384, r: int = 8, p: int = 1) -> CryptoError!buffer
 extern func hash_password[T: string | buffer](password: T, algorithm: Password = Password.Argon2id, memory_cost: int = 19456, time_cost: int = 2, cost: int = 10) -> CryptoError!string
 extern func verify_password[T: string | buffer](password: T, hash: string) -> CryptoError!bool
 

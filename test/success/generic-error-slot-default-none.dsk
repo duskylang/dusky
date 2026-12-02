@@ -1,0 +1,71 @@
+error MyError
+    Boom
+end
+
+struct Deps
+    port: int
+end
+
+struct App[S, E: error]
+    state: S
+    on_error: ?func(E) -> string
+
+    func init(state: S, on_error: ?func(E) -> string = null) -> App[S, E]
+        return App[S, E](state = state, on_error = on_error)
+    end
+end
+
+func map_err(e: MyError) -> string
+    when e
+        MyError.Boom then
+            return "boom"
+        end
+    end
+end
+
+func make_value[E: error]() -> E!int
+    return 42
+end
+
+func main() -> void
+    let a1 = App.init(void)
+    assert(a1.state == void)
+    assert(a1.on_error == null)
+
+    let a2 = App.init(void, on_error = map_err)
+    assert(a2.state == void)
+    if a2.on_error: handler then
+        assert(handler(MyError.Boom) == "boom")
+    else
+        assert(false)
+    end
+
+    let deps = Deps(port = 8080)
+    let a3 = App.init(deps)
+    assert(a3.state.port == 8080)
+    assert(a3.on_error == null)
+
+    let a4 = App.init(deps, on_error = map_err)
+    assert(a4.state.port == 8080)
+    if a4.on_error: handler then
+        assert(handler(MyError.Boom) == "boom")
+    else
+        assert(false)
+    end
+
+    let a5 = App.init(deps, on_error = func(e: MyError) -> string
+        return "lambda"
+    end)
+    if a5.on_error: handler then
+        assert(handler(MyError.Boom) == "lambda")
+    else
+        assert(false)
+    end
+
+    let direct = App(state = void, on_error = null)
+    assert(direct.state == void)
+    assert(direct.on_error == null)
+
+    let v = make_value()
+    assert(v == 42)
+end

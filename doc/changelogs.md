@@ -26,6 +26,7 @@
 - `std/enum`: `enum::to_int(value)` and `enum::name(value)` give an enum's number and declared name, and `enum::from_int[T](n)` / `enum::from_name[T](text)` turn them back into a variant, failing with `ConversionError.Invalid` for unknown ones; non-enum types are a compile error (`NotAnEnum`)
 - `assert(cond, message)` takes an optional `?string` message that is included in the runtime error when the assertion fails
 - `http::test_request(target, method = "GET", headers = {}, body = null, max_body = 1048576, remote_address = ...)` constructs an in-memory `http::Request` for testing HTTP handlers without opening a socket
+- `void` is now a first-class unit type and value (`let u = void`, `Box.init(void)`, `map[string, void]`, `func(int, void) -> int` with `_` parameters), unconstrained `E: error` generic slots default to `none`, and an already-bound error slot accepts subset error sets (including `none`) during generic method inference
 
 ### Fixes
 

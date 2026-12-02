@@ -1,0 +1,94 @@
+error AuthError
+    Unauthorized
+end
+
+error DbError
+    NotFound
+end
+
+error AppError = AuthError | DbError
+
+struct Context
+    token: string
+    calls: int
+end
+
+struct AuthedCtx
+    user: string
+end
+
+struct Group[S, E: error]
+    run: func(mut Context) -> E!S
+end
+
+struct App[S, E: error]
+    state: S
+
+    func init(state: S) -> App[S, E]
+        return App[S, E](state = state)
+    end
+
+    func with[NextS](self: App[S, E], transform: func(mut Context, S) -> E!NextS) -> Group[NextS, E]
+        let state = self.state
+        return Group[NextS, E](run = func(mut ctx: Context) -> E!NextS
+            return try transform(ctx, state)
+        end)
+    end
+end
+
+func require_user(mut ctx: Context, _: void) -> AuthError!AuthedCtx
+    ctx.calls = ctx.calls + 1
+    if ctx.token == "" then
+        return AuthError.Unauthorized
+    end
+    return AuthedCtx(user = ctx.token)
+end
+
+func pure_user(mut ctx: Context, _: void) -> AuthedCtx
+    ctx.calls = ctx.calls + 1
+    return AuthedCtx(user = "guest")
+end
+
+func main() -> !void
+    let app: App[void, AppError] = App.init(void)
+
+    let g1 = app.with(require_user)
+    let mut ok_ctx = Context(token = "alice", calls = 0)
+    let authed = try g1.run(ok_ctx)
+    assert(authed.user == "alice")
+    assert(ok_ctx.calls == 1)
+
+    let g2 = app.with(pure_user)
+    let mut pure_ctx = Context(token = "", calls = 0)
+    let guest = try g2.run(pure_ctx)
+    assert(guest.user == "guest")
+    assert(pure_ctx.calls == 1)
+
+    let g3 = app.with(func(mut ctx: Context, _: void) -> !AuthedCtx
+        ctx.calls = ctx.calls + 1
+        if ctx.token == "bad" then
+            return DbError.NotFound
+        end
+        return AuthedCtx(user = "lambda")
+    end)
+    let mut lambda_ctx = Context(token = "ok", calls = 0)
+    let lambda_user = try g3.run(lambda_ctx)
+    assert(lambda_user.user == "lambda")
+    assert(lambda_ctx.calls == 1)
+
+    let mut bad_ctx = Context(token = "", calls = 0)
+    let mut got_unauthorized = false
+    let _ = g1.run(bad_ctx) catch err then
+        when err
+            AuthError.Unauthorized then
+                got_unauthorized = true
+            end
+            DbError.NotFound then
+                got_unauthorized = false
+            end
+        end
+        assert(got_unauthorized)
+        return
+    end
+    assert(false)
+end

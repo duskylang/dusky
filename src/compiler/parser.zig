@@ -1402,6 +1402,7 @@ pub const Parser = struct {
             .true_literal,
             .false_literal,
             .null_literal,
+            .void_kw,
             .l_paren,
             .l_bracket,
             .l_brace,
@@ -1837,6 +1838,9 @@ pub const Parser = struct {
             },
             .null_literal => {
                 return ast.ExpNode.init(self.allocator, .{ .data = .{ .null_literal = {} }, .loc = tk.loc });
+            },
+            .void_kw => {
+                return ast.ExpNode.init(self.allocator, .{ .data = .{ .void_literal = {} }, .loc = tk.loc });
             },
             .l_bracket => {
                 const arr = try self.parseArrayLiteral();

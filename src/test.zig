@@ -5439,7 +5439,6 @@ test "generics: error slots take the errors of failing callbacks" {
     try runCaseError("sema/error-slot-none-conflict.dsk", error.InvalidType);
     try runCaseError("sema/error-slot-other-error.dsk", error.ErrorNotInSet);
     try runCaseError("sema/slot-none.dsk", error.InvalidSlotType);
-    try runCaseError("sema/error-slot-cant-infer.dsk", error.CantInferSlot);
     try runCaseError("sema/error-slot-try-none.dsk", error.NotAFailingCall);
 }
 
@@ -5455,7 +5454,6 @@ test "generics: calls fill the slots from the arguments and compile one copy per
     try runCaseError("sema/generic-cant-infer.dsk", error.CantInferSlot);
     try runCaseError("sema/generic-cant-infer-empty-array.dsk", error.CantInferSlot);
     try runCaseError("sema/generic-copy-too-deep.dsk", error.GenericCopyTooDeep);
-    try runCaseError("sema/generic-void-argument.dsk", error.InvalidSlotType);
 }
 
 test "generics: explicit call types and indexed function calls" {
@@ -5472,7 +5470,6 @@ test "generics: explicit call types and indexed function calls" {
     try runCaseError("sema/generic-call-plain-function-named-type.dsk", error.WrongSlotCount);
     try runCaseError("sema/generic-call-wrong-argument.dsk", error.InvalidType);
     try runCaseError("sema/generic-call-constraint.dsk", error.TypeDoesntFitSlot);
-    try runCaseError("sema/generic-call-void-type.dsk", error.InvalidSlotType);
     try runCaseError("sema/generic-call-error-slot-type.dsk", error.SlotNeedsErrorSet);
     try runCaseError("sema/generic-call-copy-wrong-type.dsk", error.InvalidType);
     try runCaseError("sema/generic-call-copy-too-many-types.dsk", error.WrongSlotCount);
@@ -5498,7 +5495,6 @@ test "generics: generic structs and unions" {
     try runCaseError("sema/generic-args-on-plain-struct.dsk", error.WrongSlotCount);
     try runCaseError("sema/generic-union-cant-infer.dsk", error.CantInferSlot);
     try runCaseError("sema/generic-struct-cant-infer.dsk", error.CantInferSlot);
-    try runCaseError("sema/generic-type-void-arg.dsk", error.InvalidSlotType);
     try runCaseError("sema/generic-struct-method-arithmetic.dsk", error.SlotOperatorNotAllowed);
     try runCaseError("sema/generic-type-duplicate-slot.dsk", error.AlreadyDefined);
 }
@@ -6201,6 +6197,19 @@ test "generics: instance methods with own type params bind self and infer from f
 test "generics: static methods on generic structs with explicit or inferred type args" {
     try runCase("generics-static-methods.dsk");
     try runCaseError("sema/generic-static-method-uninferrable.dsk", error.CantInferSlot);
+}
+
+test "generics: first-class void unit type and value" {
+    try runCase("void-unit.dsk");
+}
+
+test "generics: unconstrained error slots default to none" {
+    try runCase("generic-error-slot-default-none.dsk");
+}
+
+test "generics: already-bound error slot accepts subset errors during method inference" {
+    try runCase("generic-method-subset-error.dsk");
+    try runCaseError("sema/generic-method-unrelated-error.dsk", error.ConflictingSlotTypes);
 }
 
 test "func-type: non-failing and none!T functions coerce to E!T function types" {

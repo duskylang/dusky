@@ -325,6 +325,7 @@ pub const Exp = union(enum) {
     array_literal: ArrayLiteral,
     map_literal: MapLiteral,
     null_literal: void,
+    void_literal: void,
     fn_call: FnCall,
     type_application: TypeApplication,
     indexed: IndexedExp,

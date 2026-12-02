@@ -163,7 +163,7 @@ Any other value (a `let mut`, an array, a struct, a value computed by a call) is
 | `string` | Text in double quotes                         | `"Hello"`           |
 | `buffer` | Fixed-size block of mutable bytes             | `buffer::new(16)`        |
 | `bool`   | Boolean                                       | `true`, `false`     |
-| `void`   | No value, used as a function return type      |                     |
+| `void`   | Unit type with a single value                 | `void`              |
 
 An `int` converts to `float` wherever a `float` is expected: a typed `let`, an assignment, an argument, a return value, a struct field, a union payload, an array item and a `catch` or `orelse` fallback (`let ratio: float = count`). An `int` or `?int` converts to `?float` the same way. An untyped array literal that mixes them is a `[]float` (`[1, 2.5]`). `to_float(x)` converts an `int` or `byte` explicitly (`let ratio = to_float(count)`).
 
@@ -1359,7 +1359,7 @@ A slot that nothing fills is an error (`Can't work out 'T' for 'empty'`). Supply
 
 Lambda arguments are checked after the other arguments: their parameters take their types from the slots filled so far, and their result can fill the rest (see [Lambdas](#lambdas)).
 
-A slot can't be `void` or a type that can fail. Passing `parse`, which returns `ConversionError!int`, for `f: func(T) -> U` is an error at the call (`'U' can't be 'ConversionError!int'`), and so is a lambda that uses `try`: take the errors through an [error slot](#error-slots) instead. A caught error value fills a slot like any other value (`id(e)` after `catch e then`).
+A slot can't be a type that can fail. Passing `parse`, which returns `ConversionError!int`, for `f: func(T) -> U` is an error at the call (`'U' can't be 'ConversionError!int'`), and so is a lambda that uses `try`: take the errors through an [error slot](#error-slots) instead. A caught error value fills a slot like any other value (`id(e)` after `catch e then`), and `void` works as a unit type in generic arguments, fields, parameters and maps (`Box[void]`, `map[string, void]`).
 
 ### Generic structs and unions
 
@@ -1467,8 +1467,9 @@ io::println("${map(["1", "x"], parse) catch []}")                    # []
 
 - A slot written before `!` must be marked: `func run[T, E](f: func() -> E!T)` is an error.
 - Only error sets fill an error slot (`'E' is an error slot, so it must be an error set, not 'int'`), and `none` only fills error slots.
+- An error slot that nothing constrains defaults to `none`, so `App.init(void)` on `App[S, E: error]` infers `App[void, none]` without explicit type arguments.
 - A function with an error slot fails only with `E`: `try string::to_int(s)` in its body is an error (`'ConversionError.Invalid' is not in error E`). Catch other errors there.
-- Two functions passed for the same `E` must fail with the same set. One that can't fail doesn't fit where another one fills `E` with `ConversionError`.
+- When `E` is already bound (for example on `self` in a generic struct method), a function whose error set is a subset of `E` (including `none`) fits `E` while inferring the remaining slots. Unrelated or wider error sets are still an error.
 
 `catch e then` on a call that fails with `E` gives `e` the type `E`. It can be returned, passed on, stored (`?E`, `[]E`) or printed, but not matched with `when`, since its errors depend on the call:
 

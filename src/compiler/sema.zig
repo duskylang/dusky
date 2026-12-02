@@ -70,7 +70,6 @@ pub const SemaAnalyzer = struct {
     is_lowering_copy: bool = false,
     has_none_error_slot: bool = false,
     is_checking_opaque: bool = false,
-    can_bind_void_slots: bool = false,
     none_error_set: tt.TypeId = undefined,
     lambda_contexts: std.ArrayList(LambdaContext) = .empty,
     cell_var_uids: std.AutoHashMapUnmanaged(usize, void) = .empty,
@@ -1560,16 +1559,18 @@ pub const SemaAnalyzer = struct {
                 }
             }
 
-            self.scope.symbol_table.put(
-                .{
-                    .uid = self.scope.genUid(),
-                    .identifier = param.identifier,
-                    .type_id = param_type_id,
-                    .kind = .{ .variable = .{ .is_mut = param.is_mut } },
-                },
-            ) catch {
-                return self.err_reporter.alreadyDefined(param.identifier, loc);
-            };
+            if (!std.mem.eql(u8, param.identifier, "_")) {
+                self.scope.symbol_table.put(
+                    .{
+                        .uid = self.scope.genUid(),
+                        .identifier = param.identifier,
+                        .type_id = param_type_id,
+                        .kind = .{ .variable = .{ .is_mut = param.is_mut } },
+                    },
+                ) catch {
+                    return self.err_reporter.alreadyDefined(param.identifier, loc);
+                };
+            }
 
             try params_metadata.append(self.allocator, .{
                 .identifier = param.identifier,
@@ -2238,9 +2239,6 @@ pub const SemaAnalyzer = struct {
         for (generic.outer_args, 0..) |arg, i| {
             bindings[i] = arg;
         }
-        const could_bind_void_slots = self.can_bind_void_slots;
-        self.can_bind_void_slots = generic.extern_uid != null;
-        defer self.can_bind_void_slots = could_bind_void_slots;
         try self.bindExplicitTypeArguments(func_stmt.identifier, func_stmt.slots, fn_call.type_arguments, bindings[outer_count..], loc);
 
         const param_names = try self.allocator.alloc([]const u8, func_stmt.def.params.len);
@@ -2275,6 +2273,10 @@ pub const SemaAnalyzer = struct {
         for (bindings[outer_count..], func_stmt.slots, 0..) |binding, slot, slot_index| {
             if (binding == null and slot.is_schema) {
                 args[slot_index] = try self.defaultSchemaType();
+                continue;
+            }
+            if (binding == null and slot.is_error_set) {
+                args[slot_index] = self.none_error_set;
                 continue;
             }
             args[slot_index] = binding orelse return self.err_reporter.cantInferSlot(slot.identifier, func_stmt.identifier, loc);
@@ -2504,9 +2506,6 @@ pub const SemaAnalyzer = struct {
                 }
                 const are_both_failing = func.error_set != null and is_arg_failing;
                 const arg_return = if (are_both_failing) return_type.kind.error_union.payload else kind.func_type.return_type_id;
-                const could_bind_void_slots = self.can_bind_void_slots;
-                self.can_bind_void_slots = true;
-                defer self.can_bind_void_slots = could_bind_void_slots;
                 try self.inferSlots(func.return_type, arg_return, slots, bindings, loc);
             },
             else => {},
@@ -2523,9 +2522,6 @@ pub const SemaAnalyzer = struct {
         const slot = slots[slot_index];
         const kind = self.type_table.getTypePtrById(type_id).kind;
         if (kind == .unknown or kind == .null) return;
-        if (kind == .void and !self.can_bind_void_slots) {
-            return self.err_reporter.invalidSlotType(slot.identifier, try self.type_table.name(type_id, self.allocator), loc);
-        }
         if (kind == .error_union) {
             return self.err_reporter.slotCantFail(slot.identifier, try self.type_table.syntaxName(type_id, self.allocator), loc);
         }
@@ -2535,7 +2531,11 @@ pub const SemaAnalyzer = struct {
             return;
         };
         if (bound == type_id) return;
-        if (!slot.is_error_set and self.canConvertTo(type_id, bound)) return;
+        if (slot.is_error_set) {
+            if (try self.canCoerce(type_id, bound, loc)) return;
+        } else if (self.canConvertTo(type_id, bound)) {
+            return;
+        }
         return self.err_reporter.conflictingSlotTypes(
             slot.identifier,
             try self.type_table.syntaxName(bound, self.allocator),
@@ -2630,7 +2630,7 @@ pub const SemaAnalyzer = struct {
         for (annotation.args, generic.slots, 0..) |arg, slot, i| {
             args[i] = try self.resolveTypeAnnotation(arg, current_defined_type_type_id);
             const kind = self.type_table.getTypePtrById(args[i]).kind;
-            if (kind == .void or kind == .null) {
+            if (kind == .null) {
                 return self.err_reporter.invalidSlotType(slot.identifier, try self.type_table.name(args[i], self.allocator), annotation.loc);
             }
         }
@@ -2709,6 +2709,10 @@ pub const SemaAnalyzer = struct {
 
         const args = try self.allocator.alloc(tt.TypeId, bindings.len);
         for (bindings, generic.slots, 0..) |binding, slot, slot_index| {
+            if (binding == null and slot.is_error_set) {
+                args[slot_index] = self.none_error_set;
+                continue;
+            }
             args[slot_index] = binding orelse return self.err_reporter.cantInferSlot(slot.identifier, generic.identifier, loc);
         }
         return self.instantiateGenericType(index, args, loc);
@@ -4624,12 +4628,14 @@ pub const SemaAnalyzer = struct {
                 return self.err_reporter.primitiveParamsCantBeMutable(loc);
             }
 
-            try self.scope.symbol_table.put(.{
-                .uid = arg_uid,
-                .identifier = param.identifier,
-                .type_id = param.type_id,
-                .kind = .{ .variable = .{ .is_mut = param.is_mut, .is_borrowed = true } },
-            });
+            if (!std.mem.eql(u8, param.identifier, "_")) {
+                try self.scope.symbol_table.put(.{
+                    .uid = arg_uid,
+                    .identifier = param.identifier,
+                    .type_id = param.type_id,
+                    .kind = .{ .variable = .{ .is_mut = param.is_mut, .is_borrowed = true } },
+                });
+            }
 
             try params.append(self.allocator, .{
                 .uid = arg_uid,
@@ -5234,6 +5240,9 @@ pub const SemaAnalyzer = struct {
             .null_literal => {
                 return ir.Value.init(self.allocator, .{ .data = .{ .i_null = {} }, .type_id = self.type_table.getPrimitive(.null) });
             },
+            .void_literal => {
+                return ir.Value.init(self.allocator, .{ .data = .{ .i_void = {} }, .type_id = self.type_table.getPrimitive(.void) });
+            },
             .array_literal => {
                 return self.evalArrayLiteral(exp, null);
             },
@@ -5830,6 +5839,7 @@ pub const SemaAnalyzer = struct {
             name.* = param.identifier;
         }
         const matched = try self.matchArguments(fn_call.arguments, param_names, 0);
+        var has_lambda_args = false;
         for (method_stmt.def.params, 0..) |param, param_index| {
             const annotation = param.type_annotation orelse continue;
             const is_self_or_slot = annotation.type == .type_self or mentionsSlot(annotation, generic.slots);
@@ -5837,10 +5847,20 @@ pub const SemaAnalyzer = struct {
             const should_skip = !is_self_or_slot or is_already_bound or mentionsSlot(annotation, method_stmt.slots);
             if (should_skip) continue;
             const arg_exp = matched[param_index] orelse continue;
-            if (arg_exp.data == .lambda) continue;
-            const value = try self.evalExpExpecting(arg_exp, null);
+            if (arg_exp.data == .lambda) {
+                has_lambda_args = true;
+                continue;
+            }
+            const value = try self.evalSlotArgument(annotation, generic.slots, arg_exp);
             try inferred_values.put(self.allocator, arg_exp, value);
             try self.inferGenericTypeMethodSlots(annotation, value.type_id, generic_type_index, generic.slots, bindings, arg_exp.loc);
+        }
+        if (has_lambda_args) {
+            for (method_stmt.def.params, 0..) |param, param_index| {
+                const annotation = param.type_annotation orelse continue;
+                const arg_exp = matched[param_index] orelse continue;
+                try self.inferSlotsFromLambda(annotation, arg_exp, generic.slots, bindings, inferred_values, generic.module, null);
+            }
         }
 
         if (expected_type) |expected| {
@@ -5853,6 +5873,10 @@ pub const SemaAnalyzer = struct {
 
         const args = try self.allocator.alloc(tt.TypeId, bindings.len);
         for (bindings, generic.slots, 0..) |binding, slot, slot_index| {
+            if (binding == null and slot.is_error_set) {
+                args[slot_index] = self.none_error_set;
+                continue;
+            }
             args[slot_index] = binding orelse return self.err_reporter.cantInferSlot(slot.identifier, generic.identifier, loc);
         }
         const copy_symbol = try self.instantiateGenericType(generic_type_index, args, loc);
@@ -7871,6 +7895,10 @@ pub const SemaAnalyzer = struct {
 
         const args = try self.allocator.alloc(tt.TypeId, bindings.len);
         for (bindings, generic.slots, 0..) |binding, slot, slot_index| {
+            if (binding == null and slot.is_error_set) {
+                args[slot_index] = self.none_error_set;
+                continue;
+            }
             args[slot_index] = binding orelse return self.err_reporter.cantInferSlot(slot.identifier, member_name, loc);
         }
         const copy_symbol = try self.instantiateGenericType(generic_type_index, args, loc);
@@ -7911,7 +7939,12 @@ pub const SemaAnalyzer = struct {
                     try self.inferGenericTypeMethodSlots(param.type, expected_param.type_id, generic_type_index, slots, bindings, loc);
                 }
                 const return_type = self.type_table.getTypePtrById(kind.func_type.return_type_id);
-                const expected_return = if (return_type.kind == .error_union) return_type.kind.error_union.payload else kind.func_type.return_type_id;
+                const is_arg_failing = return_type.kind == .error_union;
+                if (slotIndex(fn_annotation.error_set, slots)) |set_slot| {
+                    const arg_set = if (is_arg_failing) return_type.kind.error_union.error_set else self.none_error_set;
+                    try self.bindSlot(slots, bindings, set_slot, arg_set, loc);
+                }
+                const expected_return = if (is_arg_failing) return_type.kind.error_union.payload else kind.func_type.return_type_id;
                 try self.inferGenericTypeMethodSlots(fn_annotation.return_type, expected_return, generic_type_index, slots, bindings, loc);
             },
             else => try self.inferSlots(annotation, expected_type_id, slots, bindings, loc),
@@ -8267,6 +8300,10 @@ pub const SemaAnalyzer = struct {
 
         const args = try self.allocator.alloc(tt.TypeId, bindings.len);
         for (bindings, func_stmt.slots, 0..) |binding, slot, slot_index| {
+            if (binding == null and slot.is_error_set) {
+                args[slot_index] = self.none_error_set;
+                continue;
+            }
             args[slot_index] = binding orelse return self.err_reporter.cantInferSlot(slot.identifier, func_stmt.identifier, exp.loc);
         }
         const copy_symbol = try self.instantiateGenericFunction(index, args, exp.loc);
@@ -8996,7 +9033,7 @@ pub const SemaAnalyzer = struct {
         const base_id = self.type_table.typeIdByNullableTypeId.get(target_type).?;
         const base = self.type_table.getTypePtrById(base_id);
         return switch (base.kind) {
-            .int, .byte, .float, .boolean, .@"enum" => true,
+            .int, .byte, .float, .boolean, .@"enum", .void => true,
             else => false,
         };
     }
@@ -9032,7 +9069,7 @@ pub const SemaAnalyzer = struct {
                     return if (type_annotation.is_nullable) try self.type_table.getOrAddNullable(self.type_table.getPrimitive(.boolean)) else self.type_table.getPrimitive(.boolean);
                 }
                 if (std.mem.eql(u8, primitive_name, "void")) {
-                    return self.type_table.getPrimitive(.void);
+                    return if (type_annotation.is_nullable) try self.type_table.getOrAddNullable(self.type_table.getPrimitive(.void)) else self.type_table.getPrimitive(.void);
                 }
 
                 return CompileError.SemaError;

@@ -1,8 +1,8 @@
-struct ~Key
+struct Key
     id: int
 end
 
-func open(key: Key) -> void
+pub func open(key: Key) -> void
 end
 
 func main() -> void

@@ -11,16 +11,16 @@ struct Rows
     positions: []int = []
     bind_count: int = 0
 
-    func next_row(mut self: @) -> bool
+    pub func next_row(mut self: @) -> bool
         self.row = self.row + 1
         return self.row < array::len(self.cells)
     end
 
-    func cell(self: @) -> string
+    pub func cell(self: @) -> string
         return self.cells[self.row][self.column - 1]
     end
 
-    func bind(mut self: @, fields: int) -> serialization::SerializationError!void
+    pub func bind(mut self: @, fields: int) -> serialization::SerializationError!void
         self.positions = []
         let mut is_taken: []bool = []
         for 0..serialization::field_count(fields) - 1: i do
@@ -40,14 +40,14 @@ struct Rows
         self.bind_count = self.bind_count + 1
     end
 
-    func begin_struct(mut self: @, fields: int) -> serialization::SerializationError!void
+    pub func begin_struct(mut self: @, fields: int) -> serialization::SerializationError!void
         if self.bound_fields != fields then
             try self.bind(fields)
         end
         self.column = 0
     end
 
-    func next_field(mut self: @, fields: int) -> serialization::SerializationError!int
+    pub func next_field(mut self: @, fields: int) -> serialization::SerializationError!int
         for self.column < array::len(self.positions) do
             let index = self.positions[self.column]
             self.column = self.column + 1
@@ -58,33 +58,33 @@ struct Rows
         return -1
     end
 
-    func missing_field(mut self: @, fields: int, index: int) -> serialization::SerializationError!void
+    pub func missing_field(mut self: @, fields: int, index: int) -> serialization::SerializationError!void
         return serialization::SerializationError.MissingField
     end
 
-    func read_null(mut self: @) -> serialization::SerializationError!bool
+    pub func read_null(mut self: @) -> serialization::SerializationError!bool
         return self.cell() == "NULL"
     end
 
-    func read_int(mut self: @) -> serialization::SerializationError!int
+    pub func read_int(mut self: @) -> serialization::SerializationError!int
         let number = string::to_int(self.cell()) catch e then
             return serialization::SerializationError.TypeMismatch
         end
         return number
     end
 
-    func read_float(mut self: @) -> serialization::SerializationError!float
+    pub func read_float(mut self: @) -> serialization::SerializationError!float
         let number = string::to_float(self.cell()) catch e then
             return serialization::SerializationError.TypeMismatch
         end
         return number
     end
 
-    func read_bool(mut self: @) -> serialization::SerializationError!bool
+    pub func read_bool(mut self: @) -> serialization::SerializationError!bool
         return self.cell() == "t"
     end
 
-    func read_string(mut self: @) -> serialization::SerializationError!string
+    pub func read_string(mut self: @) -> serialization::SerializationError!string
         return self.cell()
     end
 end

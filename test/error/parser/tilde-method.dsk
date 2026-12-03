@@ -1,0 +1,10 @@
+struct Point
+    x: int
+
+    func ~norm(self: @) -> int
+        return self.x
+    end
+end
+
+func main() -> void
+end

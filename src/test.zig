@@ -1212,11 +1212,11 @@ test "std/crypto: hash_password and verify_password (argon2id, bcrypt, hashes fr
     try runCase("crypto-password.dsk");
 }
 
-test "std/enum: to_int, name, from_int and from_name (values in order, explicit and shared values, generics, file-only enums, enum:: in statements and returns)" {
+test "std/enum: to_int, name, from_int and from_name (values in order, explicit and shared values, generics, private enums, enum:: in statements and returns)" {
     try runCase("enum-conversions.dsk");
 }
 
-test "std/enum: conversions on enums from another module and on a file-only enum inside its module" {
+test "std/enum: conversions on enums from another module and on a private enum inside its module" {
     try runModuleCase("enum-conversions/main.dsk");
 }
 
@@ -2725,7 +2725,7 @@ test "io: copy works with std streams and with user structs fitting Reader and W
         \\    parts: []string
         \\    position: int = 0
         \\
-        \\    func read_bytes(mut self: @, max: int) -> io::IoError!?buffer
+        \\    pub func read_bytes(mut self: @, max: int) -> io::IoError!?buffer
         \\        if self.position >= len(self.parts) then
         \\            return null
         \\        end
@@ -2737,14 +2737,14 @@ test "io: copy works with std streams and with user structs fitting Reader and W
         \\    sizes: []int = []
         \\    flushes: int = 0
         \\
-        \\    func write(mut self: @, text: string) -> io::IoError!void
+        \\    pub func write(mut self: @, text: string) -> io::IoError!void
         \\    end
         \\
-        \\    func write_bytes(mut self: @, data: buffer) -> io::IoError!void
+        \\    pub func write_bytes(mut self: @, data: buffer) -> io::IoError!void
         \\        append(self.sizes, buffer::len(data))
         \\    end
         \\
-        \\    func flush(mut self: @) -> io::IoError!void
+        \\    pub func flush(mut self: @) -> io::IoError!void
         \\        self.flushes = self.flushes + 1
         \\    end
         \\end
@@ -5324,11 +5324,13 @@ test "modules: name errors across files" {
     try runModuleCaseError("name-errors/wrong-type.dsk", error.InvalidType);
 }
 
-test "modules: '~' declarations and members stay in their file" {
+test "modules: declarations without 'pub' and '~' fields stay in their file" {
     try runModuleCase("visibility/main.dsk");
     try runModuleCase("visibility/private-ok.dsk");
     try runModuleCaseError("visibility/qualified-function.dsk", error.NotVisible);
     try runModuleCaseError("visibility/qualified-constant.dsk", error.NotVisible);
+    try runModuleCaseError("visibility/static-private.dsk", error.NotVisible);
+    try runModuleCaseError("visibility/schema-private.dsk", error.NotVisible);
     try runModuleCaseError("visibility/selected.dsk", error.NotVisible);
     try runModuleCaseError("visibility/field-read.dsk", error.NotVisible);
     try runModuleCaseError("visibility/field-write.dsk", error.NotVisible);
@@ -5339,7 +5341,7 @@ test "modules: '~' declarations and members stay in their file" {
     try runModuleCaseError("visibility/trait-fit.dsk", error.DoesntFitTrait);
 }
 
-test "modules: public declarations can't mention '~' types" {
+test "modules: public declarations can't mention private types" {
     try runModuleCaseError("visibility/private-param.dsk", error.PrivateTypeInPublicSignature);
     try runModuleCaseError("visibility/private-return.dsk", error.PrivateTypeInPublicSignature);
     try runModuleCaseError("visibility/private-field.dsk", error.PrivateTypeInPublicSignature);
@@ -5409,11 +5411,26 @@ test "modules: string import path rules" {
     try runCaseError("parser/import-path-traversal.dsk", error.ParserError);
 }
 
-test "visibility: ~ marks top-level declarations, fields and methods as file-only" {
-    try runCase("file-only.dsk");
-    try runCaseError("parser/file-only-local-variable.dsk", error.ParserError);
-    try runCaseError("parser/file-only-enum-variant.dsk", error.ParserError);
-    try runCaseError("parser/file-only-param.dsk", error.ParserError);
+test "visibility: declarations are private unless 'pub', struct fields are public unless '~'" {
+    try runCase("visibility.dsk");
+    try runCaseError("parser/pub-local-variable.dsk", error.ParserError);
+    try runCaseError("parser/pub-nested-block.dsk", error.ParserError);
+    try runCaseError("parser/pub-instance-field.dsk", error.ParserError);
+    try runCaseError("parser/pub-enum-variant.dsk", error.ParserError);
+    try runCaseError("parser/pub-union-variant.dsk", error.ParserError);
+    try runCaseError("parser/pub-schema-section.dsk", error.ParserError);
+    try runCaseError("parser/pub-import.dsk", error.ParserError);
+    try runCaseError("parser/pub-statement.dsk", error.ParserError);
+    try runCaseError("parser/pub-trait-method.dsk", error.ParserError);
+    try runCaseError("parser/tilde-function.dsk", error.ParserError);
+    try runCaseError("parser/tilde-top-level-let.dsk", error.ParserError);
+    try runCaseError("parser/tilde-top-level-let-mut.dsk", error.ParserError);
+    try runCaseError("parser/tilde-static-field.dsk", error.ParserError);
+    try runCaseError("parser/tilde-struct.dsk", error.ParserError);
+    try runCaseError("parser/tilde-method.dsk", error.ParserError);
+    try runCaseError("parser/tilde-local-variable.dsk", error.ParserError);
+    try runCaseError("parser/tilde-enum-variant.dsk", error.ParserError);
+    try runCaseError("parser/tilde-param.dsk", error.ParserError);
 }
 
 test "globals: module-level globals and static type variables" {

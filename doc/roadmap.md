@@ -25,7 +25,7 @@
 - [x] HTTP & TLS hardening: `max_body` cap on `http::open` / `Client.open` response streams, lazy TLS server buffers + shared ciphertext read buffer for low idle `https` memory, and `http::test_request` for in-memory handler tests
 - [x] Optional failure message on `assert(cond, message)`
 - [x] First-class `void` unit type and value (`let u = void`, `map[string, void]`, `_` params), plus generic slot ergonomics (unfilled type-list slots default to their first type, unconstrained `E: error` slots default to `none`)
-- [x] Module-level globals (`let [mut] [~]name[: Type] = value`) and mutable/runtime static variables on `struct`, `enum`, and `union` (with `~` file-only static fields, shared generic static slots, and strict no-calls initializers)
+- [x] Module-level globals (`[pub] let [mut] name[: Type] = value`) and mutable/runtime static variables on `struct`, `enum`, and `union` (with private-unless-`pub` static fields, shared generic static slots, and strict no-calls initializers)
 
 ## Version 0.19 - Kageyama
 - Zero-copy views over byte ranges in strings and buffers (`string::view` and `buffer::view`)

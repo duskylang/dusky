@@ -987,7 +987,7 @@ Interpolation formats every value completely, on one line:
 | `string` | as is; inside another value, quoted with escapes: `["a", "b\n"]` |
 | arrays, buffers | `[1, 2, 3]` |
 | maps | `{"ana": 31, "bob": 27}`, in the order entries were added |
-| structs | `User(id = 1, name = "alice")`, every field including file-only ones; anonymous: `(x = 1)` |
+| structs | `User(id = 1, name = "alice")`, every field including private (`~`) ones; anonymous: `(x = 1)` |
 | unions | `Token(number = 42)`, `Token(eof)` |
 | enums | the variant's name: `Green` |
 | errors | `ParseError.Empty`, `fs::FsError.NotFound` |
@@ -1146,7 +1146,7 @@ trait Writer
 end
 ```
 
-`io::copy(mut from: R, mut to: W)` reads from a `Reader` until its end and writes everything to a `Writer`, then flushes it, and returns the number of bytes copied. `io::Stdin`, `io::Stdout`, `io::Stderr`, files (`fs::File`, see [std/fs](#files)) and network connections (`net::TcpConn`, see [std/net](#stdnet)) fit these traits, and so does any struct with the same methods, so your own types work with `io::copy` too:
+`io::copy(mut from: R, mut to: W)` reads from a `Reader` until its end and writes everything to a `Writer`, then flushes it, and returns the number of bytes copied. `io::Stdin`, `io::Stdout`, `io::Stderr`, files (`fs::File`, see [std/fs](#files)) and network connections (`net::TcpConn`, see [std/net](#stdnet)) fit these traits, and so does any struct with the same methods marked `pub`, so your own types work with `io::copy` too:
 
 ```nim
 import "std/io"
@@ -1157,7 +1157,7 @@ struct Greetings
     names: []string
     position: int = 0
 
-    func read_bytes(mut self: @, max: int) -> io::IoError!?buffer
+    pub func read_bytes(mut self: @, max: int) -> io::IoError!?buffer
         if self.position >= len(self.names) then
             return null
         end
@@ -2074,7 +2074,7 @@ A format is a struct whose methods match traits in `std/serialization`. A type o
 | `UnionReader` | `begin_union(variants: int) -> int`, `end_union()` |
 | `DocumentReader` | `end_document()`, for `decode_document` |
 
-Every method takes `mut self: @` and returns `SerializationError!` its result. `byte` values go through `read_int` / `write_int` and are checked against `0..255` (`OutOfRange`).
+Every method is `pub` (the derived code calling it lives in `std/serialization`), takes `mut self: @` and returns `SerializationError!` its result. `byte` values go through `read_int` / `write_int` and are checked against `0..255` (`OutOfRange`).
 
 `fields` and `variants` are plan ids. Read names with `field_count(fields: int) -> int`, `field_name(fields: int, index: int) -> string`, `variant_count(variants: int) -> int`, `variant_name(variants: int, index: int) -> string` and `variant_has_payload(variants: int, index: int) -> bool`, and match input with `find_field(fields: int, name: string) -> int` and `find_variant(variants: int, name: string) -> int`, which accept every outside name, aliases included, and return an index or `-1`. For a payload-less union variant, derived codecs call `begin_union` and `end_union` with no payload read or write in between. `find_field_in(fields: int, text: string, start: int, stop: int) -> int` and `find_variant_in` (same arguments) match a slice of the input without copying it. `next_field` returns the index of the next known field, or `-1` when the struct ends; unknown names are the format's choice to skip or reject. A format reading rows can match column names once per result and then answer `next_field` by position.
 
@@ -2087,33 +2087,33 @@ import "std/url"
 struct QueryWriter
     parts: []string = []
 
-    func write_int(mut self: @, value: int) -> serialization::SerializationError!void
+    pub func write_int(mut self: @, value: int) -> serialization::SerializationError!void
         array::append(self.parts, "${value}")
     end
 
-    func write_float(mut self: @, value: float) -> serialization::SerializationError!void
+    pub func write_float(mut self: @, value: float) -> serialization::SerializationError!void
         array::append(self.parts, "${value}")
     end
 
-    func write_bool(mut self: @, value: bool) -> serialization::SerializationError!void
+    pub func write_bool(mut self: @, value: bool) -> serialization::SerializationError!void
         array::append(self.parts, if value then "1" else "0" end)
     end
 
-    func write_string(mut self: @, value: string) -> serialization::SerializationError!void
+    pub func write_string(mut self: @, value: string) -> serialization::SerializationError!void
         array::append(self.parts, url::encode(value))
     end
 
-    func begin_struct(mut self: @, fields: int, count: int) -> serialization::SerializationError!void
+    pub func begin_struct(mut self: @, fields: int, count: int) -> serialization::SerializationError!void
     end
 
-    func field(mut self: @, fields: int, index: int) -> serialization::SerializationError!void
+    pub func field(mut self: @, fields: int, index: int) -> serialization::SerializationError!void
         if index > 0 then
             array::append(self.parts, "&")
         end
         array::append(self.parts, "${serialization::field_name(fields, index)}=")
     end
 
-    func end_struct(mut self: @) -> serialization::SerializationError!void
+    pub func end_struct(mut self: @) -> serialization::SerializationError!void
     end
 end
 

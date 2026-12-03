@@ -4,7 +4,7 @@ import "@/geo/shapes": Square, Color as Paint, scale
 struct Circle
     radius: float
 
-    func area(self: @) -> float
+    pub func area(self: @) -> float
         return 3.0 * self.radius * self.radius
     end
 end

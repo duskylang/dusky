@@ -1,27 +1,27 @@
-error FmtError
+pub error FmtError
     OutOfRange
 end
 
-extern func ~format_of[T]() -> int
-extern func ~inspect_text[T](value: T, format_id: int, depth: int, max_items: int, max_string: int) -> string
-extern func ~fixed_text[T: int | float](value: T, format_id: int, decimals: int) -> FmtError!string
-extern func ~scientific_text[T: int | float](value: T, format_id: int, decimals: int) -> FmtError!string
-extern func ~grouped_text[T: int | float](value: T, format_id: int, separator: string) -> string
-extern func base(value: int, radix: int) -> FmtError!string
-extern func size(bytes: int, binary: bool = true) -> string
+extern func format_of[T]() -> int
+extern func inspect_text[T](value: T, format_id: int, depth: int, max_items: int, max_string: int) -> string
+extern func fixed_text[T: int | float](value: T, format_id: int, decimals: int) -> FmtError!string
+extern func scientific_text[T: int | float](value: T, format_id: int, decimals: int) -> FmtError!string
+extern func grouped_text[T: int | float](value: T, format_id: int, separator: string) -> string
+pub extern func base(value: int, radix: int) -> FmtError!string
+pub extern func size(bytes: int, binary: bool = true) -> string
 
-func inspect[T](value: T, depth: int = 4, max_items: int = 100, max_string: int = 10000) -> string
+pub func inspect[T](value: T, depth: int = 4, max_items: int = 100, max_string: int = 10000) -> string
     return inspect_text(value, format_of[T](), depth, max_items, max_string)
 end
 
-func fixed[T: int | float](value: T, decimals: int) -> FmtError!string
+pub func fixed[T: int | float](value: T, decimals: int) -> FmtError!string
     return try fixed_text(value, format_of[T](), decimals)
 end
 
-func scientific[T: int | float](value: T, decimals: int) -> FmtError!string
+pub func scientific[T: int | float](value: T, decimals: int) -> FmtError!string
     return try scientific_text(value, format_of[T](), decimals)
 end
 
-func grouped[T: int | float](value: T, separator: string = ",") -> string
+pub func grouped[T: int | float](value: T, separator: string = ",") -> string
     return grouped_text(value, format_of[T](), separator)
 end

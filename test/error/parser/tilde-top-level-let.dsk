@@ -1,0 +1,4 @@
+let ~LIMIT = 3
+
+func main() -> void
+end

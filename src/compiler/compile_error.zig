@@ -122,6 +122,11 @@ pub const CompileErrorReporter = struct {
         return CompileError.ParserError;
     }
 
+    pub fn pubNotAllowed(self: *Self, reason: []const u8, loc: Loc) CompileError {
+        self.log(try allocPrint(self.allocator, "'pub' can't be used here: {s}", .{reason}), loc);
+        return CompileError.ParserError;
+    }
+
     pub fn cyclicDefault(self: *Self, name: []const u8, loc: Loc) CompileError {
         self.log(try allocPrint(self.allocator, "Default value for '{s}' depends on itself", .{name}), loc);
         return error.CyclicDefault;
@@ -749,22 +754,22 @@ pub const CompileErrorReporter = struct {
     }
 
     pub fn notVisible(self: *Self, name: []const u8, loc: Loc) CompileError {
-        self.log(try allocPrint(self.allocator, "'{s}' is file-only: it's declared with '~' and can only be used in its own file", .{name}), loc);
+        self.log(try allocPrint(self.allocator, "'{s}' is private to its file: mark it 'pub' to use it from other files", .{name}), loc);
         return error.NotVisible;
     }
 
     pub fn memberNotVisible(self: *Self, member: []const u8, type_name: []const u8, loc: Loc) CompileError {
-        self.log(try allocPrint(self.allocator, "'{s}' is a file-only member of '{s}': it can only be used in the file that declares '{s}'", .{ member, type_name, type_name }), loc);
+        self.log(try allocPrint(self.allocator, "'{s}' is a private member of '{s}': it can only be used in the file that declares '{s}'", .{ member, type_name, type_name }), loc);
         return error.NotVisible;
     }
 
     pub fn cantBuildOutsideModule(self: *Self, type_name: []const u8, field: []const u8, loc: Loc) CompileError {
-        self.log(try allocPrint(self.allocator, "Can't build '{s}' outside its file: its file-only field '{s}' has no default value", .{ type_name, field }), loc);
+        self.log(try allocPrint(self.allocator, "Can't build '{s}' outside its file: its private field '{s}' has no default value", .{ type_name, field }), loc);
         return error.CantBuildOutsideModule;
     }
 
     pub fn privateTypeInPublicSignature(self: *Self, type_name: []const u8, declaration: []const u8, loc: Loc) CompileError {
-        self.log(try allocPrint(self.allocator, "'{s}' is file-only, so the public '{s}' can't use it: mark '{s}' with '~' too, or remove the '~' from '{s}'", .{ type_name, declaration, declaration, type_name }), loc);
+        self.log(try allocPrint(self.allocator, "'{s}' is private, so the public '{s}' can't use it: mark '{s}' with 'pub' too, or make '{s}' private", .{ type_name, declaration, type_name, declaration }), loc);
         return error.PrivateTypeInPublicSignature;
     }
 

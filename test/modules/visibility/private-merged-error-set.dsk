@@ -1,4 +1,4 @@
-error ~Secret
+error Secret
     Hidden
 end
 
@@ -6,7 +6,7 @@ error Other
     Oops
 end
 
-error Public = Secret | Other
+pub error Public = Secret | Other
 
 func main() -> void
 end

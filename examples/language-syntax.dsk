@@ -302,17 +302,18 @@ end
 func scale(value: int, factor = 2) -> return value * factor
 
 
-struct Player
-    # ~ keeps a name inside its file.
+# Declarations stay inside their file unless marked pub.
+pub struct Player
+    # Fields are public; ~ keeps one inside its file.
     ~name: string
     points = 0
 
     # @ means the type being defined. self receives the instance.
-    func add_points(mut self: @, amount: int) -> void
+    pub func add_points(mut self: @, amount: int) -> void
         self.points = self.points + amount
     end
 
-    func describe(self: @) -> string
+    pub func describe(self: @) -> string
         return "${self.name}: ${self.points}"
     end
 end

@@ -95,6 +95,7 @@ pub const ErrorSetStmt = struct {
 
 pub const SchemaStmt = struct {
     identifier: []const u8,
+    is_file_only: bool = false,
     options: []const SchemaOption,
     type_rules: []const SchemaTypeRule,
     blocks: []const SchemaBlock,

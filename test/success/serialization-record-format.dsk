@@ -8,7 +8,7 @@ struct RecordReader
     data: buffer
     pos: int = 0
 
-    func peek(mut self: @) -> byte
+    pub func peek(mut self: @) -> byte
         for self.pos < buffer::len(self.data) and self.data[self.pos] == ' ' do
             self.pos = self.pos + 1
         end
@@ -18,14 +18,14 @@ struct RecordReader
         return self.data[self.pos]
     end
 
-    func expect(mut self: @, c: byte) -> serialization::SerializationError!void
+    pub func expect(mut self: @, c: byte) -> serialization::SerializationError!void
         if self.peek() != c then
             return serialization::SerializationError.InvalidInput
         end
         self.pos = self.pos + 1
     end
 
-    func atom(mut self: @) -> serialization::SerializationError!string
+    pub func atom(mut self: @) -> serialization::SerializationError!string
         let first = self.peek()
         let start = self.pos
         for self.pos < buffer::len(self.data) do
@@ -43,7 +43,7 @@ struct RecordReader
         return text
     end
 
-    func read_int(mut self: @) -> serialization::SerializationError!int
+    pub func read_int(mut self: @) -> serialization::SerializationError!int
         let text = try self.atom()
         let number = string::to_int(text) catch e then
             return serialization::SerializationError.TypeMismatch
@@ -51,7 +51,7 @@ struct RecordReader
         return number
     end
 
-    func read_float(mut self: @) -> serialization::SerializationError!float
+    pub func read_float(mut self: @) -> serialization::SerializationError!float
         let text = try self.atom()
         let number = string::to_float(text) catch e then
             return serialization::SerializationError.TypeMismatch
@@ -59,7 +59,7 @@ struct RecordReader
         return number
     end
 
-    func read_bool(mut self: @) -> serialization::SerializationError!bool
+    pub func read_bool(mut self: @) -> serialization::SerializationError!bool
         let text = try self.atom()
         if text == "yes" then
             return true
@@ -70,11 +70,11 @@ struct RecordReader
         return serialization::SerializationError.TypeMismatch
     end
 
-    func read_string(mut self: @) -> serialization::SerializationError!string
+    pub func read_string(mut self: @) -> serialization::SerializationError!string
         return try self.atom()
     end
 
-    func read_null(mut self: @) -> serialization::SerializationError!bool
+    pub func read_null(mut self: @) -> serialization::SerializationError!bool
         let start = self.pos
         if self.peek() != 'n' then
             return false
@@ -87,11 +87,11 @@ struct RecordReader
         return false
     end
 
-    func begin_struct(mut self: @, fields: int) -> serialization::SerializationError!void
+    pub func begin_struct(mut self: @, fields: int) -> serialization::SerializationError!void
         try self.expect('{')
     end
 
-    func next_field(mut self: @, fields: int) -> serialization::SerializationError!int
+    pub func next_field(mut self: @, fields: int) -> serialization::SerializationError!int
         let c = self.peek()
         if c == '}' then
             self.pos = self.pos + 1
@@ -109,15 +109,15 @@ struct RecordReader
         return index
     end
 
-    func missing_field(mut self: @, fields: int, index: int) -> serialization::SerializationError!void
+    pub func missing_field(mut self: @, fields: int, index: int) -> serialization::SerializationError!void
         return serialization::SerializationError.MissingField
     end
 
-    func begin_array(mut self: @) -> serialization::SerializationError!void
+    pub func begin_array(mut self: @) -> serialization::SerializationError!void
         try self.expect('[')
     end
 
-    func has_item(mut self: @) -> serialization::SerializationError!bool
+    pub func has_item(mut self: @) -> serialization::SerializationError!bool
         let c = self.peek()
         if c == ']' then
             self.pos = self.pos + 1
@@ -129,7 +129,7 @@ struct RecordReader
         return true
     end
 
-    func read_variant(mut self: @, variants: int) -> serialization::SerializationError!int
+    pub func read_variant(mut self: @, variants: int) -> serialization::SerializationError!int
         let index = serialization::find_variant(variants, try self.atom())
         if index < 0 then
             return serialization::SerializationError.UnknownVariant
@@ -141,56 +141,56 @@ end
 struct RecordWriter
     parts: []string = []
 
-    func write_int(mut self: @, value: int) -> serialization::SerializationError!void
+    pub func write_int(mut self: @, value: int) -> serialization::SerializationError!void
         array::append(self.parts, "${value}")
     end
 
-    func write_float(mut self: @, value: float) -> serialization::SerializationError!void
+    pub func write_float(mut self: @, value: float) -> serialization::SerializationError!void
         array::append(self.parts, "${value}")
     end
 
-    func write_bool(mut self: @, value: bool) -> serialization::SerializationError!void
+    pub func write_bool(mut self: @, value: bool) -> serialization::SerializationError!void
         array::append(self.parts, if value then "yes" else "no" end)
     end
 
-    func write_string(mut self: @, value: string) -> serialization::SerializationError!void
+    pub func write_string(mut self: @, value: string) -> serialization::SerializationError!void
         array::append(self.parts, value)
     end
 
-    func write_null(mut self: @) -> serialization::SerializationError!void
+    pub func write_null(mut self: @) -> serialization::SerializationError!void
         array::append(self.parts, "none")
     end
 
-    func begin_struct(mut self: @, fields: int, count: int) -> serialization::SerializationError!void
+    pub func begin_struct(mut self: @, fields: int, count: int) -> serialization::SerializationError!void
         array::append(self.parts, "{")
     end
 
-    func field(mut self: @, fields: int, index: int) -> serialization::SerializationError!void
+    pub func field(mut self: @, fields: int, index: int) -> serialization::SerializationError!void
         if index > 0 then
             array::append(self.parts, ", ")
         end
         array::append(self.parts, "${serialization::field_name(fields, index)} = ")
     end
 
-    func end_struct(mut self: @) -> serialization::SerializationError!void
+    pub func end_struct(mut self: @) -> serialization::SerializationError!void
         array::append(self.parts, "}")
     end
 
-    func begin_array(mut self: @, length: int) -> serialization::SerializationError!void
+    pub func begin_array(mut self: @, length: int) -> serialization::SerializationError!void
         array::append(self.parts, "[")
     end
 
-    func item(mut self: @, index: int) -> serialization::SerializationError!void
+    pub func item(mut self: @, index: int) -> serialization::SerializationError!void
         if index > 0 then
             array::append(self.parts, ", ")
         end
     end
 
-    func end_array(mut self: @) -> serialization::SerializationError!void
+    pub func end_array(mut self: @) -> serialization::SerializationError!void
         array::append(self.parts, "]")
     end
 
-    func write_variant(mut self: @, variants: int, index: int) -> serialization::SerializationError!void
+    pub func write_variant(mut self: @, variants: int, index: int) -> serialization::SerializationError!void
         array::append(self.parts, serialization::variant_name(variants, index))
     end
 end

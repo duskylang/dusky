@@ -78,23 +78,23 @@ end
 struct MiniWriter
     out: []string
 
-    func write_int(mut self: @, value: int) -> serialization::SerializationError!void
+    pub func write_int(mut self: @, value: int) -> serialization::SerializationError!void
         array::append(self.out, "$value")
     end
 
-    func write_float(mut self: @, value: float) -> serialization::SerializationError!void
+    pub func write_float(mut self: @, value: float) -> serialization::SerializationError!void
         array::append(self.out, "$value")
     end
 
-    func write_bool(mut self: @, value: bool) -> serialization::SerializationError!void
+    pub func write_bool(mut self: @, value: bool) -> serialization::SerializationError!void
         array::append(self.out, "$value")
     end
 
-    func write_string(mut self: @, value: string) -> serialization::SerializationError!void
+    pub func write_string(mut self: @, value: string) -> serialization::SerializationError!void
         array::append(self.out, value)
     end
 
-    func begin_union(mut self: @, variants: int, index: int) -> serialization::SerializationError!void
+    pub func begin_union(mut self: @, variants: int, index: int) -> serialization::SerializationError!void
         let name = serialization::variant_name(variants, index)
         if serialization::variant_has_payload(variants, index) then
             array::append(self.out, "P:$name")
@@ -103,7 +103,7 @@ struct MiniWriter
         end
     end
 
-    func end_union(mut self: @) -> serialization::SerializationError!void
+    pub func end_union(mut self: @) -> serialization::SerializationError!void
         array::append(self.out, "END")
     end
 end
@@ -112,7 +112,7 @@ struct MiniReader
     tokens: []string
     pos: int = 0
 
-    func next_token(mut self: @) -> serialization::SerializationError!string
+    pub func next_token(mut self: @) -> serialization::SerializationError!string
         if self.pos >= array::len(self.tokens) then
             return serialization::SerializationError.InvalidInput
         end
@@ -121,7 +121,7 @@ struct MiniReader
         return text
     end
 
-    func read_int(mut self: @) -> serialization::SerializationError!int
+    pub func read_int(mut self: @) -> serialization::SerializationError!int
         let text = try self.next_token()
         if text == "42" then
             return 42
@@ -129,19 +129,19 @@ struct MiniReader
         return serialization::SerializationError.InvalidInput
     end
 
-    func read_float(mut self: @) -> serialization::SerializationError!float
+    pub func read_float(mut self: @) -> serialization::SerializationError!float
         return 0.0
     end
 
-    func read_bool(mut self: @) -> serialization::SerializationError!bool
+    pub func read_bool(mut self: @) -> serialization::SerializationError!bool
         return false
     end
 
-    func read_string(mut self: @) -> serialization::SerializationError!string
+    pub func read_string(mut self: @) -> serialization::SerializationError!string
         return try self.next_token()
     end
 
-    func begin_union(mut self: @, variants: int) -> serialization::SerializationError!int
+    pub func begin_union(mut self: @, variants: int) -> serialization::SerializationError!int
         let text = try self.next_token()
         let index = serialization::find_variant(variants, text)
         if index < 0 then
@@ -150,7 +150,7 @@ struct MiniReader
         return index
     end
 
-    func end_union(mut self: @) -> serialization::SerializationError!void
+    pub func end_union(mut self: @) -> serialization::SerializationError!void
     end
 end
 

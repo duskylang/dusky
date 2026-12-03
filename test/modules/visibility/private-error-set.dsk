@@ -1,8 +1,8 @@
-error ~Oops
+error Oops
     Bad
 end
 
-func run() -> Oops!int
+pub func run() -> Oops!int
     return 1
 end
 

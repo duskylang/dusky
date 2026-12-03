@@ -1,27 +1,27 @@
-let mut shared_counter = 10
-let ~internal_secret = 99
-let default_tags: []string = ["alpha", "beta"]
+pub let mut shared_counter = 10
+let internal_secret = 99
+pub let default_tags: []string = ["alpha", "beta"]
 
-struct Registry
-    let ~internal_prefix = "reg:"
-    let mut ~internal_count = 0
-    let mut items: map[string, int] = {}
-    let version = 1
+pub struct Registry
+    let internal_prefix = "reg:"
+    let mut internal_count = 0
+    pub let mut items: map[string, int] = {}
+    pub let version = 1
 
-    func record(key: string, value: int) -> void
+    pub func record(key: string, value: int) -> void
         Registry.items[key] = value
         Registry.internal_count = Registry.internal_count + 1
     end
 
-    func count() -> int
+    pub func count() -> int
         return Registry.internal_count
     end
 
-    func prefix() -> string
+    pub func prefix() -> string
         return Registry.internal_prefix
     end
 end
 
-func read_secret() -> int
+pub func read_secret() -> int
     return internal_secret
 end

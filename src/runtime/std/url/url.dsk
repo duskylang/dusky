@@ -1,13 +1,13 @@
 import "std/array": append, len
 import "std/string"
 
-error UrlError
+pub error UrlError
     Invalid
     InvalidPort
     InvalidEncoding
 end
 
-struct Url
+pub struct Url
     scheme: string
     host: string
     port: ?int
@@ -15,7 +15,7 @@ struct Url
     query: ?string
     fragment: ?string
 
-    func to_string(self: @) -> string
+    pub func to_string(self: @) -> string
         let host = if string::contains(self.host, ":") then "[${self.host}]" else self.host end
         let mut text = "${self.scheme}://$host"
         if self.port: port then
@@ -32,13 +32,13 @@ struct Url
     end
 end
 
-extern func ~parse_offsets(text: string) -> UrlError![]int
-extern func ~canonical_host(host: string) -> UrlError!string
-extern func ~resolve_text(base: string, reference: string) -> UrlError!string
-extern func encode(text: string) -> string
-extern func decode(text: string) -> UrlError!string
+extern func parse_offsets(text: string) -> UrlError![]int
+extern func canonical_host(host: string) -> UrlError!string
+extern func resolve_text(base: string, reference: string) -> UrlError!string
+pub extern func encode(text: string) -> string
+pub extern func decode(text: string) -> UrlError!string
 
-func parse(text: string) -> UrlError!Url
+pub func parse(text: string) -> UrlError!Url
     let n = try parse_offsets(text)
     let port: ?int = if n[3] < 0 then null else n[3] end
     let path = if n[4] == n[5] then "/" else part(text, n[4], n[5]) end
@@ -48,15 +48,15 @@ func parse(text: string) -> UrlError!Url
     return Url(scheme = string::lower(part(text, 0, n[0])), host = host, port = port, path = path, query = query, fragment = fragment)
 end
 
-func ~part(text: string, start: int, stop: int) -> string
+func part(text: string, start: int, stop: int) -> string
     return string::slice(text, start, stop) catch ""
 end
 
-func resolve(base: Url, reference: string) -> UrlError!Url
+pub func resolve(base: Url, reference: string) -> UrlError!Url
     return try parse(try resolve_text(base.to_string(), reference))
 end
 
-func query(params: map[string, string]) -> string
+pub func query(params: map[string, string]) -> string
     let mut pieces: []string = []
     for params: value, key do
         append(pieces, "${encode(key)}=${encode(value)}")
@@ -64,7 +64,7 @@ func query(params: map[string, string]) -> string
     return string::join(pieces, "&")
 end
 
-func parse_query(text: string) -> UrlError!map[string, []string]
+pub func parse_query(text: string) -> UrlError!map[string, []string]
     let mut params: map[string, []string] = {}
     for string::split(text, "&"): pair do
         if pair == "" then

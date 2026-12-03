@@ -1,9 +1,9 @@
-struct ~Secret
+struct Secret
     value: int
 end
 
-struct Holder
-    let exposed = Secret(value = 1)
+pub struct Holder
+    pub let exposed = Secret(value = 1)
 end
 
 func main() -> void

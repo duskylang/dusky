@@ -22,7 +22,7 @@ enum Lonely
     Only
 end
 
-enum ~Hidden
+enum Hidden
     First
     Second
 end

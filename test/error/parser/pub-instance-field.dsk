@@ -1,0 +1,6 @@
+struct Point
+    pub x: int
+end
+
+func main() -> void
+end

@@ -3528,7 +3528,7 @@ pub const SemaAnalyzer = struct {
         };
         const is_hidden_method = self.file_only_methods.contains(actual_type_id) and self.isOutsideTypeModule(type_id);
         if (is_hidden_method) {
-            const reason = try allocPrint(self.allocator, "its '{s}' is file-only", .{name});
+            const reason = try allocPrint(self.allocator, "its '{s}' is private (mark it 'pub' to use it from other files)", .{name});
             return self.err_reporter.doesntFitTrait(try self.fitTypeText(type_id), try self.constraintText(slot), reason, loc);
         }
         const actual = self.type_table.getTypePtrById(actual_type_id).kind.function;
@@ -6812,9 +6812,9 @@ pub const SemaAnalyzer = struct {
             else => false,
         };
         if (key.operation == .derive_decode) {
-            try self.emit(&out, "func ~{s}[R: {s}](mut reader: R, mut pending: []func() -> void, depth: int) -> SerializationError!{s}\n", .{ name, bound, type_text });
+            try self.emit(&out, "func {s}[R: {s}](mut reader: R, mut pending: []func() -> void, depth: int) -> SerializationError!{s}\n", .{ name, bound, type_text });
         } else {
-            try self.emit(&out, "func ~{s}[W: {s}](value: {s}, mut writer: W, mut active: []string, depth: int) -> SerializationError!void\n", .{ name, bound, type_text });
+            try self.emit(&out, "func {s}[W: {s}](value: {s}, mut writer: W, mut active: []string, depth: int) -> SerializationError!void\n", .{ name, bound, type_text });
         }
         if (is_container) {
             try out.appendSlice(self.allocator, "if depth > MAX_DEPTH then\nreturn SerializationError.DepthExceeded\nend\n");
@@ -7267,10 +7267,10 @@ pub const SemaAnalyzer = struct {
         try captures.append(self.allocator, target.container);
         var out: std.ArrayList(u8) = .empty;
         switch (target.place) {
-            .field => try self.emit(&out, "func ~{s}(mut target: {s}, proxy: {s}) -> bool\n", .{ name, container, raw_text }),
-            .index => try self.emit(&out, "func ~{s}(mut target: {s}, index: int, proxy: {s}) -> bool\n", .{ name, container, raw_text }),
-            .key => try self.emit(&out, "func ~{s}(mut target: {s}, key: string, proxy: {s}) -> bool\n", .{ name, container, raw_text }),
-            .payload => try self.emit(&out, "func ~{s}(mut target: {s}, tag: int, proxy: {s}) -> bool\n", .{ name, container, raw_text }),
+            .field => try self.emit(&out, "func {s}(mut target: {s}, proxy: {s}) -> bool\n", .{ name, container, raw_text }),
+            .index => try self.emit(&out, "func {s}(mut target: {s}, index: int, proxy: {s}) -> bool\n", .{ name, container, raw_text }),
+            .key => try self.emit(&out, "func {s}(mut target: {s}, key: string, proxy: {s}) -> bool\n", .{ name, container, raw_text }),
+            .payload => try self.emit(&out, "func {s}(mut target: {s}, tag: int, proxy: {s}) -> bool\n", .{ name, container, raw_text }),
         }
         switch (target.place) {
             .field => {},
@@ -7322,7 +7322,7 @@ pub const SemaAnalyzer = struct {
         const out_type = try self.type_table.getOrAddArray(raw_type);
         const children_type = try self.type_table.getOrAddArray(try self.type_table.getOrAddFuncType(.{ .params = &.{}, .return_type_id = self.type_table.getPrimitive(.void) }));
         var text: std.ArrayList(u8) = .empty;
-        try self.emit(&text, "func ~{s}(value: {s}, mut out: {s}) -> void\n", .{ name, try self.derivedTypeText(value_type, loc), try self.derivedTypeText(out_type, loc) });
+        try self.emit(&text, "func {s}(value: {s}, mut out: {s}) -> void\n", .{ name, try self.derivedTypeText(value_type, loc), try self.derivedTypeText(out_type, loc) });
         var call: []const u8 = "value";
         if (self.type_table.getTypePtrById(value_type).is_nullable) {
             try text.appendSlice(self.allocator, "if value: present then\n");
@@ -7618,6 +7618,7 @@ pub const SemaAnalyzer = struct {
             .uid = self.scope.genUid(),
             .type_id = self.type_table.getPrimitive(.meta),
             .kind = .{ .defined_type = .{ .blueprint_type_id = type_id } },
+            .is_file_only = stmt.is_file_only,
         }) catch return self.err_reporter.alreadyDefined(stmt.identifier, loc);
     }
 

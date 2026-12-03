@@ -1,55 +1,55 @@
-let SIDES = 4
-let DEFAULT_SIZE = 2.5
+pub let SIDES = 4
+pub let DEFAULT_SIZE = 2.5
 
-enum Color
+pub enum Color
     Red
     Green
 end
 
-error ShapeError
+pub error ShapeError
     TooSmall
     TooBig
 end
 
-trait Area
+pub trait Area
     func area(self: @) -> float
 end
 
-struct Square
+pub struct Square
     size: float = DEFAULT_SIZE
     color: Color = Color.Green
 
-    func area(self: @) -> float
+    pub func area(self: @) -> float
         return self.size * self.size
     end
 end
 
-struct Box[T]
+pub struct Box[T]
     item: T
 
-    func get(self: @) -> T
+    pub func get(self: @) -> T
         return self.item
     end
 end
 
-union Shape
+pub union Shape
     square: Square
     circle: float
 end
 
-func scale(size: float, factor: float = DEFAULT_SIZE) -> float
+pub func scale(size: float, factor: float = DEFAULT_SIZE) -> float
     return size * factor
 end
 
-func helper(x: int) -> int
+pub func helper(x: int) -> int
     return x * 10
 end
 
-func times_ten[T: int | float](x: T) -> int
+pub func times_ten[T: int | float](x: T) -> int
     return helper(SIDES) + 0 * SIDES
 end
 
-func total_area[T: Area](items: []T) -> float
+pub func total_area[T: Area](items: []T) -> float
     let mut total = 0.0
     for items: item do
         total = total + item.area()
@@ -57,7 +57,7 @@ func total_area[T: Area](items: []T) -> float
     return total
 end
 
-func check(size: float) -> ShapeError!float
+pub func check(size: float) -> ShapeError!float
     if size < 1.0 then
         return ShapeError.TooSmall
     end
@@ -67,7 +67,7 @@ func check(size: float) -> ShapeError!float
     return size
 end
 
-func describe() -> string
+pub func describe() -> string
     return "shapes"
 end
 

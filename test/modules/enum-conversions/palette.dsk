@@ -1,16 +1,16 @@
 import "std/enum"
 
-enum Shade
+pub enum Shade
     Light = 10
     Dark = 20
 end
 
-enum ~Secret
+enum Secret
     Hidden
     Shown
 end
 
-func secret_name(index: int) -> string
+pub func secret_name(index: int) -> string
     let secret = enum::from_int[Secret](index) catch Secret.Hidden
     return enum::name(secret)
 end

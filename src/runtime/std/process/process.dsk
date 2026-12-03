@@ -1,7 +1,7 @@
 import "std/io"
 import "std/time"
 
-error ProcessError
+pub error ProcessError
     InvalidArgument
     NotFound
     PermissionDenied
@@ -18,39 +18,39 @@ error ProcessError
     RelativePath
 end
 
-enum Stdio
+pub enum Stdio
     Inherit
     Ignore
     Pipe
 end
 
-union Termination
+pub union Termination
     Exited: int
     Signaled: int
 end
 
-struct Result
+pub struct Result
     stdout: buffer
     stderr: buffer
     termination: Termination
 
-    func is_success(self: @) -> bool
+    pub func is_success(self: @) -> bool
         when self.termination
             Exited: code then return code == 0 end
             Signaled: _ then return false end
         end
     end
 
-    func stdout_text(self: @) -> ProcessError!string
+    pub func stdout_text(self: @) -> ProcessError!string
         return try bytes_to_text(self.stdout)
     end
 
-    func stderr_text(self: @) -> ProcessError!string
+    pub func stderr_text(self: @) -> ProcessError!string
         return try bytes_to_text(self.stderr)
     end
 end
 
-func run(args: []string, cwd: ?string = null, env: ?map[string, string] = null, timeout: ?time::Duration = null, max_output: int = 16777216) -> ProcessError!Result
+pub func run(args: []string, cwd: ?string = null, env: ?map[string, string] = null, timeout: ?time::Duration = null, max_output: int = 16777216) -> ProcessError!Result
     let process_id = try run_process(args, cwd, env, timeout_ms(timeout), max_output)
     let termination = make_termination(child_status(process_id))
     let stdout = capture_bytes(process_id, 0)
@@ -59,49 +59,49 @@ func run(args: []string, cwd: ?string = null, env: ?map[string, string] = null, 
     return Result(stdout = stdout, stderr = stderr, termination = termination)
 end
 
-struct Child
+pub struct Child
     ~process_id: int
     ~owner: resource
 
-    func wait(self: @, timeout: ?time::Duration = null) -> ProcessError!Termination
+    pub func wait(self: @, timeout: ?time::Duration = null) -> ProcessError!Termination
         return make_termination(try child_wait(self.process_id, timeout_ms(timeout)))
     end
 
-    func kill(self: @) -> ProcessError!void
+    pub func kill(self: @) -> ProcessError!void
         try child_kill(self.process_id)
     end
 
-    func stdin(self: @) -> ProcessError!PipeWriter
+    pub func stdin(self: @) -> ProcessError!PipeWriter
         return PipeWriter(stream_id = try child_pipe(self.process_id, 0), owner = self.owner)
     end
 
-    func stdout(self: @) -> ProcessError!PipeReader
+    pub func stdout(self: @) -> ProcessError!PipeReader
         return PipeReader(stream_id = try child_pipe(self.process_id, 1), owner = self.owner)
     end
 
-    func stderr(self: @) -> ProcessError!PipeReader
+    pub func stderr(self: @) -> ProcessError!PipeReader
         return PipeReader(stream_id = try child_pipe(self.process_id, 2), owner = self.owner)
     end
 
-    func close(self: @) -> ProcessError!void
+    pub func close(self: @) -> ProcessError!void
         try child_close(self.process_id)
         release(self.owner)
     end
 end
 
-func start(args: []string, cwd: ?string = null, env: ?map[string, string] = null, stdin_mode: Stdio = Stdio.Ignore, stdout_mode: Stdio = Stdio.Inherit, stderr_mode: Stdio = Stdio.Inherit, timeout: ?time::Duration = null) -> ProcessError!Child
+pub func start(args: []string, cwd: ?string = null, env: ?map[string, string] = null, stdin_mode: Stdio = Stdio.Ignore, stdout_mode: Stdio = Stdio.Inherit, stderr_mode: Stdio = Stdio.Inherit, timeout: ?time::Duration = null) -> ProcessError!Child
     let process_id = try start_process(args, cwd, env, stdin_mode, stdout_mode, stderr_mode, timeout_ms(timeout))
     return Child(process_id = process_id, owner = own(3, process_id))
 end
 
-func ~make_termination(values: []int) -> Termination
+func make_termination(values: []int) -> Termination
     if values[1] != 0 then
         return Termination(Signaled = values[1])
     end
     return Termination(Exited = values[0])
 end
 
-func ~timeout_ms(timeout: ?time::Duration) -> int
+func timeout_ms(timeout: ?time::Duration) -> int
     if timeout: duration then
         let nanoseconds = duration.nanoseconds()
         if nanoseconds <= 0 then
@@ -116,79 +116,79 @@ func ~timeout_ms(timeout: ?time::Duration) -> int
     return -1
 end
 
-struct PipeReader
+pub struct PipeReader
     ~stream_id: int
     ~owner: resource
 
-    func read_line(self: @, max: int = -1, timeout: ?time::Duration = null) -> io::IoError!?string
+    pub func read_line(self: @, max: int = -1, timeout: ?time::Duration = null) -> io::IoError!?string
         return try stream_read_line(self.stream_id, max, timeout_ms(timeout))
     end
 
-    func read_bytes(self: @, max: int) -> io::IoError!?buffer
+    pub func read_bytes(self: @, max: int) -> io::IoError!?buffer
         return try stream_read_bytes(self.stream_id, max, -1)
     end
 
-    func read_exact(self: @, count: int, timeout: ?time::Duration = null) -> io::IoError!?buffer
+    pub func read_exact(self: @, count: int, timeout: ?time::Duration = null) -> io::IoError!?buffer
         return try stream_read_exact(self.stream_id, count, timeout_ms(timeout))
     end
 
-    func read_all(self: @, max_bytes: int = -1, timeout: ?time::Duration = null) -> io::IoError!string
+    pub func read_all(self: @, max_bytes: int = -1, timeout: ?time::Duration = null) -> io::IoError!string
         return try stream_read_all(self.stream_id, max_bytes, timeout_ms(timeout))
     end
 
-    func read_all_bytes(self: @, max_bytes: int = -1, timeout: ?time::Duration = null) -> io::IoError!buffer
+    pub func read_all_bytes(self: @, max_bytes: int = -1, timeout: ?time::Duration = null) -> io::IoError!buffer
         return try stream_read_all_bytes(self.stream_id, max_bytes, timeout_ms(timeout))
     end
 
-    func set_read_timeout(self: @, timeout: ?time::Duration) -> void
+    pub func set_read_timeout(self: @, timeout: ?time::Duration) -> void
         stream_set_read_timeout(self.stream_id, timeout_ms(timeout))
     end
 
-    func close(self: @) -> void
+    pub func close(self: @) -> void
         stream_close(self.stream_id)
     end
 end
 
-struct PipeWriter
+pub struct PipeWriter
     ~stream_id: int
     ~owner: resource
 
-    func write(self: @, text: string) -> io::IoError!void
+    pub func write(self: @, text: string) -> io::IoError!void
         try stream_write(self.stream_id, text)
     end
 
-    func write_bytes(self: @, data: buffer) -> io::IoError!void
+    pub func write_bytes(self: @, data: buffer) -> io::IoError!void
         try stream_write_bytes(self.stream_id, data)
     end
 
-    func flush(self: @) -> io::IoError!void
+    pub func flush(self: @) -> io::IoError!void
         try stream_flush(self.stream_id)
     end
 
-    func close(self: @) -> void
+    pub func close(self: @) -> void
         stream_close(self.stream_id)
     end
 end
 
-extern func ~run_process(args: []string, cwd: ?string, env: ?map[string, string], timeout_ms: int, max_output: int) -> ProcessError!int
-extern func ~start_process(args: []string, cwd: ?string, env: ?map[string, string], stdin_mode: Stdio, stdout_mode: Stdio, stderr_mode: Stdio, timeout_ms: int) -> ProcessError!int
-extern func ~capture_bytes(process_id: int, channel: int) -> buffer
-extern func ~child_status(process_id: int) -> []int
-extern func ~release_run(process_id: int) -> void
-extern func ~bytes_to_text(data: buffer) -> ProcessError!string
-extern func ~child_wait(process_id: int, timeout_ms: int) -> ProcessError![]int
-extern func ~child_kill(process_id: int) -> ProcessError!void
-extern func ~child_pipe(process_id: int, channel: int) -> ProcessError!int
-extern func ~child_close(process_id: int) -> ProcessError!void
-extern func ~stream_read_bytes(stream_id: int, max: int, timeout_ms: int) -> io::IoError!?buffer
-extern func ~stream_read_exact(stream_id: int, count: int, timeout_ms: int) -> io::IoError!?buffer
-extern func ~stream_read_line(stream_id: int, max: int, timeout_ms: int) -> io::IoError!?string
-extern func ~stream_read_all(stream_id: int, max_bytes: int, timeout_ms: int) -> io::IoError!string
-extern func ~stream_read_all_bytes(stream_id: int, max_bytes: int, timeout_ms: int) -> io::IoError!buffer
-extern func ~stream_set_read_timeout(stream_id: int, timeout_ms: int) -> void
-extern func ~stream_write(stream_id: int, text: string) -> io::IoError!void
-extern func ~stream_write_bytes(stream_id: int, data: buffer) -> io::IoError!void
-extern func ~stream_flush(stream_id: int) -> io::IoError!void
-extern func ~stream_close(stream_id: int) -> void
-extern func ~own(kind: int, id: int) -> resource
-extern func ~release(owner: ?resource) -> void
+extern func run_process(args: []string, cwd: ?string, env: ?map[string, string], timeout_ms: int, max_output: int) -> ProcessError!int
+extern func start_process(args: []string, cwd: ?string, env: ?map[string, string], stdin_mode: Stdio, stdout_mode: Stdio, stderr_mode: Stdio, timeout_ms: int) -> ProcessError!int
+extern func capture_bytes(process_id: int, channel: int) -> buffer
+extern func child_status(process_id: int) -> []int
+extern func release_run(process_id: int) -> void
+extern func bytes_to_text(data: buffer) -> ProcessError!string
+extern func child_wait(process_id: int, timeout_ms: int) -> ProcessError![]int
+extern func child_kill(process_id: int) -> ProcessError!void
+extern func child_pipe(process_id: int, channel: int) -> ProcessError!int
+extern func child_close(process_id: int) -> ProcessError!void
+extern func stream_read_bytes(stream_id: int, max: int, timeout_ms: int) -> io::IoError!?buffer
+extern func stream_read_exact(stream_id: int, count: int, timeout_ms: int) -> io::IoError!?buffer
+extern func stream_read_line(stream_id: int, max: int, timeout_ms: int) -> io::IoError!?string
+extern func stream_read_all(stream_id: int, max_bytes: int, timeout_ms: int) -> io::IoError!string
+extern func stream_read_all_bytes(stream_id: int, max_bytes: int, timeout_ms: int) -> io::IoError!buffer
+extern func stream_set_read_timeout(stream_id: int, timeout_ms: int) -> void
+extern func stream_write(stream_id: int, text: string) -> io::IoError!void
+extern func stream_write_bytes(stream_id: int, data: buffer) -> io::IoError!void
+extern func stream_flush(stream_id: int) -> io::IoError!void
+extern func stream_close(stream_id: int) -> void
+extern func own(kind: int, id: int) -> resource
+extern func release(owner: ?resource) -> void

@@ -62,7 +62,7 @@ let total = 1 #= explanation =# + 2
 
 **Hoisting**: functions, structs, enums, unions, error sets, [constants and globals](#constants-and-globals) can be used before they're defined. Local variables must be defined before use.
 
-**Keywords**: `let`, `mut`, `func`, `return`, `struct`, `enum`, `union`, `error`, `trait`, `try`, `catch`, `extern`, `if`, `elif`, `else`, `when`, `for`, `break`, `continue`, `then`, `do`, `end`, `and`, `or`, `orelse`, `import`, `as`, `true`, `false`, `null`, `int`, `byte`, `float`, `string`, `buffer`, `bool`, `void`.
+**Keywords**: `let`, `mut`, `func`, `return`, `struct`, `enum`, `union`, `error`, `trait`, `try`, `catch`, `extern`, `pub`, `if`, `elif`, `else`, `when`, `for`, `break`, `continue`, `then`, `do`, `end`, `and`, `or`, `orelse`, `import`, `as`, `true`, `false`, `null`, `int`, `byte`, `float`, `string`, `buffer`, `bool`, `void`.
 
 ## 2. Variables
 
@@ -136,7 +136,7 @@ New values (literals, constructors of new values, call results and `copy(x)`) ca
 
 ### Constants and globals
 
-A top-level `let [mut] [~]name[: Type] = value` declares either a compile-time constant or a runtime global variable. Top-level declarations always require an `= value` initializer (use `?T = null` for deferred setup).
+A top-level `[pub] let [mut] name[: Type] = value` declares either a compile-time constant or a runtime global variable. Top-level declarations always require an `= value` initializer (use `?T = null` for deferred setup). Like every top-level declaration, it stays in its file unless marked `pub` (see [Visibility](#visibility)).
 
 A non-`mut` top-level `let` whose value is an `int`, `float`, `bool`, `byte`, `string` or enum built from literals, other constants, enum variants, constant static fields and operators is a **compile-time constant**. Constants have no runtime slot and can be used in `when` cases, `byte` narrowing and default values.
 
@@ -401,21 +401,21 @@ user.change_id("100")
 
 Methods can also be called through the type, passing the instance first: `User.display_name(user)`.
 
-Interpolating a struct gives its name and every field, file-only ones included, in the order they're declared: `"$user"` is `User(id = "100", username = "geromel", auth_method = "DUSK")`. A generic struct shows its slots (`Box[int](value = 1)`), and an anonymous one has no name (`(x = 1, y = 2)`).
+Interpolating a struct gives its name and every field, private ones included, in the order they're declared: `"$user"` is `User(id = "100", username = "geromel", auth_method = "DUSK")`. A generic struct shows its slots (`Box[int](value = 1)`), and an anonymous one has no name (`(x = 1, y = 2)`).
 
 ### Static fields
 
-Fields declared with `let [mut] [~]name[: Type] = value` belong to the type, not to an instance. They follow the same constant, runtime-slot and strict initializer rules as top-level [constants and globals](#constants-and-globals). A `let mut` static field can be reassigned (`Api.port = 9090`) or mutated in place (`Cache.items["k"] = 1`), and `~` makes a static field file-only.
+Fields declared with `[pub] let [mut] name[: Type] = value` belong to the type, not to an instance. They follow the same constant, runtime-slot and strict initializer rules as top-level [constants and globals](#constants-and-globals). A `let mut` static field can be reassigned (`Api.port = 9090`) or mutated in place (`Cache.items["k"] = 1`). Like methods, static fields stay in their file unless marked `pub`, while instance fields are public unless marked `~` (see [Visibility](#visibility)).
 
 ```nim
-struct Api
-    let host = "127.0.0.1"
-    let mut port = 8080
-    let mut ~requests = 0
+pub struct Api
+    pub let host = "127.0.0.1"
+    pub let mut port = 8080
+    let mut requests = 0
 
     endpoint: string = ""
 
-    func url(self: @) -> string
+    pub func url(self: @) -> string
         return "${Api.host}:${Api.port}${self.endpoint}"
     end
 end
@@ -1190,7 +1190,7 @@ A call through a value passes every argument, in order: default values and named
 
 A struct field that holds a function is called like a method: `button.on_click()`. A struct can't have a field and a method with the same name, so `x.name()` always has one meaning.
 
-A type's method without parentheses (`Type.method` or `mod::Type.method`, on structs, enums and unions) is also a function value with the method's full signature — taking the receiver first when the method has `self: @` or `mut self: @` (`Counter.add` has type `func(mut Counter, int) -> void`), or just its parameters when it has no `self`. File-only `~` methods stay `NotVisible` outside their file. Generic types and methods take their slots from the expected function type (`let push: func(mut Stack[int], int) -> void = Stack.push`) or explicit type arguments (`Stack[int].push`, `Stack[int].map_first[string]`). Bound methods on an instance (`counter.add`) still can't be used as values: use `Type.method` or wrap the call in a lambda.
+A type's method without parentheses (`Type.method` or `mod::Type.method`, on structs, enums and unions) is also a function value with the method's full signature — taking the receiver first when the method has `self: @` or `mut self: @` (`Counter.add` has type `func(mut Counter, int) -> void`), or just its parameters when it has no `self`. Methods without `pub` stay `NotVisible` outside their file. Generic types and methods take their slots from the expected function type (`let push: func(mut Stack[int], int) -> void = Stack.push`) or explicit type arguments (`Stack[int].push`, `Stack[int].map_first[string]`). Bound methods on an instance (`counter.add`) still can't be used as values: use `Type.method` or wrap the call in a lambda.
 
 A function that infers its errors (`-> !T`) can't be used as a value (`InferredErrorsAsValue`): name its error set (`-> ParseError!T`) instead. The one exception is passing it straight to a parameter or field whose function type has an [error slot](#error-slots) (`server.serve(route)`, `map(items, parse)`), which takes the function's errors as they are. Lambdas that infer their errors are values as usual.
 
@@ -1629,10 +1629,10 @@ error AppError =
     | fs::FsError
     | http::HttpError
 
-error ~InternalError = AppError | SecretError
+error InternalError = AppError | SecretError
 ```
 
-A merged error set contains every variant from its members, flattened and deduplicated. It works anywhere an error set is expected: return types (`AppError!void`), function types (`func(Request) -> AppError!void`), `Task[T, AppError]`, error slots (`[E: error]`), variables, fields and `when`. Inside a `-> AppError!T` function, `try` accepts any call whose errors are a subset of `AppError`, and `return ParseError.Empty` succeeds directly. An error value from a constituent set can be assigned or passed where `AppError` is expected. In an exhaustive `when` on a merged error, each case names its defining set (`fs::FsError.NotFound`, `ParseError.Empty`). A public merged error set can't include a file-only (`~`) error set, and merged error sets can't refer to themselves directly or indirectly.
+A merged error set contains every variant from its members, flattened and deduplicated. It works anywhere an error set is expected: return types (`AppError!void`), function types (`func(Request) -> AppError!void`), `Task[T, AppError]`, error slots (`[E: error]`), variables, fields and `when`. Inside a `-> AppError!T` function, `try` accepts any call whose errors are a subset of `AppError`, and `return ParseError.Empty` succeeds directly. An error value from a constituent set can be assigned or passed where `AppError` is expected. In an exhaustive `when` on a merged error, each case names its defining set (`fs::FsError.NotFound`, `ParseError.Empty`). A `pub` merged error set can't include a private error set, and merged error sets can't refer to themselves directly or indirectly.
 
 ### Functions that can fail
 
@@ -1913,7 +1913,7 @@ import "std/string": split as split_text,
 
 ### Using a module
 
-`::` reaches what a module declares: functions, types, constants, globals and error sets.
+`::` reaches what a module declares with `pub` (see [Visibility](#visibility)): functions, types, constants, globals and error sets.
 
 ```nim
 let world = physics::World(gravity = 9.8)
@@ -1933,48 +1933,54 @@ In a file, a name means one thing: a declaration, a selected name and a prelude 
 
 `physics::x` only reaches what `physics.dsk` declares itself, not what it imported.
 
-### File-only declarations
+### Visibility
 
-`~` before a name keeps it in its file. Without `~`, a declaration can be used by any file that imports the module.
+Declarations stay in their file unless marked `pub`. Struct fields are the other way around: public unless marked `~`.
 
 ```nim
-let ~SCRATCH_SIZE = 256
+let SCRATCH_SIZE = 256
+pub let MAX_BODIES = 64
 
-func step(world: mut World, dt: float) -> void
+pub func step(world: mut World, dt: float) -> void
     integrate(world, dt)
 end
 
-func ~integrate(world: mut World, dt: float) -> void
+func integrate(world: mut World, dt: float) -> void
 end
 
-struct Counter
-    count: int = 0
-    ~history: []int = []
+pub struct Counter
+    pub let start = 0
+    let mut created = 0
 
-    func increment(mut self: @) -> void
+    count: int = 0
+    history: []int = []
+
+    pub func increment(mut self: @) -> void
         self.remember()
         self.count = self.count + 1
     end
 
-    func ~remember(mut self: @) -> void
+    func remember(mut self: @) -> void
         append(self.history, self.count)
     end
 end
 ```
 
-- `~` goes on top-level functions, structs, enums, unions, error sets, traits, constants and globals, and on fields, static fields and methods. Variants follow their type. It's only written where the name is declared.
-- From another file, a file-only name is a `NotVisible` error, through `::`, a selective import, a field read or write, or a method call. Inside its own file it works like any other name.
-- Another file can build a struct only through its public fields: a file-only field with a default value gets it, and a file-only field without one makes the struct impossible to build outside its file (`CantBuildOutsideModule`; give the file a function that builds it).
-- A public declaration can't mention a file-only type: a public function's parameters, return type and error set, a public field or static field, a public method, a union variant (`PrivateTypeInPublicSignature`). Mark both `~`, or neither.
-- A file-only method doesn't count for a trait outside its file.
+- `pub` goes before top-level functions, `extern` functions, structs, enums, unions, error sets, traits, schemas, constants and globals, and before static fields and methods. It's only written where the name is declared, and only on those: not inside a function, not on fields, variants, trait methods or schema sections (a syntax error).
+- `~` goes only before a struct's instance fields. On any other declaration it's a syntax error: they're already private without `pub`.
+- Variants follow their type, and a trait's methods follow the trait. `main` needs no `pub`: the file passed to `dusky` runs its own `main`.
+- From another file, a private name is a `NotVisible` error, through `::`, a selective import, a field read or write, or a method call. Inside its own file it works like any other name.
+- Another file can build a struct only through its public fields: a `~` field with a default value gets it, and a `~` field without one makes the struct impossible to build outside its file (`CantBuildOutsideModule`; give the file a function that builds it).
+- A `pub` declaration can't mention a private type: a `pub` function's parameters, return type and error set, a public field or `pub` static field, a `pub` method, a union variant (`PrivateTypeInPublicSignature`). Mark the type `pub` too, or keep both private.
+- A method without `pub` doesn't count for a trait outside its file. A struct passed to a generic function from another module (a `std/io` `Reader`, a `std/serialization` format) needs `pub` on the methods the trait asks for.
 
 ### Rules
 
 - Importing a module runs no user code: modules only hold declarations, constants and data-only global initializers (allocated before `main`).
 - Only the `main` of the file passed to `dusky` runs. Other modules can have one, and it's ignored when they're imported.
 - Modules can't import each other in a cycle (`ImportCycle`, with the chain: `@/a -> @/b -> @/a`).
-- A generic function or type from another module is checked in its own file: it can use that file's file-only helpers, and its copies are named after it (`util::first[int]`).
-- Traits match by shape, so a struct from one module fits a trait from another.
+- A generic function or type from another module is checked in its own file: it can use that file's private helpers, and its copies are named after it (`util::first[int]`).
+- Traits match by shape, so a struct from one module fits a trait from another through its `pub` methods.
 - Compile errors in another file name it (`... at line 2 col 12 in ui/button.dsk`). Types from other modules are shown with their module (`struct shapes::Square`), and so are functions in runtime errors (`in function 'util::divide'`) and errors (`unhandled error util::ParseError.Empty`).
 
 ## 15. Prelude

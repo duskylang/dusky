@@ -7,15 +7,15 @@ import "std/buffer"
 struct Collector
     total: int = 0
 
-    func write(mut self: @, text: string) -> io::IoError!void
+    pub func write(mut self: @, text: string) -> io::IoError!void
         self.total = self.total + string::len(text)
     end
 
-    func write_bytes(mut self: @, data: buffer) -> io::IoError!void
+    pub func write_bytes(mut self: @, data: buffer) -> io::IoError!void
         self.total = self.total + buffer::len(data)
     end
 
-    func flush(mut self: @) -> io::IoError!void
+    pub func flush(mut self: @) -> io::IoError!void
     end
 end
 

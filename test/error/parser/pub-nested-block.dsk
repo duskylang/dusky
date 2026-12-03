@@ -1,0 +1,6 @@
+func main() -> void
+    if true then
+        pub func helper() -> void
+        end
+    end
+end

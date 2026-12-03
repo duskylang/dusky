@@ -1,0 +1,6 @@
+union Shape
+    pub circle: float
+end
+
+func main() -> void
+end

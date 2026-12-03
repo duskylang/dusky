@@ -1,10 +1,10 @@
-error EncodingError
+pub error EncodingError
     InvalidCharacter
     InvalidLength
     InvalidPadding
 end
 
-extern func to_hex[T: string | buffer](data: T) -> string
-extern func from_hex(text: string) -> EncodingError!buffer
-extern func to_base64[T: string | buffer](data: T, url_safe: bool = false, padding: bool = true) -> string
-extern func from_base64(text: string, url_safe: bool = false) -> EncodingError!buffer
+pub extern func to_hex[T: string | buffer](data: T) -> string
+pub extern func from_hex(text: string) -> EncodingError!buffer
+pub extern func to_base64[T: string | buffer](data: T, url_safe: bool = false, padding: bool = true) -> string
+pub extern func from_base64(text: string, url_safe: bool = false) -> EncodingError!buffer

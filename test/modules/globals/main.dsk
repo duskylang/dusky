@@ -17,7 +17,7 @@ let immutable_map = {"k": 7}
 struct Point
     let origin: @ = @(x = 0, y = 0)
     let mut moved_count = 0
-    let ~secret_offset = 5
+    let secret_offset = 5
     x: int
     y: int
 
@@ -30,7 +30,7 @@ end
 
 struct Counter
     let mut value = 0
-    let mut ~hidden = 100
+    let mut hidden = 100
 
     func bump() -> int
         Counter.value = Counter.value + 1
@@ -45,7 +45,7 @@ end
 
 enum Status
     let mut transitions = 0
-    let ~label = "status"
+    let label = "status"
     Idle
     Running
 
@@ -56,7 +56,7 @@ end
 
 union Token
     let mut parsed = 0
-    let ~tag = "tok"
+    let tag = "tok"
     eof
     number: int
 
@@ -96,7 +96,7 @@ let num_token = Token(number = 77)
 let default_fn = double
 let mut current_fn = double
 let static_bump = Counter.bump
-let ~file_only_global = 123
+let file_only_global = 123
 
 func with_default(x: int = MAGIC) -> int
     return x

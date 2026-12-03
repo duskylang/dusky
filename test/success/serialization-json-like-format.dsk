@@ -10,7 +10,7 @@ struct JsonReader
     data: buffer
     pos: int = 0
 
-    func skip_spaces(mut self: @) -> void
+    pub func skip_spaces(mut self: @) -> void
         for self.pos < buffer::len(self.data) do
             let c = self.data[self.pos]
             let is_space = c == ' ' or c == '\n' or c == '\t' or c == '\r'
@@ -21,7 +21,7 @@ struct JsonReader
         end
     end
 
-    func peek(mut self: @) -> byte
+    pub func peek(mut self: @) -> byte
         self.skip_spaces()
         if self.pos >= buffer::len(self.data) then
             return 0
@@ -29,14 +29,14 @@ struct JsonReader
         return self.data[self.pos]
     end
 
-    func expect(mut self: @, c: byte) -> serialization::SerializationError!void
+    pub func expect(mut self: @, c: byte) -> serialization::SerializationError!void
         if self.peek() != c then
             return serialization::SerializationError.InvalidInput
         end
         self.pos = self.pos + 1
     end
 
-    func read_int(mut self: @) -> serialization::SerializationError!int
+    pub func read_int(mut self: @) -> serialization::SerializationError!int
         let mut is_negative = false
         if self.peek() == '-' then
             is_negative = true
@@ -62,7 +62,7 @@ struct JsonReader
         return number
     end
 
-    func read_float(mut self: @) -> serialization::SerializationError!float
+    pub func read_float(mut self: @) -> serialization::SerializationError!float
         self.skip_spaces()
         let start = self.pos
         for self.pos < buffer::len(self.data) do
@@ -80,7 +80,7 @@ struct JsonReader
         return number
     end
 
-    func read_bool(mut self: @) -> serialization::SerializationError!bool
+    pub func read_bool(mut self: @) -> serialization::SerializationError!bool
         let c = self.peek()
         if c == 't' then
             self.pos = self.pos + 4
@@ -93,7 +93,7 @@ struct JsonReader
         return serialization::SerializationError.TypeMismatch
     end
 
-    func read_string(mut self: @) -> serialization::SerializationError!string
+    pub func read_string(mut self: @) -> serialization::SerializationError!string
         try self.expect('"')
         let start = self.pos
         for self.pos < buffer::len(self.data) and self.data[self.pos] != '"' do
@@ -104,7 +104,7 @@ struct JsonReader
         return text
     end
 
-    func read_null(mut self: @) -> serialization::SerializationError!bool
+    pub func read_null(mut self: @) -> serialization::SerializationError!bool
         if self.peek() != 'n' then
             return false
         end
@@ -112,11 +112,11 @@ struct JsonReader
         return true
     end
 
-    func begin_struct(mut self: @, fields: int) -> serialization::SerializationError!void
+    pub func begin_struct(mut self: @, fields: int) -> serialization::SerializationError!void
         try self.expect('{')
     end
 
-    func next_field(mut self: @, fields: int) -> serialization::SerializationError!int
+    pub func next_field(mut self: @, fields: int) -> serialization::SerializationError!int
         for true do
             let c = self.peek()
             if c == '}' then
@@ -142,15 +142,15 @@ struct JsonReader
         end
     end
 
-    func missing_field(mut self: @, fields: int, index: int) -> serialization::SerializationError!void
+    pub func missing_field(mut self: @, fields: int, index: int) -> serialization::SerializationError!void
         return serialization::SerializationError.MissingField
     end
 
-    func begin_array(mut self: @) -> serialization::SerializationError!void
+    pub func begin_array(mut self: @) -> serialization::SerializationError!void
         try self.expect('[')
     end
 
-    func has_item(mut self: @) -> serialization::SerializationError!bool
+    pub func has_item(mut self: @) -> serialization::SerializationError!bool
         let c = self.peek()
         if c == ']' then
             self.pos = self.pos + 1
@@ -162,7 +162,7 @@ struct JsonReader
         return true
     end
 
-    func skip_value(mut self: @) -> void
+    pub func skip_value(mut self: @) -> void
         self.skip_spaces()
         let mut depth = 0
         let mut is_in_string = false
@@ -201,52 +201,52 @@ end
 struct JsonWriter
     parts: []string = []
 
-    func write_int(mut self: @, value: int) -> serialization::SerializationError!void
+    pub func write_int(mut self: @, value: int) -> serialization::SerializationError!void
         array::append(self.parts, "${value}")
     end
 
-    func write_float(mut self: @, value: float) -> serialization::SerializationError!void
+    pub func write_float(mut self: @, value: float) -> serialization::SerializationError!void
         array::append(self.parts, "${value}")
     end
 
-    func write_bool(mut self: @, value: bool) -> serialization::SerializationError!void
+    pub func write_bool(mut self: @, value: bool) -> serialization::SerializationError!void
         array::append(self.parts, if value then "true" else "false" end)
     end
 
-    func write_string(mut self: @, value: string) -> serialization::SerializationError!void
+    pub func write_string(mut self: @, value: string) -> serialization::SerializationError!void
         array::append(self.parts, "\"${value}\"")
     end
 
-    func write_null(mut self: @) -> serialization::SerializationError!void
+    pub func write_null(mut self: @) -> serialization::SerializationError!void
         array::append(self.parts, "null")
     end
 
-    func begin_struct(mut self: @, fields: int, count: int) -> serialization::SerializationError!void
+    pub func begin_struct(mut self: @, fields: int, count: int) -> serialization::SerializationError!void
         array::append(self.parts, "{")
     end
 
-    func field(mut self: @, fields: int, index: int) -> serialization::SerializationError!void
+    pub func field(mut self: @, fields: int, index: int) -> serialization::SerializationError!void
         if index > 0 then
             array::append(self.parts, ",")
         end
         array::append(self.parts, "\"${serialization::field_name(fields, index)}\":")
     end
 
-    func end_struct(mut self: @) -> serialization::SerializationError!void
+    pub func end_struct(mut self: @) -> serialization::SerializationError!void
         array::append(self.parts, "}")
     end
 
-    func begin_array(mut self: @, length: int) -> serialization::SerializationError!void
+    pub func begin_array(mut self: @, length: int) -> serialization::SerializationError!void
         array::append(self.parts, "[")
     end
 
-    func item(mut self: @, index: int) -> serialization::SerializationError!void
+    pub func item(mut self: @, index: int) -> serialization::SerializationError!void
         if index > 0 then
             array::append(self.parts, ",")
         end
     end
 
-    func end_array(mut self: @) -> serialization::SerializationError!void
+    pub func end_array(mut self: @) -> serialization::SerializationError!void
         array::append(self.parts, "]")
     end
 end

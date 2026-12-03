@@ -4,6 +4,8 @@ const VM = @import("../../vm.zig").VM;
 const crypto = @import("crypto.zig");
 const PasswordJob = @import("password_job.zig").PasswordJob;
 const KdfJob = @import("kdf_job.zig").KdfJob;
+const crypto_keys = @import("crypto_keys.zig");
+const CryptoKey = crypto_keys.CryptoKey;
 const native = @import("../../native.zig");
 const Binding = native.Binding;
 const NativeResult = native.NativeResult;
@@ -31,6 +33,17 @@ pub const bindings = native.BindingMap.initComptime(.{
     .{ "scrypt", Binding{ .native = &scrypt } },
     .{ "hash_password", Binding{ .native = &hashPassword } },
     .{ "verify_password", Binding{ .native = &verifyPassword } },
+    .{ "own", Binding{ .native = &native.ownResource } },
+    .{ "new_private_key", Binding{ .native = &newPrivateKey } },
+    .{ "public_key_of", Binding{ .native = &publicKeyOf } },
+    .{ "parse_public_key_pem", Binding{ .native = &parsePublicKeyPem } },
+    .{ "parse_private_key_pem", Binding{ .native = &parsePrivateKeyPem } },
+    .{ "ed25519_public_key", Binding{ .native = &ed25519PublicKey } },
+    .{ "ec_public_key", Binding{ .native = &ecPublicKey } },
+    .{ "rsa_public_key", Binding{ .native = &rsaPublicKey } },
+    .{ "key_to_pem", Binding{ .native = &keyToPem } },
+    .{ "sign_with_key", Binding{ .native = &signWithKey } },
+    .{ "verify_with_key", Binding{ .native = &verifyWithKey } },
     .{ "hasher_state", Binding{ .native = &hasherState } },
     .{ "hmac_state", Binding{ .native = &hmacState } },
     .{ "hasher_update", Binding{ .native = &hasherUpdate } },
@@ -213,6 +226,89 @@ fn startPasswordJob(vm: *VM, request: PasswordJob.Request, password: []const u8,
         return submitFailure(failure);
     };
     return parkRunningTask(vm);
+}
+
+fn newPrivateKey(vm: *VM, args: []v.Value) anyerror!NativeResult {
+    const io = vm.io orelse return error.IoUnavailable;
+    const key = try CryptoKey.generate(vm.event_loop.allocator, io, @enumFromInt(args[0].int64));
+    return addKey(vm, key);
+}
+
+fn addKey(vm: *VM, key: *CryptoKey) anyerror!NativeResult {
+    const key_id = vm.event_loop.crypto.addKey(vm.event_loop.allocator, key) catch |failure| {
+        key.destroy(vm.event_loop.allocator);
+        return failure;
+    };
+    return ok(.{ .int64 = key_id });
+}
+
+fn publicKeyOf(vm: *VM, args: []v.Value) anyerror!NativeResult {
+    const key = try keyArg(vm, args[0].int64);
+    return addKey(vm, try key.publicKey(vm.event_loop.allocator));
+}
+
+fn keyArg(vm: *VM, key_id: i64) !*CryptoKey {
+    return vm.event_loop.crypto.keyAt(key_id) orelse error.StaleCryptoKey;
+}
+
+fn parsePublicKeyPem(vm: *VM, args: []v.Value) anyerror!NativeResult {
+    return addCreatedKey(vm, CryptoKey.fromPem(vm.event_loop.allocator, bytesArg(args, 0), .public));
+}
+
+fn addCreatedKey(vm: *VM, created: crypto_keys.KeyError!*CryptoKey) anyerror!NativeResult {
+    const key = created catch |failure| return keyFailure(failure);
+    return addKey(vm, key);
+}
+
+fn keyFailure(failure: crypto_keys.KeyError) anyerror!NativeResult {
+    return switch (failure) {
+        error.InvalidKey => fail(CryptoError.InvalidKey),
+        error.KeyMismatch => fail(CryptoError.KeyMismatch),
+        else => failure,
+    };
+}
+
+fn parsePrivateKeyPem(vm: *VM, args: []v.Value) anyerror!NativeResult {
+    return addCreatedKey(vm, CryptoKey.fromPem(vm.event_loop.allocator, bytesArg(args, 0), .private));
+}
+
+fn ed25519PublicKey(vm: *VM, args: []v.Value) anyerror!NativeResult {
+    return addCreatedKey(vm, CryptoKey.fromEd25519(vm.event_loop.allocator, bytesArg(args, 0)));
+}
+
+fn ecPublicKey(vm: *VM, args: []v.Value) anyerror!NativeResult {
+    const curve: crypto_keys.Curve = @enumFromInt(args[0].int64);
+    return addCreatedKey(vm, CryptoKey.fromEcPoint(vm.event_loop.allocator, curve, bytesArg(args, 1), bytesArg(args, 2)));
+}
+
+fn rsaPublicKey(vm: *VM, args: []v.Value) anyerror!NativeResult {
+    return addCreatedKey(vm, CryptoKey.fromRsaComponents(vm.event_loop.allocator, bytesArg(args, 0), bytesArg(args, 1)));
+}
+
+fn keyToPem(vm: *VM, args: []v.Value) anyerror!NativeResult {
+    const key = try keyArg(vm, args[0].int64);
+    const pem = try key.toPem(vm.event_loop.allocator);
+    defer {
+        std.crypto.secureZero(u8, pem);
+        vm.event_loop.allocator.free(pem);
+    }
+    return ok(try vm.allocBytesValue(pem, .string));
+}
+
+fn signWithKey(vm: *VM, args: []v.Value) anyerror!NativeResult {
+    const io = vm.io orelse return error.IoUnavailable;
+    const key = try keyArg(vm, args[0].int64);
+    const algorithm: crypto_keys.SignatureAlgorithm = @enumFromInt(args[2].int64);
+    var signature: [crypto_keys.max_signature_length]u8 = undefined;
+    const result = key.sign(io, algorithm, bytesArg(args, 1), &signature) catch |failure| return keyFailure(failure);
+    return ok(try vm.allocBytesValue(result, .buffer));
+}
+
+fn verifyWithKey(vm: *VM, args: []v.Value) anyerror!NativeResult {
+    const key = try keyArg(vm, args[0].int64);
+    const algorithm: crypto_keys.SignatureAlgorithm = @enumFromInt(args[3].int64);
+    const is_valid = key.isSignatureValid(algorithm, bytesArg(args, 1), bytesArg(args, 2)) catch |failure| return keyFailure(failure);
+    return ok(.{ .bool = is_valid });
 }
 
 fn hasherState(vm: *VM, args: []v.Value) anyerror!NativeResult {

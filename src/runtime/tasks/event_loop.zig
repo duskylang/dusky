@@ -14,7 +14,7 @@ const Console = @import("../std/io/io_ev.zig").Console;
 const WorkerDispatch = @import("loop/worker_dispatch.zig").WorkerDispatch;
 const WorkerPool = @import("loop/worker_pool.zig").WorkerPool;
 const Databases = @import("../std/sqlite/sqlite_ev.zig").Databases;
-const CryptoWorkers = @import("../std/crypto/crypto_ev.zig").CryptoWorkers;
+const Cryptography = @import("../std/crypto/crypto_ev.zig").Cryptography;
 const LocalTimezoneLookup = @import("../std/time/time_ev.zig").LocalLookup;
 
 const handle_alignment = std.mem.Alignment.@"16";
@@ -39,7 +39,7 @@ pub const EventLoop = struct {
     signals: Signals = .{},
     compression: Compressions = .{},
     sqlite: Databases = .{},
-    crypto: CryptoWorkers = .{},
+    crypto: Cryptography = .{},
     local_timezone: LocalTimezoneLookup = .{},
 
     pub fn deinit(self: *Self) void {
@@ -68,6 +68,7 @@ pub const EventLoop = struct {
         defer self.net.deinit(self.allocator);
         defer self.http.deinit(self.allocator);
         defer self.compression.deinit(self.allocator);
+        defer self.crypto.deinit(self.allocator);
         defer self.resources.deinit(self.allocator);
         defer self.local_timezone.deinit(self.allocator);
         const loop = self.loop orelse return;
@@ -127,6 +128,7 @@ pub const EventLoop = struct {
                 _ = self.sqlite.close(self, null, null, slot.table_id) catch false;
             },
             .http_server => self.http.closeServer(self, slot.table_id),
+            .crypto_key => self.crypto.closeKey(self.allocator, slot.table_id),
         }
     }
 

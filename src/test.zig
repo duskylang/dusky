@@ -1176,6 +1176,38 @@ test "std/crypto: hkdf, pbkdf2 and scrypt (RFC 5869, RFC 6070 and RFC 7914 vecto
     try runCase("crypto-kdf.dsk");
 }
 
+test "std/crypto: key pairs, PEM import and export, sign and verify (RFC 8032 vectors, keys and signatures made by openssl, JWK components, key mismatch, invalid keys)" {
+    try runCase("crypto-asymmetric.dsk");
+}
+
+test "sema error: crypto key handles keep their fields file-only" {
+    try runCaseError("sema/crypto-key-private-fields.dsk", error.NotVisible);
+}
+
+test "std/crypto: keys nobody holds are freed after a collection" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+    const source =
+        \\import "std/buffer"
+        \\import "std/crypto"
+        \\import "std/encoding"
+        \\func main() -> !void
+        \\    let bytes = try encoding::from_hex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+        \\    for 1..3000: i do
+        \\        let key = try crypto::public_key_from_ed25519(bytes)
+        \\        let padding = try buffer::new(1024)
+        \\    end
+        \\end
+    ;
+    const program = try dusky.compile(source);
+    var vm = @import("runtime/vm.zig").VM.init(&program, .{}, testing.io);
+    defer vm.deinit();
+    try vm.run();
+    try testing.expect(vm.event_loop.crypto.keys.liveCount() < 3000);
+    try testing.expect(vm.event_loop.resources.liveCount() < 3000);
+}
+
 test "std/crypto: hash_password and verify_password (argon2id, bcrypt, hashes from other programs, options, invalid hashes, parallel logins)" {
     try runCase("crypto-password.dsk");
 }

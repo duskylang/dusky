@@ -311,7 +311,7 @@ The module declares the error set `CompressionError` (`InvalidData`, `TooLarge`,
 
 ## std/crypto
 
-Hashes, message authentication codes, comparing secrets, encryption, key derivation and password hashing. Import with `import "std/crypto"`.
+Hashes, message authentication codes, comparing secrets, encryption, key derivation, password hashing and signatures. Import with `import "std/crypto"`.
 
 | Function | Returns | Description |
 | :------- | :------ | :---------- |
@@ -419,7 +419,59 @@ The settings decide how long each hash takes, which is what makes guessing slow.
 
 Hashing and verifying run on background threads (up to four): only the calling task waits, and other tasks keep running. Up to 1024 calls can wait for a thread; past that they fail with `Busy`. `verify_password` uses the settings written in the hash, so the hashes it checks must come from storage the program controls: a hash written by someone else can ask for any amount of time and memory.
 
-The module declares the error set `CryptoError` (`InvalidHash`, `InvalidOptions`, `PasswordTooLong`, `Busy`, `InvalidKey`, `InvalidNonce`, `AuthenticationFailed`).
+**Signing.** A signature proves who wrote some data to anyone holding the matching public key, without letting them sign anything themselves: the private key signs, the public key checks. Keys are `crypto::PrivateKey` and `crypto::PublicKey` values, made once and used for many calls.
+
+| Function | Returns | Description |
+| :------- | :------ | :---------- |
+| `generate_key_pair(algorithm: KeyAlgorithm)` | `CryptoError!KeyPair` | A new random key pair. |
+| `import_public_key_pem(pem: T)` | `CryptoError!PublicKey` | A public key read from PEM text. |
+| `import_private_key_pem(pem: T)` | `CryptoError!PrivateKey` | A private key read from PEM text. |
+| `public_key_from_ed25519(bytes: buffer)` | `CryptoError!PublicKey` | An Ed25519 public key from its 32 bytes. |
+| `public_key_from_ec(curve: Curve, x: buffer, y: buffer)` | `CryptoError!PublicKey` | A P-256 or P-384 public key from its coordinates. |
+| `public_key_from_rsa(modulus: buffer, exponent: buffer)` | `CryptoError!PublicKey` | An RSA public key from its modulus and public exponent. |
+| `sign(data: T, key: PrivateKey, algorithm: SignatureAlgorithm)` | `CryptoError!buffer` | The signature of `data`. |
+| `verify(data: T, signature: buffer, key: PublicKey, algorithm: SignatureAlgorithm)` | `CryptoError!bool` | Whether `signature` is a signature of `data` by the owner of `key`. |
+
+| Method | Returns | Description |
+| :----- | :------ | :---------- |
+| `PublicKey.to_pem()` | `string` | The key as PEM text (`PUBLIC KEY`). |
+| `PrivateKey.to_pem()` | `string` | The key as PEM text (`PRIVATE KEY`). Treat it like a password. |
+| `PrivateKey.public_key()` | `PublicKey` | The public key that checks this key's signatures. |
+
+`data` and `pem` are each a `string` or a `buffer`. A `crypto::KeyPair` has the fields `public` and `private`. `crypto::KeyAlgorithm` picks the kind of key to generate: `Ed25519`, `P256`, `P384`, `Rsa2048`, `Rsa3072` or `Rsa4096`. `crypto::SignatureAlgorithm` picks how to sign, and must fit the key:
+
+| `SignatureAlgorithm` | Key | Signature |
+| :------------------- | :-- | :-------- |
+| `Ed25519` | Ed25519 | 64 bytes |
+| `EcdsaP256Sha256` | P-256 | 64 bytes (`r` then `s`) |
+| `EcdsaP384Sha384` | P-384 | 96 bytes (`r` then `s`) |
+| `RsaPkcs1Sha256`, `RsaPkcs1Sha384`, `RsaPkcs1Sha512` | RSA | the key's size (256 bytes for 2048 bits) |
+| `RsaPssSha256`, `RsaPssSha384`, `RsaPssSha512` | RSA | the key's size, with a salt as long as the hash |
+
+A key that doesn't fit the algorithm fails with `KeyMismatch`. `verify` returns `false` for any signature that doesn't check out, whatever its length or content. These are the formats JSON Web Tokens use (`EdDSA`, `ES256`, `ES384`, `RS256`..`RS512`, `PS256`..`PS512`).
+
+```nim
+let pair = try crypto::generate_key_pair(crypto::KeyAlgorithm.Ed25519)
+try fs::write("signing-key.pem", pair.private.to_pem())
+
+let key = try crypto::import_private_key_pem(try fs::read_bytes("signing-key.pem"))
+let signature = try crypto::sign(release, key, crypto::SignatureAlgorithm.Ed25519)
+
+let public_key = try crypto::import_public_key_pem(published_pem)
+if !try crypto::verify(release, signature, public_key, crypto::SignatureAlgorithm.Ed25519) then
+    return http::text("bad signature", status = 401)
+end
+```
+
+`import_public_key_pem` reads `PUBLIC KEY` and `RSA PUBLIC KEY` blocks; `import_private_key_pem` reads `PRIVATE KEY`, `RSA PRIVATE KEY` and `EC PRIVATE KEY` blocks. Other blocks in the text (such as `EC PARAMETERS`) are skipped, and the first block of a kind it reads is used. Password-protected keys (`ENCRYPTED PRIVATE KEY`), RSA keys under 2048 or over 4096 bits, curves other than P-256 and P-384, and text that isn't a key fail with `InvalidKey`. `to_pem` always writes `PUBLIC KEY` and `PRIVATE KEY` blocks, which other programs read for every kind of key.
+
+The `public_key_from_*` functions build keys from the parts published in a JSON Web Key set (`x` for Ed25519; `crv`, `x` and `y` for EC; `n` and `e` for RSA), after base64url decoding with `encoding::from_base64(text, url_safe = true)`. Coordinates are 32 bytes for P-256 and 48 for P-384, and RSA numbers are big-endian (leading zero bytes are fine). Wrong lengths, a point that isn't on the curve, or an RSA key outside 2048 to 4096 bits fail with `InvalidKey`.
+
+A key lives as long as some value refers to it: `copy` of a key, or of a struct holding one, refers to the same key, and memory is freed once nothing does.
+
+Signing and checking run on the calling task. Ed25519 and ECDSA take well under a millisecond. RSA signing takes a few milliseconds (about 20 for 4096 bits), and generating an RSA key takes from a fraction of a second (2048 bits) to several seconds (4096 bits), while other tasks wait. Prefer Ed25519 or P-256 for new keys, and generate RSA keys ahead of time rather than while serving requests.
+
+The module declares the error set `CryptoError` (`InvalidHash`, `InvalidOptions`, `PasswordTooLong`, `Busy`, `InvalidKey`, `InvalidNonce`, `KeyMismatch`, `AuthenticationFailed`).
 
 ## std/encoding
 

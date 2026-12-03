@@ -5,6 +5,7 @@ error CryptoError
     Busy
     InvalidKey
     InvalidNonce
+    KeyMismatch
     AuthenticationFailed
 end
 
@@ -24,6 +25,32 @@ end
 enum Aead
     Aes256Gcm
     ChaCha20Poly1305
+end
+
+enum KeyAlgorithm
+    Ed25519
+    P256
+    P384
+    Rsa2048
+    Rsa3072
+    Rsa4096
+end
+
+enum Curve
+    P256
+    P384
+end
+
+enum SignatureAlgorithm
+    Ed25519
+    EcdsaP256Sha256
+    EcdsaP384Sha384
+    RsaPkcs1Sha256
+    RsaPkcs1Sha384
+    RsaPkcs1Sha512
+    RsaPssSha256
+    RsaPssSha384
+    RsaPssSha512
 end
 
 extern func hash[T: string | buffer](data: T, algorithm: Hash) -> buffer
@@ -59,6 +86,85 @@ func hmac_hasher[K: string | buffer](key: K, algorithm: Hash) -> Hasher
     return Hasher(algorithm = algorithm, is_hmac = true, state = hmac_state(key, algorithm))
 end
 
+struct PublicKey
+    ~key_id: int
+    ~owner: resource
+
+    func to_pem(self: @) -> string
+        return key_to_pem(self.key_id)
+    end
+end
+
+struct PrivateKey
+    ~key_id: int
+    ~owner: resource
+
+    func to_pem(self: @) -> string
+        return key_to_pem(self.key_id)
+    end
+
+    func public_key(self: @) -> PublicKey
+        return public_key_handle(public_key_of(self.key_id))
+    end
+end
+
+struct KeyPair
+    public: PublicKey
+    private: PrivateKey
+end
+
+func generate_key_pair(algorithm: KeyAlgorithm) -> CryptoError!KeyPair
+    let private_key = private_key_handle(new_private_key(algorithm))
+    return KeyPair(public = private_key.public_key(), private = private_key)
+end
+
+func import_public_key_pem[T: string | buffer](pem: T) -> CryptoError!PublicKey
+    return public_key_handle(try parse_public_key_pem(pem))
+end
+
+func import_private_key_pem[T: string | buffer](pem: T) -> CryptoError!PrivateKey
+    return private_key_handle(try parse_private_key_pem(pem))
+end
+
+func public_key_from_ed25519(bytes: buffer) -> CryptoError!PublicKey
+    return public_key_handle(try ed25519_public_key(bytes))
+end
+
+func public_key_from_ec(curve: Curve, x: buffer, y: buffer) -> CryptoError!PublicKey
+    return public_key_handle(try ec_public_key(curve, x, y))
+end
+
+func public_key_from_rsa(modulus: buffer, exponent: buffer) -> CryptoError!PublicKey
+    return public_key_handle(try rsa_public_key(modulus, exponent))
+end
+
+func sign[T: string | buffer](data: T, key: PrivateKey, algorithm: SignatureAlgorithm) -> CryptoError!buffer
+    return try sign_with_key(key.key_id, data, algorithm)
+end
+
+func verify[T: string | buffer](data: T, signature: buffer, key: PublicKey, algorithm: SignatureAlgorithm) -> CryptoError!bool
+    return try verify_with_key(key.key_id, data, signature, algorithm)
+end
+
+func ~public_key_handle(key_id: int) -> PublicKey
+    return PublicKey(key_id = key_id, owner = own(8, key_id))
+end
+
+func ~private_key_handle(key_id: int) -> PrivateKey
+    return PrivateKey(key_id = key_id, owner = own(8, key_id))
+end
+
+extern func ~own(kind: int, id: int) -> resource
+extern func ~new_private_key(algorithm: KeyAlgorithm) -> int
+extern func ~public_key_of(key_id: int) -> int
+extern func ~parse_public_key_pem[T: string | buffer](pem: T) -> CryptoError!int
+extern func ~parse_private_key_pem[T: string | buffer](pem: T) -> CryptoError!int
+extern func ~ed25519_public_key(bytes: buffer) -> CryptoError!int
+extern func ~ec_public_key(curve: Curve, x: buffer, y: buffer) -> CryptoError!int
+extern func ~rsa_public_key(modulus: buffer, exponent: buffer) -> CryptoError!int
+extern func ~key_to_pem(key_id: int) -> string
+extern func ~sign_with_key[T: string | buffer](key_id: int, data: T, algorithm: SignatureAlgorithm) -> CryptoError!buffer
+extern func ~verify_with_key[T: string | buffer](key_id: int, data: T, signature: buffer, algorithm: SignatureAlgorithm) -> CryptoError!bool
 extern func ~hasher_state(algorithm: Hash) -> buffer
 extern func ~hmac_state[K: string | buffer](key: K, algorithm: Hash) -> buffer
 extern func ~hasher_update[T: string | buffer](algorithm: Hash, is_hmac: bool, mut state: buffer, data: T) -> void

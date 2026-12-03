@@ -16,12 +16,19 @@
 - [x] Reject using functions with inferred error sets (`-> !T`) as function values (require an explicit error set `E!T` instead of leaking unresolved placeholder error sets)
 - [x] Show concrete error set names in function-type mismatch diagnostics instead of printing `!T` (avoids confusing `expected 'func(...) -> !void' found 'func(...) -> !void'` errors)
 - [x] Allow `json::decode[T]` and `json::decode[ApiResponse[T]]` inside generic functions by checking serializability when the concrete type is known
-- [x] Support `orelse return`, `orelse break`, and `orelse continue` to unwrap nullable values and exit early when they are `null`
-- [x] `std/crypto` (SHA-256/384/512, MD5/SHA-1, HMAC, constant-time compare, streaming hashers, argon2id/bcrypt password hashing — built on Zig's `std.crypto`) and `std/encoding` (hex/base64); random bytes stay in `random::secure_bytes`
+- [x] Support `orelse` and `catch` with `return`, `break`, and `continue` fallbacks to unwrap values or exit early on `null` / errors
+- [x] Function-type error-set covariance (a function or lambda with a smaller or empty error set fits a function type expecting a larger error set)
+- [x] `std/crypto` (SHA-256/384/512, MD5/SHA-1, HMAC, constant-time compare, streaming hashers, argon2id/bcrypt password hashing, AES-256-GCM / ChaCha20-Poly1305 AEAD, HKDF / PBKDF2 / scrypt KDFs, and Ed25519 / ECDSA P-256/P-384 / RSA asymmetric keys, PEM/JWK import & export, sign & verify) and `std/encoding` (hex/base64); random bytes stay in `random::secure_bytes`
+- [x] `std/uuid` (`v4`, `v7`, strict `is_valid`, `to_bytes`, `from_bytes`)
 - [x] Readable printing/interpolation for structs, unions, enums, and errors (field/variant/error names instead of raw pointers, `<union>`, or numbers), plus `std/fmt` (`inspect`, `fixed`, `scientific`, `base`, `grouped`, `size`) and `time::Duration.to_string()`
 - [x] Enum ↔ `int` and name conversions in `std/enum` (`enum::to_int`, `enum::name`, `enum::from_int[T]`, `enum::from_name[T]`)
+- [x] HTTP & TLS hardening: `max_body` cap on `http::open` / `Client.open` response streams, lazy TLS server buffers + shared ciphertext read buffer for low idle `https` memory, and `http::test_request` for in-memory handler tests
+- [x] Optional failure message on `assert(cond, message)`
+- [x] First-class `void` unit type and value (`let u = void`, `map[string, void]`, `_` params), plus generic slot ergonomics (unfilled type-list slots default to their first type, unconstrained `E: error` slots default to `none`)
+- [x] Module-level globals (`let [mut] [~]name[: Type] = value`) and mutable/runtime static variables on `struct`, `enum`, and `union` (with `~` file-only static fields, shared generic static slots, and strict no-calls initializers)
 
 ## Version 0.19 - Kageyama
+- Zero-copy views over byte ranges in strings and buffers (`string::view` and `buffer::view`)
 - Bytecode file generation + caching (Each compilation step)
 - std::dusky (compiler front-end expose read-only apis)
 - Code Formatter
@@ -47,7 +54,6 @@
 
 ## Version 0.22 - Gon Freecs
 - `task::all` and `task::race`
-- Zero-copy views over byte ranges in strings and buffers (`string::view` and `buffer::view`)
 - Source line numbers in runtime errors (instruction-to-line map in bytecode)
 
 

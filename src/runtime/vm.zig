@@ -70,8 +70,8 @@ pub const VM = struct {
     }
 
     pub noinline fn run(self: *Self) !void {
-        if (self.program.global_is_heap.len > 0) {
-            self.globals = try self.allocator.alloc(v.Value, self.program.global_is_heap.len);
+        if (self.program.global_count > 0) {
+            self.globals = try self.allocator.alloc(v.Value, self.program.global_count);
             @memset(self.globals, v.NULL_VALUE);
         }
         const main_closure: *v.Closure = @constCast(&self.program.static_closures[self.program.main_func_index]);

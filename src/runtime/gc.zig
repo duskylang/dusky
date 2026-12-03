@@ -54,9 +54,12 @@ pub const Heap = struct {
                 try collector.copyHeapValue(&root.value);
             }
         }
-        for (globals, program.global_is_heap) |*slot, is_heap| {
-            if (is_heap) {
-                try collector.copyHeapValue(slot);
+        for (program.global_heap_bitmap, 0..) |word_bits, word_idx| {
+            var word = word_bits;
+            while (word != 0) {
+                const bit: usize = @ctz(word);
+                try collector.copyHeapValue(&globals[(word_idx << 6) + bit]);
+                word &= word - 1;
             }
         }
         scheduler.clearReachable();

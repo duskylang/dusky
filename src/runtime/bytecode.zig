@@ -13,7 +13,8 @@ pub const Program = struct {
     error_names: []const []const u8,
     format_types: []const FormatType = &.{},
     serialization_plans: []const serialization_plan.Plan = &.{},
-    global_is_heap: []const bool = &.{},
+    global_count: usize = 0,
+    global_heap_bitmap: []const u64 = &.{},
 };
 
 pub const StringPool = struct {

@@ -143,9 +143,13 @@ pub const BytecodeGen = struct {
         self.string_texts.clearAndFree(self.allocator);
         self.string_id_by_text.clearAndFree();
 
-        const global_is_heap = try self.allocator.alloc(bool, program.globals.len);
-        for (program.globals, global_is_heap) |global, *is_heap| {
-            is_heap.* = valueTypeFromTypeId(self.type_table, global.type_id).isHeapType();
+        const word_count = (program.globals.len + 63) / 64;
+        const global_heap_bitmap = try self.allocator.alloc(u64, word_count);
+        @memset(global_heap_bitmap, 0);
+        for (program.globals, 0..) |global, i| {
+            if (valueTypeFromTypeId(self.type_table, global.type_id).isHeapType()) {
+                global_heap_bitmap[i >> 6] |= @as(u64, 1) << @intCast(i & 63);
+            }
         }
 
         return bc.Program{
@@ -158,7 +162,8 @@ pub const BytecodeGen = struct {
             .error_names = try self.copyNames(program.error_names),
             .format_types = try self.format_types.toOwnedSlice(self.allocator),
             .serialization_plans = serialization_plans,
-            .global_is_heap = global_is_heap,
+            .global_count = program.globals.len,
+            .global_heap_bitmap = global_heap_bitmap,
         };
     }
 

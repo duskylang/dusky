@@ -54,6 +54,12 @@ pub const SemaAnalyzer = struct {
     pending_when_checks: std.ArrayList(PendingWhenCheck) = .empty,
     constants: std.ArrayList(Constant) = .empty,
     constant_by_exp: std.AutoHashMapUnmanaged(*const ast.ExpNode, usize) = .empty,
+    globals: std.ArrayList(ir.Global) = .empty,
+    global_init_instructions: std.ArrayList(ir.Instruction) = .empty,
+    runtime_globals: std.ArrayList(RuntimeGlobal) = .empty,
+    global_by_exp: std.AutoHashMapUnmanaged(*const ast.ExpNode, usize) = .empty,
+    pending_static_fields: std.ArrayList(PendingStaticField) = .empty,
+    pending_static_by_slot: std.AutoHashMapUnmanaged(u16, usize) = .empty,
     exp_types: std.AutoHashMapUnmanaged(*const ast.ExpNode, tt.TypeId) = .empty,
     generic_functions: std.ArrayList(GenericFunction) = .empty,
     generic_methods: std.AutoHashMapUnmanaged(tt.TypeId, std.StringHashMapUnmanaged(usize)) = .empty,
@@ -160,14 +166,22 @@ pub const SemaAnalyzer = struct {
         }
         try self.validateSchemaRules();
         try self.lowerPendingCopies();
+        for (0..self.runtime_globals.items.len) |i| {
+            _ = try self.resolveRuntimeGlobal(i);
+        }
+        for (self.pending_static_fields.items) |pending| {
+            try self.ensureStaticFieldResolved(pending.global_index);
+        }
         try self.resolveErrorEdges();
         try self.checkPendingWhens();
 
         const entry = module_scopes[module_scopes.len - 1];
         _ = self.enterModuleContext(entry);
         self.scope.symbol_table = entry.root;
-        const instructions = try self.allocator.alloc(ir.Instruction, 1);
-        instructions[0] = .{ .expression_stmt = .{ .value = try self.mainCall(&loaded_modules[loaded_modules.len - 1].root) } };
+        const init_count = self.global_init_instructions.items.len;
+        const instructions = try self.allocator.alloc(ir.Instruction, init_count + 1);
+        @memcpy(instructions[0..init_count], self.global_init_instructions.items);
+        instructions[init_count] = .{ .expression_stmt = .{ .value = try self.mainCall(&loaded_modules[loaded_modules.len - 1].root) } };
 
         return .{
             .instructions = instructions,
@@ -177,6 +191,7 @@ pub const SemaAnalyzer = struct {
             .defined_types = try self.defined_types.toOwnedSlice(self.allocator),
             .error_names = self.type_table.error_names.items,
             .serialization_plans = try self.serialization_plans.toOwnedSlice(self.allocator),
+            .globals = try self.globals.toOwnedSlice(self.allocator),
         };
     }
 
@@ -456,9 +471,9 @@ pub const SemaAnalyzer = struct {
             if (isDeclaration(stmt.data)) continue;
             if (stmt.data != .let) return self.err_reporter.statementOutsideMain(stmt.loc);
             const let_stmt = stmt.data.let;
-            const value = let_stmt.value orelse return self.err_reporter.topLevelLetNotConstant(let_stmt.identifier, stmt.loc);
-            if (self.constant_by_exp.contains(value)) continue;
-            return self.err_reporter.topLevelLetNotConstant(let_stmt.identifier, stmt.loc);
+            const value = let_stmt.value orelse return self.err_reporter.globalInitNotAllowed("global variables require an initializer", stmt.loc);
+            if (self.constant_by_exp.contains(value) or self.global_by_exp.contains(value)) continue;
+            return self.err_reporter.globalInitNotAllowed("invalid top-level variable declaration", stmt.loc);
         }
     }
 
@@ -874,15 +889,34 @@ pub const SemaAnalyzer = struct {
         for (root.statements.items) |stmt| {
             if (stmt.data != .let) continue;
             const let_stmt = stmt.data.let;
-            if (!self.isConstantCandidate(let_stmt)) continue;
-            const index = self.constants.items.len;
-            try self.constants.append(self.allocator, .{ .let_stmt = let_stmt, .loc = stmt.loc, .module = self.module });
-            try self.constant_by_exp.put(self.allocator, let_stmt.value.?, index);
+            const value_exp = let_stmt.value orelse continue;
+            if (self.isConstantCandidate(let_stmt)) {
+                const index = self.constants.items.len;
+                try self.constants.append(self.allocator, .{ .let_stmt = let_stmt, .loc = stmt.loc, .module = self.module });
+                try self.constant_by_exp.put(self.allocator, value_exp, index);
+                self.scope.symbol_table.put(.{
+                    .identifier = let_stmt.identifier,
+                    .uid = self.scope.genUid(),
+                    .type_id = self.type_table.getPrimitive(.void),
+                    .kind = .{ .constant = index },
+                    .is_file_only = let_stmt.is_file_only,
+                }) catch return self.err_reporter.alreadyDefined(let_stmt.identifier, stmt.loc);
+                continue;
+            }
+            const slot = try self.allocateGlobalSlot(stmt.loc);
+            const runtime_index = self.runtime_globals.items.len;
+            try self.runtime_globals.append(self.allocator, .{
+                .let_stmt = let_stmt,
+                .loc = stmt.loc,
+                .module = self.module,
+                .global_index = slot,
+            });
+            try self.global_by_exp.put(self.allocator, value_exp, runtime_index);
             self.scope.symbol_table.put(.{
                 .identifier = let_stmt.identifier,
                 .uid = self.scope.genUid(),
                 .type_id = self.type_table.getPrimitive(.void),
-                .kind = .{ .constant = index },
+                .kind = .{ .global = .{ .runtime_index = runtime_index, .slot = slot, .is_mut = let_stmt.is_mut } },
                 .is_file_only = let_stmt.is_file_only,
             }) catch return self.err_reporter.alreadyDefined(let_stmt.identifier, stmt.loc);
         }
@@ -984,7 +1018,14 @@ pub const SemaAnalyzer = struct {
                 const symbol = self.scope.symbol_table.get(name) orelse return false;
                 return symbol.kind == .constant;
             },
-            .indexed => |indexed| indexed.index.data == .identifier and self.isTypeName(indexed.target) and !indexed.is_nullable,
+            .indexed => |indexed| blk: {
+                if (indexed.index.data != .identifier or indexed.is_nullable) break :blk false;
+                if (!self.isTypeName(indexed.target)) break :blk false;
+                if (self.staticFieldOf(indexed)) |field| {
+                    break :blk field.global_index == null;
+                }
+                break :blk true;
+            },
             .unary_exp => |unary| self.isConstantExp(unary.right),
             .binary_exp => |binary| self.isConstantExp(binary.left) and self.isConstantExp(binary.right),
             else => false,
@@ -1078,6 +1119,7 @@ pub const SemaAnalyzer = struct {
 
         const annotated_type_id = if (constant.let_stmt.type_annotation) |annotation| try self.resolveTypeAnnotation(annotation, null) else null;
         const value_exp = constant.let_stmt.value.?;
+        try self.validateGlobalInitExp(value_exp);
         var value = try self.evalExpExpecting(value_exp, annotated_type_id);
         if (annotated_type_id) |type_id| {
             if (!try self.canCoerce(value.type_id, type_id, value_exp.loc)) {
@@ -1089,14 +1131,319 @@ pub const SemaAnalyzer = struct {
             }
             if (value.type_id != type_id) value = try ir.Value.init(self.allocator, .{ .data = value.data, .type_id = type_id });
         }
-        if (!self.isConstantType(value.type_id)) {
-            return self.err_reporter.invalidConstantType(constant.let_stmt.identifier, try self.type_table.name(value.type_id, self.allocator), value_exp.loc);
+        if (!constant.let_stmt.is_file_only) {
+            try self.checkPublicType(constant.let_stmt.identifier, value.type_id, constant.loc);
+        }
+        if (!self.isConstantType(value.type_id) or !self.isConstantIrValue(value)) {
+            const slot = try self.allocateGlobalSlot(constant.loc);
+            self.globals.items[slot].type_id = value.type_id;
+            try self.global_init_instructions.append(self.allocator, .{ .store_global = .{
+                .global_index = slot,
+                .type_id = value.type_id,
+                .value = value,
+            } });
+            value = try ir.Value.init(self.allocator, .{
+                .data = .{ .global_var = slot },
+                .type_id = value.type_id,
+            });
         }
 
         self.constants.items[index].value = value;
         self.constants.items[index].is_resolving = false;
         self.module.root.symbols.getPtr(constant.let_stmt.identifier).?.type_id = value.type_id;
         return value;
+    }
+
+    fn allocateGlobalSlot(self: *Self, loc: err.Loc) CompileError!u16 {
+        const max_globals = std.math.maxInt(u16);
+        if (self.globals.items.len >= max_globals) {
+            return self.err_reporter.tooManyGlobals(max_globals, loc);
+        }
+        const slot: u16 = @intCast(self.globals.items.len);
+        try self.globals.append(self.allocator, .{ .type_id = self.type_table.getPrimitive(.void) });
+        return slot;
+    }
+
+    fn resolveRuntimeGlobal(self: *Self, index: usize) CompileError!tt.TypeId {
+        if (self.runtime_globals.items[index].type_id) |resolved| return resolved;
+        const global = self.runtime_globals.items[index];
+        if (global.is_resolving) {
+            return self.err_reporter.globalInitNotAllowed("cannot read another runtime global variable in an initializer", global.loc);
+        }
+        self.runtime_globals.items[index].is_resolving = true;
+        const saved_module = self.enterModuleContext(global.module);
+        defer self.exitModuleContext(saved_module);
+
+        const saved_table = self.scope.symbol_table;
+        self.scope.symbol_table = self.module.root;
+        defer self.scope.symbol_table = saved_table;
+        const saved_enclosing_type = self.enclosing_type_id;
+        self.enclosing_type_id = null;
+        defer self.enclosing_type_id = saved_enclosing_type;
+
+        const annotated_type_id = if (global.let_stmt.type_annotation) |annotation| try self.resolveTypeAnnotation(annotation, null) else null;
+        const value_exp = global.let_stmt.value.?;
+        try self.validateGlobalInitExp(value_exp);
+        const value = try self.evalExpExpecting(value_exp, annotated_type_id);
+        const final_type_id = annotated_type_id orelse value.type_id;
+        const coerced_value = if (annotated_type_id) |type_id|
+            try self.coerceValue(value, type_id, value_exp.loc)
+        else
+            value;
+        if (!global.let_stmt.is_file_only) {
+            try self.checkPublicType(global.let_stmt.identifier, final_type_id, global.loc);
+        }
+
+        self.runtime_globals.items[index].type_id = final_type_id;
+        self.runtime_globals.items[index].is_resolving = false;
+        self.globals.items[global.global_index].type_id = final_type_id;
+        self.module.root.symbols.getPtr(global.let_stmt.identifier).?.type_id = final_type_id;
+        try self.global_init_instructions.append(self.allocator, .{ .store_global = .{
+            .global_index = global.global_index,
+            .type_id = final_type_id,
+            .value = coerced_value,
+        } });
+        return final_type_id;
+    }
+
+    fn ensureStaticFieldResolved(self: *Self, slot: u16) CompileError!void {
+        const pending_index = self.pending_static_by_slot.get(slot) orelse return;
+        const entry = &self.pending_static_fields.items[pending_index];
+        if (entry.is_resolved) return;
+        if (entry.is_resolving) {
+            return self.err_reporter.globalInitNotAllowed("cannot read another runtime static variable in an initializer", entry.field.default_value.?.loc);
+        }
+        entry.is_resolving = true;
+        const pending = entry.*;
+
+        const saved_module = self.enterModuleContext(pending.module);
+        defer self.exitModuleContext(saved_module);
+        const saved_table = self.scope.symbol_table;
+        self.scope.symbol_table = self.module.root;
+        defer self.scope.symbol_table = saved_table;
+        const saved_enclosing_type = self.enclosing_type_id;
+        self.enclosing_type_id = pending.owner_type_id;
+        defer self.enclosing_type_id = saved_enclosing_type;
+
+        if (pending.generic_index) |generic_index| {
+            if (pending.field.type) |annotation| {
+                if (mentionsSlot(annotation, self.generic_types.items[generic_index].slots)) {
+                    return self.err_reporter.staticFieldUsesSlot(pending.field.identifier, annotation.loc);
+                }
+            }
+        }
+
+        const value_exp = pending.field.default_value.?;
+        try self.validateGlobalInitExp(value_exp);
+        const typed = try self.createField(pending.field, pending.owner_type_id);
+        if (pending.generic_index != null and self.containsSlot(&.{typed.type_id})) {
+            return self.err_reporter.staticFieldUsesSlot(pending.field.identifier, value_exp.loc);
+        }
+        const coerced_value = try self.coerceValue(typed.default_value.?, typed.type_id, value_exp.loc);
+        if (!pending.field.is_file_only and !pending.owner_is_file_only) {
+            try self.checkPublicType(pending.field.identifier, typed.type_id, value_exp.loc);
+        }
+
+        self.globals.items[pending.global_index].type_id = typed.type_id;
+        const owner_type = self.type_table.getTypePtrById(pending.owner_type_id);
+        switch (owner_type.kind) {
+            .@"struct" => |*s| s.static_fields.getPtr(pending.field.identifier).?.type_id = typed.type_id,
+            .@"enum" => |*e| e.static_fields.getPtr(pending.field.identifier).?.type_id = typed.type_id,
+            .@"union" => |*u| u.static_fields.getPtr(pending.field.identifier).?.type_id = typed.type_id,
+            else => {},
+        }
+        self.type_table.syncNullableCopy(pending.owner_type_id);
+
+        try self.global_init_instructions.append(self.allocator, .{ .store_global = .{
+            .global_index = pending.global_index,
+            .type_id = typed.type_id,
+            .value = coerced_value,
+        } });
+        self.pending_static_fields.items[pending_index].is_resolved = true;
+        self.pending_static_fields.items[pending_index].is_resolving = false;
+    }
+
+    fn validateGlobalInitExp(self: *Self, exp: *const ast.ExpNode) CompileError!void {
+        switch (exp.data) {
+            .float_literal, .int_literal, .byte_literal, .string_literal, .bool_literal, .null_literal, .void_literal => {},
+            .identifier => |name| {
+                const symbol = self.scope.symbol_table.get(name) orelse return;
+                switch (symbol.kind) {
+                    .constant => |const_index| {
+                        if (self.constants.items[const_index].value) |resolved| {
+                            if (resolved.data == .global_var) {
+                                return self.err_reporter.globalInitNotAllowed("cannot read another runtime global variable in an initializer", exp.loc);
+                            }
+                        }
+                    },
+                    .function, .defined_type, .generic_type => {},
+                    .global => return self.err_reporter.globalInitNotAllowed("cannot read another runtime global variable in an initializer", exp.loc),
+                    .type_slot => return self.err_reporter.staticFieldUsesSlot(name, exp.loc),
+                    .variable => return self.err_reporter.globalInitNotAllowed("cannot reference a runtime variable in an initializer", exp.loc),
+                    else => {},
+                }
+            },
+            .indexed => |indexed| {
+                if (indexed.is_nullable) {
+                    return self.err_reporter.globalInitNotAllowed("optional chaining is not allowed in a global initializer", exp.loc);
+                }
+                const is_member = !indexed.is_bracket and indexed.index.data == .identifier;
+                if (!is_member) {
+                    return self.err_reporter.globalInitNotAllowed("indexing is not allowed in a global initializer", exp.loc);
+                }
+                const owner_type_id = self.definedTypeOf(indexed.target) orelse (try self.resolveStaticTypeTarget(indexed.target)) orelse {
+                    return self.err_reporter.globalInitNotAllowed("field access on a value is not allowed in a global initializer", exp.loc);
+                };
+                try self.ensureStructMembers(owner_type_id);
+                const member_name = indexed.index.data.identifier;
+                const static_field = switch (self.type_table.getTypePtrById(owner_type_id).kind) {
+                    .@"struct" => |s| s.static_fields.get(member_name),
+                    .@"enum" => |e| e.static_fields.get(member_name),
+                    .@"union" => |u| u.static_fields.get(member_name),
+                    else => null,
+                };
+                if (static_field) |field| {
+                    if (field.global_index != null) {
+                        return self.err_reporter.globalInitNotAllowed("cannot read another runtime static variable in an initializer", exp.loc);
+                    }
+                }
+            },
+            .unary_exp => |unary| try self.validateGlobalInitExp(unary.right),
+            .binary_exp => |binary| {
+                try self.validateGlobalInitExp(binary.left);
+                try self.validateGlobalInitExp(binary.right);
+            },
+            .array_literal => |literal| {
+                for (literal.exps) |item| {
+                    try self.validateGlobalInitExp(item);
+                }
+            },
+            .map_literal => |literal| {
+                for (literal.entries) |entry| {
+                    try self.validateGlobalInitExp(entry.key);
+                    try self.validateGlobalInitExp(entry.value);
+                }
+            },
+            .anonymous_init => |anon| {
+                for (anon.arguments) |arg| {
+                    try self.validateGlobalInitExp(arg.exp);
+                }
+            },
+            .fn_call => |call| {
+                if (!self.isConstructorCall(call)) {
+                    return self.err_reporter.globalInitNotAllowed("function and method calls are not allowed in a global initializer", exp.loc);
+                }
+                const is_union_ctor = self.isUnionConstructorCall(call);
+                for (call.arguments) |arg| {
+                    const is_unit_variant = is_union_ctor and arg.identifier == null and arg.exp.data == .identifier;
+                    if (is_unit_variant) continue;
+                    try self.validateGlobalInitExp(arg.exp);
+                }
+            },
+            .string_interpolation => |parts| {
+                for (parts) |part| {
+                    if (!self.isConstantExp(part)) {
+                        return self.err_reporter.globalInitNotAllowed("non-constant string interpolation is not allowed in a global initializer", exp.loc);
+                    }
+                    try self.validateGlobalInitExp(part);
+                }
+            },
+            .type_application => {},
+            .try_exp, .catch_exp, .orelse_exp, .if_exp, .if_capture_exp, .when_exp, .lambda, .range => {
+                return self.err_reporter.globalInitNotAllowed("control flow, lambdas, and error handling are not allowed in a global initializer", exp.loc);
+            },
+        }
+    }
+
+    fn isUnionConstructorCall(self: *Self, call: ast.FnCall) bool {
+        if (call.target.data != .identifier) return false;
+        const symbol = self.scope.symbol_table.get(call.target.data.identifier) orelse return false;
+        return switch (symbol.kind) {
+            .defined_type => |dt| self.type_table.getTypePtrById(dt.blueprint_type_id).kind == .@"union",
+            .generic_type => |index| self.generic_types.items[index].def == .@"union",
+            else => false,
+        };
+    }
+
+    fn isConstantIrValue(self: *Self, value: *const ir.Value) bool {
+        return switch (value.data) {
+            .i_int, .i_float, .i_bool, .i_string => true,
+            .unary_op => |unary| self.isConstantIrValue(unary.right),
+            .binary_op => |binary| self.isConstantIrValue(binary.left) and self.isConstantIrValue(binary.right),
+            .int_to_float => |inner| self.isConstantIrValue(inner),
+            else => false,
+        };
+    }
+
+    fn checkPublicType(self: *Self, declaration: []const u8, type_id: tt.TypeId, loc: err.Loc) CompileError!void {
+        const base_id = self.type_table.typeIdByNullableTypeId.get(type_id) orelse type_id;
+        if (self.copied_types.get(base_id)) |copied| {
+            const generic = self.generic_types.items[copied.generic];
+            if (generic.module == self.module and self.isFileOnlyName(generic.identifier)) {
+                return self.err_reporter.privateTypeInPublicSignature(generic.identifier, declaration, loc);
+            }
+            for (copied.args) |arg| {
+                try self.checkPublicType(declaration, arg, loc);
+            }
+            return;
+        }
+        const type_ptr = self.type_table.getTypePtrById(base_id);
+        switch (type_ptr.kind) {
+            .array => |inner| try self.checkPublicType(declaration, inner, loc),
+            .map => |map_type| {
+                try self.checkPublicType(declaration, map_type.key, loc);
+                try self.checkPublicType(declaration, map_type.value, loc);
+            },
+            .error_union => |eu| {
+                try self.checkPublicType(declaration, eu.error_set, loc);
+                try self.checkPublicType(declaration, eu.payload, loc);
+            },
+            .task => |task_type| {
+                try self.checkPublicType(declaration, task_type.payload, loc);
+                try self.checkPublicType(declaration, task_type.error_set, loc);
+            },
+            .func_type => |ft| {
+                for (ft.params) |param| {
+                    try self.checkPublicType(declaration, param.type_id, loc);
+                }
+                try self.checkPublicType(declaration, ft.return_type_id, loc);
+            },
+            .@"struct" => |s| {
+                if (std.mem.eql(u8, s.identifier, "@")) {
+                    for (s.fields_in_order) |field| {
+                        try self.checkPublicType(declaration, field.type_id, loc);
+                    }
+                    return;
+                }
+                if (self.type_modules.get(base_id) == self.module and self.isFileOnlyName(s.identifier)) {
+                    return self.err_reporter.privateTypeInPublicSignature(s.identifier, declaration, loc);
+                }
+            },
+            .@"enum" => |e| {
+                if (self.type_modules.get(base_id) == self.module and self.isFileOnlyName(e.identifier)) {
+                    return self.err_reporter.privateTypeInPublicSignature(e.identifier, declaration, loc);
+                }
+            },
+            .@"union" => |u| {
+                if (self.type_modules.get(base_id) == self.module and self.isFileOnlyName(u.identifier)) {
+                    return self.err_reporter.privateTypeInPublicSignature(u.identifier, declaration, loc);
+                }
+            },
+            else => {},
+        }
+    }
+
+    fn evalStaticFieldValue(self: *Self, owner_type_id: tt.TypeId, field: tt.TypedIdentifier, loc: err.Loc) CompileError!*ir.Value {
+        try self.checkMemberVisible(owner_type_id, field.identifier, field.is_file_only, loc);
+        if (field.global_index) |slot| {
+            try self.ensureStaticFieldResolved(slot);
+            const resolved_type_id = self.globals.items[slot].type_id;
+            return ir.Value.init(self.allocator, .{
+                .data = .{ .global_var = slot },
+                .type_id = resolved_type_id,
+            });
+        }
+        return field.default_value.?;
     }
 
     fn recordSlotModules(self: *Self, slots: []const ast.Slot) !void {
@@ -1322,7 +1669,7 @@ pub const SemaAnalyzer = struct {
         self.type_table.getTypePtrById(blueprint_type_id).kind.@"enum".variants = variants;
         self.type_table.getTypePtrById(blueprint_type_id).kind.@"enum".variants_in_order = variants_in_order;
 
-        const static_fields = try self.createStaticFields(enum_def.static_fields, blueprint_type_id);
+        const static_fields = try self.createStaticFields(enum_def.static_fields, blueprint_type_id, enum_symbol.is_file_only);
         self.type_table.getTypePtrById(blueprint_type_id).kind.@"enum".static_fields = static_fields;
         const methods = try self.createMethodSignatures(enum_def.funcs, enum_symbol);
         self.type_table.getTypePtrById(blueprint_type_id).kind.@"enum".methods = methods;
@@ -1352,7 +1699,7 @@ pub const SemaAnalyzer = struct {
         self.type_table.getTypePtrById(blueprint_type_id).kind.@"union".variants = variants;
         self.type_table.getTypePtrById(blueprint_type_id).kind.@"union".variants_in_order = variants_in_order;
 
-        const static_fields = try self.createStaticFields(union_def.static_fields, blueprint_type_id);
+        const static_fields = try self.createStaticFields(union_def.static_fields, blueprint_type_id, union_symbol.is_file_only);
         self.type_table.getTypePtrById(blueprint_type_id).kind.@"union".static_fields = static_fields;
         const methods = try self.createMethodSignatures(union_def.funcs, union_symbol);
         self.type_table.getTypePtrById(blueprint_type_id).kind.@"union".methods = methods;
@@ -1371,7 +1718,7 @@ pub const SemaAnalyzer = struct {
         self.enclosing_type_id = blueprint_type_id;
         defer self.enclosing_type_id = saved_enclosing_type;
 
-        const static_fields = try self.createStaticFields(struct_def.static_fields, blueprint_type_id);
+        const static_fields = try self.createStaticFields(struct_def.static_fields, blueprint_type_id, struct_symbol.is_file_only);
         const methods = try self.createMethodSignatures(struct_def.funcs, struct_symbol);
 
         const struct_type_ptr = self.type_table.getTypePtrById(blueprint_type_id);
@@ -1415,9 +1762,26 @@ pub const SemaAnalyzer = struct {
         self.type_table.syncNullableCopy(blueprint_type_id);
     }
 
-    fn createStaticFields(self: *Self, fields: []const ast.Field, owner_type_id: tt.TypeId) CompileError!std.StringHashMap(tt.TypedIdentifier) {
+    fn createStaticFields(self: *Self, fields: []const ast.Field, owner_type_id: tt.TypeId, owner_is_file_only: bool) CompileError!std.StringHashMap(tt.TypedIdentifier) {
+        var generic_index: ?usize = null;
+        var is_owner_private = owner_is_file_only;
+        if (self.copied_types.get(owner_type_id)) |copied| {
+            generic_index = copied.generic;
+            const generic = self.generic_types.items[copied.generic];
+            if (generic.static_fields) |shared| {
+                return shared;
+            }
+            if (generic.module.root.symbols.get(generic.identifier)) |sym| {
+                is_owner_private = sym.is_file_only;
+            }
+        }
         var static_fields: std.StringHashMap(tt.TypedIdentifier) = .init(self.allocator);
-        for (fields) |field| try static_fields.put(field.identifier, try self.createStaticField(field, owner_type_id));
+        for (fields) |field| {
+            try static_fields.put(field.identifier, try self.createStaticField(field, owner_type_id, is_owner_private, generic_index));
+        }
+        if (generic_index) |index| {
+            self.generic_types.items[index].static_fields = static_fields;
+        }
         return static_fields;
     }
 
@@ -1474,15 +1838,56 @@ pub const SemaAnalyzer = struct {
         return methods.get(name);
     }
 
-    fn createStaticField(self: *Self, field: ast.Field, current_struct_type_id: tt.TypeId) CompileError!tt.TypedIdentifier {
+    fn createStaticField(self: *Self, field: ast.Field, current_struct_type_id: tt.TypeId, owner_is_file_only: bool, generic_index: ?usize) CompileError!tt.TypedIdentifier {
         const loc = field.default_value.?.loc;
-        if (field.is_mut) return self.err_reporter.staticFieldCantBeMutable(field.identifier, loc);
-        if (!self.isConstantExp(field.default_value.?)) return self.err_reporter.staticFieldNotConstant(field.identifier, loc);
-        var typed = try self.createField(field, current_struct_type_id);
-        if (!self.isConstantType(typed.type_id)) return self.err_reporter.staticFieldNotConstant(field.identifier, loc);
-        const value = typed.default_value.?;
-        if (value.type_id != typed.type_id) typed.default_value = try ir.Value.init(self.allocator, .{ .data = value.data, .type_id = typed.type_id });
-        return typed;
+        if (generic_index) |index| {
+            if (field.type) |annotation| {
+                if (mentionsSlot(annotation, self.generic_types.items[index].slots)) {
+                    return self.err_reporter.staticFieldUsesSlot(field.identifier, annotation.loc);
+                }
+            }
+        }
+        const is_non_const_annotation = if (field.type) |annotation|
+            annotation.is_nullable or annotation.type == .array or annotation.type == .anonymous_struct
+        else
+            false;
+        const is_const_candidate = !field.is_mut and !is_non_const_annotation and self.isConstantExp(field.default_value.?);
+        if (is_const_candidate) {
+            try self.validateGlobalInitExp(field.default_value.?);
+            var typed = try self.createField(field, current_struct_type_id);
+            if (generic_index != null and self.containsSlot(&.{typed.type_id})) {
+                return self.err_reporter.staticFieldUsesSlot(field.identifier, loc);
+            }
+            if (self.isConstantType(typed.type_id) and self.isConstantIrValue(typed.default_value.?)) {
+                if (!field.is_file_only and !owner_is_file_only) {
+                    try self.checkPublicType(field.identifier, typed.type_id, loc);
+                }
+                const value = typed.default_value.?;
+                if (value.type_id != typed.type_id) {
+                    typed.default_value = try ir.Value.init(self.allocator, .{ .data = value.data, .type_id = typed.type_id });
+                }
+                return typed;
+            }
+        }
+        const slot = try self.allocateGlobalSlot(loc);
+        const pending_index = self.pending_static_fields.items.len;
+        try self.pending_static_fields.append(self.allocator, .{
+            .owner_type_id = current_struct_type_id,
+            .owner_is_file_only = owner_is_file_only,
+            .field = field,
+            .module = self.module,
+            .global_index = slot,
+            .generic_index = generic_index,
+        });
+        try self.pending_static_by_slot.put(self.allocator, slot, pending_index);
+        return tt.TypedIdentifier{
+            .identifier = field.identifier,
+            .is_mut = field.is_mut,
+            .is_file_only = field.is_file_only,
+            .type_id = self.type_table.getPrimitive(.void),
+            .default_value = null,
+            .global_index = slot,
+        };
     }
 
     fn createField(self: *Self, field: ast.Field, current_struct_type_id: ?tt.TypeId) CompileError!tt.TypedIdentifier {
@@ -2093,6 +2498,10 @@ pub const SemaAnalyzer = struct {
         if (let_stmt.value) |value_exp| {
             if (self.constant_by_exp.get(value_exp)) |index| {
                 _ = try self.resolveConstant(index);
+                return null;
+            }
+            if (self.global_by_exp.get(value_exp)) |index| {
+                _ = try self.resolveRuntimeGlobal(index);
                 return null;
             }
         }
@@ -4201,6 +4610,21 @@ pub const SemaAnalyzer = struct {
                 const id_symbol = self.scope.symbol_table.getOrError(id) catch {
                     return self.err_reporter.notDefined(id, assign_stmt.target.loc);
                 };
+                if (id_symbol.kind == .global) {
+                    const global_info = id_symbol.kind.global;
+                    const global_type_id = try self.resolveRuntimeGlobal(global_info.runtime_index);
+                    if (!global_info.is_mut) {
+                        return self.err_reporter.notMutable(id, assign_stmt.target.loc);
+                    }
+                    const assignment_value = try self.evalExpExpecting(assign_stmt.exp, global_type_id);
+                    try self.ensureNotReadOnlySource(assign_stmt.exp);
+                    const boxed_value = try self.coerceValue(assignment_value, global_type_id, assign_stmt.exp.loc);
+                    return ir.Instruction{ .store_global = .{
+                        .global_index = global_info.slot,
+                        .type_id = global_type_id,
+                        .value = boxed_value,
+                    } };
+                }
                 if (id_symbol.kind != .variable) {
                     return self.err_reporter.notMutable(id, assign_stmt.target.loc);
                 }
@@ -4246,6 +4670,42 @@ pub const SemaAnalyzer = struct {
             },
             .indexed => {
                 const index_exp = assign_stmt.target.data.indexed;
+                if (index_exp.is_nullable) {
+                    return self.err_reporter.cantAssignThroughOptionalChain(assign_stmt.target.loc);
+                }
+                const static_owner = self.definedTypeOf(index_exp.target) orelse if (!index_exp.is_bracket and index_exp.index.data == .identifier)
+                    try self.resolveStaticTypeTarget(index_exp.target)
+                else
+                    null;
+                if (static_owner) |owner_type_id| {
+                    try self.ensureStructMembers(owner_type_id);
+                    const member_name = index_exp.index.data.identifier;
+                    const member_loc = index_exp.index.loc;
+                    const field = switch (self.type_table.getTypePtrById(owner_type_id).kind) {
+                        .@"struct" => |struct_def| struct_def.static_fields.get(member_name) orelse return self.err_reporter.invalidStaticStructField(struct_def.identifier, member_name, member_loc),
+                        .@"enum" => |enum_def| enum_def.static_fields.get(member_name) orelse return self.err_reporter.notMutable(member_name, member_loc),
+                        .@"union" => |union_def| union_def.static_fields.get(member_name) orelse {
+                            if (union_def.variants.contains(member_name)) return self.err_reporter.notMutable(member_name, member_loc);
+                            return self.err_reporter.invalidUnionMember(union_def.identifier, member_name, member_loc);
+                        },
+                        else => @panic("visitAssignStmt: static target isn't a struct, enum or union"),
+                    };
+                    try self.checkMemberVisible(owner_type_id, member_name, field.is_file_only, member_loc);
+                    if (!field.is_mut) {
+                        return self.err_reporter.notMutable(field.identifier, member_loc);
+                    }
+                    const slot = field.global_index.?;
+                    try self.ensureStaticFieldResolved(slot);
+                    const field_type_id = self.globals.items[slot].type_id;
+                    const assignment_value = try self.evalExpExpecting(assign_stmt.exp, field_type_id);
+                    try self.ensureNotReadOnlySource(assign_stmt.exp);
+                    const boxed_value = try self.coerceValue(assignment_value, field_type_id, assign_stmt.exp.loc);
+                    return ir.Instruction{ .store_global = .{
+                        .global_index = slot,
+                        .type_id = field_type_id,
+                        .value = boxed_value,
+                    } };
+                }
                 const target = try self.evalExp(index_exp.target);
                 const target_type = target.type_id;
                 const indexed_target = try self.indexInto(assign_stmt.target, target);
@@ -4253,9 +4713,6 @@ pub const SemaAnalyzer = struct {
                     .map => |map_type| map_type.value,
                     else => null,
                 };
-                if (index_exp.is_nullable) {
-                    return self.err_reporter.cantAssignThroughOptionalChain(assign_stmt.target.loc);
-                }
                 const target_base = self.type_table.typeIdByNullableTypeId.get(indexed_target.type_id) orelse indexed_target.type_id;
                 const is_float_target = target_base == self.type_table.getPrimitive(.float);
                 const expected_type_id = map_value_type orelse if (isAnonymousInit(assign_stmt.exp) or isConditional(assign_stmt.exp) or assign_stmt.exp.data == .array_literal or indexed_target.type_id == self.type_table.getPrimitive(.byte) or is_float_target)
@@ -4264,13 +4721,10 @@ pub const SemaAnalyzer = struct {
                     null;
                 const assignment_value = try self.evalExpExpecting(assign_stmt.exp, expected_type_id);
 
-                const is_static_target = self.definedTypeOf(index_exp.target) != null;
-                if (!is_static_target) {
-                    try self.ensureMutable(index_exp.target);
-                    try self.ensureNotReadOnlySource(assign_stmt.exp);
-                }
+                try self.ensureMutable(index_exp.target);
+                try self.ensureNotReadOnlySource(assign_stmt.exp);
 
-                const destination_type = try self.assignedFieldType(target_type, index_exp, indexed_target.type_id, is_static_target);
+                const destination_type = try self.assignedFieldType(target_type, index_exp, indexed_target.type_id, false);
                 const boxed_value = try self.coerceValue(assignment_value, destination_type, assign_stmt.exp.loc);
 
                 return ir.Instruction{
@@ -5553,11 +6007,18 @@ pub const SemaAnalyzer = struct {
                             else => @panic("evalFnCall: called type isn't a struct, enum or union"),
                         }
                     },
-                    .constant => return self.err_reporter.invalidType(
-                        "function or struct",
-                        try self.type_table.name((try self.resolveConstant(symbol.kind.constant)).type_id, self.allocator),
-                        exp.loc,
-                    ),
+                    .constant => {
+                        const val = try self.resolveConstant(symbol.kind.constant);
+                        if (self.type_table.getTypePtrById(val.type_id).kind == .func_type) {
+                            callee = val;
+                        } else {
+                            return self.err_reporter.invalidType(
+                                "function or struct",
+                                try self.type_table.name(val.type_id, self.allocator),
+                                exp.loc,
+                            );
+                        }
+                    },
                     .generic_type => |index| {
                         const copy_symbol = try self.constructGenericType(index, fn_call, expected_type, exp.loc, &inferred_values);
                         const blueprint_type_id = copy_symbol.kind.defined_type.blueprint_type_id;
@@ -5583,6 +6044,19 @@ pub const SemaAnalyzer = struct {
                     .type_slot => return self.err_reporter.slotUsedAsValue(id, exp.loc),
                     .trait => return self.err_reporter.traitUsedAsType(id, exp.loc),
                     .task_type => return self.err_reporter.taskNeedsSpawn(exp.loc),
+                    .global => |global_info| {
+                        const global_type_id = try self.resolveRuntimeGlobal(global_info.runtime_index);
+                        const type_ptr = self.type_table.getTypePtrById(global_type_id);
+                        if (type_ptr.kind == .func_type) {
+                            callee = try self.evalCallee(fn_call.target);
+                        } else {
+                            return self.err_reporter.invalidType(
+                                "function or struct",
+                                try self.type_table.name(global_type_id, self.allocator),
+                                exp.loc,
+                            );
+                        }
+                    },
                     .variable => {
                         const type_ptr = self.type_table.getTypePtrById(symbol.type_id);
                         if (type_ptr.kind == .func_type) {
@@ -5637,11 +6111,26 @@ pub const SemaAnalyzer = struct {
                     }
                     return self.err_reporter.wrongSlotCount(fn_name, 0, fn_call.type_arguments.len, exp.loc);
                 }
-                if (self.methodTypeOf(owner_type_id, fn_name) == null and target != null) {
-                    try self.ensureStructFields(owner_type_id);
-                    if (try self.fieldCallee(fn_call.target, target.?)) |field| {
-                        callee = field;
-                        break :resolve;
+                if (self.methodTypeOf(owner_type_id, fn_name) == null) {
+                    const static_field = switch (self.type_table.getTypePtrById(owner_type_id).kind) {
+                        .@"struct" => |s| s.static_fields.get(fn_name),
+                        .@"enum" => |e| e.static_fields.get(fn_name),
+                        .@"union" => |u| u.static_fields.get(fn_name),
+                        else => null,
+                    };
+                    if (static_field) |field| {
+                        const static_val = try self.evalStaticFieldValue(owner_type_id, field, exp.loc);
+                        if (self.type_table.getTypePtrById(static_val.type_id).kind == .func_type) {
+                            callee = static_val;
+                            break :resolve;
+                        }
+                    }
+                    if (target != null) {
+                        try self.ensureStructFields(owner_type_id);
+                        if (try self.fieldCallee(fn_call.target, target.?)) |field| {
+                            callee = field;
+                            break :resolve;
+                        }
                     }
                 }
                 const fn_type_id = try self.methodOrError(owner_type_id, fn_name, exp.loc);
@@ -7789,8 +8278,8 @@ pub const SemaAnalyzer = struct {
         const type_kind = self.type_table.getTypePtrById(owner_type_id).kind;
         switch (type_kind) {
             .@"struct" => |struct_def| {
-                if (struct_def.static_fields.get(member_name)) |constant| {
-                    return constant.default_value.?;
+                if (struct_def.static_fields.get(member_name)) |field| {
+                    return self.evalStaticFieldValue(owner_type_id, field, loc);
                 }
                 if (struct_def.methods.get(member_name)) |fn_type_id| {
                     return self.evalUnboundMethodRef(owner_type_id, member_name, fn_type_id, loc);
@@ -7810,8 +8299,8 @@ pub const SemaAnalyzer = struct {
                         .type_id = owner_type_id,
                     });
                 }
-                if (enum_def.static_fields.get(member_name)) |constant| {
-                    return constant.default_value.?;
+                if (enum_def.static_fields.get(member_name)) |field| {
+                    return self.evalStaticFieldValue(owner_type_id, field, loc);
                 }
                 if (enum_def.methods.get(member_name)) |fn_type_id| {
                     return self.evalUnboundMethodRef(owner_type_id, member_name, fn_type_id, loc);
@@ -7822,8 +8311,8 @@ pub const SemaAnalyzer = struct {
                 return self.err_reporter.invalidEnumVariant(enum_def.identifier, member_name, loc);
             },
             .@"union" => |union_def| {
-                if (union_def.static_fields.get(member_name)) |constant| {
-                    return constant.default_value.?;
+                if (union_def.static_fields.get(member_name)) |field| {
+                    return self.evalStaticFieldValue(owner_type_id, field, loc);
                 }
                 if (union_def.methods.get(member_name)) |fn_type_id| {
                     return self.evalUnboundMethodRef(owner_type_id, member_name, fn_type_id, loc);
@@ -8093,7 +8582,9 @@ pub const SemaAnalyzer = struct {
                             try self.checkMemberVisible(target_type, member_name, field.is_file_only, exp.loc);
                         }
                         if (field_member == null) {
-                            if (static_field_member) |constant| return constant.default_value.?;
+                            if (static_field_member) |field| {
+                                return self.evalStaticFieldValue(target_type, field, exp.loc);
+                            }
                             if (self.definedTypeOf(indexed_exp.target) != null) {
                                 if (method_member) |fn_type_id| {
                                     return self.evalUnboundMethodRef(target_type, member_name, fn_type_id, exp.loc);
@@ -8137,7 +8628,9 @@ pub const SemaAnalyzer = struct {
                             });
                         }
 
-                        if (enum_def.static_fields.get(member_name)) |constant| return constant.default_value.?;
+                        if (enum_def.static_fields.get(member_name)) |field| {
+                            return self.evalStaticFieldValue(target_type, field, exp.loc);
+                        }
 
                         if (enum_def.methods.get(member_name)) |fn_type_id| {
                             if (self.definedTypeOf(indexed_exp.target) != null) {
@@ -8162,7 +8655,9 @@ pub const SemaAnalyzer = struct {
                 const union_def = self.type_table.getTypePtrById(target_type).kind.@"union";
                 return switch (indexed_exp.index.data) {
                     .identifier => |member_name| {
-                        if (union_def.static_fields.get(member_name)) |constant| return constant.default_value.?;
+                        if (union_def.static_fields.get(member_name)) |field| {
+                            return self.evalStaticFieldValue(target_type, field, exp.loc);
+                        }
                         if (union_def.methods.get(member_name)) |fn_type_id| {
                             if (self.definedTypeOf(indexed_exp.target) != null) {
                                 return self.evalUnboundMethodRef(target_type, member_name, fn_type_id, exp.loc);
@@ -8218,6 +8713,14 @@ pub const SemaAnalyzer = struct {
         if (id_symbol) |symbol| {
             if (symbol.kind == .constant) {
                 return self.resolveConstant(symbol.kind.constant);
+            }
+            if (symbol.kind == .global) {
+                const global_info = symbol.kind.global;
+                const type_id = try self.resolveRuntimeGlobal(global_info.runtime_index);
+                return ir.Value.init(self.allocator, .{
+                    .data = .{ .global_var = global_info.slot },
+                    .type_id = type_id,
+                });
             }
             if (symbol.kind == .function) {
                 try self.ensureSignature(symbol.type_id);
@@ -8375,6 +8878,7 @@ pub const SemaAnalyzer = struct {
             .identifier => |name| {
                 const sym = self.scope.symbol_table.get(name) orelse return null;
                 if (sym.kind == .variable and sym.kind.variable.is_mut) return null;
+                if (sym.kind == .global and sym.kind.global.is_mut) return null;
                 return name;
             },
             .indexed => |indexed| {
@@ -9530,6 +10034,26 @@ const Constant = struct {
     is_resolving: bool = false,
 };
 
+const RuntimeGlobal = struct {
+    let_stmt: ast.LetStmt,
+    loc: err.Loc,
+    module: *ModuleScope,
+    global_index: u16,
+    type_id: ?tt.TypeId = null,
+    is_resolving: bool = false,
+};
+
+const PendingStaticField = struct {
+    owner_type_id: tt.TypeId,
+    owner_is_file_only: bool,
+    field: ast.Field,
+    module: *ModuleScope,
+    global_index: u16,
+    generic_index: ?usize = null,
+    is_resolved: bool = false,
+    is_resolving: bool = false,
+};
+
 pub const Symbol = struct {
     const Self = @This();
 
@@ -9542,6 +10066,11 @@ pub const Symbol = struct {
         variable: struct {
             is_mut: bool,
             is_borrowed: bool = false,
+        },
+        global: struct {
+            runtime_index: usize,
+            slot: u16,
+            is_mut: bool,
         },
         defined_type: struct {
             blueprint_type_id: tt.TypeId,
@@ -9733,6 +10262,7 @@ const GenericType = struct {
     module: *ModuleScope,
     copies: std.ArrayList(GenericCopy) = .empty,
     opaque_copy: ?Symbol = null,
+    static_fields: ?std.StringHashMap(tt.TypedIdentifier) = null,
 };
 
 const Trait = struct {

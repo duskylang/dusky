@@ -3466,7 +3466,7 @@ test "definite assignment allows deferred initialization on all paths and reject
     try runCaseError("sema/definite-assignment-immutable-in-loop.dsk", error.NotMutable);
     try runCaseError("sema/definite-assignment-capture-before-init.dsk", error.VariableNotInitialized);
     try runCaseError("sema/definite-assignment-defer-before-init.dsk", error.VariableNotInitialized);
-    try runCaseError("sema/definite-assignment-top-level.dsk", error.TopLevelLetNotConstant);
+    try runCaseError("sema/definite-assignment-top-level.dsk", error.ParserError);
 }
 
 test "missing struct fields report the field name and untyped null literals are rejected" {
@@ -3781,10 +3781,6 @@ test "sema error: array assign type mismatch" {
 
 test "sema error: struct field assign type mismatch" {
     try runCaseError("sema/struct-field-assign-type-mismatch.dsk", error.InvalidType);
-}
-
-test "sema error: static field can't be mut" {
-    try runCaseError("sema/static-field-cant-be-mut.dsk", error.StaticFieldCantBeMutable);
 }
 
 test "sema error: call non function" {
@@ -4325,14 +4321,6 @@ test "codegen error: too many variables in a function" {
     try runCaseError("codegen/too-many-variables.dsk", error.TooManyRegisters);
 }
 
-test "sema error: top-level let mut" {
-    try runCaseError("sema/top-level-let-mut.dsk", error.TopLevelLetNotConstant);
-}
-
-test "sema error: top-level let not constant" {
-    try runCaseError("sema/top-level-let-not-constant.dsk", error.TopLevelLetNotConstant);
-}
-
 test "sema error: statement outside main" {
     try runCaseError("sema/statement-outside-main.dsk", error.StatementOutsideMain);
 }
@@ -4365,17 +4353,8 @@ test "sema error: constant assign" {
     try runCaseError("sema/constant-assign.dsk", error.NotMutable);
 }
 
-test "sema error: method as a constant" {
-    try runCaseError("sema/method-as-value-constant.dsk", error.InvalidConstantType);
-    try runCaseError("sema/enum-method-as-value-constant.dsk", error.InvalidConstantType);
-}
-
 test "sema error: static field not constant" {
-    try runCaseError("sema/static-field-not-constant.dsk", error.StaticFieldNotConstant);
-}
-
-test "sema error: static field array not constant" {
-    try runCaseError("sema/static-field-array-not-constant.dsk", error.StaticFieldNotConstant);
+    try runCaseError("sema/static-field-not-constant.dsk", error.GlobalInitNotAllowed);
 }
 
 test "sema error: success type is the error set" {
@@ -5211,7 +5190,6 @@ test "function values: named functions as values, function types and calls throu
     try runCaseError("sema/function-value-mut-arg.dsk", error.NotMutable);
     try runCaseError("sema/unbound-method-mut-arg.dsk", error.NotMutable);
     try runCaseError("sema/unbound-generic-method-no-type.dsk", error.GenericNeedsCall);
-    try runCaseError("sema/function-value-top-level.dsk", error.TopLevelLetNotConstant);
     try runCaseError("sema/method-as-value.dsk", error.MethodAsValue);
     try runCaseError("sema/enum-method-as-value.dsk", error.MethodAsValue);
     try runCaseError("sema/union-method-as-value.dsk", error.MethodAsValue);
@@ -5434,9 +5412,25 @@ test "modules: string import path rules" {
 test "visibility: ~ marks top-level declarations, fields and methods as file-only" {
     try runCase("file-only.dsk");
     try runCaseError("parser/file-only-local-variable.dsk", error.ParserError);
-    try runCaseError("parser/file-only-static-field.dsk", error.ParserError);
     try runCaseError("parser/file-only-enum-variant.dsk", error.ParserError);
     try runCaseError("parser/file-only-param.dsk", error.ParserError);
+}
+
+test "globals: module-level globals and static type variables" {
+    try runModuleCase("globals/main.dsk");
+    try runCaseError("sema/global-init-call.dsk", error.GlobalInitNotAllowed);
+    try runCaseError("sema/global-init-reads-global.dsk", error.GlobalInitNotAllowed);
+    try runCaseError("sema/global-init-reads-static.dsk", error.GlobalInitNotAllowed);
+    try runCaseError("sema/global-not-mutable.dsk", error.NotMutable);
+    try runCaseError("sema/global-mut-param.dsk", error.NotMutable);
+    try runCaseError("sema/global-readonly-into-mut.dsk", error.ReadOnlyIntoMutable);
+    try runCaseError("sema/static-readonly-into-mut.dsk", error.ReadOnlyIntoMutable);
+    try runCaseError("sema/global-private-type.dsk", error.PrivateTypeInPublicSignature);
+    try runCaseError("sema/static-private-type.dsk", error.PrivateTypeInPublicSignature);
+    try runCaseError("sema/static-generic-slot-type.dsk", error.StaticFieldUsesSlot);
+    try runCaseError("sema/static-generic-slot-init.dsk", error.StaticFieldUsesSlot);
+    try runCaseError("parser/top-level-let-mut-no-init.dsk", error.ParserError);
+    try runModuleCaseError("globals-private/main.dsk", error.NotVisible);
 }
 
 test "and / or skip the right side when the left side decides" {

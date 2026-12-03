@@ -206,8 +206,9 @@ pub const Parser = struct {
                 return self.err_reporter.importNotAtTop(tk.loc);
             },
             .let_kw => {
-                const file_only_refusal: ?[]const u8 = if (self.block_depth == 1) null else "local variables already exist only inside their function";
-                const let_stmt_value = try self.parseLetStmt(file_only_refusal, false);
+                const is_top_level = self.block_depth == 1;
+                const file_only_refusal: ?[]const u8 = if (is_top_level) null else "local variables already exist only inside their function";
+                const let_stmt_value = try self.parseLetStmt(file_only_refusal, is_top_level);
                 return ast.StatementNode{
                     .data = .{ .let = let_stmt_value },
                     .loc = .{ .start = tk.loc.start, .end = if (let_stmt_value.value) |value| value.loc.end else self.tokens[self.cur_index - 1].loc.end },
@@ -893,8 +894,6 @@ pub const Parser = struct {
         };
     }
 
-    const static_field_refusal = "static fields follow their type: put '~' on the type instead";
-
     fn parseStructDef(self: *Self) CompileError!ast.Struct {
         var static_fields: std.ArrayList(ast.Field) = .empty;
         var fields: std.ArrayList(ast.Field) = .empty;
@@ -908,10 +907,11 @@ pub const Parser = struct {
             switch (tk.tag) {
                 .schema_kw => try schema_sections.append(self.allocator, try self.parseSchemaSection()),
                 .let_kw => {
-                    const let_stmt = try self.parseLetStmt(static_field_refusal, true);
+                    const let_stmt = try self.parseLetStmt(null, true);
                     try static_fields.append(self.allocator, .{
                         .identifier = let_stmt.identifier,
                         .is_mut = let_stmt.is_mut,
+                        .is_file_only = let_stmt.is_file_only,
                         .type = let_stmt.type_annotation,
                         .default_value = let_stmt.value.?,
                     });
@@ -1062,10 +1062,11 @@ pub const Parser = struct {
                 },
                 .func_kw => try funcs.append(self.allocator, try self.parseMethod()),
                 .let_kw => {
-                    const let_stmt = try self.parseLetStmt(static_field_refusal, true);
+                    const let_stmt = try self.parseLetStmt(null, true);
                     try static_fields.append(self.allocator, .{
                         .identifier = let_stmt.identifier,
                         .is_mut = let_stmt.is_mut,
+                        .is_file_only = let_stmt.is_file_only,
                         .type = let_stmt.type_annotation,
                         .default_value = let_stmt.value.?,
                     });
@@ -1110,10 +1111,11 @@ pub const Parser = struct {
                 },
                 .func_kw => try funcs.append(self.allocator, try self.parseMethod()),
                 .let_kw => {
-                    const let_stmt = try self.parseLetStmt(static_field_refusal, true);
+                    const let_stmt = try self.parseLetStmt(null, true);
                     try static_fields.append(self.allocator, .{
                         .identifier = let_stmt.identifier,
                         .is_mut = let_stmt.is_mut,
+                        .is_file_only = let_stmt.is_file_only,
                         .type = let_stmt.type_annotation,
                         .default_value = let_stmt.value.?,
                     });

@@ -611,6 +611,7 @@ pub const TypedIdentifier = struct {
     is_mut: bool,
     is_file_only: bool = false,
     default_value: ?*ir.Value,
+    global_index: ?u16 = null,
 
     pub fn init(allocator: std.mem.Allocator, exp: Self) !*Self {
         const ptr = try allocator.create(Self);

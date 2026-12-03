@@ -1,0 +1,8 @@
+struct ~Secret
+    value: int
+end
+
+let exposed = Secret(value = 1)
+
+func main() -> void
+end

@@ -1,0 +1,237 @@
+import "std/array": append, len
+import "@/globals_mod" as mod
+
+let MAGIC = 42
+let BYTE_VAL: byte = 65
+let GREETING = "hi"
+
+let mut counter = 0
+let mut ratio: float = 1
+let mut pending: ?int = null
+let mut numbers: []int = [1, 2, 3]
+let mut cache: map[string, int] = {"a": 1}
+
+let immutable_list = [10, 20]
+let immutable_map = {"k": 7}
+
+struct Point
+    let origin: @ = @(x = 0, y = 0)
+    let mut moved_count = 0
+    let ~secret_offset = 5
+    x: int
+    y: int
+
+    func shift(mut self: @, dx: int, dy: int) -> void
+        self.x = self.x + dx
+        self.y = self.y + dy
+        Point.moved_count = Point.moved_count + 1
+    end
+end
+
+struct Counter
+    let mut value = 0
+    let mut ~hidden = 100
+
+    func bump() -> int
+        Counter.value = Counter.value + 1
+        Counter.hidden = Counter.hidden + 1
+        return Counter.value
+    end
+
+    func get_hidden() -> int
+        return Counter.hidden
+    end
+end
+
+enum Status
+    let mut transitions = 0
+    let ~label = "status"
+    Idle
+    Running
+
+    func label_text() -> string
+        return Status.label
+    end
+end
+
+union Token
+    let mut parsed = 0
+    let ~tag = "tok"
+    eof
+    number: int
+
+    func tag_text() -> string
+        return Token.tag
+    end
+end
+
+struct Box[T]
+    let mut created = 0
+    let mut labels: []string = []
+    value: T
+
+    func track(label: string) -> void
+        Box.created = Box.created + 1
+        append(Box.labels, label)
+    end
+end
+
+union Maybe[T]
+    let mut count = 0
+    none
+    some: T
+end
+
+func double(n: int) -> int
+    return n * 2
+end
+
+func triple(n: int) -> int
+    return n * 3
+end
+
+let mut active_point = Point(x = 1, y = 2)
+let default_token = Token(eof)
+let num_token = Token(number = 77)
+let default_fn = double
+let mut current_fn = double
+let static_bump = Counter.bump
+let ~file_only_global = 123
+
+func with_default(x: int = MAGIC) -> int
+    return x
+end
+
+func bump_global() -> void
+    counter = counter + 5
+end
+
+func main() -> void
+    assert(with_default() == 42)
+    assert(BYTE_VAL == 65)
+    assert(GREETING == "hi")
+    when MAGIC
+        42 then assert(true) end
+        else then assert(false) end
+    end
+
+    assert(counter == 0)
+    counter = 10
+    counter = counter + 3
+    bump_global()
+    assert(counter == 18)
+
+    assert(ratio == 1.0)
+    ratio = 2.5
+    assert(ratio == 2.5)
+
+    assert(pending == null)
+    pending = 99
+    assert(pending == 99)
+
+    append(numbers, 4)
+    numbers[0] = 100
+    assert(len(numbers) == 4)
+    assert(numbers[0] == 100)
+    assert(numbers[3] == 4)
+
+    cache["b"] = 2
+    assert(cache["a"] == 1)
+    assert(cache["b"] == 2)
+
+    assert(immutable_list[0] == 10)
+    assert(immutable_list[1] == 20)
+    assert(immutable_map["k"] == 7)
+
+    assert(Point.origin.x == 0)
+    assert(Point.origin.y == 0)
+    assert(Point.secret_offset == 5)
+    active_point.shift(3, 4)
+    assert(active_point.x == 4)
+    assert(active_point.y == 6)
+    assert(Point.moved_count == 1)
+    active_point.x = 50
+    assert(active_point.x == 50)
+
+    assert(Counter.bump() == 1)
+    assert(static_bump() == 2)
+    assert(Counter.value == 2)
+    assert(Counter.get_hidden() == 102)
+
+    Status.transitions = Status.transitions + 1
+    assert(Status.transitions == 1)
+    assert(Status.label_text() == "status")
+
+    Token.parsed = Token.parsed + 2
+    assert(Token.parsed == 2)
+    assert(Token.tag_text() == "tok")
+    assert(default_token.eof)
+    assert(num_token.number == 77)
+
+    let b1 = Box(value = 1)
+    let b2 = Box(value = "hello")
+    assert(b1.value == 1)
+    assert(b2.value == "hello")
+    Box[int].track("int")
+    Box[string].track("string")
+    assert(Box.created == 2)
+    assert(len(Box.labels) == 2)
+    assert(Box.labels[0] == "int")
+    assert(Box.labels[1] == "string")
+
+    let m1: Maybe[int] = Maybe(none)
+    let m2 = Maybe(some = "ok")
+    assert(m1.none)
+    assert(m2.some == "ok")
+    Maybe.count = Maybe.count + 3
+    assert(Maybe.count == 3)
+
+    assert(default_fn(5) == 10)
+    assert(current_fn(5) == 10)
+    current_fn = triple
+    assert(current_fn(5) == 15)
+    assert(file_only_global == 123)
+
+    assert(mod::shared_counter == 10)
+    mod::shared_counter = mod::shared_counter + 7
+    assert(mod::shared_counter == 17)
+    assert(mod::read_secret() == 99)
+    assert(mod::default_tags[0] == "alpha")
+    assert(mod::Registry.version == 1)
+    assert(mod::Registry.prefix() == "reg:")
+    mod::Registry.record("x", 42)
+    assert(mod::Registry.items["x"] == 42)
+    assert(mod::Registry.count() == 1)
+    mod::Registry.items["y"] = 84
+    assert(mod::Registry.items["y"] == 84)
+
+    let inc = func(n: int) -> int
+        counter = counter + n
+        Counter.value = Counter.value + n
+        return counter
+    end
+    assert(inc(2) == 20)
+    assert(Counter.value == 4)
+
+    let t = spawn(func() -> void
+        counter = counter + 10
+        Box.created = Box.created + 5
+    end)
+    await(t)
+    assert(counter == 30)
+    assert(Box.created == 7)
+
+    let mut i = 0
+    for i < 30000 do
+        let garbage = [i, i + 1, i + 2, i + 3, i + 4, i + 5, i + 6, i + 7]
+        assert(garbage[0] == i)
+        i = i + 1
+    end
+
+    assert(len(numbers) == 4)
+    assert(numbers[0] == 100)
+    assert(cache["b"] == 2)
+    assert(active_point.x == 50)
+    assert(Box.labels[1] == "string")
+    assert(mod::Registry.items["y"] == 84)
+end

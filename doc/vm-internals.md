@@ -34,10 +34,11 @@ Code in `src/runtime/` never imports `src/compiler/`: the compiler produces the 
 
 `Dusky.compileAndRun` then creates a `VM` and calls `VM.run`, which:
 
-1. creates the first task, for `$main`, the function codegen builds from the top-level code (section 11),
-2. runs the scheduler loop: it runs ready tasks with `execute` until every task is done,
-3. reports failed tasks nobody awaited,
-4. on a runtime error, prints where it happened (`reportErrorLocation`) and returns the error.
+1. allocates the zero-initialized `VM.globals` slice (`program.global_is_heap.len` slots, freed in `VM.deinit`),
+2. creates the first task, for `$main`, the function codegen builds to initialize runtime globals and static type variables and then call `main()` (section 11),
+3. runs the scheduler loop: it runs ready tasks with `execute` until every task is done,
+4. reports failed tasks nobody awaited,
+5. on a runtime error, prints where it happened (`reportErrorLocation`) and returns the error.
 
 ## 2. The compiled program
 
@@ -50,6 +51,7 @@ Program
 ├── union_descriptors: []UnionDescriptor
 ├── error_names: [][]const u8      error id -> name, for unhandled-error messages
 ├── serialization_plans: []Plan    one per (type, schema) a program serializes (std-internals 13)
+├── global_is_heap: []bool         one flag per runtime global / static variable slot (max 65,535)
 └── main_func_index
 ```
 
@@ -251,6 +253,8 @@ Jump targets are therefore 16 bits, which limits a function to 65,536 instructio
 | `LOAD_CONST R[a] C[bEx]` | `R[a] = constants[bEx]` |
 | `LOAD_STRING R[a] STR[bEx]` | `R[a] = string_pool[bEx]`, no allocation |
 | `LOAD R[a] R[b]` | `R[a] = R[b]` |
+| `LOAD_GLOBAL R[a] G[bEx]` | `R[a] = VM.globals[bEx]` |
+| `STORE_GLOBAL G[bEx] R[a]` | `VM.globals[bEx] = R[a]` |
 | `LOAD_FUNC R[a] FN[bEx]` | `R[a] = &static_closures[bEx]` |
 
 **Integers.** These check for overflow and report a runtime error instead of wrapping.
@@ -550,7 +554,7 @@ HeapMap { pc: u16, bitmap: u256 }      // bit i set: R[i] holds a pointer at thi
 
 After emitting such an instruction, codegen calls `recordHeapMap()`. That computes the bitmap from `register_types` at that moment (`computeHeapBitmap`). The instructions that can allocate are listed in `OpCode.canTriggerGc`: array, struct, union and null box creation, `UNION_LOAD`, string building, `BYTES_NEW`, `DEEP_COPY`, `MAKE_CLOSURE`, `CELL_NEW`, `TASK_SPAWN`, and calls. Calls count because the callee, or a native, can allocate.
 
-`Heap.collect` builds a `Collector` for one collection (the heap, the program and the new arena). The running task's stack and frames are already saved into its `TaskState`. It first copies the **temporary roots** (`Heap.temporary_roots`), then visits every task (`copyTaskRoots`): its `wake_result` if a heap value is waiting there (section 11.3), and, for a task that isn't done, its `stack[0]` (the entry closure) and every frame:
+`Heap.collect` builds a `Collector` for one collection (the heap, the program and the new arena). The running task's stack and frames are already saved into its `TaskState`. It first copies the **temporary roots** (`Heap.temporary_roots`), then scans **globals** (`VM.globals` alongside `Program.global_is_heap`, copying each heap slot — `copyHeapValue` skips `raw == 0`, string pool entries and static closures, so uninitialized slots during `$main` startup are safe), then visits every task (`copyTaskRoots`): its `wake_result` if a heap value is waiting there (section 11.3), and, for a task that isn't done, its `stack[0]` (the entry closure) and every frame:
 
 ```zig
 pc = frame.cur_inst - 1                // the instruction this frame is stopped at

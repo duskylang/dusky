@@ -143,6 +143,11 @@ pub const BytecodeGen = struct {
         self.string_texts.clearAndFree(self.allocator);
         self.string_id_by_text.clearAndFree();
 
+        const global_is_heap = try self.allocator.alloc(bool, program.globals.len);
+        for (program.globals, global_is_heap) |global, *is_heap| {
+            is_heap.* = valueTypeFromTypeId(self.type_table, global.type_id).isHeapType();
+        }
+
         return bc.Program{
             .string_pool = string_pool,
             .main_func_index = main_index,
@@ -153,6 +158,7 @@ pub const BytecodeGen = struct {
             .error_names = try self.copyNames(program.error_names),
             .format_types = try self.format_types.toOwnedSlice(self.allocator),
             .serialization_plans = serialization_plans,
+            .global_is_heap = global_is_heap,
         };
     }
 
@@ -240,6 +246,14 @@ pub const BytecodeGen = struct {
             switch (instruction) {
                 .store_var => |store_var| {
                     try self.genStoreVar(store_var);
+                },
+                .store_global => |store_global| {
+                    const saved_next_free = self.next_free_register;
+                    const reg = try self.genValue(store_global.value, try self.consumeRegister());
+                    var inst = bc.Instruction{ .op = .STORE_GLOBAL, .a = reg };
+                    inst.putBEx(store_global.global_index);
+                    try self.chunk_instructions.append(self.allocator, inst);
+                    self.freeRegisterN(self.next_free_register - saved_next_free);
                 },
                 .expression_stmt => |stmt| {
                     const saved_next_free = self.next_free_register;
@@ -376,6 +390,13 @@ pub const BytecodeGen = struct {
 
                 try self.chunk_instructions.append(self.allocator, inst);
                 self.register_types[target_reg] = self.register_types[symbol_reg];
+            },
+
+            .global_var => |global_index| {
+                var inst = bc.Instruction{ .op = .LOAD_GLOBAL, .a = target_reg };
+                inst.putBEx(global_index);
+                try self.chunk_instructions.append(self.allocator, inst);
+                self.register_types[target_reg] = value.type_id;
             },
 
             .i_array => {
@@ -1538,6 +1559,7 @@ pub const BytecodeGen = struct {
     fn readsVariable(value: *const ir.Value, uid: usize) bool {
         return switch (value.data) {
             .identifier => |id| id.uid == uid,
+            .global_var => false,
             .indexed => |indexed| readsVariable(indexed.target, uid) or readsVariable(indexed.index, uid),
             .binary_op => |op| readsVariable(op.left, uid) or readsVariable(op.right, uid),
             .unary_op => |op| readsVariable(op.right, uid),

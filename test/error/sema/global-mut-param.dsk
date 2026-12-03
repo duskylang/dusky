@@ -1,0 +1,7 @@
+import "std/array": append
+
+let items = [1, 2]
+
+func main() -> void
+    append(items, 3)
+end

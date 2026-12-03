@@ -13,6 +13,7 @@ pub const Program = struct {
     error_names: []const []const u8,
     format_types: []const FormatType = &.{},
     serialization_plans: []const serialization_plan.Plan = &.{},
+    global_is_heap: []const bool = &.{},
 };
 
 pub const StringPool = struct {
@@ -186,6 +187,8 @@ pub const Chunk = struct {
             .LOAD_CONST => std.debug.print("R[{d}] C[{d}]", .{ inst.a, inst.bEx() }),
             .LOAD_STRING => std.debug.print("R[{d}] STR[{d}]", .{ inst.a, inst.bEx() }),
             .LOAD => std.debug.print("R[{d}] R[{d}]", .{ inst.a, inst.b }),
+            .LOAD_GLOBAL => std.debug.print("R[{d}] G[{d}]", .{ inst.a, inst.bEx() }),
+            .STORE_GLOBAL => std.debug.print("G[{d}] R[{d}]", .{ inst.bEx(), inst.a }),
             .I_ADD,
             .I_SUB,
             .I_MULT,
@@ -298,6 +301,8 @@ pub const OpCode = enum(u8) {
 
     LOAD_CONST,
     LOAD,
+    LOAD_GLOBAL,
+    STORE_GLOBAL,
 
     LOAD_STRING,
     STR_BUILD,

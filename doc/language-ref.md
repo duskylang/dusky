@@ -36,7 +36,7 @@ func main() -> void
 end
 ```
 
-The top level only holds declarations: functions, structs, enums, unions, error sets and [constants](#constants). Any other statement, a `let mut` or a `let` that isn't a constant at the top level is a compile error (`StatementOutsideMain`, `TopLevelLetNotConstant`). Functions and types are declared at the top level only, not inside a function (`DeclarationInsideFunction`).
+The top level only holds declarations: functions, structs, enums, unions, error sets, [constants and globals](#constants-and-globals). Any other statement at the top level is a compile error (`StatementOutsideMain`). Functions and types are declared at the top level only, not inside a function (`DeclarationInsideFunction`).
 
 To keep them short, the examples in this reference show statements without the `main` around them. Examples that use the standard library (`io::println`, `len`, `append`, `string::split`, `task::sleep`, ...) leave out its imports too: `import "std/io"`, `import "std/array": len, append`, `import "std/string"` and so on (see [Modules](#14-modules)).
 
@@ -60,7 +60,7 @@ let total = 1 #= explanation =# + 2
 
 **Line breaks** aren't significant. A statement can span several lines, but two expressions on consecutive lines can also join into one: `when n` followed by `-1 then` on the next line is read as `when n - 1`.
 
-**Hoisting**: functions, structs, enums, unions, error sets and [constants](#constants) can be used before they're defined. Other variables must be defined before use.
+**Hoisting**: functions, structs, enums, unions, error sets, [constants and globals](#constants-and-globals) can be used before they're defined. Local variables must be defined before use.
 
 **Keywords**: `let`, `mut`, `func`, `return`, `struct`, `enum`, `union`, `error`, `trait`, `try`, `catch`, `extern`, `if`, `elif`, `else`, `when`, `for`, `break`, `continue`, `then`, `do`, `end`, `and`, `or`, `orelse`, `import`, `as`, `true`, `false`, `null`, `int`, `byte`, `float`, `string`, `buffer`, `bool`, `void`.
 
@@ -134,22 +134,30 @@ let mut owned = Obj(items = copy(frozen))   # fine
 
 New values (literals, constructors of new values, call results and `copy(x)`) can go anywhere. The other way around is fine too: a `let` can share a `let mut` value, and sees its changes.
 
-### Constants
+### Constants and globals
 
-A top-level `let` whose value is known at compile time is a constant: an `int`, `float`, `bool`, `byte`, string or enum value built from literals, other constants, enum variants, static fields and operators. Constants are the only variables allowed at the top level, every function can see them (see [Scope](#scope)), and they can be used anywhere in the program, even above their declaration.
+A top-level `let [mut] [~]name[: Type] = value` declares either a compile-time constant or a runtime global variable. Top-level declarations always require an `= value` initializer (use `?T = null` for deferred setup).
+
+A non-`mut` top-level `let` whose value is an `int`, `float`, `bool`, `byte`, `string` or enum built from literals, other constants, enum variants, constant static fields and operators is a **compile-time constant**. Constants have no runtime slot and can be used in `when` cases, `byte` narrowing and default values.
+
+Any `let mut`, and any non-`mut` `let` holding runtime data (`null`, arrays, maps, structs, unions, function references or nullable primitives), is a **runtime global** initialized before `main` runs. Every function can read it, and functions can reassign or mutate `let mut` globals (including through `mod::name`). Non-`mut` globals follow the same read-only rules as local `let` variables (`NotMutable`, `ReadOnlyIntoMutable`).
+
+Global and static variable initializers follow a strict **no-code-runs** rule (`GlobalInitNotAllowed`):
+
+- **Allowed**: literals (`int`, `float`, `bool`, `byte`, `string`, `null`, `void`), enum and error variants, compile-time constants and constant static fields (with operators), array and map literals, struct and union constructors (`Client(timeout = ...)`, `@(...)`, `Token(eof)`), named function and unbound method references (`default_handler`, `mod::handler`, `Type.method`), and implicit conversions (`int` to `float`, `T` to `?T`).
+- **Rejected**: function or method calls (including builtins), `try`, `catch`, `orelse`, `if`, `when`, `spawn`, `await`, lambdas, indexing, field access on values, non-constant string interpolation, and reading another runtime global or runtime static variable.
 
 ```nim
 let WIDTH = 80
 let HEIGHT = WIDTH - 20
-let TITLE = "dusky"
-let MODE = Mode.Fast
+let mut request_count = 0
+let mut cache: map[string, int] = {}
+let default_tags = ["core", "v1"]
 
 func area() -> int
     return WIDTH * HEIGHT
 end
 ```
-
-Any other value (a `let mut`, an array, a struct, a value computed by a call) is a variable and belongs inside a function, usually `main`.
 
 ## 3. Types
 
@@ -397,12 +405,13 @@ Interpolating a struct gives its name and every field, file-only ones included, 
 
 ### Static fields
 
-Fields declared with `let` belong to the type, not to an instance. They are constants, with the same rules as top-level [constants](#constants): an `int`, `float`, `bool`, `byte`, string or enum value known at compile time. They can't be `mut` and can't be assigned.
+Fields declared with `let [mut] [~]name[: Type] = value` belong to the type, not to an instance. They follow the same constant, runtime-slot and strict initializer rules as top-level [constants and globals](#constants-and-globals). A `let mut` static field can be reassigned (`Api.port = 9090`) or mutated in place (`Cache.items["k"] = 1`), and `~` makes a static field file-only.
 
 ```nim
 struct Api
     let host = "127.0.0.1"
-    let port = 8080
+    let mut port = 8080
+    let mut ~requests = 0
 
     endpoint: string = ""
 
@@ -412,6 +421,7 @@ struct Api
 end
 
 io::println(Api.host)
+Api.port = 9090
 ```
 
 Members are written in this order: static fields, then instance fields, then `schema` sections, then methods. The same order applies to enums and unions, with variants in place of instance fields. A member out of order is a syntax error.
@@ -1134,7 +1144,7 @@ end
 
 ### Scope
 
-A function can see its parameters, its own variables, other functions and types, static fields and top-level [constants](#constants). A function declared with a name can't see the variables of other functions, including `main`: state it reads or changes must be passed to it, with `mut` to change it. [Lambdas](#lambdas) are the exception: they can use the variables of the functions around them (see [Closures](#closures)). Default values (field and parameter defaults) can only use constants.
+A function can see its parameters, its own variables, other functions and types, static fields and top-level [constants and globals](#constants-and-globals). A function declared with a name can't see the local variables of other functions, including `main`: local state it reads or changes must be passed to it, with `mut` to change it. [Lambdas](#lambdas) are the exception: they can capture the local variables of the functions around them (see [Closures](#closures)); globals are read and written directly without being captured.
 
 ```nim
 let LIMIT = 3          # a constant: visible everywhere
@@ -1387,7 +1397,7 @@ let mut names: Stack[string] = @(items = [])
 let parsed: Result[int, string] = @(ok = 42)
 ```
 
-Each filled type is its own type: a `Stack[int]` isn't a `Stack[float]`. Recursive types work (`next: ?Node[T]`), and static fields are shared by every copy (`Stack.MAX`).
+Each filled type is its own type: a `Stack[int]` isn't a `Stack[float]`. Recursive types work (`next: ?Node[T]`), and static fields are shared by every copy (`Stack.MAX`, `Stack.count`); a static field's type and initializer cannot use the type's slots (`StaticFieldUsesSlot`).
 
 ### Methods with their own slots
 
@@ -1903,7 +1913,7 @@ import "std/string": split as split_text,
 
 ### Using a module
 
-`::` reaches what a module declares: functions, types, constants and error sets.
+`::` reaches what a module declares: functions, types, constants, globals and error sets.
 
 ```nim
 let world = physics::World(gravity = 9.8)
@@ -1952,7 +1962,7 @@ struct Counter
 end
 ```
 
-- `~` goes on top-level functions, structs, enums, unions, error sets, traits and constants, and on fields and methods. Variants and static fields follow their type. It's only written where the name is declared.
+- `~` goes on top-level functions, structs, enums, unions, error sets, traits, constants and globals, and on fields, static fields and methods. Variants follow their type. It's only written where the name is declared.
 - From another file, a file-only name is a `NotVisible` error, through `::`, a selective import, a field read or write, or a method call. Inside its own file it works like any other name.
 - Another file can build a struct only through its public fields: a file-only field with a default value gets it, and a file-only field without one makes the struct impossible to build outside its file (`CantBuildOutsideModule`; give the file a function that builds it).
 - A public declaration can't mention a file-only type: a public function's parameters, return type and error set, a public field or static field, a public method, a union variant (`PrivateTypeInPublicSignature`). Mark both `~`, or neither.
@@ -1960,7 +1970,7 @@ end
 
 ### Rules
 
-- Importing a module runs nothing: modules only hold declarations and constants.
+- Importing a module runs no user code: modules only hold declarations, constants and data-only global initializers (allocated before `main`).
 - Only the `main` of the file passed to `dusky` runs. Other modules can have one, and it's ignored when they're imported.
 - Modules can't import each other in a cycle (`ImportCycle`, with the chain: `@/a -> @/b -> @/a`).
 - A generic function or type from another module is checked in its own file: it can use that file's file-only helpers, and its copies are named after it (`util::first[int]`).

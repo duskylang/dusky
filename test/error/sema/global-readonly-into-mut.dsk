@@ -1,0 +1,6 @@
+let items = [1, 2]
+
+func main() -> void
+    let mut alias = items
+    let _ = alias
+end

@@ -602,6 +602,42 @@ pub const CompileErrorReporter = struct {
         return error.TopLevelLetNotConstant;
     }
 
+    pub fn globalInitNotAllowed(self: *Self, reason: []const u8, loc: Loc) CompileError {
+        self.log(
+            try allocPrint(
+                self.allocator,
+                "Invalid global or static variable initializer: {s}",
+                .{reason},
+            ),
+            loc,
+        );
+        return error.GlobalInitNotAllowed;
+    }
+
+    pub fn tooManyGlobals(self: *Self, max: usize, loc: Loc) CompileError {
+        self.log(
+            try allocPrint(
+                self.allocator,
+                "Too many global and static variables: at most {d} are allowed",
+                .{max},
+            ),
+            loc,
+        );
+        return error.TooManyGlobals;
+    }
+
+    pub fn staticFieldUsesSlot(self: *Self, name: []const u8, loc: Loc) CompileError {
+        self.log(
+            try allocPrint(
+                self.allocator,
+                "Static field '{s}' cannot use a generic type slot: static fields are shared across all instantiations",
+                .{name},
+            ),
+            loc,
+        );
+        return error.StaticFieldUsesSlot;
+    }
+
     pub fn statementOutsideMain(self: *Self, loc: Loc) CompileError {
         self.log(try allocPrint(self.allocator, "Statements must be inside a function: the top level only holds declarations and constants. Move this into 'main'", .{}), loc);
         return error.StatementOutsideMain;
@@ -1267,6 +1303,9 @@ pub const CompileError = error{
     ErrorNotInSet,
     PayloadSharesErrors,
     TopLevelLetNotConstant,
+    GlobalInitNotAllowed,
+    TooManyGlobals,
+    StaticFieldUsesSlot,
     StatementOutsideMain,
     MissingMain,
     DeclarationInsideFunction,

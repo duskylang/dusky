@@ -33,6 +33,7 @@ pub const VM = struct {
     exit_code: u8 = 0,
     random_engine: ?RandomEngine = null,
     stack: []v.Value,
+    globals: []v.Value = &.{},
     heap: Heap,
     scheduler: Scheduler,
     event_loop: EventLoop,
@@ -58,6 +59,9 @@ pub const VM = struct {
     }
 
     pub fn deinit(self: *Self) void {
+        if (self.globals.len > 0) {
+            self.allocator.free(self.globals);
+        }
         self.scratch.deinit();
         self.event_loop.deinit();
         self.scheduler.deinit();
@@ -66,6 +70,10 @@ pub const VM = struct {
     }
 
     pub noinline fn run(self: *Self) !void {
+        if (self.program.global_is_heap.len > 0) {
+            self.globals = try self.allocator.alloc(v.Value, self.program.global_is_heap.len);
+            @memset(self.globals, v.NULL_VALUE);
+        }
         const main_closure: *v.Closure = @constCast(&self.program.static_closures[self.program.main_func_index]);
         _ = try self.scheduler.spawn(main_closure, .null);
         RuntimeErrorReporter.stdout_to_flush_first = self.stdio.stdout.writer();
@@ -236,6 +244,14 @@ pub const VM = struct {
 
                 .LOAD => {
                     stack[stack_base + inst.a] = stack[stack_base + inst.b];
+                },
+
+                .LOAD_GLOBAL => {
+                    stack[stack_base + inst.a] = self.globals[inst.bEx()];
+                },
+
+                .STORE_GLOBAL => {
+                    self.globals[inst.bEx()] = stack[stack_base + inst.a];
                 },
 
                 .ARRAY_INIT => {
@@ -834,7 +850,7 @@ pub const VM = struct {
     pub fn maybeCollectGarbage(self: *Self, bytes: usize) !void {
         if (!self.heap.needsCollection(bytes)) return;
         self.saveCurrentTask();
-        try self.heap.collect(&self.scheduler, self.program);
+        try self.heap.collect(&self.scheduler, self.program, self.globals);
         self.closeDeadResources();
     }
 

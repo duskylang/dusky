@@ -4,6 +4,7 @@
 
 ### Features
 
+- Vendor security audit: checks pinned libraries for known CVEs twice daily, with one tracking issue per affected library and comments for new CVEs and verified fixes. Findings include advisory links and verification details, and CVEs with no verified fixed release remain open for investigation
 - Type lists in generic slots and `trait Name = ...` accept any non-nullable concrete type (enums, structs, unions, arrays, maps, buffers, functions and tasks, in addition to primitives), checking operators and `==`/`!=` against every member; `array::index_of` and `array::contains` now accept any comparable type (including enums, structs, arrays, buffers and nullables) and reject uncomparable types (`CantCompare`)
 - Payload-less union variants (`union Token eof; number: int end`): construct with `Token(eof)` or `@(eof)`, check with `tok.eof` (returns `bool`; `?bool` through `?.`) or `when` (`eof then`, `plus, minus then`), serialize in `std/json` as JSON strings (`"eof"`), and inspect with `serialization::variant_has_payload(variants, index)`
 - Int literals can be written in hex (`0xFF`), octal (`0o755`) or binary (`0b1010`), float literals can take an exponent (`1e9`, `2.5e-3`), and number literals can group digits with `_` (`1_000_000`, `0xFF80_0000`, `3.141_592`)
@@ -39,7 +40,6 @@
 
 ### Fixes
 
-- The vendor security audit reports CVEs even when no fixed release can be verified, using one tracking issue per library and comments for new CVEs and newly verified fixes. Findings include advisory links, fix evidence and verification results; repeated runs do not duplicate notifications, and unresolved findings keep their issue open
 - Interpolating a very large value (a long array, a big string) no longer keeps the memory used to format it until the program ends
 - A TLS connection that ends in the middle of a record fails the read with `UnexpectedEnd` instead of returning the data before it as if it were complete
 - HTTP server handlers returning an informational status (`100–199`) are now rejected as invalid responses (`500`) instead of being sent as final responses on a kept-alive connection, and the default failure logger replaces control characters in `request.path` with `?`

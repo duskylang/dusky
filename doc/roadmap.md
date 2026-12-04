@@ -33,6 +33,7 @@
 - std::dusky (compiler front-end expose read-only apis)
 - Code Formatter
 - Package Manager
+- Module re-exports (so modules and libraries can centralize their public API across multiple files)
 - Watch mode
 
 ## Version 0.20 - Shouyou
@@ -43,6 +44,7 @@
 - Worker Threads
 - HTTP/2
 - Websockets
+- Regex
 
 ## Version 0.21 - Killua
 - Improve VM Performance

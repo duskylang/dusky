@@ -24,23 +24,44 @@ func main() -> !void
     assert(is_rejected)
 
     let cve = "CVE-2026-12345"
-    let hints = Evidence(releases = ["1.0.1", "1.0.2", "1.0.10"])
+    let osv = try decode_osv_page("{\"vulns\":[{\"id\":\"$cve\",\"summary\":\"Example advisory summary.\"}]}")
+    let advisories = osv.vulns orelse []
+    let summary = advisories[0].summary
+    assert(summary == "Example advisory summary.")
+    let nvd = try json::decode[NvdCve]("{\"id\":\"$cve\",\"descriptions\":[{\"lang\":\"es\",\"value\":\"Otro texto.\"},{\"lang\":\"en\",\"value\":\" Example description. \"}]}")
+    assert(nvd.english_description() == "Example description.")
+    assert(NvdCve(cve).english_description() == "")
+    let hints = Evidence(releases = ["1.0.1", "1.0.2", "1.0.10"], summary = summary)
     let evidence = {cve: hints}
     let mut lib = Library("libuv", "libuv/libuv", "v", ["libuv:libuv"], "1.0.0")
     lib.evidence_cache["1.0.2"] = copy(evidence)
     lib.evidence_cache["1.0.10"] = {}
     try select_fixes(lib, evidence, ["1.0.10", "1.0.2"])
-    assert(lib.affected[cve] == "1.0.10")
+    assert(lib.affected[cve]?.fixed == "1.0.10")
 
     let mut changes: []Change = []
     try plan_changes(lib, "", [], changes)
     assert(array::len(changes) == 1 and changes[0].method == "POST")
     let created = try json::decode[map[string, string]](changes[0].payload)
-    let issue = Issue(1, Author("github-actions[bot]"), created["body"])
+    let body = created["body"] orelse ""
+    assert(str::contains(body, "[$cve](https://www.cve.org/CVERecord?id=$cve)\n\n> Example advisory summary."))
+    let issue = Issue(1, Author("github-actions[bot]"), body)
     changes = []
     try plan_changes(lib, "", [issue], changes)
     assert(array::len(changes) == 0)
-    lib.affected[cve] = ""
+    let old_body = str::replace(body, "> Example advisory summary.\n\n", "")
+    let old_issue = Issue(1, Author("github-actions[bot]"), "$old_body\n\nTriage notes.")
+    try plan_changes(lib, "", [old_issue], changes)
+    assert(array::len(changes) == 1 and changes[0].method == "PATCH")
+    let updated = try json::decode[map[string, string]](changes[0].payload)
+    assert(updated["body"] == "$body\n\nTriage notes.")
+    changes = []
+    lib.affected[cve] = Finding(fixed = "1.0.10")
+    try plan_changes(lib, "", [], changes)
+    let without_summary = try json::decode[map[string, string]](changes[0].payload)
+    assert(without_summary["body"] == old_body)
+    changes = []
+    lib.affected[cve] = Finding()
     try plan_changes(lib, "", [], changes)
     assert(array::len(changes) == 0)
     map::remove(lib.affected, cve)

@@ -27,13 +27,19 @@ struct Library
     prefix: string
     products: []string
     version: string = ""
-    affected: map[string, string] = {}
+    affected: map[string, Finding] = {}
     evidence_cache: map[string, map[string, Evidence]] = {}
+end
+
+struct Finding
+    fixed: string = ""
+    summary: string = ""
 end
 
 struct Evidence
     releases: []string = []
     commits: []string = []
+    summary: string = ""
 end
 
 func main() -> !void
@@ -176,7 +182,7 @@ end
 func select_fixes(mut lib: Library, evidence: map[string, Evidence], mut releases: []string) -> !void
     array::sort_by(releases, earlier_version)
     for evidence: hints, cve do
-        lib.affected[cve] = ""
+        let mut finding = Finding(summary = hints.summary)
         for releases: release do
             if !earlier_version(lib.version, release) then
                 continue
@@ -193,12 +199,13 @@ func select_fixes(mut lib: Library, evidence: map[string, Evidence], mut release
             if is_fixed then
                 let affected = try advisory_evidence(lib, release)
                 if !map::has(affected, cve) then
-                    lib.affected[cve] = release
+                    finding.fixed = release
                     break
                 end
             end
         end
-        if lib.affected[cve] == "" then
+        lib.affected[cve] = finding
+        if finding.fixed == "" then
             try report("$cve affects ${lib.repo} ${lib.version}. Fixed release needs verification.")
         end
     end
@@ -237,6 +244,7 @@ end
 
 struct Advisory
     id: string
+    summary: string = ""
     aliases: []string = []
     affected: []Affected = []
 end
@@ -270,6 +278,9 @@ func osv_evidence(lib: Library, tag: string, mut evidence: map[string, Evidence]
                     continue
                 end
                 let mut hints = evidence[cve] orelse Evidence()
+                if hints.summary == "" then
+                    hints.summary = str::trim(advisory.summary)
+                end
                 for advisory.affected: affected do
                     for affected.ranges: span do
                         let upstream = str::lower(span.repo)
@@ -315,7 +326,26 @@ end
 
 struct NvdCve
     id: string
+    descriptions: []Description = []
     configurations: []Configuration = []
+
+    func english_description(self: @) -> string
+        for self.descriptions: description do
+            if description.lang != "en" then
+                continue
+            end
+            let text = str::trim(description.value)
+            if text != "" then
+                return text
+            end
+        end
+        return ""
+    end
+end
+
+struct Description
+    lang: string
+    value: string
 end
 
 struct Configuration
@@ -349,6 +379,9 @@ func nvd_evidence(product: string, version: string, mut evidence: map[string, Ev
                         if try matches_product(span, product, version) then
                             let id = record.cve.id
                             let mut hints = evidence[id] orelse Evidence()
+                            if hints.summary == "" then
+                                hints.summary = record.cve.english_description()
+                            end
                             if span.versionEndExcluding: fix then
                                 array::append(hints.releases, fix)
                             end
@@ -497,7 +530,13 @@ func plan_changes(lib: Library, mbedtls_version: string, issues: []Issue, mut ch
             continue
         end
         existing[cve] = true
-        if map::has(lib.affected, cve) then
+        if lib.affected[cve]: finding then
+            let marker = "$prefix$cve fixed=$fixed -->"
+            let old_reference = "${cve_reference(cve)}\n\n$marker"
+            if finding.summary != "" and str::contains(body, old_reference) then
+                let updated = str::replace(body, old_reference, "${cve_reference(cve, finding.summary)}\n\n$marker")
+                array::append(changes, Change("PATCH", "/${issue.number}", "add $cve summary", try json::encode(@(body = updated))))
+            end
             continue
         end
         if fixed == lib.version or (try contains_fix(lib, lib.version, "${lib.prefix}$fixed")) then
@@ -505,17 +544,29 @@ func plan_changes(lib: Library, mbedtls_version: string, issues: []Issue, mut ch
             array::append(changes, Change("PATCH", "/${issue.number}", "close $cve", closed))
         end
     end
-    for lib.affected: fixed, cve do
+    for lib.affected: finding, cve do
+        let fixed = finding.fixed
         if fixed == "" or map::has(existing, cve) then
             continue
         end
         let title = "Update ${lib.repo} for $cve"
-        let mut body = "Dusky pins ${lib.repo} at ${lib.version}. The upstream fix is available in [$fixed](https://github.com/${lib.repo}/tree/${lib.prefix}$fixed).\n\n[$cve](https://www.cve.org/CVERecord?id=$cve)\n\n$prefix$cve fixed=$fixed -->"
+        let reference = cve_reference(cve, finding.summary)
+        let mut body = "Dusky pins ${lib.repo} at ${lib.version}. The upstream fix is available in [$fixed](https://github.com/${lib.repo}/tree/${lib.prefix}$fixed).\n\n$reference\n\n$prefix$cve fixed=$fixed -->"
         if lib.name == "tf-psa-crypto" then
             body = "$body\n\nUpdate the Mbed TLS fork (pinned at $mbedtls_version) to a release bundling the fix."
         end
         array::append(changes, Change("POST", "", title, try json::encode(@(title = title, body = body))))
     end
+end
+
+func cve_reference(cve: string, summary: string = "") -> string
+    let link = "[$cve](https://www.cve.org/CVERecord?id=$cve)"
+    if summary == "" then
+        return link
+    end
+    let text = str::replace(str::replace(summary, "&", "&amp;"), "<", "&lt;")
+    let quote = str::replace(text, "\n", "\n> ")
+    return "$link\n\n> $quote"
 end
 
 func is_cve(text: string) -> bool

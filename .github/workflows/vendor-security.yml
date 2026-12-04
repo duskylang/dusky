@@ -46,13 +46,21 @@ jobs:
       - name: Build the release runtime
         working-directory: release-runtime
         run: zig build -Doptimize=ReleaseFast
+      - name: Prepare the checker for the release runtime
+        run: |
+          checker="$RUNNER_TEMP/vendor-security.dsk"
+          if test -f release-runtime/src/runtime/std/string/string.dsk; then
+            sed 's|^import "std/str"$|import "std/string" as str|' tools/vendor_security.dsk > "$checker"
+          else
+            cp tools/vendor_security.dsk "$checker"
+          fi
       - name: Test the vendor checker
         run: |
           test_script="$RUNNER_TEMP/vendor-security-test.dsk"
-          sed 's/^func main()/func audit_main()/' tools/vendor_security.dsk > "$test_script"
+          sed 's/^func main()/func audit_main()/' "$RUNNER_TEMP/vendor-security.dsk" > "$test_script"
           cat test/vendor-security.dsk >> "$test_script"
           release-runtime/zig-out/bin/dusky "$test_script"
       - name: Audit vendor pins
-        run: release-runtime/zig-out/bin/dusky tools/vendor_security.dsk ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: release-runtime/zig-out/bin/dusky "$RUNNER_TEMP/vendor-security.dsk" ${{ inputs.dry_run && '--dry-run' || '' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}

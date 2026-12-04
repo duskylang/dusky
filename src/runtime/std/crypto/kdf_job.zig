@@ -1,5 +1,6 @@
 const std = @import("std");
 const crypto = @import("crypto.zig");
+const Cryptography = @import("crypto_ev.zig").Cryptography;
 const Scheduler = @import("../../tasks/scheduler.zig").Scheduler;
 const TaskState = @import("../../tasks/scheduler.zig").TaskState;
 const WakeResult = @import("../../tasks/scheduler.zig").WakeResult;
@@ -21,6 +22,8 @@ pub const KdfJob = struct {
     password: []u8,
     salt: []u8,
     output: []u8,
+    crypto_state: *Cryptography = undefined,
+    reserved_bytes: usize = 0,
     scheduler: *Scheduler = undefined,
     task: *TaskState = undefined,
     failure: ?crypto.CryptoError = null,
@@ -63,6 +66,7 @@ pub const KdfJob = struct {
 
     fn finish(job: *WorkerJob, delivery: WorkerJob.Delivery) anyerror!void {
         const self: *Self = @fieldParentPtr("job", job);
+        self.crypto_state.releaseJobBytes(self.reserved_bytes);
         defer self.destroy();
         if (delivery == .discard) return;
         const wake_result = self.takeWakeResult();
@@ -78,6 +82,6 @@ pub const KdfJob = struct {
         }
         const output = self.output;
         self.output = &.{};
-        return .{ .value = .{ .int64 = 0 }, .kind = .buffer, .payload = .{ .bytes = output } };
+        return .{ .value = .{ .int64 = 0 }, .kind = .buffer, .payload = .{ .secret_bytes = output } };
     }
 };

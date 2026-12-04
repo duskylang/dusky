@@ -9,6 +9,10 @@ pub const aead_key_length = 32;
 pub const aead_nonce_length = 12;
 pub const aead_tag_length = 16;
 pub const max_hkdf_blocks = 255;
+pub const max_kdf_output_length: usize = 64 * 1024 * 1024;
+pub const max_aes_gcm_plaintext_length: u64 = 16 * ((@as(u64, 1) << 32) - 2);
+pub const max_aes_gcm_aad_length: u64 = (@as(u64, 1) << 61) - 1;
+pub const max_chacha_plaintext_length: u64 = 64 * ((@as(u64, 1) << 32) - 1);
 
 pub const Hash = enum { md5, sha1, sha256, sha384, sha512 };
 
@@ -59,6 +63,17 @@ pub fn AeadType(comptime algorithm: Aead) type {
         .aes256gcm => std.crypto.aead.aes_gcm.Aes256Gcm,
         .chacha20poly1305 => std.crypto.aead.chacha_poly.ChaCha20Poly1305,
     };
+}
+
+pub fn isValidAeadLengths(algorithm: Aead, plaintext_length: u64, aad_length: u64) bool {
+    return switch (algorithm) {
+        .aes256gcm => plaintext_length <= max_aes_gcm_plaintext_length and aad_length <= max_aes_gcm_aad_length,
+        .chacha20poly1305 => plaintext_length <= max_chacha_plaintext_length,
+    };
+}
+
+pub fn isValidKdfOutputLength(length: i64) bool {
+    return length >= 1 and length <= max_kdf_output_length;
 }
 
 pub fn seal(algorithm: Aead, out: []u8, plaintext: []const u8, aad: []const u8, nonce: [aead_nonce_length]u8, key: [aead_key_length]u8) void {
@@ -181,7 +196,23 @@ fn assertHasNoPointers(comptime T: type) void {
 }
 
 comptime {
+    std.debug.assert(max_kdf_output_length <= std.math.maxInt(u32));
     for (std.enums.values(Hash)) |algorithm| {
         std.debug.assert(HashType(algorithm).digest_length <= max_digest_length);
     }
+}
+
+test "KDF and AEAD length boundaries reject overflow sizes" {
+    try std.testing.expect(!isValidKdfOutputLength(0));
+    try std.testing.expect(!isValidKdfOutputLength(-1));
+    try std.testing.expect(isValidKdfOutputLength(1));
+    try std.testing.expect(isValidKdfOutputLength(max_kdf_output_length));
+    try std.testing.expect(!isValidKdfOutputLength(max_kdf_output_length + 1));
+    try std.testing.expect(!isValidKdfOutputLength(@as(i64, 1) << 32));
+
+    try std.testing.expect(isValidAeadLengths(.aes256gcm, max_aes_gcm_plaintext_length, max_aes_gcm_aad_length));
+    try std.testing.expect(!isValidAeadLengths(.aes256gcm, max_aes_gcm_plaintext_length + 1, 0));
+    try std.testing.expect(!isValidAeadLengths(.aes256gcm, 0, max_aes_gcm_aad_length + 1));
+    try std.testing.expect(isValidAeadLengths(.chacha20poly1305, max_chacha_plaintext_length, std.math.maxInt(u64)));
+    try std.testing.expect(!isValidAeadLengths(.chacha20poly1305, max_chacha_plaintext_length + 1, 0));
 }

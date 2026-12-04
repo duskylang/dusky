@@ -6,13 +6,17 @@ const WorkerJob = @import("../../tasks/loop/worker_pool.zig").Job;
 const CryptoKey = @import("crypto_keys.zig").CryptoKey;
 
 const max_threads = 4;
-const max_outstanding = 1024;
+pub const max_outstanding = 1024;
+pub const max_outstanding_bytes: usize = 64 * 1024 * 1024;
+
+pub const AdmissionError = error{ TooLarge, QueueFull, ShuttingDown };
 
 pub const Cryptography = struct {
     const Self = @This();
 
     workers: ?*WorkerDispatch = null,
     keys: SlotTable(CryptoKey) = .{},
+    outstanding_bytes: usize = 0,
 
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         for (self.keys.entries.items) |entry| {
@@ -34,6 +38,32 @@ pub const Cryptography = struct {
     pub fn closeKey(self: *Self, allocator: std.mem.Allocator, key_id: i64) void {
         const key = self.keys.remove(key_id) orelse return;
         key.destroy(allocator);
+    }
+
+    pub fn reserveJobBytes(self: *Self, event_loop: *EventLoop, byte_count: usize) AdmissionError!void {
+        if (byte_count > max_outstanding_bytes) {
+            return error.TooLarge;
+        }
+        if (event_loop.is_shutting_down) {
+            return error.ShuttingDown;
+        }
+        if (self.workers) |workers| {
+            if (workers.is_shut_down) {
+                return error.ShuttingDown;
+            }
+            if (workers.outstanding >= max_outstanding) {
+                return error.QueueFull;
+            }
+        }
+        if (byte_count > max_outstanding_bytes - self.outstanding_bytes) {
+            return error.QueueFull;
+        }
+        self.outstanding_bytes += byte_count;
+    }
+
+    pub fn releaseJobBytes(self: *Self, byte_count: usize) void {
+        std.debug.assert(self.outstanding_bytes >= byte_count);
+        self.outstanding_bytes -= byte_count;
     }
 
     pub fn submit(self: *Self, event_loop: *EventLoop, job: *WorkerJob) !void {

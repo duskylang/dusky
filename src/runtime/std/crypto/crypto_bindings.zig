@@ -73,7 +73,12 @@ fn encrypt(vm: *VM, args: []v.Value) anyerror!NativeResult {
     var key = aeadKey(bytesArg(args, 1)) orelse return fail(CryptoError.InvalidKey);
     defer std.crypto.secureZero(u8, &key);
     const nonce = aeadNonce(bytesArg(args, 2)) orelse return fail(CryptoError.InvalidNonce);
-    const length = std.math.add(usize, bytesArg(args, 0).len, crypto.aead_tag_length) catch return error.OutOfMemory;
+    const plaintext_len = bytesArg(args, 0).len;
+    const aad_len = if (optionalBytesArg(args, 4)) |aad| aad.len else 0;
+    if (!crypto.isValidAeadLengths(algorithm, plaintext_len, aad_len)) {
+        return fail(CryptoError.InvalidOptions);
+    }
+    const length = std.math.add(usize, plaintext_len, crypto.aead_tag_length) catch return error.OutOfMemory;
     const result = try vm.allocBuffer(length);
     crypto.seal(algorithm, result.mutableSlice(), bytesArg(args, 0), optionalBytesArg(args, 4) orelse "", nonce, key);
     return bufferResult(result);
@@ -102,10 +107,16 @@ fn decrypt(vm: *VM, args: []v.Value) anyerror!NativeResult {
     var key = aeadKey(bytesArg(args, 1)) orelse return fail(CryptoError.InvalidKey);
     defer std.crypto.secureZero(u8, &key);
     const nonce = aeadNonce(bytesArg(args, 2)) orelse return fail(CryptoError.InvalidNonce);
-    if (bytesArg(args, 0).len < crypto.aead_tag_length) {
+    const ciphertext_len = bytesArg(args, 0).len;
+    if (ciphertext_len < crypto.aead_tag_length) {
         return fail(CryptoError.AuthenticationFailed);
     }
-    const result = try vm.allocBuffer(bytesArg(args, 0).len - crypto.aead_tag_length);
+    const plaintext_len = ciphertext_len - crypto.aead_tag_length;
+    const aad_len = if (optionalBytesArg(args, 4)) |aad| aad.len else 0;
+    if (!crypto.isValidAeadLengths(algorithm, plaintext_len, aad_len)) {
+        return fail(CryptoError.AuthenticationFailed);
+    }
+    const result = try vm.allocBuffer(plaintext_len);
     crypto.open(algorithm, result.mutableSlice(), bytesArg(args, 0), optionalBytesArg(args, 4) orelse "", nonce, key) catch return fail(CryptoError.AuthenticationFailed);
     return bufferResult(result);
 }
@@ -136,10 +147,10 @@ fn pbkdf2(vm: *VM, args: []v.Value) anyerror!NativeResult {
 }
 
 fn outputLength(length: i64) ?usize {
-    if (length < 1) {
+    if (!crypto.isValidKdfOutputLength(length)) {
         return null;
     }
-    return std.math.cast(usize, length);
+    return @intCast(length);
 }
 
 fn scrypt(vm: *VM, args: []v.Value) anyerror!NativeResult {
@@ -163,14 +174,31 @@ fn scryptParams(n: i64, r: i64, p: i64) ?std.crypto.pwhash.scrypt.Params {
 }
 
 fn startKdfJob(vm: *VM, request: KdfJob.Request, password: []const u8, salt: []const u8, length: usize) anyerror!NativeResult {
+    const input_bytes = std.math.add(usize, password.len, salt.len) catch return fail(CryptoError.InvalidOptions);
+    const reserved_bytes = std.math.add(usize, input_bytes, length) catch return fail(CryptoError.InvalidOptions);
+    vm.event_loop.crypto.reserveJobBytes(&vm.event_loop, reserved_bytes) catch |failure| return admissionFailure(failure);
+    var is_submitted = false;
+    defer if (!is_submitted) {
+        vm.event_loop.crypto.releaseJobBytes(reserved_bytes);
+    };
     const entry = try KdfJob.create(vm.event_loop.allocator, request, password, salt, length);
+    entry.crypto_state = &vm.event_loop.crypto;
+    entry.reserved_bytes = reserved_bytes;
     entry.scheduler = &vm.scheduler;
     entry.task = vm.running_task.?;
     vm.event_loop.crypto.submit(&vm.event_loop, &entry.job) catch |failure| {
         entry.destroy();
         return submitFailure(failure);
     };
+    is_submitted = true;
     return parkRunningTask(vm);
+}
+
+fn admissionFailure(failure: @import("crypto_ev.zig").AdmissionError) NativeResult {
+    return switch (failure) {
+        error.TooLarge => fail(CryptoError.InvalidOptions),
+        error.QueueFull, error.ShuttingDown => fail(CryptoError.Busy),
+    };
 }
 
 fn submitFailure(failure: anyerror) anyerror!NativeResult {
@@ -213,18 +241,31 @@ fn passwordRequest(algorithm: crypto.Password, memory_cost: i64, time_cost: i64,
 }
 
 fn verifyPassword(vm: *VM, args: []v.Value) anyerror!NativeResult {
-    return startPasswordJob(vm, .verify, bytesArg(args, 0), bytesArg(args, 1));
+    const stored_hash = bytesArg(args, 1);
+    const hash_kind = PasswordJob.validateStoredHash(stored_hash) orelse return fail(CryptoError.InvalidHash);
+    const password = bytesArg(args, 0);
+    const effective_password = if (hash_kind == .bcrypt) password[0..@min(password.len, bcrypt_max_password_length)] else password;
+    return startPasswordJob(vm, .verify, effective_password, stored_hash);
 }
 
 fn startPasswordJob(vm: *VM, request: PasswordJob.Request, password: []const u8, stored_hash: []const u8) anyerror!NativeResult {
     const io = vm.io orelse return error.IoUnavailable;
+    const reserved_bytes = std.math.add(usize, password.len, stored_hash.len) catch return fail(CryptoError.InvalidOptions);
+    vm.event_loop.crypto.reserveJobBytes(&vm.event_loop, reserved_bytes) catch |failure| return admissionFailure(failure);
+    var is_submitted = false;
+    defer if (!is_submitted) {
+        vm.event_loop.crypto.releaseJobBytes(reserved_bytes);
+    };
     const entry = try PasswordJob.create(vm.event_loop.allocator, io, request, password, stored_hash);
+    entry.crypto_state = &vm.event_loop.crypto;
+    entry.reserved_bytes = reserved_bytes;
     entry.scheduler = &vm.scheduler;
     entry.task = vm.running_task.?;
     vm.event_loop.crypto.submit(&vm.event_loop, &entry.job) catch |failure| {
         entry.destroy();
         return submitFailure(failure);
     };
+    is_submitted = true;
     return parkRunningTask(vm);
 }
 

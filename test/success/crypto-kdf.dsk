@@ -93,6 +93,8 @@ func check_pbkdf2() -> !void
     assert(pbkdf2_failure(4294967296, 32) == crypto::CryptoError.InvalidOptions)
     assert(pbkdf2_failure(1, 0) == crypto::CryptoError.InvalidOptions)
     assert(pbkdf2_failure(1, -1) == crypto::CryptoError.InvalidOptions)
+    assert(pbkdf2_failure(1, 64 * 1024 * 1024 + 1) == crypto::CryptoError.InvalidOptions)
+    assert(pbkdf2_failure(1, 4294967296) == crypto::CryptoError.InvalidOptions)
 end
 
 func check_scrypt() -> !void
@@ -112,6 +114,8 @@ func check_scrypt() -> !void
     assert(scrypt_failure(32, 16, 1073741824, 1) == crypto::CryptoError.InvalidOptions)
     assert(scrypt_failure(32, 16, 65536, 65536) == crypto::CryptoError.InvalidOptions)
     assert(scrypt_failure(0, 16, 1, 1) == crypto::CryptoError.InvalidOptions)
+    assert(scrypt_failure(64 * 1024 * 1024 + 1, 16, 1, 1) == crypto::CryptoError.InvalidOptions)
+    assert(scrypt_failure(4294967296, 16, 1, 1) == crypto::CryptoError.InvalidOptions)
     assert(scrypt_failure(32, 16, 1, 1) == null)
 end
 

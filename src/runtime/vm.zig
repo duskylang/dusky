@@ -163,7 +163,7 @@ pub const VM = struct {
         return switch (payload) {
             .none => wake_result.value,
             .ints => |ints| try self.allocIntArray(ints),
-            .bytes => |bytes| try self.allocBytesValue(bytes, wake_result.kind),
+            .bytes, .secret_bytes => |bytes| try self.allocBytesValue(bytes, wake_result.kind),
             .names => |names| try self.allocStringArray(names),
         };
     }

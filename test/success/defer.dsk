@@ -1,5 +1,5 @@
 import "std/array": append, len
-import "std/string"
+import "std/str"
 import "std/task"
 import "std/time"
 
@@ -16,7 +16,7 @@ struct Log
     end
 
     func text(self: @) -> string
-        return string::join(self.lines, sep = ",")
+        return str::join(self.lines, sep = ",")
     end
 end
 
@@ -242,13 +242,13 @@ func catch_in_loop_defer(mut log: Log) -> void
 end
 
 func gc_during_return_defer(mut log: Log) -> string
-    let kept = string::concat("hello ", "world")
+    let kept = str::concat("hello ", "world")
     defer if true then
         let mut garbage = ""
         for 1..250: i do
-            garbage = string::concat(garbage, "x")
+            garbage = str::concat(garbage, "x")
         end
-        log.add("gc ${string::len(garbage)}")
+        log.add("gc ${str::len(garbage)}")
     end
     return kept
 end

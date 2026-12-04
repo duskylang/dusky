@@ -8,7 +8,7 @@ Each module is imported with `import "std/<name>"` and used through its name (`i
 
 - [std/array](#stdarray)
 - [std/map](#stdmap)
-- [std/string](#stdstring)
+- [std/str](#stdstr)
 - [std/buffer](#stdbuffer)
 - [std/compression](#stdcompression)
 - [std/crypto](#stdcrypto)
@@ -112,11 +112,11 @@ func main() -> void
 end
 ```
 
-## std/string
+## std/str
 
-String functions never change their argument: a function that produces text returns a new string. They work with pipes: `line |> string::trim()`. The module declares the error set `StringError` (`OutOfRange`, `NegativeCount`, `InvalidUtf8`). Strings compare with `==` (see [Comparison and logic](language-ref.md#comparison-and-logic)).
+String functions never change their argument: a function that produces text returns a new string. They work with pipes: `line |> str::trim()`. The module declares the error set `StringError` (`OutOfRange`, `NegativeCount`, `InvalidUtf8`). Strings compare with `==` (see [Comparison and logic](language-ref.md#comparison-and-logic)).
 
-Positions are **byte offsets**, the same unit as `string::len(s)` and `string::byte_at`, so a position from `string::find` can be passed straight to `string::slice`. `char_count` and `char_at` are the only functions that count characters. The `start` argument of `find` is inclusive; a byte offset inside a multi-byte character searches forward from that byte. `find_reverse` searches backward from an inclusive starting byte offset and returns a match start usable with `slice`. A match may extend beyond the starting offset: `find_reverse("abcdef", "bcd", 1)` returns `1`.
+Positions are **byte offsets**, the same unit as `str::len(s)` and `str::byte_at`, so a position from `str::find` can be passed straight to `str::slice`. `char_count` and `char_at` are the only functions that count characters. The `start` argument of `find` is inclusive; a byte offset inside a multi-byte character searches forward from that byte. `find_reverse` searches backward from an inclusive starting byte offset and returns a match start usable with `slice`. A match may extend beyond the starting offset: `find_reverse("abcdef", "bcd", 1)` returns `1`.
 
 | Function | Returns | Description |
 | :------- | :------ | :---------- |
@@ -125,7 +125,7 @@ Positions are **byte offsets**, the same unit as `string::len(s)` and `string::b
 | `concat(a: string, b: string)` | `string` | `b` after `a`. |
 | `join(parts: []string, sep: string = "")` | `string` | The `[]string` parts with `sep` between them (nothing by default); `""` for an empty array. |
 | `byte_at(text: string, index: int)` | `?byte` | The byte at byte offset `index`, or `null` if the index is out of range. |
-| `char_at(text: string, index: int)` | `?string` | The `index`-th character as a one-character string (`string::char_at("olá", 2)` gives `"á"`), or `null` if the index is out of range. Scans from the start. |
+| `char_at(text: string, index: int)` | `?string` | The `index`-th character as a one-character string (`str::char_at("olá", 2)` gives `"á"`), or `null` if the index is out of range. Scans from the start. |
 | `find(text: string, needle: string, start: int = 0)` | `?int` | Byte offset of the first match at or after `start`, or `null` for no match, an empty needle, or a start outside the string. Negative starts return `null`. |
 | `find_reverse(text: string, needle: string, start: ?int = null)` | `?int` | Byte offset of the rightmost match starting at or before `start`. Omitted/null starts search from the end; past-end starts search from the end too. Negative starts, no match, or an empty needle return `null`. Overlapping matches count. |
 | `compare(a: string, b: string)` | `int` | Lexicographic UTF-8 byte ordering: exactly `-1` if `a` comes before `b`, `0` if equal, or `1` if it comes after. Case-sensitive, matching `array::sort` on strings. |
@@ -140,24 +140,24 @@ Positions are **byte offsets**, the same unit as `string::len(s)` and `string::b
 | `split(text: string, separator: string, limit: int = -1)` | `[]string` | The pieces between separators, keeping empty ones: `"a,,b"` gives `["a", "", "b"]`. An empty `separator` splits into characters: `"olá"` gives `["o", "l", "á"]`. A positive `limit` caps the number of parts, preserving the remainder in the last part: `split("a=b=c", "=", 2)` gives `["a", "b=c"]`. A negative limit means unlimited; `0` returns an empty array. |
 | `replace(text: string, old: string, new: string)` | `string` | Replaces every non-overlapping `old`, left to right. An empty `new` deletes; an empty `old` returns `text` unchanged. |
 | `repeat(text: string, count: int)` | `StringError!string` | `text` repeated `count` times; `0` gives `""`. |
-| `slice(text: string, start: int, stop: int)` | `StringError!string` | The bytes from `start` up to, not including, `stop`: `string::slice(s, 0, string::len(s))` is all of `s`. |
+| `slice(text: string, start: int, stop: int)` | `StringError!string` | The bytes from `start` up to, not including, `stop`: `str::slice(s, 0, str::len(s))` is all of `s`. |
 | `to_int(text: string)` | `ConversionError!int` | Reads an int written like a Dusky literal. |
 | `to_float(text: string)` | `ConversionError!float` | Reads a float (or int) written like a Dusky literal. |
 | `to_bool(text: string)` | `ConversionError!bool` | `true` for `"true"`, `false` for `"false"`; anything else (`"True"`, `"1"`, `" true"`) fails with `ConversionError.Invalid`. |
 | `from_bytes(data: buffer)` | `StringError!string` | Copies a buffer into a new string; fails with `StringError.InvalidUtf8` if it isn't valid UTF-8. |
-| `from_byte(value: byte)` | `StringError!string` | A one-byte string holding `value`: `string::from_byte('A')` is `"A"`. Fails with `StringError.InvalidUtf8` for `128` and above, which aren't text on their own; use `from_codepoint` for those characters. |
+| `from_byte(value: byte)` | `StringError!string` | A one-byte string holding `value`: `str::from_byte('A')` is `"A"`. Fails with `StringError.InvalidUtf8` for `128` and above, which aren't text on their own; use `from_codepoint` for those characters. |
 | `from_codepoint(codepoint: int)` | `StringError!string` | Encodes a Unicode scalar value (`0`..`0x10FFFF`, excluding surrogates `0xD800`..`0xDFFF`) as a 1-to-4-byte UTF-8 string; fails with `StringError.InvalidUtf8` otherwise. |
 
-Use `string::compare` for string fields in custom sorting: `array::sort_by(players, func(a, b) -> return string::compare(a.name, b.name) < 0)`. It compares bytes without case folding or locale rules.
+Use `str::compare` for string fields in custom sorting: `array::sort_by(players, func(a, b) -> return str::compare(a.name, b.name) < 0)`. It compares bytes without case folding or locale rules.
 
-`to_int` and `to_float` share their names with the prelude's conversions, so `import "std/string": to_int` is an `AlreadyDefined` error: call them as `string::to_int`, or rename them (`import "std/string": to_int as parse_int`).
+`to_int` and `to_float` share their names with the prelude's conversions, so `import "std/str": to_int` is an `AlreadyDefined` error: call them as `str::to_int`, or rename them (`import "std/str": to_int as parse_int`).
 
 ```nim
-import "std/string"
+import "std/str"
 import "std/io"
 
 func describe_age(text: string) -> string
-    let age = string::to_int(text) catch e then
+    let age = str::to_int(text) catch e then
         return when e
             ConversionError.Invalid then "not a number" end
             ConversionError.Overflow then "too big" end
@@ -168,9 +168,9 @@ end
 
 func main() -> void
     let line = "  name = Dusky, age = 13  "
-    for string::split(string::trim(line), ","): field do
-        let pair = string::split(field, "=")
-        io::println("${string::upper(string::trim(pair[0]))}: ${string::trim(pair[1])}")
+    for str::split(str::trim(line), ","): field do
+        let pair = str::split(field, "=")
+        io::println("${str::upper(str::trim(pair[0]))}: ${str::trim(pair[1])}")
     end
     io::println(describe_age("13"))     # age 13
     io::println(describe_age("abc"))    # not a number
@@ -258,7 +258,7 @@ Compressing and decompressing bytes. Import with `import "std/compression"`.
 let packed = try compression::compress(buffer::from_string(report), compression::Format.Gzip)
 try fs::write_bytes("report.txt.gz", packed)
 
-let text = try string::from_bytes(try compression::decompress(try fs::read_bytes("report.txt.gz"), compression::Format.Gzip))
+let text = try str::from_bytes(try compression::decompress(try fs::read_bytes("report.txt.gz"), compression::Format.Gzip))
 ```
 
 `decompress` checks the data's checksum and fails with `InvalidData` for corrupted or cut-short data, data in another format, or bytes left after the end. A gzip file made of several members back to back (as `cat a.gz b.gz` makes) decodes to their contents joined. Pass `max` whenever the data comes from outside: a few kilobytes of compressed data can expand to gigabytes.
@@ -487,7 +487,7 @@ Writing bytes as text and reading them back, in hex or base64. Import with `impo
 | `to_base64(data: T, url_safe: bool = false, padding: bool = true)` | `string` | Base64 text (`"foo"` gives `"Zm9v"`). |
 | `from_base64(text: string, url_safe: bool = false)` | `EncodingError!buffer` | Reads base64 text back into bytes. |
 
-`data` is a `string` or a `buffer` (`T: string | buffer`). Decoding gives a `buffer`; use `string::from_bytes` when it holds text.
+`data` is a `string` or a `buffer` (`T: string | buffer`). Decoding gives a `buffer`; use `str::from_bytes` when it holds text.
 
 The default base64 alphabet uses `+` and `/` and pads the text with `=` to a multiple of four characters. `url_safe = true` uses `-` and `_` instead, so the text fits in URLs and file names; `padding = false` leaves out the `=` (tokens and URLs usually have neither). `from_base64` takes the text with or without padding, but only in the alphabet `url_safe` picks.
 
@@ -543,7 +543,7 @@ Turns values into text for people to read. Every function returns a `string`, to
 | `grouped(value: T, separator: string = ",")` | `string` | The number with its whole part in groups of three: `grouped(1234567)` is `1,234,567`, `grouped(1000000, separator = ".")` is `1.000.000`. |
 | `size(bytes: int, binary: bool = true)` | `string` | A byte count for people: `512 B`, `1.5 KiB`, `79 MiB`. `binary = false` counts in thousands: `1.5 kB`. |
 
-**Numbers.** `T` is `int` or `float`. `fixed` and `scientific` round the number as it prints (`fixed(2.675, 2)` is `2.68`, halves away from zero); an `int` keeps every digit (`fixed(7, 2)` is `7.00`). `scientific` writes the exponent like a float literal, so the result reads back with `string::to_float`. NaN and infinities stay `nan`, `inf` and `-inf`. `size` shows one decimal below 10 units and none from 10 up, up to `EiB` / `EB`.
+**Numbers.** `T` is `int` or `float`. `fixed` and `scientific` round the number as it prints (`fixed(2.675, 2)` is `2.68`, halves away from zero); an `int` keeps every digit (`fixed(7, 2)` is `7.00`). `scientific` writes the exponent like a float literal, so the result reads back with `str::to_float`. NaN and infinities stay `nan`, `inf` and `-inf`. `size` shows one decimal below 10 units and none from 10 up, up to `EiB` / `EB`.
 
 ```nim
 io::println("total: ${try fmt::fixed(total, 2)}")    # total: 19.50
@@ -1833,7 +1833,7 @@ The body is read only when the handler asks for it. `text` and `bytes` fail with
 ```nim
 "/logo" then return try http::file("assets/logo.svg", http::ContentType.SVG) end
 else then
-    let relative = string::slice(req.path, 1, string::len(req.path)) catch ""
+    let relative = str::slice(req.path, 1, str::len(req.path)) catch ""
     let file = fs::resolve_under("public", relative) catch e then
         return http::status(404)
     end
@@ -2084,7 +2084,7 @@ Every method is `pub` (the derived code calling it lives in `std/serialization`)
 ```nim
 import "std/serialization"
 import "std/array"
-import "std/string"
+import "std/str"
 import "std/url"
 
 struct QueryWriter
@@ -2128,7 +2128,7 @@ end
 func main() -> !void
     let mut writer = QueryWriter()
     try serialization::encode(Search(term = "dusky lang"), writer)
-    assert(string::join(writer.parts) == "term=dusky%20lang&page=1")
+    assert(str::join(writer.parts) == "term=dusky%20lang&page=1")
 end
 ```
 
@@ -2333,15 +2333,15 @@ end
 
 ## Shared error sets
 
-Functions that can fail return an error union, handled with `try` or `catch` like any failing call. Error sets from the standard library are written with their module (`string::StringError.OutOfRange`) unless they're imported by name. Each module's section lists its own error set; these are the small ones shared by the collection modules:
+Functions that can fail return an error union, handled with `try` or `catch` like any failing call. Error sets from the standard library are written with their module (`str::StringError.OutOfRange`) unless they're imported by name. Each module's section lists its own error set; these are the small ones shared by the collection modules:
 
 | Error | When |
 | :---- | :--- |
 | `ArrayError.Empty` | `pop` on an empty array. |
 | `ArrayError.OutOfRange` | `insert`, `remove` or `slice` outside the array. |
-| `StringError.OutOfRange` | `string::slice` with a negative bound, `start > stop`, `stop > string::len(text)`, or a bound inside a multi-byte character. |
-| `StringError.NegativeCount` | `string::repeat` with a negative `count`. |
-| `StringError.InvalidUtf8` | `string::from_bytes` with bytes that aren't valid UTF-8, or `string::from_codepoint` with a value outside `0`..`0x10FFFF` or in the surrogate range `0xD800`..`0xDFFF`. |
+| `StringError.OutOfRange` | `str::slice` with a negative bound, `start > stop`, `stop > str::len(text)`, or a bound inside a multi-byte character. |
+| `StringError.NegativeCount` | `str::repeat` with a negative `count`. |
+| `StringError.InvalidUtf8` | `str::from_bytes` with bytes that aren't valid UTF-8, or `str::from_codepoint` with a value outside `0`..`0x10FFFF` or in the surrogate range `0xD800`..`0xDFFF`. |
 | `BufferError.NegativeSize` | `buffer::new` with a negative size. |
 | `BufferError.OutOfRange` | `buffer::put`, `buffer::put_bytes` or `buffer::slice` with bounds outside the buffer (or `start > stop`). |
 
@@ -2349,8 +2349,8 @@ Functions that can fail return an error union, handled with `try` or `catch` lik
 
 These are known gaps in v0.18. Most are planned in the [roadmap](roadmap.md).
 
-- **Strings**: Positions are byte offsets; only `string::char_count` and `string::char_at` count characters (`char_at` scans from the start), and case changes cover ASCII and Latin-1 letters only. There's no case-insensitive comparison: compare `string::lower(a) == string::lower(b)`.
-- **Building strings in a loop**: `s = string::concat(s, x)` copies the whole string every time. To build a long string, collect the pieces in an array and call `string::join` once.
+- **Strings**: Positions are byte offsets; only `str::char_count` and `str::char_at` count characters (`char_at` scans from the start), and case changes cover ASCII and Latin-1 letters only. There's no case-insensitive comparison: compare `str::lower(a) == str::lower(b)`.
+- **Building strings in a loop**: `s = str::concat(s, x)` copies the whole string every time. To build a long string, collect the pieces in an array and call `str::join` once.
 - **Network**: TCP and TLS only: no UDP, no half-closing a connection and no socket options other than `reuse_port` on listeners. Only one task at a time can wait in `accept` on a listener. TLS has no client certificates, no choosing a server certificate by host name, and no revocation checks.
 - **HTTP**: HTTP/1.1 only: no HTTP/2 and no WebSocket. The client uses only `http://` and `https://` proxies (no SOCKS, and `HTTP_PROXY` and similar variables aren't read on their own), doesn't store cookies between requests, has no client certificates, and decompresses only gzip and deflate (not `br` or `zstd`). The server has no router (handlers match `req.path` themselves) and compresses only with gzip.
 - **Serialization**: map keys must be strings, and schemas have no flattening of nested structs and no unions written without their variant name. Values written through `std/serialization` are read field by field into the type, never into a general tree of values.

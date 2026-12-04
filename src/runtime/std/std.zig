@@ -14,7 +14,7 @@ pub const modules = [_]Module{
     .{ .path = "os", .source = @embedFile("os/os.dsk"), .bindings = &@import("os/os_bindings.zig").bindings },
     .{ .path = "math", .source = @embedFile("math/math.dsk"), .bindings = &@import("math/math_bindings.zig").bindings },
     .{ .path = "buffer", .source = @embedFile("buffer/buffer.dsk"), .bindings = &@import("buffer/buffer_bindings.zig").bindings },
-    .{ .path = "string", .source = @embedFile("string/string.dsk"), .bindings = &@import("string/string_bindings.zig").bindings },
+    .{ .path = "str", .source = @embedFile("str/str.dsk"), .bindings = &@import("str/str_bindings.zig").bindings },
     .{ .path = "array", .source = @embedFile("array/array.dsk"), .bindings = &@import("array/array_bindings.zig").bindings },
     .{ .path = "task", .source = @embedFile("task/task.dsk"), .bindings = &@import("task/task_bindings.zig").bindings },
     .{ .path = "map", .source = @embedFile("map/map.dsk"), .bindings = &@import("map/map_bindings.zig").bindings },

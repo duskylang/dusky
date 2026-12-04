@@ -2,7 +2,7 @@ import "std/buffer"
 import "std/http"
 import "std/io"
 import "std/net"
-import "std/string"
+import "std/str"
 import "std/task"
 import "std/url"
 
@@ -26,7 +26,7 @@ func main() -> !void
                 return r
             end
             if req.path == "/etag" then
-                let mut r = http::text(string::repeat("hello world ", 200) catch "")
+                let mut r = http::text(str::repeat("hello world ", 200) catch "")
                 r.headers.set("ETag", "\"abc123\"")
                 return r
             end
@@ -100,7 +100,7 @@ func main() -> !void
             break
         end
         if line: text then
-            if string::lower(text) == "content-encoding: gzip" then
+            if str::lower(text) == "content-encoding: gzip" then
                 saw_gzip = true
             end
         end

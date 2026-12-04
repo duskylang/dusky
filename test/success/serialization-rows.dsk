@@ -1,5 +1,5 @@
 import "std/serialization"
-import "std/string"
+import "std/str"
 import "std/array"
 
 struct Rows
@@ -67,14 +67,14 @@ struct Rows
     end
 
     pub func read_int(mut self: @) -> serialization::SerializationError!int
-        let number = string::to_int(self.cell()) catch e then
+        let number = str::to_int(self.cell()) catch e then
             return serialization::SerializationError.TypeMismatch
         end
         return number
     end
 
     pub func read_float(mut self: @) -> serialization::SerializationError!float
-        let number = string::to_float(self.cell()) catch e then
+        let number = str::to_float(self.cell()) catch e then
             return serialization::SerializationError.TypeMismatch
         end
         return number

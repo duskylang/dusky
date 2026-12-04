@@ -3,7 +3,7 @@ import "std/compression"
 import "std/fs"
 import "std/io"
 import "std/net"
-import "std/string"
+import "std/str"
 
 struct FakeReader
     chunks: []buffer
@@ -27,13 +27,13 @@ func main() -> !void
     let first = try reader.read_bytes(5)
     assert(first != null)
     if first: part then
-        assert((try string::from_bytes(part)) == "hello")
+        assert((try str::from_bytes(part)) == "hello")
     end
 
     let rest = try reader.read_bytes(9223372036854775807)
     assert(rest != null)
     if rest: part then
-        assert((try string::from_bytes(part)) == " compressed world")
+        assert((try str::from_bytes(part)) == " compressed world")
     end
     reader.close()
 

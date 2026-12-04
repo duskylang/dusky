@@ -3,7 +3,7 @@ import "std/buffer"
 import "std/crypto"
 import "std/encoding"
 import "std/fmt"
-import "std/string"
+import "std/str"
 
 func sample(size: int) -> !buffer
     let mut data = try buffer::new(size)

@@ -1,5 +1,5 @@
 import "std/serialization"
-import "std/string"
+import "std/str"
 import "std/buffer"
 import "std/array"
 
@@ -71,8 +71,8 @@ pub struct JsonReader
             end
             self.pos = self.pos + 1
         end
-        let text = string::slice(self.text, start, self.pos) catch "x"
-        let number = string::to_float(text) catch e then
+        let text = str::slice(self.text, start, self.pos) catch "x"
+        let number = str::to_float(text) catch e then
             return serialization::SerializationError.InvalidInput
         end
         return number
@@ -97,7 +97,7 @@ pub struct JsonReader
         for self.pos < buffer::len(self.data) and self.data[self.pos] != '"' do
             self.pos = self.pos + 1
         end
-        let text = string::slice(self.text, start, self.pos) catch ""
+        let text = str::slice(self.text, start, self.pos) catch ""
         self.pos = self.pos + 1
         return text
     end

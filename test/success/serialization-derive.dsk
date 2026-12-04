@@ -1,5 +1,5 @@
 import "std/serialization"
-import "std/string"
+import "std/str"
 import "std/buffer"
 import "std/array"
 import "std/task"
@@ -72,8 +72,8 @@ struct JsonReader
             end
             self.pos = self.pos + 1
         end
-        let text = string::slice(self.text, start, self.pos) catch "x"
-        let number = string::to_float(text) catch e then
+        let text = str::slice(self.text, start, self.pos) catch "x"
+        let number = str::to_float(text) catch e then
             return serialization::SerializationError.InvalidInput
         end
         return number
@@ -98,7 +98,7 @@ struct JsonReader
         for self.pos < buffer::len(self.data) and self.data[self.pos] != '"' do
             self.pos = self.pos + 1
         end
-        let text = string::slice(self.text, start, self.pos) catch ""
+        let text = str::slice(self.text, start, self.pos) catch ""
         self.pos = self.pos + 1
         return text
     end
@@ -323,7 +323,7 @@ struct JsonWriter
 end
 
 func text_of(writer: JsonWriter) -> string
-    return string::join(writer.parts)
+    return str::join(writer.parts)
 end
 
 enum Color
@@ -448,7 +448,7 @@ func main() -> !void
     for 0..599: i do
         array::append(deep_parts, "}")
     end
-    assert(chain_error(string::join(deep_parts)) == serialization::SerializationError.DepthExceeded)
+    assert(chain_error(str::join(deep_parts)) == serialization::SerializationError.DepthExceeded)
 
     let mut first = Chain(value = 1)
     let mut second = Chain(value = 2, next = first)

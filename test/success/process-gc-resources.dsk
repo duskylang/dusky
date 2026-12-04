@@ -2,14 +2,14 @@ import "std/array": append
 import "std/fs"
 import "std/os"
 import "std/process"
-import "std/string"
+import "std/str"
 import "std/task"
 import "std/time"
 
 func churn() -> void
     let mut kept: []string = []
     for 0..300: i do
-        let piece = string::repeat("x", 10000) catch ""
+        let piece = str::repeat("x", 10000) catch ""
         if i % 100 == 0 then
             append(kept, piece)
         end

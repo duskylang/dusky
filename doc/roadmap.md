@@ -10,7 +10,7 @@
 - [x] Generic functions in `via` (so generic containers like `Set[T]` can be serialized)
 - [x] Enforce the member-order rule in structs, enums, and unions
 - [x] Dead code check after `return`
-- [x] Small missing helpers (`string::from_byte`, `string::to_bool`, `math::sum`, `buffer?[i]` optional indexing)
+- [x] Small missing helpers (`str::from_byte`, `str::to_bool`, `math::sum`, `buffer?[i]` optional indexing)
 - [x] More unboxed map reads (`m[k] == null`, `m[k] == val`, `when m[k]`)
 - [x] Schema-level `omit_null` option (`schema Api(omit_null = true)` so nullable fields don't need individual `omit_null` rules)
 - [x] Reject using functions with inferred error sets (`-> !T`) as function values (require an explicit error set `E!T` instead of leaking unresolved placeholder error sets)
@@ -28,7 +28,7 @@
 - [x] Module-level globals (`[pub] let [mut] name[: Type] = value`) and mutable/runtime static variables on `struct`, `enum`, and `union` (with private-unless-`pub` static fields, shared generic static slots, and strict no-calls initializers)
 
 ## Version 0.19 - Kageyama
-- Zero-copy views over byte ranges in strings and buffers (`string::view` and `buffer::view`)
+- Zero-copy views over byte ranges in strings and buffers (`str::view` and `buffer::view`)
 - Bytecode file generation + caching (Each compilation step)
 - std::dusky (compiler front-end expose read-only apis)
 - Code Formatter

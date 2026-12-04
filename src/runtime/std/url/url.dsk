@@ -1,5 +1,5 @@
 import "std/array": append, len
-import "std/string"
+import "std/str"
 
 pub error UrlError
     Invalid
@@ -16,7 +16,7 @@ pub struct Url
     fragment: ?string
 
     pub func to_string(self: @) -> string
-        let host = if string::contains(self.host, ":") then "[${self.host}]" else self.host end
+        let host = if str::contains(self.host, ":") then "[${self.host}]" else self.host end
         let mut text = "${self.scheme}://$host"
         if self.port: port then
             text = "$text:$port"
@@ -44,12 +44,12 @@ pub func parse(text: string) -> UrlError!Url
     let path = if n[4] == n[5] then "/" else part(text, n[4], n[5]) end
     let query: ?string = if n[6] < 0 then null else part(text, n[6], n[7]) end
     let fragment: ?string = if n[8] < 0 then null else part(text, n[8], n[9]) end
-    let host = try canonical_host(string::lower(part(text, n[1], n[2])))
-    return Url(scheme = string::lower(part(text, 0, n[0])), host = host, port = port, path = path, query = query, fragment = fragment)
+    let host = try canonical_host(str::lower(part(text, n[1], n[2])))
+    return Url(scheme = str::lower(part(text, 0, n[0])), host = host, port = port, path = path, query = query, fragment = fragment)
 end
 
 func part(text: string, start: int, stop: int) -> string
-    return string::slice(text, start, stop) catch ""
+    return str::slice(text, start, stop) catch ""
 end
 
 pub func resolve(base: Url, reference: string) -> UrlError!Url
@@ -61,18 +61,18 @@ pub func query(params: map[string, string]) -> string
     for params: value, key do
         append(pieces, "${encode(key)}=${encode(value)}")
     end
-    return string::join(pieces, "&")
+    return str::join(pieces, "&")
 end
 
 pub func parse_query(text: string) -> UrlError!map[string, []string]
     let mut params: map[string, []string] = {}
-    for string::split(text, "&"): pair do
+    for str::split(text, "&"): pair do
         if pair == "" then
             continue
         end
-        let parts = string::split(pair, "=", limit = 2)
-        let key = try decode(string::replace(parts[0], "+", " "))
-        let value = if len(parts) > 1 then try decode(string::replace(parts[1], "+", " ")) else "" end
+        let parts = str::split(pair, "=", limit = 2)
+        let key = try decode(str::replace(parts[0], "+", " "))
+        let value = if len(parts) > 1 then try decode(str::replace(parts[1], "+", " ")) else "" end
         if params[key]: mut values then
             append(values, value)
         else

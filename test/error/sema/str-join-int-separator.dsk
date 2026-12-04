@@ -1,6 +1,6 @@
-import "std/string"
+import "std/str"
 import "std/io"
 
 func main() -> void
-    io::println("${string::join(["a"], 1)}")
+    io::println("${str::join(["a"], 1)}")
 end

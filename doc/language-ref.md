@@ -38,7 +38,7 @@ end
 
 The top level only holds declarations: functions, structs, enums, unions, error sets, [constants and globals](#constants-and-globals). Any other statement at the top level is a compile error (`StatementOutsideMain`). Functions and types are declared at the top level only, not inside a function (`DeclarationInsideFunction`).
 
-To keep them short, the examples in this reference show statements without the `main` around them. Examples that use the standard library (`io::println`, `len`, `append`, `string::split`, `task::sleep`, ...) leave out its imports too: `import "std/io"`, `import "std/array": len, append`, `import "std/string"` and so on (see [Modules](#14-modules)).
+To keep them short, the examples in this reference show statements without the `main` around them. Examples that use the standard library (`io::println`, `len`, `append`, `str::split`, `task::sleep`, ...) leave out its imports too: `import "std/io"`, `import "std/array": len, append`, `import "std/str"` and so on (see [Modules](#14-modules)).
 
 **Comments** start with `#` and run to the end of the line.
 
@@ -220,20 +220,20 @@ io::println("Moon: \u{1F319}")
 io::println("A literal backslash: \\")
 ```
 
-Strings can't be indexed with `s[i]`. Use `string::byte_at(s, i)` for the byte at a byte offset, or `string::char_at(s, i)` for the `i`-th character. Both return `null` if the index is out of range. See [std/string](std-ref.md#stdstring). `for s: b, i do` loops over a string's bytes. Strings are immutable; use a buffer to change bytes.
+Strings can't be indexed with `s[i]`. Use `str::byte_at(s, i)` for the byte at a byte offset, or `str::char_at(s, i)` for the `i`-th character. Both return `null` if the index is out of range. See [std/str](std-ref.md#stdstr). `for s: b, i do` loops over a string's bytes. Strings are immutable; use a buffer to change bytes.
 
 ```nim
 let word = "olá"
-if string::byte_at(word, 0): b then
+if str::byte_at(word, 0): b then
     io::println("$b")            # 111 ('o')
 end
-io::println(string::char_at(word, 2) orelse "")   # á
+io::println(str::char_at(word, 2) orelse "")   # á
 for word: b, i do                # 4 bytes: "á" is two bytes in UTF-8
     io::println("$i: $b")
 end
 ```
 
-A double-quoted string must end on the line where it starts: a line break inside it is a compile error. Use `\n` or a multiline string instead. Line breaks inside a `${ ... }` interpolation are allowed, because they belong to the expression. There is no `+` for strings: join text with interpolation (`"$a$b"`), `string::concat(a, b)` or `string::join(parts)`.
+A double-quoted string must end on the line where it starts: a line break inside it is a compile error. Use `\n` or a multiline string instead. Line breaks inside a `${ ... }` interpolation are allowed, because they belong to the expression. There is no `+` for strings: join text with interpolation (`"$a$b"`), `str::concat(a, b)` or `str::join(parts)`.
 
 ### Bytes
 
@@ -276,12 +276,12 @@ for data: b, i do
 end
 
 let bytes = buffer::from_string("olá")    # [111, 108, 195, 161]
-let text = string::from_bytes(bytes) catch "not UTF-8"
+let text = str::from_bytes(bytes) catch "not UTF-8"
 ```
 
 - The type is written `buffer`: `let mut data: buffer = try buffer::new(4)`, `?buffer`, `[]buffer`, struct fields and parameters.
 - Writing requires a `let mut` variable (or a mutable struct holding the buffer). A function that writes to a buffer argument takes it as `mut b: buffer`, and the caller must pass a mutable value (see [Mutable parameters](#mutable-parameters)). An index outside the buffer stops the program with a runtime error.
-- `buffer::from_string(s)` copies a string's UTF-8 bytes into a new buffer. `string::from_bytes(b)` copies a buffer into a new string, and fails with `StringError.InvalidUtf8` when the bytes aren't valid UTF-8. Changing the buffer afterwards never changes the string.
+- `buffer::from_string(s)` copies a string's UTF-8 bytes into a new buffer. `str::from_bytes(b)` copies a buffer into a new string, and fails with `StringError.InvalidUtf8` when the bytes aren't valid UTF-8. Changing the buffer afterwards never changes the string.
 - `==` on buffers compares identity: a buffer is only equal to itself. `buffer::equal(a, b)` compares their bytes.
 
 ### Multiline strings
@@ -1250,7 +1250,7 @@ func keep[T](items: []T, ok: func(T) -> bool) -> []T
 func map_to[T, U](items: []T, f: func(T) -> U) -> []U
 
 io::println("${keep([1, 5, 12], func(x) -> return x > 2)}")            # [5, 12]
-io::println("${map_to(["a", "bbb"], func(s) -> return string::len(s))}")   # [1, 3]: U is int
+io::println("${map_to(["a", "bbb"], func(s) -> return str::len(s))}")  # [1, 3]: U is int
 ```
 
 A lambda can also leave out its return type. Where a function type is expected, it takes the return type from it. Otherwise its body decides: every `return` must give the same type, and a lambda that never returns a value returns `void`. Using `try`, or returning an error, makes the lambda fail with the errors it can return, as `-> !T` does for a declaration:
@@ -1272,7 +1272,7 @@ io::println("${people[1].id}")    # 2
 let sum_all = func(items: []string)
     let mut total = 0
     for items: item do
-        total = total + try string::to_int(item)
+        total = total + try str::to_int(item)
     end
     return total
 end
@@ -1486,7 +1486,7 @@ func map[T, U, E: error](items: []T, f: func(T) -> E!U) -> E![]U
     return out
 end
 
-io::println("${map(["a", "bbb"], func(s) -> return string::len(s))}")    # [1, 3]
+io::println("${map(["a", "bbb"], func(s) -> return str::len(s))}")   # [1, 3]
 io::println("${try map(["1", "2"], parse)}")                         # [1, 2]
 io::println("${map(["1", "x"], parse) catch []}")                    # []
 ```
@@ -1496,7 +1496,7 @@ io::println("${map(["1", "x"], parse) catch []}")                    # []
 - A slot written before `!` must be marked: `func run[T, E](f: func() -> E!T)` is an error.
 - Only error sets fill an error slot (`'E' is an error slot, so it must be an error set, not 'int'`), and `none` only fills error slots.
 - An error slot that nothing constrains defaults to `none`, so `App.init(void)` on `App[S, E: error]` infers `App[void, none]` without explicit type arguments.
-- A function with an error slot fails only with `E`: `try string::to_int(s)` in its body is an error (`'ConversionError.Invalid' is not in error E`). Catch other errors there.
+- A function with an error slot fails only with `E`: `try str::to_int(s)` in its body is an error (`'ConversionError.Invalid' is not in error E`). Catch other errors there.
 - When `E` is already bound (for example on `self` in a generic struct method), a function whose error set is a subset of `E` (including `none`) fits `E` while inferring the remaining slots. Unrelated or wider error sets are still an error.
 
 `catch e then` on a call that fails with `E` gives `e` the type `E`. It can be returned, passed on, stored (`?E`, `[]E`) or printed, but not matched with `when`, since its errors depend on the call:
@@ -1714,10 +1714,10 @@ end
 `call catch return`, `call catch break` and `call catch continue` leave when the call fails, without naming the error. They follow the same rules as [`orelse return`](#nullable-fallback):
 
 ```nim
-let n = string::to_int(text) catch return 0
+let n = str::to_int(text) catch return 0
 
 for texts: text do
-    total = total + (string::to_int(text) catch continue)
+    total = total + (str::to_int(text) catch continue)
 end
 ```
 
@@ -1843,15 +1843,15 @@ end
 
 ```nim
 func main() -> !void
-    let parsed = spawn(func() -> return try string::to_int("12"))   # Task[int, ConversionError]
+    let parsed = spawn(func() -> return try str::to_int("12"))             # Task[int, ConversionError]
     io::println("${try await(parsed)}")                                    # 12
 
-    let bad = spawn(func() -> return try string::to_int("x"))
+    let bad = spawn(func() -> return try str::to_int("x"))
     io::println("${await(bad) catch -1}")                                  # -1
 
     let mut tasks: []Task[int, ConversionError] = []
     for ["1", "2", "3"]: text do
-        append(tasks, spawn(func() -> return try string::to_int(text)))
+        append(tasks, spawn(func() -> return try str::to_int(text)))
     end
     let mut total = 0
     for tasks: t do
@@ -1899,15 +1899,15 @@ import "@/ui/button" as btn            # ui/button.dsk, used as btn
 import "@/ui/theme": dark, light       # also brings dark and light in as plain names
 import "@/rss/rss-item-cache" as cache # non-identifier filename needs `as` or `: ...`
 import "@/rss/rss-item-cache": Cache   # selective import without binding a module name
-import "std/string"                    # a standard library module
+import "std/str"                       # a standard library module
 import "std/array": len, append
-import "std/string": split as split_text,
+import "std/str": split as split_text,
     trim
 ```
 
 - Import paths are plain double-quoted string literals without interpolation. Paths use `/` without a `.dsk` extension, and cannot be empty, contain empty segments (`"@/a//b"`), end with `/`, or use `..`.
 - `"@/"` is the project: the folder of the file passed to `dusky`. `"@/ui/button"` is the file `ui/button.dsk` in that folder.
-- `"std/"` is the [standard library](std-ref.md): `"std/array"`, `"std/map"`, `"std/string"`, `"std/buffer"`, `"std/compression"`, `"std/math"`, `"std/task"`, `"std/io"`, `"std/fs"`, `"std/net"`, `"std/url"`, `"std/http"`, `"std/time"`, `"std/os"`, `"std/path"`, `"std/random"`, `"std/process"`, `"std/serialization"`, `"std/json"`.
+- `"std/"` is the [standard library](std-ref.md): `"std/array"`, `"std/map"`, `"std/str"`, `"std/buffer"`, `"std/compression"`, `"std/math"`, `"std/task"`, `"std/io"`, `"std/fs"`, `"std/net"`, `"std/url"`, `"std/http"`, `"std/time"`, `"std/os"`, `"std/path"`, `"std/random"`, `"std/process"`, `"std/serialization"`, `"std/json"`.
 - Any other first part (`import "jsonc"`) names a library. Libraries aren't supported yet (`LibrariesNotSupported`).
 - A missing file is a `ModuleNotFound` error and an unknown `std/` module an `UnknownStdModule` error, both at the import.
 
@@ -1920,7 +1920,7 @@ let world = physics::World(gravity = 9.8)
 physics::step(world, 0.016)
 let bodies: []physics::Body = []
 let theme: ?btn::Theme = null
-let parts = string::split("a,b", ",")
+let parts = str::split("a,b", ",")
 let color = physics::Color.Red
 let limit = physics::MAX_BODIES
 ```
@@ -2009,7 +2009,7 @@ Functions that can fail return an error union, handled with `try` or `catch` lik
 
 | Error | When |
 | :---- | :--- |
-| `ConversionError.Invalid` | The text isn't a number. `string::to_int` accepts an optional `-` and digits; `string::to_float` also accepts one `.` followed by digits. Spaces, `+`, `_`, exponents, hex, `inf` and `nan` are invalid. |
+| `ConversionError.Invalid` | The text isn't a number. `str::to_int` accepts an optional `-` and digits; `str::to_float` also accepts one `.` followed by digits. Spaces, `+`, `_`, exponents, hex, `inf` and `nan` are invalid. |
 | `ConversionError.Overflow` | An int that doesn't fit in 64 bits, a float too large to represent, a `to_byte` value outside `0..255`, or a `to_int` value that's `nan`, infinite or outside the `int` range. |
 
 ## 16. Errors
@@ -2037,7 +2037,7 @@ These are known gaps in v0.18. Most are planned in the [roadmap](roadmap.md).
 - **Maps**: keys can't be floats, nullables, arrays, maps, buffers, unions or functions, and struct keys match by identity only. There's no content comparison for maps (`==` is identity).
 - **Prelude names**: a top-level declaration can't use the name of a prelude builtin (`assert`, `copy`, `to_int`, ...). Standard library functions don't have this problem: they're only visible after an import, and `as` renames them.
 - **Modules**: libraries (`import "jsonc"`) and package manifests aren't supported yet, a folder can't be a module, and a module can't re-export what it imports.
-- **Function values**: builtins and bound instance methods can't be used as values (`let f = string::len`, `let f = point.length`): use `Type.method` for unbound methods or wrap the call in a lambda. A lambda can use at most 255 variables from the functions around it.
+- **Function values**: builtins and bound instance methods can't be used as values (`let f = str::len`, `let f = point.length`): use `Type.method` for unbound methods or wrap the call in a lambda. A lambda can use at most 255 variables from the functions around it.
 - **Lambda parameter types**: in a generic call, a slot that only the expected result type fills (`let xs: []string = make(func(x) -> ...)`) doesn't reach a lambda's parameters, so that lambda needs its parameter types written.
 - **Tasks**: all tasks share one thread, and a task only gives way when it waits (`await`, `task::sleep`, or a call that waits on files, streams, the network, child processes, signals or SQLite). A running task can't be stopped from outside.
 - **Generics**: traits can't require static methods, methods with their own slots or fields. A generic copy calling itself with a bigger type (`f([x])` inside `f[T]`) stops after 64 nested copies.

@@ -1,4 +1,4 @@
-import "std/string"
+import "std/str"
 
 struct Point
     x: int
@@ -31,5 +31,5 @@ func main() -> void
 
     assert(label([1, 2], 9, prefix = "nums") == "nums 1 9")
     assert(label(["a"], "b") == "first a b")
-    assert(string::join(["a", "b"], sep = "-") == "a-b")
+    assert(str::join(["a", "b"], sep = "-") == "a-b")
 end

@@ -4,7 +4,7 @@ import "std/fs"
 import "std/http"
 import "std/io"
 import "std/net"
-import "std/string"
+import "std/str"
 import "std/task"
 import "std/time"
 
@@ -13,7 +13,7 @@ struct Progress
 end
 
 func big_text() -> string
-    return string::repeat("compress me please, ", 200) catch ""
+    return str::repeat("compress me please, ", 200) catch ""
 end
 
 func noise(size: int) -> !buffer
@@ -30,7 +30,7 @@ func route(req: http::Request, progress: Progress, random: buffer) -> !http::Res
     when req.path
         "/big" then return http::text(big_text()) end
         "/small" then return http::text("short answer") end
-        "/json" then return http::json_text("[${string::repeat("{\"id\": 1, \"name\": \"dusk\"}, ", 100) catch ""}{}]") end
+        "/json" then return http::json_text("[${str::repeat("{\"id\": 1, \"name\": \"dusk\"}, ", 100) catch ""}{}]") end
         "/binary" then return http::bytes(try buffer::new(5000)) end
         "/random" then return http::bytes(random, content_type = "text/plain") end
         "/encoded" then
@@ -58,7 +58,7 @@ func route(req: http::Request, progress: Progress, random: buffer) -> !http::Res
         "/sized" then
             return http::stream(func(mut writer: http::BodyWriter) -> io::IoError!void
                 try writer.write(big_text())
-            end, content_type = "text/plain", length = string::len(big_text()))
+            end, content_type = "text/plain", length = str::len(big_text()))
         end
         "/tiny-sized" then
             return http::stream(func(mut writer: http::BodyWriter) -> io::IoError!void
@@ -120,8 +120,8 @@ func main() -> !void
     let raw = try http::request("$base/big", headers = {"Accept-Encoding": "gzip"})
     assert(raw.headers.get("content-encoding") == "gzip")
     assert(raw.headers.get("content-length") == "${buffer::len(raw.body)}")
-    assert(buffer::len(raw.body) < string::len(original) // 10)
-    assert(try string::from_bytes(try compression::decompress(raw.body, compression::Format.Gzip)) == original)
+    assert(buffer::len(raw.body) < str::len(original) // 10)
+    assert(try str::from_bytes(try compression::decompress(raw.body, compression::Format.Gzip)) == original)
 
     let head = try http::request("$base/big", method = "HEAD", headers = {"Accept-Encoding": "gzip"})
     assert(head.headers.get("content-encoding") == "gzip")
@@ -135,7 +135,7 @@ func main() -> !void
 
     let json = try http::request("$base/json")
     assert(json.headers.get("content-encoding") == "gzip")
-    assert(string::starts_with(try json.text(), "[{\"id\": 1"))
+    assert(str::starts_with(try json.text(), "[{\"id\": 1"))
 
     let binary = try http::request("$base/binary")
     assert(buffer::len(binary.body) == 5000)
@@ -167,15 +167,15 @@ func main() -> !void
     assert(try encoding_for(base, "gzip;q=0.000, *") == "none")
     assert(try encoding_for(base, "x-gzip") == "gzip")
     let without_header = try raw_exchange(port, "GET /big HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
-    assert(!string::contains(string::lower(without_header), "content-encoding"))
-    assert(string::contains(without_header, "Vary: Accept-Encoding\r\n"))
-    assert(string::ends_with(without_header, original))
+    assert(!str::contains(str::lower(without_header), "content-encoding"))
+    assert(str::contains(without_header, "Vary: Accept-Encoding\r\n"))
+    assert(str::ends_with(without_header, original))
 
     let streamed = try http::request("$base/stream")
     assert(streamed.headers.get("content-encoding") == "gzip")
     assert(streamed.headers.get("transfer-encoding") == "chunked")
-    assert(string::starts_with(try streamed.text(), "line 0 of a streamed answer\nline 1"))
-    assert(string::ends_with(try streamed.text(), "line 99 of a streamed answer\n"))
+    assert(str::starts_with(try streamed.text(), "line 0 of a streamed answer\nline 1"))
+    assert(str::ends_with(try streamed.text(), "line 99 of a streamed answer\n"))
 
     let sized = try http::request("$base/sized")
     assert(sized.headers.get("content-encoding") == "gzip")
@@ -220,7 +220,7 @@ func main() -> !void
     assert(!plain.headers.has("vary"))
     assert(try plain.text() == original)
     let plain_stream = try http::request("http://127.0.0.1:${plain_server.port()}/sized")
-    assert(plain_stream.headers.get("content-length") == "${string::len(original)}")
+    assert(plain_stream.headers.get("content-length") == "${str::len(original)}")
     plain_server.close()
     await(plain_running)
 
@@ -232,7 +232,7 @@ func main() -> !void
     end)
     let fast = try http::request("http://127.0.0.1:${fast_server.port()}/json")
     assert(fast.headers.get("content-encoding") == "gzip")
-    assert(string::ends_with(try fast.text(), "{}]"))
+    assert(str::ends_with(try fast.text(), "{}]"))
     fast_server.close()
     await(fast_running)
 end

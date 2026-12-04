@@ -1,5 +1,5 @@
 import "std/array"
-import "std/string"
+import "std/str"
 
 struct User
     name: string
@@ -113,5 +113,5 @@ func main() -> !void
     let i = 0
     assert(callbacks[i](5) == 6)
     assert(callbacks[i + 0](6) == 7)
-    assert(callbacks[string::len("")](7) == 8)
+    assert(callbacks[str::len("")](7) == 8)
 end

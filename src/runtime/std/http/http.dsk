@@ -6,7 +6,7 @@ import "std/io"
 import "std/map"
 import "std/net"
 import "std/os"
-import "std/string"
+import "std/str"
 import "std/task"
 import "std/time"
 import "std/url"
@@ -49,7 +49,7 @@ pub struct Headers
     ~lowered: []string
 
     pub func get(self: @, name: string) -> ?string
-        let wanted = string::lower(name)
+        let wanted = str::lower(name)
         for self.lowered: lowered, index do
             if lowered == wanted then
                 return self.items[index].value
@@ -59,7 +59,7 @@ pub struct Headers
     end
 
     pub func get_all(self: @, name: string) -> []string
-        let wanted = string::lower(name)
+        let wanted = str::lower(name)
         let mut values: []string = []
         for self.lowered: lowered, index do
             if lowered == wanted then
@@ -84,11 +84,11 @@ pub struct Headers
 
     pub func add(mut self: @, name: string, value: string) -> void
         append(self.items, Header(name = name, value = value))
-        append(self.lowered, string::lower(name))
+        append(self.lowered, str::lower(name))
     end
 
     pub func remove(mut self: @, name: string) -> void
-        let wanted = string::lower(name)
+        let wanted = str::lower(name)
         let mut items: []Header = []
         let mut lowered: []string = []
         for self.lowered: existing, index do
@@ -112,7 +112,7 @@ pub struct Response
     ~stream_length: int = -1
 
     pub func text(self: @) -> HttpError!string
-        return string::from_bytes(self.body) catch e then
+        return str::from_bytes(self.body) catch e then
             return HttpError.InvalidUtf8
         end
     end
@@ -309,7 +309,7 @@ pub struct BodyWriter
     ~is_compressing: bool
 
     pub func write(mut self: @, text: string) -> io::IoError!void
-        let size = string::len(text)
+        let size = str::len(text)
         try self.make_room(size)
         if size > buffer::len(self.pending) then
             try self.send(buffer::from_string(text))
@@ -401,7 +401,7 @@ pub struct BodyWriter
             return
         end
         let size_line = "${hex_text(buffer::len(data))}\r\n"
-        let body_start = string::len(size_line)
+        let body_start = str::len(size_line)
         let mut framed = buffer::new(body_start + buffer::len(data) + 2) catch e then
             return io::IoError.Other
         end
@@ -446,7 +446,7 @@ pub struct Request
 
     pub func text(self: @, timeout: ?time::Duration = null) -> HttpError!string
         let data = try self.bytes(timeout)
-        return string::from_bytes(data) catch e then
+        return str::from_bytes(data) catch e then
             return HttpError.InvalidUtf8
         end
     end
@@ -489,7 +489,7 @@ pub struct Request
 
     func is_declared_too_large(self: @) -> bool
         if self.headers.get("content-length"): text then
-            let declared = string::to_int(string::trim(text)) catch -1
+            let declared = str::to_int(str::trim(text)) catch -1
             return declared > self.max_body
         end
         return false
@@ -665,33 +665,33 @@ func proxy_of(text: ?string) -> HttpError!?Proxy
 end
 
 func without_user_info(address: string) -> HttpError!UserInfoSplit
-    let scheme_end = string::find(address, "://") orelse -1
+    let scheme_end = str::find(address, "://") orelse -1
     if scheme_end <= 0 then
         return HttpError.InvalidUrl
     end
     let authority_start = scheme_end + 3
-    let authority = string::slice(address, authority_start, authority_end_of(address, authority_start)) catch ""
-    let at = string::find_reverse(authority, "@") orelse -1
+    let authority = str::slice(address, authority_start, authority_end_of(address, authority_start)) catch ""
+    let at = str::find_reverse(authority, "@") orelse -1
     if at < 0 then
         return UserInfoSplit(url = address, authorization = null)
     end
-    let user_info = string::slice(authority, 0, at) catch ""
-    let parts = string::split(user_info, ":", limit = 2)
+    let user_info = str::slice(authority, 0, at) catch ""
+    let parts = str::split(user_info, ":", limit = 2)
     let user = url::decode(parts[0]) catch e then
         return HttpError.InvalidUrl
     end
     let password = if len(parts) > 1 then url::decode(parts[1]) catch e then
         return HttpError.InvalidUrl
     end else "" end
-    let scheme = string::slice(address, 0, authority_start) catch ""
-    let rest = string::slice(address, authority_start + at + 1, string::len(address)) catch ""
+    let scheme = str::slice(address, 0, authority_start) catch ""
+    let rest = str::slice(address, authority_start + at + 1, str::len(address)) catch ""
     return UserInfoSplit(url = "$scheme$rest", authorization = "Basic ${base64("$user:$password")}")
 end
 
 func authority_end_of(address: string, start: int) -> int
-    let mut end_at = string::len(address)
+    let mut end_at = str::len(address)
     for ["/", "?", "#"]: mark do
-        let found = string::find(address, mark, start) orelse end_at
+        let found = str::find(address, mark, start) orelse end_at
         if found < end_at then
             end_at = found
         end
@@ -726,9 +726,9 @@ func merged_headers(base: map[string, string], extra: map[string, string]) -> ma
 end
 
 func has_header_name(headers: map[string, string], name: string) -> bool
-    let lowered = string::lower(name)
+    let lowered = str::lower(name)
     for headers: value, other do
-        if string::lower(other) == lowered then
+        if str::lower(other) == lowered then
             return true
         end
     end
@@ -739,13 +739,13 @@ func joined_url(base: string, target: string) -> string
     if base == "" or has_scheme(target) then
         return target
     end
-    if target == "" or string::starts_with(target, "?") then
+    if target == "" or str::starts_with(target, "?") then
         return "$base$target"
     end
-    let base_has_slash = string::ends_with(base, "/")
-    let target_has_slash = string::starts_with(target, "/")
+    let base_has_slash = str::ends_with(base, "/")
+    let target_has_slash = str::starts_with(target, "/")
     if base_has_slash and target_has_slash then
-        return "$base${string::slice(target, 1, string::len(target)) catch ""}"
+        return "$base${str::slice(target, 1, str::len(target)) catch ""}"
     end
     if !base_has_slash and !target_has_slash then
         return "$base/$target"
@@ -754,12 +754,12 @@ func joined_url(base: string, target: string) -> string
 end
 
 func has_scheme(target: string) -> bool
-    let separator = string::find(target, "://") orelse -1
+    let separator = str::find(target, "://") orelse -1
     if separator <= 0 then
         return false
     end
-    let scheme = string::slice(target, 0, separator) catch ""
-    return !string::contains(scheme, "/") and !string::contains(scheme, "?")
+    let scheme = str::slice(target, 0, separator) catch ""
+    return !str::contains(scheme, "/") and !str::contains(scheme, "?")
 end
 
 func start(url: string, query: map[string, string], exchange: Exchange, max_redirects: int) -> HttpError!Opened
@@ -839,7 +839,7 @@ end
 func without_headers(headers: map[string, string], dropped: []string) -> map[string, string]
     let mut kept: map[string, string] = {}
     for headers: value, name do
-        if !contains(dropped, string::lower(name)) then
+        if !contains(dropped, str::lower(name)) then
             kept[name] = value
         end
     end
@@ -874,7 +874,7 @@ end
 func check_headers(headers: map[string, string]) -> HttpError!void
     for headers: value, name do
         let is_valid = is_header_name(name) and is_header_value(value)
-        if !is_valid or string::lower(name) == "transfer-encoding" then
+        if !is_valid or str::lower(name) == "transfer-encoding" then
             return HttpError.InvalidHeader
         end
     end
@@ -1009,27 +1009,27 @@ func open_through_proxy(target: url::Url, exchange: Exchange, proxy: Proxy) -> H
 end
 
 func open_tunnel(stream_id: int, target: url::Url, exchange: Exchange, proxy: Proxy) -> HttpError!void
-    let host = if string::contains(target.host, ":") then "[${target.host}]" else target.host end
+    let host = if str::contains(target.host, ":") then "[${target.host}]" else target.host end
     let authority = "$host:${port_of(target)}"
     let mut lines = ["CONNECT $authority HTTP/1.1", "Host: $authority"]
     if proxy.authorization: credentials then
         append(lines, "Proxy-Authorization: $credentials")
     else
         for exchange.headers: value, name do
-            if string::lower(name) == "proxy-authorization" then
+            if str::lower(name) == "proxy-authorization" then
                 append(lines, "Proxy-Authorization: $value")
                 break
             end
         end
     end
     stream_set_write_timeout(stream_id, remaining_ms(exchange))
-    stream_write(stream_id, "${string::join(lines, "\r\n")}\r\n\r\n") catch e then
+    stream_write(stream_id, "${str::join(lines, "\r\n")}\r\n\r\n") catch e then
         return from_io(e)
     end
     let head = try stream_read_head(stream_id, false, remaining_ms(exchange))
     if head: received then
         let parts = try parse_head(received, false)
-        let status = string::to_int(parts[0]) catch 0
+        let status = str::to_int(parts[0]) catch 0
         let is_open = status >= 200 and status < 300
         if !is_open then
             return HttpError.ProxyRefused
@@ -1055,7 +1055,7 @@ func receive(stream_id: int, target: url::Url, exchange: Exchange) -> HttpError!
     let head = try stream_read_head(stream_id, is_head_request, remaining_ms(exchange))
     if head: received then
         let parts = try parse_head(received, is_head_request)
-        let status = string::to_int(parts[0]) catch 0
+        let status = str::to_int(parts[0]) catch 0
         let headers = headers_of(parts)
         let skips_body = !exchange.reads_body or is_followed(status, headers, exchange)
         let body = if skips_body then buffer::from_string("") else try stream_read_whole_body(stream_id, exchange.max_body, remaining_ms(exchange)) end
@@ -1156,7 +1156,7 @@ func request_head(target: url::Url, exchange: Exchange) -> string
         end
     end
     for exchange.headers: value, name do
-        let lowered = string::lower(name)
+        let lowered = str::lower(name)
         if lowered == "content-length" then
             continue
         end
@@ -1187,7 +1187,7 @@ func request_head(target: url::Url, exchange: Exchange) -> string
     if expects_continue(exchange) then
         append(lines, "Expect: 100-continue")
     end
-    return "${string::join(lines, "\r\n")}\r\n\r\n"
+    return "${str::join(lines, "\r\n")}\r\n\r\n"
 end
 
 func asks_for_encoding(exchange: Exchange) -> bool
@@ -1195,7 +1195,7 @@ func asks_for_encoding(exchange: Exchange) -> bool
         return false
     end
     for exchange.headers: value, name do
-        if string::lower(name) == "accept-encoding" then
+        if str::lower(name) == "accept-encoding" then
             return false
         end
     end
@@ -1207,7 +1207,7 @@ func body_format(status: int, headers: Headers, exchange: Exchange) -> ?compress
     if has_no_body or !asks_for_encoding(exchange) then
         return null
     end
-    let encoding = string::lower(string::trim(headers.get("content-encoding") orelse ""))
+    let encoding = str::lower(str::trim(headers.get("content-encoding") orelse ""))
     return when encoding
         "gzip", "x-gzip" then compression::Format.Gzip end
         "deflate" then compression::Format.Zlib end
@@ -1232,7 +1232,7 @@ func decoded(body: buffer, format: compression::Format, max: int) -> HttpError!b
 end
 
 func host_header(target: url::Url) -> string
-    let host = if string::contains(target.host, ":") then "[${target.host}]" else target.host end
+    let host = if str::contains(target.host, ":") then "[${target.host}]" else target.host end
     let default_port = if target.scheme == "https" then 443 else 80 end
     if target.port: port then
         if port != default_port then
@@ -1245,7 +1245,7 @@ end
 func body_length(exchange: Exchange) -> int
     if exchange.body: body then
         when body
-            text: text then return string::len(text) end
+            text: text then return str::len(text) end
             bytes: data then return buffer::len(data) end
             stream: streamed then return streamed.length end
         end
@@ -1260,7 +1260,7 @@ func headers_of(parts: []string, first: int = 2) -> Headers
     let mut index = first
     for index < len(parts) do
         append(items, Header(name = parts[index], value = parts[index + 1]))
-        append(lowered, string::lower(parts[index]))
+        append(lowered, str::lower(parts[index]))
         index = index + 2
     end
     return Headers(items = items, lowered = lowered)
@@ -1364,13 +1364,13 @@ pub func file(path: string, content_type: string, status: int = 200) -> fs::FsEr
 end
 
 pub func content_type_of(path: string) -> string
-    let name = string::find_reverse(path, "/") orelse -1
-    let dot = string::find_reverse(path, ".") orelse -1
+    let name = str::find_reverse(path, "/") orelse -1
+    let dot = str::find_reverse(path, ".") orelse -1
     let has_extension = dot > name + 1
     if !has_extension then
         return ContentType.BINARY
     end
-    let extension = string::lower(string::slice(path, dot + 1, string::len(path)) catch "")
+    let extension = str::lower(str::slice(path, dot + 1, str::len(path)) catch "")
     return when extension
         "html", "htm" then ContentType.HTML end
         "css" then ContentType.CSS end
@@ -1430,21 +1430,21 @@ end
 pub func test_request(target: string, method: string = "GET", headers: map[string, string] = {}, body: ?Body = null, max_body: int = 1048576, remote_address: net::Address = net::Address(host = "127.0.0.1", port = 0)) -> Request
     let mut raw_path = target
     let mut query: ?string = null
-    if string::starts_with(target, "/") then
-        let question = string::find(target, "?") orelse -1
+    if str::starts_with(target, "/") then
+        let question = str::find(target, "?") orelse -1
         if question >= 0 then
-            raw_path = string::slice(target, 0, question) catch target
-            query = string::slice(target, question + 1, string::len(target)) catch ""
+            raw_path = str::slice(target, 0, question) catch target
+            query = str::slice(target, question + 1, str::len(target)) catch ""
         end
     elif target != "*" then
         if parsed_test_url(target): absolute then
             raw_path = absolute.path
             query = absolute.query
         else
-            let question = string::find(target, "?") orelse -1
+            let question = str::find(target, "?") orelse -1
             if question >= 0 then
-                raw_path = string::slice(target, 0, question) catch target
-                query = string::slice(target, question + 1, string::len(target)) catch ""
+                raw_path = str::slice(target, 0, question) catch target
+                query = str::slice(target, question + 1, str::len(target)) catch ""
             end
         end
     end
@@ -1532,7 +1532,7 @@ func safe_log_text(text: string) -> string
     if !has_control then
         return text
     end
-    return string::from_bytes(bytes) catch text
+    return str::from_bytes(bytes) catch text
 end
 
 func serve_connection[E: error](server: Server, conn: net::TcpConn, handler: func(Request) -> E!Response, report: func(Request, Failure[E]) -> void) -> void
@@ -1608,11 +1608,11 @@ func request_of(head: buffer, conn: net::TcpConn, stream_id: int, server: Server
     let target = parts[1]
     let mut raw_path = target
     let mut query: ?string = null
-    if string::starts_with(target, "/") then
-        let question = string::find(target, "?") orelse -1
+    if str::starts_with(target, "/") then
+        let question = str::find(target, "?") orelse -1
         if question >= 0 then
-            raw_path = string::slice(target, 0, question) catch target
-            query = string::slice(target, question + 1, string::len(target)) catch ""
+            raw_path = str::slice(target, 0, question) catch target
+            query = str::slice(target, question + 1, str::len(target)) catch ""
         end
     elif target != "*" then
         let absolute = url::parse(target) catch e then
@@ -1621,7 +1621,7 @@ func request_of(head: buffer, conn: net::TcpConn, stream_id: int, server: Server
         raw_path = absolute.path
         query = absolute.query
     end
-    if string::find(string::lower(raw_path), "%00") != null then
+    if str::find(str::lower(raw_path), "%00") != null then
         return HttpError.InvalidRequest
     end
     let path = url::decode(raw_path) catch e then
@@ -1632,7 +1632,7 @@ func request_of(head: buffer, conn: net::TcpConn, stream_id: int, server: Server
     if is_http_11 and len(headers.get_all("host")) != 1 then
         return HttpError.InvalidRequest
     end
-    let expect_value = string::lower(string::trim(headers.get("expect") orelse ""))
+    let expect_value = str::lower(str::trim(headers.get("expect") orelse ""))
     if expect_value != "" and expect_value != "100-continue" then
         return HttpError.InvalidRequest
     end
@@ -1653,8 +1653,8 @@ end
 
 func has_connection_token(headers: Headers, token: string) -> bool
     for headers.get_all("connection"): value do
-        for string::split(value, ","): entry do
-            if string::lower(string::trim(entry)) == token then
+        for str::split(value, ","): entry do
+            if str::lower(str::trim(entry)) == token then
                 return true
             end
         end
@@ -1694,7 +1694,7 @@ func write_response[E: error](server: Server, request: Request, response: Respon
     let reason = if response.reason == "" then reason_phrase(code) else response.reason end
     let has_body = !(code < 200 or code == 204 or code == 304)
     let can_compress = has_body and is_compressible(server, response)
-    let accept_encoding = string::join(request.headers.get_all("accept-encoding"), ",")
+    let accept_encoding = str::join(request.headers.get_all("accept-encoding"), ",")
     let is_gzip_accepted = can_compress and accepts_gzip(accept_encoding)
     let packed = if is_gzip_accepted and response.stream == null then gzipped(server, response.body) else null end
     let is_stream_large_enough = response.stream_length < 0 or response.stream_length >= MIN_COMPRESSED_BODY
@@ -1707,15 +1707,15 @@ func write_response[E: error](server: Server, request: Request, response: Respon
         if is_managed_header(header.name) then
             continue
         end
-        let lowered = string::lower(header.name)
+        let lowered = str::lower(header.name)
         let needs_vary = can_compress and lowered == "vary"
         if needs_vary then
             append(lines, "${header.name}: ${with_accept_encoding(header.value)}")
             has_vary = true
             continue
         end
-        if is_compressed and lowered == "etag" and string::starts_with(string::trim(header.value), "\"") then
-            append(lines, "${header.name}: W/${string::trim(header.value)}")
+        if is_compressed and lowered == "etag" and str::starts_with(str::trim(header.value), "\"") then
+            append(lines, "${header.name}: W/${str::trim(header.value)}")
             continue
         end
         append(lines, "${header.name}: ${header.value}")
@@ -1739,7 +1739,7 @@ func write_response[E: error](server: Server, request: Request, response: Respon
     if !keeps_alive then
         append(lines, "Connection: close")
     end
-    let head = "${string::join(lines, "\r\n")}\r\n\r\n"
+    let head = "${str::join(lines, "\r\n")}\r\n\r\n"
     if response.stream: write then
         stream_write(request.stream_id, head) catch e then
             return false
@@ -1770,16 +1770,16 @@ func is_compressible(server: Server, response: Response) -> bool
         return false
     end
     let content_type = response.headers.get("content-type") orelse ""
-    let media_type = string::lower(string::trim(string::split(content_type, ";")[0]))
-    let is_text = string::starts_with(media_type, "text/") or string::ends_with(media_type, "+json") or string::ends_with(media_type, "+xml")
+    let media_type = str::lower(str::trim(str::split(content_type, ";")[0]))
+    let is_text = str::starts_with(media_type, "text/") or str::ends_with(media_type, "+json") or str::ends_with(media_type, "+xml")
     return is_text or media_type == "application/json" or media_type == "application/javascript" or media_type == "application/xml" or media_type == "application/wasm"
 end
 
 func accepts_gzip(accept_encoding: string) -> bool
     let mut is_any_accepted = false
-    for string::split(accept_encoding, ","): entry do
-        let parts = string::split(entry, ";")
-        let name = string::lower(string::trim(parts[0]))
+    for str::split(accept_encoding, ","): entry do
+        let parts = str::split(entry, ";")
+        let name = str::lower(str::trim(parts[0]))
         let is_allowed = !has_zero_quality(parts)
         if name == "gzip" or name == "x-gzip" then
             return is_allowed
@@ -1793,23 +1793,23 @@ end
 
 func has_zero_quality(parts: []string) -> bool
     for parts: part, i do
-        let param = string::lower(string::trim(part))
-        let is_quality = i > 0 and string::starts_with(param, "q=")
+        let param = str::lower(str::trim(part))
+        let is_quality = i > 0 and str::starts_with(param, "q=")
         if is_quality then
-            let value = string::trim(string::slice(param, 2, string::len(param)) catch "")
-            return (string::to_float(value) catch 1.0) == 0.0
+            let value = str::trim(str::slice(param, 2, str::len(param)) catch "")
+            return (str::to_float(value) catch 1.0) == 0.0
         end
     end
     return false
 end
 
 func with_accept_encoding(vary: string) -> string
-    let trimmed = string::trim(vary)
+    let trimmed = str::trim(vary)
     if trimmed == "" then
         return "Accept-Encoding"
     end
-    for string::split(trimmed, ","): entry do
-        let token = string::lower(string::trim(entry))
+    for str::split(trimmed, ","): entry do
+        let token = str::lower(str::trim(entry))
         if token == "accept-encoding" or token == "*" then
             return vary
         end
@@ -1878,7 +1878,7 @@ func hex_text(number: int) -> string
 end
 
 func write_joined(stream_id: int, head: string, body: buffer) -> bool
-    let mut message = buffer::new(string::len(head) + buffer::len(body)) catch e then
+    let mut message = buffer::new(str::len(head) + buffer::len(body)) catch e then
         return false
     end
     let body_start = buffer::put(message, 0, head) catch e then
@@ -1894,7 +1894,7 @@ func write_joined(stream_id: int, head: string, body: buffer) -> bool
 end
 
 func is_managed_header(name: string) -> bool
-    let lowered = string::lower(name)
+    let lowered = str::lower(name)
     return lowered == "content-length" or lowered == "transfer-encoding" or lowered == "connection" or lowered == "keep-alive"
 end
 

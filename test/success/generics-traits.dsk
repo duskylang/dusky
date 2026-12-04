@@ -1,4 +1,4 @@
-import "std/string"
+import "std/str"
 
 trait Shape
     func area(self: @) -> float
@@ -105,8 +105,8 @@ struct Text
     value: string
 
     func parse(self: @) -> ParseError!int
-        if string::len(self.value) == 0 then return ParseError.Empty end
-        return string::len(self.value)
+        if str::len(self.value) == 0 then return ParseError.Empty end
+        return str::len(self.value)
     end
 end
 

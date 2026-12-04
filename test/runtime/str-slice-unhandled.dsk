@@ -1,5 +1,5 @@
-import "std/string"
+import "std/str"
 
 func main() -> !void
-    let s = try string::slice("abc", 0, 9)
+    let s = try str::slice("abc", 0, 9)
 end

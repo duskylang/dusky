@@ -5,7 +5,7 @@ import "std/fs"
 import "std/http"
 import "std/io"
 import "std/net"
-import "std/string"
+import "std/str"
 import "std/task"
 import "std/time"
 
@@ -23,15 +23,15 @@ func read_request(conn: net::TcpConn) -> !Received
             break
         end
         append(lines, line)
-        if string::starts_with(string::lower(line), "content-length: ") then
-            length = try string::to_int(try string::slice(line, 16, string::len(line)))
+        if str::starts_with(str::lower(line), "content-length: ") then
+            length = try str::to_int(try str::slice(line, 16, str::len(line)))
         end
     end
     if length == 0 then
         return Received(lines = lines, body = "")
     end
     let data = try conn.read_exact(length) orelse buffer::from_string("")
-    return Received(lines = lines, body = try string::from_bytes(data))
+    return Received(lines = lines, body = try str::from_bytes(data))
 end
 
 func answer(listener: net::TcpListener, response: string) -> !Received
@@ -43,19 +43,19 @@ func answer(listener: net::TcpListener, response: string) -> !Received
 end
 
 func closing(response: string) -> string
-    let head_end = string::find(response, "\r\n\r\n") orelse -1
-    let is_informational = string::starts_with(response, "HTTP/1.1 1") and head_end >= 0
+    let head_end = str::find(response, "\r\n\r\n") orelse -1
+    let is_informational = str::starts_with(response, "HTTP/1.1 1") and head_end >= 0
     if is_informational then
-        let informational = string::slice(response, 0, head_end + 4) catch ""
-        let rest = string::slice(response, head_end + 4, string::len(response)) catch ""
+        let informational = str::slice(response, 0, head_end + 4) catch ""
+        let rest = str::slice(response, head_end + 4, str::len(response)) catch ""
         return "$informational${closing(rest)}"
     end
-    let line_end = string::find(response, "\r\n") orelse -1
+    let line_end = str::find(response, "\r\n") orelse -1
     if line_end < 0 then
         return response
     end
-    let status_line = string::slice(response, 0, line_end) catch ""
-    let rest = string::slice(response, line_end + 2, string::len(response)) catch ""
+    let status_line = str::slice(response, 0, line_end) catch ""
+    let rest = str::slice(response, line_end + 2, str::len(response)) catch ""
     return "$status_line\r\nConnection: close\r\n$rest"
 end
 
@@ -247,7 +247,7 @@ func check_bad_responses(listener: net::TcpListener) -> void
     expect_error(http::HttpError.BodyTooLarge, func() -> return try http::request(base(listener), max_body = 5))
     await(large_chunked)
 
-    let huge_head = serve_once(listener, "HTTP/1.1 200 OK\r\nX-Big: ${string::repeat("a", 70000) catch ""}\r\n\r\n")
+    let huge_head = serve_once(listener, "HTTP/1.1 200 OK\r\nX-Big: ${str::repeat("a", 70000) catch ""}\r\n\r\n")
     expect_error(http::HttpError.HeadersTooLarge, func() -> return try http::request(base(listener)))
     await(huge_head)
 
@@ -320,7 +320,7 @@ end
 
 func has_header_named(received: Received, lowered_name: string) -> bool
     for received.lines: line do
-        if string::starts_with(string::lower(line), "$lowered_name:") then
+        if str::starts_with(str::lower(line), "$lowered_name:") then
             return true
         end
     end
@@ -754,7 +754,7 @@ struct Collector
     last: string
 
     pub func write(mut self: @, text: string) -> io::IoError!void
-        self.total = self.total + string::len(text)
+        self.total = self.total + str::len(text)
         self.last = text
     end
 
@@ -792,13 +792,13 @@ func check_streams(listener: net::TcpListener) -> !void
     let mut pieces = try http::open(base(listener))
     let first = try pieces.read_bytes(4) orelse buffer::from_string("")
     assert(buffer::len(first) == 4)
-    assert(try string::from_bytes(first) == "0123")
+    assert(try str::from_bytes(first) == "0123")
     assert(try pieces.read_all() == "456789")
     assert(try pieces.read_all() == "")
     pieces.close()
     await(pieces_server)
 
-    let big = string::repeat("x", 300000) catch ""
+    let big = str::repeat("x", 300000) catch ""
     let big_server = serve_once(listener, "HTTP/1.1 200 OK\r\nContent-Length: 300000\r\n\r\n$big")
     let mut download = try http::open(base(listener))
     let mut collector = Collector(total = 0, last = "")
@@ -838,7 +838,7 @@ end
 func check_stream_errors(listener: net::TcpListener) -> !void
     let early_server = accept_and_wait(listener, "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nstart", 300)
     let mut early = try http::open(base(listener))
-    assert(try string::from_bytes(try early.read_bytes(5) orelse buffer::from_string("")) == "start")
+    assert(try str::from_bytes(try early.read_bytes(5) orelse buffer::from_string("")) == "start")
     early.close()
     expect_read_error(io::IoError.Closed, func() -> return try early.read_all())
     await(early_server)
@@ -954,7 +954,7 @@ func check_pool(listener: net::TcpListener) -> !void
 
     let partial = serve_connection(listener, ["HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n0123"], true)
     let mut unfinished = try http::open(base(listener), timeout = time::seconds(2))
-    assert(try string::from_bytes(try unfinished.read_bytes(3) orelse buffer::from_string("")) == "012")
+    assert(try str::from_bytes(try unfinished.read_bytes(3) orelse buffer::from_string("")) == "012")
     unfinished.close()
     let partial_requests = await(partial)
     assert(len(partial_requests) == 2)
@@ -1006,7 +1006,7 @@ end
 func to_hex(value: int) -> string
     let digits = "0123456789abcdef"
     if value < 16 then
-        return string::slice(digits, value, value + 1) catch ""
+        return str::slice(digits, value, value + 1) catch ""
     end
     return "${to_hex(value // 16)}${to_hex(value % 16)}"
 end
@@ -1015,7 +1015,7 @@ func check_gzip(listener: net::TcpListener) -> !void
     let hello = try fs::read_bytes("test/fixtures/http/hello.gz")
     let zeros = try fs::read_bytes("test/fixtures/http/zeros.gz")
     let broken = try fs::read_bytes("test/fixtures/http/broken.gz")
-    let expected = string::repeat("hello from gzip\n", 64) catch ""
+    let expected = str::repeat("hello from gzip\n", 64) catch ""
 
     let plain_server = serve_body_once(listener, encoded_head("gzip", hello), hello)
     let plain = try http::request(base(listener))
@@ -1110,7 +1110,7 @@ func check_gzip(listener: net::TcpListener) -> !void
 
     let streamed_server = serve_body_once(listener, encoded_head("gzip", hello), hello)
     let mut streamed = try http::open(base(listener))
-    assert(try string::from_bytes(try streamed.read_all_bytes()) == expected)
+    assert(try str::from_bytes(try streamed.read_all_bytes()) == expected)
     streamed.close()
     assert(has_line(await(streamed_server), "Accept-Encoding: gzip, deflate"))
 
@@ -1137,12 +1137,12 @@ func check_gzip(listener: net::TcpListener) -> !void
         let next = try pieces.read_bytes(10)
         if next: piece then
             assert(buffer::len(piece) <= 10)
-            append(collected, try string::from_bytes(piece))
+            append(collected, try str::from_bytes(piece))
         else
             break
         end
     end
-    assert(string::join(collected) == expected)
+    assert(str::join(collected) == expected)
     pieces.close()
     await(pieces_server)
 
@@ -1191,7 +1191,7 @@ func check_gzip(listener: net::TcpListener) -> !void
 
     let mut framed = try buffer::new(buffer::len(hello) + 32)
     let half = buffer::len(hello) // 2
-    let mut at = try buffer::put(framed, 0, "${string::lower(to_hex(half))}\r\n")
+    let mut at = try buffer::put(framed, 0, "${str::lower(to_hex(half))}\r\n")
     at = try buffer::put_bytes(framed, at, try buffer::slice(hello, 0, half))
     at = try buffer::put(framed, at, "\r\n${to_hex(buffer::len(hello) - half)}\r\n")
     at = try buffer::put_bytes(framed, at, try buffer::slice(hello, half, buffer::len(hello)))

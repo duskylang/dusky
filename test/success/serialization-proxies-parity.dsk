@@ -3,7 +3,7 @@ import "std/json"
 import "std/time"
 import "std/array"
 import "std/map"
-import "std/string"
+import "std/str"
 
 struct Span
     label: string
@@ -28,10 +28,10 @@ func span_to_window(span: Span) -> Window
 end
 
 func label_width(label: string) -> int
-    let digits = string::slice(label, 1, string::len(label)) catch e then
+    let digits = str::slice(label, 1, str::len(label)) catch e then
         return 0
     end
-    let width = string::to_int(digits) catch e then
+    let width = str::to_int(digits) catch e then
         return 0
     end
     return width
@@ -259,7 +259,7 @@ end
 func derived_text[T](value: T) -> serialization::SerializationError!string
     let mut writer = TextWriter()
     try serialization::encode[T, TextWriter, Api](value, writer)
-    return string::join(writer.parts)
+    return str::join(writer.parts)
 end
 
 func native_text[T](value: T) -> json::JsonError!string
@@ -300,10 +300,10 @@ func main() -> !void
     let text = try native_text(batch)
     assert(text == (try boxed_text(BatchBox(value = batch))))
     assert(text == (try derived_text(batch)))
-    assert(string::contains(text, "\"by_name\":{\"a\":\"1970-01-01T00:00:01.000Z\",\"c\":\"1970-01-01T00:00:03.000Z\",\"d\":\"1970-01-01T00:00:04.000Z\"}"))
-    assert(string::contains(text, "\"window\":{\"label\":\"w2000\",\"starts\":\"1970-01-01T00:00:00.500Z\"}"))
-    assert(string::contains(text, "\"maybe_marks\":[\"1970-01-01T00:00:00.007Z\",null,\"1970-01-01T00:00:00.009Z\"]"))
-    assert(string::contains(text, "\"duration_s\":61"))
+    assert(str::contains(text, "\"by_name\":{\"a\":\"1970-01-01T00:00:01.000Z\",\"c\":\"1970-01-01T00:00:03.000Z\",\"d\":\"1970-01-01T00:00:04.000Z\"}"))
+    assert(str::contains(text, "\"window\":{\"label\":\"w2000\",\"starts\":\"1970-01-01T00:00:00.500Z\"}"))
+    assert(str::contains(text, "\"maybe_marks\":[\"1970-01-01T00:00:00.007Z\",null,\"1970-01-01T00:00:00.009Z\"]"))
+    assert(str::contains(text, "\"duration_s\":61"))
 
     let native = try json::decode[Batch, Api](text)
     let boxed_batch = try json::decode[BatchBox, Boxed](text)

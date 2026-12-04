@@ -9,7 +9,7 @@
 
 # Imports come first. The standard library lives under "std/".
 import "std/io"
-import "std/string"
+import "std/str"
 import "std/buffer"
 import "std/array": len, append
 import "std/task"
@@ -72,12 +72,12 @@ func main() -> !void
         """
     io::println("${message}")
 
-    # Strings are immutable. Use interpolation or std/string functions.
-    io::println(string::concat("good", " morning")) # good morning
-    io::println(string::upper(name)) # DUSKY
+    # Strings are immutable. Use interpolation or std/str functions.
+    io::println(str::concat("good", " morning")) # good morning
+    io::println(str::upper(name)) # DUSKY
     io::println("${name == "dusky"}") # true; strings compare by content
-    io::println("${string::len("olá")}") # 4 bytes
-    io::println("${string::char_count("olá")}") # 3 characters
+    io::println("${str::len("olá")}") # 4 bytes
+    io::println("${str::char_count("olá")}") # 3 characters
 
     # ------------------------------------------------------------
     # 3. Arrays, sharing and buffers
@@ -108,7 +108,7 @@ func main() -> !void
     bytes[0] = 'h'
     bytes[1] = 'i'
     io::println("${buffer::len(bytes)}") # 2
-    io::println(try string::from_bytes(bytes)) # hi
+    io::println(try str::from_bytes(bytes)) # hi
     io::println("${buffer::from_string("hi")}") # [104, 105]
 
     # ------------------------------------------------------------
@@ -266,7 +266,7 @@ func main() -> !void
     # A failing call must use try or catch immediately.
     io::println("${try positive(4)}") # 4; failure would leave main with its error
     io::println("${positive(-1) catch 0}") # 0; a fallback handles the failure
-    io::println("${string::to_int("42") catch 0}") # 42; builtins can fail too
+    io::println("${str::to_int("42") catch 0}") # 42; builtins can fail too
 
     # A catch block can inspect the error and leave the enclosing function.
     io::println("${read_positive(-1)}") # missing positive value

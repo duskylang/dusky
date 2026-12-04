@@ -2,7 +2,7 @@ import "std/buffer"
 import "std/crypto"
 import "std/encoding"
 import "std/fs"
-import "std/string"
+import "std/str"
 
 func fixture(name: string) -> !buffer
     return try fs::read_bytes("test/fixtures/crypto/${name}")
@@ -100,7 +100,7 @@ func check_openssl_signatures() -> !void
     let rsa_from_jwk = try crypto::public_key_from_rsa(try fixture("rsa-2048-modulus.bin"), try fixture("rsa-2048-exponent.bin"))
     assert(try crypto::verify(message, rsa_pss, rsa_from_jwk, crypto::SignatureAlgorithm.RsaPssSha512))
     assert(rsa_from_jwk.to_pem() == rsa_public.to_pem())
-    assert(string::starts_with(rsa_public.to_pem(), "-----BEGIN PUBLIC KEY-----\n"))
+    assert(str::starts_with(rsa_public.to_pem(), "-----BEGIN PUBLIC KEY-----\n"))
     assert(buffer::equal(buffer::from_string(rsa_public.to_pem()), try fixture("rsa-2048-public.pem")))
 
     let rsa_private = try crypto::import_private_key_pem(try fixture("rsa-2048-private.pem"))
@@ -168,7 +168,7 @@ func check_round_trips() -> !void
     try check_round_trip(crypto::KeyAlgorithm.P384, crypto::SignatureAlgorithm.EcdsaP384Sha384)
 
     let rsa = try crypto::generate_key_pair(crypto::KeyAlgorithm.Rsa2048)
-    assert(string::starts_with(rsa.private.to_pem(), "-----BEGIN PRIVATE KEY-----\n"))
+    assert(str::starts_with(rsa.private.to_pem(), "-----BEGIN PRIVATE KEY-----\n"))
     let algorithms = [crypto::SignatureAlgorithm.RsaPkcs1Sha256, crypto::SignatureAlgorithm.RsaPkcs1Sha384, crypto::SignatureAlgorithm.RsaPkcs1Sha512, crypto::SignatureAlgorithm.RsaPssSha256, crypto::SignatureAlgorithm.RsaPssSha384, crypto::SignatureAlgorithm.RsaPssSha512]
     for algorithms: algorithm do
         let signature = try crypto::sign("hello", rsa.private, algorithm)

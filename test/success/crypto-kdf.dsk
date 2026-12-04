@@ -2,7 +2,7 @@ import "std/array"
 import "std/buffer"
 import "std/crypto"
 import "std/encoding"
-import "std/string"
+import "std/str"
 
 func hkdf_failure(length: int, algorithm: crypto::Hash = crypto::Hash.Sha256) -> ?crypto::CryptoError
     let key = crypto::hkdf("secret", length, algorithm) catch e then

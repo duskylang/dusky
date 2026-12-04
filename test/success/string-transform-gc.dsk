@@ -1,5 +1,5 @@
 import "std/array": append
-import "std/string"
+import "std/str"
 import "std/io"
 
 func main() -> !void
@@ -7,15 +7,15 @@ func main() -> !void
     let mut total = 0
     for 1..20000: i do
         let line = "  key$i = value$i , extra  "
-        let parts = string::split(string::trim(line), ",")
-        let pair = string::split(parts[0], "=")
-        let key = string::upper(string::trim(pair[0]))
-        let value = string::replace(string::trim(pair[1]), "value", "v")
-        let padded = try string::repeat("-", 3)
-        total = total + (string::len(key) + string::len(value) + string::len(padded))
+        let parts = str::split(str::trim(line), ",")
+        let pair = str::split(parts[0], "=")
+        let key = str::upper(str::trim(pair[0]))
+        let value = str::replace(str::trim(pair[1]), "value", "v")
+        let padded = try str::repeat("-", 3)
+        total = total + (str::len(key) + str::len(value) + str::len(padded))
         if i % 5000 == 0 then
-            append(kept, string::concat(key, value))
-            append(kept, string::lower(parts[1]))
+            append(kept, str::concat(key, value))
+            append(kept, str::lower(parts[1]))
         end
     end
     io::println("${kept}")

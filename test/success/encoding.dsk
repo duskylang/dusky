@@ -1,6 +1,6 @@
 import "std/buffer"
 import "std/encoding"
-import "std/string"
+import "std/str"
 
 func hex_failure(text: string) -> ?encoding::EncodingError
     let decoded = encoding::from_hex(text) catch e then
@@ -17,7 +17,7 @@ func base64_failure(text: string, url_safe: bool = false) -> ?encoding::Encoding
 end
 
 func decoded_text(text: string, url_safe: bool = false) -> !string
-    return try string::from_bytes(try encoding::from_base64(text, url_safe))
+    return try str::from_bytes(try encoding::from_base64(text, url_safe))
 end
 
 func check_hex() -> !void
@@ -34,9 +34,9 @@ func check_hex() -> !void
         i = i + 1
     end
     let text = encoding::to_hex(all)
-    assert(string::len(text) == 512)
-    assert(string::starts_with(text, "000102"))
-    assert(string::ends_with(text, "fdfeff"))
+    assert(str::len(text) == 512)
+    assert(str::starts_with(text, "000102"))
+    assert(str::ends_with(text, "fdfeff"))
     assert(buffer::equal(try encoding::from_hex(text), all))
     assert(buffer::equal(try encoding::from_hex("DEADbeef"), try encoding::from_hex("deadbeef")))
     assert(buffer::len(try encoding::from_hex("")) == 0)

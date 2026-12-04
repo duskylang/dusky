@@ -1,13 +1,13 @@
 import "std/io"
 import "std/net"
-import "std/string"
+import "std/str"
 import "std/buffer"
 import "std/task"
 import "std/time"
 
 func text_of(data: ?buffer) -> !string
     if data: bytes then
-        return try string::from_bytes(bytes)
+        return try str::from_bytes(bytes)
     end
     return "<end>"
 end
@@ -58,7 +58,7 @@ func main() -> !void
     assert(partial_parts[0] == "unexpected end")
     assert(partial_parts[1] == "xy")
 
-    let big = try string::repeat("z", 3000000)
+    let big = try str::repeat("z", 3000000)
     let big_reader = spawn(func() -> io::IoError!int
         let conn = try listener.accept()
         task::sleep(time::milliseconds(10))

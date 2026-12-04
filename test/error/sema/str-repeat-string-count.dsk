@@ -1,6 +1,6 @@
-import "std/string"
+import "std/str"
 import "std/io"
 
 func main() -> void
-    io::println("${string::repeat("a", "b") catch ""}")
+    io::println("${str::repeat("a", "b") catch ""}")
 end

@@ -82,7 +82,7 @@ test "string: from_codepoint encodes valid Unicode scalars and rejects invalid o
     try runCase("string-from-codepoint.dsk");
 }
 
-test "small helpers: string::from_byte, string::to_bool, math::sum and buffer?[i]" {
+test "small helpers: str::from_byte, str::to_bool, math::sum and buffer?[i]" {
     try runCase("small-helpers.dsk");
     try runCaseRuntimeError("math-sum-overflow.dsk", error.IntegerOverflow);
 }
@@ -1839,13 +1839,13 @@ test "fs: read reads big files and files that report size 0" {
     const template =
         \\import "std/io"
         \\import "std/fs"
-        \\import "std/string"
+        \\import "std/str"
         \\func main() -> !void
         \\    let big = try fs::read("DIR/big.txt")
-        \\    io::println("${string::len(big)} ${string::char_at(big, 26) orelse "missing"}")
+        \\    io::println("${str::len(big)} ${str::char_at(big, 26) orelse "missing"}")
         \\    if CHECK_PROC then
         \\        let proc = try fs::read("/proc/self/stat")
-        \\        io::println("${string::len(proc) > 0}")
+        \\        io::println("${str::len(proc) > 0}")
         \\    end
         \\end
     ;
@@ -2263,7 +2263,7 @@ test "io: stdin read_bytes over a pipe, in chunks, then null" {
     const source =
         \\import "std/io"
         \\import "std/buffer"
-        \\import "std/string"
+        \\import "std/str"
         \\func main() -> !void
         \\    let input = io::stdin()
         \\    io::println("${input.is_terminal()}")
@@ -2272,7 +2272,7 @@ test "io: stdin read_bytes over a pipe, in chunks, then null" {
         \\        let next = try input.read_bytes(4)
         \\        if next: chunk then
         \\            total = total + buffer::len(chunk)
-        \\            io::println(try string::from_bytes(chunk))
+        \\            io::println(try str::from_bytes(chunk))
         \\        else
         \\            break
         \\        end
@@ -2293,7 +2293,7 @@ test "io: a stdin read parks until data arrives while other tasks run" {
         \\import "std/io"
         \\import "std/task"
         \\import "std/time"
-        \\import "std/string"
+        \\import "std/str"
         \\func main() -> !void
         \\    let mut is_done = false
         \\    let mut ticks = 0
@@ -2306,7 +2306,7 @@ test "io: a stdin read parks until data arrives while other tasks run" {
         \\    let input = io::stdin()
         \\    let first = try input.read_bytes(16)
         \\    if first: data then
-        \\        io::println(try string::from_bytes(data))
+        \\        io::println(try str::from_bytes(data))
         \\    end
         \\    let second = try input.read_bytes(16)
         \\    io::println("${second == null}")
@@ -2328,12 +2328,12 @@ test "io: a second task reading stdin at the same time gets Busy" {
         \\import "std/io"
         \\import "std/task"
         \\import "std/time"
-        \\import "std/string"
+        \\import "std/str"
         \\func main() -> !void
         \\    let reader = spawn(func() -> !string
         \\        let next = try io::stdin().read_bytes(8)
         \\        if next: data then
-        \\            return try string::from_bytes(data)
+        \\            return try str::from_bytes(data)
         \\        end
         \\        return "none"
         \\    end)
@@ -2363,19 +2363,19 @@ test "io: read_exact on stdin waits for the count, fails with UnexpectedEnd part
     closeFd(fds[1]);
     const source =
         \\import "std/io"
-        \\import "std/string"
+        \\import "std/str"
         \\func main() -> !void
         \\    let input = io::stdin()
         \\    let first = try input.read_exact(5)
         \\    if first: data then
-        \\        io::println(try string::from_bytes(data))
+        \\        io::println(try str::from_bytes(data))
         \\    end
         \\    input.read_exact(10) catch e then
         \\        io::println(if e == io::IoError.UnexpectedEnd then "unexpected end" else "other" end)
         \\    end
         \\    let rest = try input.read_bytes(20)
         \\    if rest: data then
-        \\        io::println(try string::from_bytes(data))
+        \\        io::println(try str::from_bytes(data))
         \\    end
         \\    let after = try input.read_exact(1)
         \\    io::println("${after == null}")
@@ -2412,7 +2412,7 @@ test "io: read_line limits, invalid UTF-8, read_all and read_all_bytes" {
     if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
     const too_long =
         \\import "std/io"
-        \\import "std/string"
+        \\import "std/str"
         \\func main() -> !void
         \\    let input = io::stdin()
         \\    input.read_line(max = 3) catch e then
@@ -2420,7 +2420,7 @@ test "io: read_line limits, invalid UTF-8, read_all and read_all_bytes" {
         \\    end
         \\    let rest = try input.read_bytes(64)
         \\    if rest: data then
-        \\        io::print(try string::from_bytes(data))
+        \\        io::print(try str::from_bytes(data))
         \\    end
         \\    io::println("${try input.read_line(max = 3)}")
         \\end
@@ -2441,10 +2441,10 @@ test "io: read_line limits, invalid UTF-8, read_all and read_all_bytes" {
 
     const all =
         \\import "std/io"
-        \\import "std/string"
+        \\import "std/str"
         \\func main() -> !void
         \\    let text = try io::stdin().read_all()
-        \\    io::println("${string::char_count(text)} [$text]")
+        \\    io::println("${str::char_count(text)} [$text]")
         \\end
     ;
     try expectStdinOutput(all, (try pipeWithInput("olá\n🌙"))[0], "5 [olá\n🌙]\n");
@@ -2493,10 +2493,10 @@ test "io: read_all collects 10 MB written while the program waits" {
     defer thread.join();
     const source =
         \\import "std/io"
-        \\import "std/string"
+        \\import "std/str"
         \\func main() -> !void
         \\    let text = try io::stdin().read_all()
-        \\    io::println("${string::len(text)}")
+        \\    io::println("${str::len(text)}")
         \\end
     ;
     try expectStdinOutput(source, fds[0], "10485760\n");
@@ -2532,7 +2532,7 @@ test "io: stdin redirected from a file, across chunks, and from /dev/null" {
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "big.txt", .data = big });
     const count_lines =
         \\import "std/io"
-        \\import "std/string"
+        \\import "std/str"
         \\func main() -> !void
         \\    let input = io::stdin()
         \\    let mut count = 0
@@ -2541,7 +2541,7 @@ test "io: stdin redirected from a file, across chunks, and from /dev/null" {
         \\        let next = try input.read_line()
         \\        if next: line then
         \\            count = count + 1
-        \\            is_uniform = is_uniform and string::len(line) == 999
+        \\            is_uniform = is_uniform and str::len(line) == 999
         \\        else
         \\            break
         \\        end
@@ -5392,7 +5392,7 @@ test "std: sleep lives in std/task" {
     try runCaseError("sema/sleep-needs-import.dsk", error.NotDefined);
 }
 
-test "std: string and buffer functions live in std/string and std/buffer" {
+test "std: string and buffer functions live in std/str and std/buffer" {
     try runCase("std-string-names.dsk");
     try runCaseError("sema/std-name-clashes-prelude.dsk", error.AlreadyDefined);
 }
@@ -5685,7 +5685,7 @@ test "builtins: each native error enum matches its error set, names and order" {
     try expectErrorEnumsMatchSets(stdSource("os"), @import("runtime/std/os/os_bindings.zig").error_sets);
     try expectErrorEnumsMatchSets(stdSource("math"), @import("runtime/std/math/math_bindings.zig").error_sets);
     try expectErrorEnumsMatchSets(stdSource("array"), @import("runtime/std/array/array_bindings.zig").error_sets);
-    try expectErrorEnumsMatchSets(stdSource("string"), @import("runtime/std/string/string_bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(stdSource("str"), @import("runtime/std/str/str_bindings.zig").error_sets);
     try expectErrorEnumsMatchSets(stdSource("fs"), @import("runtime/std/fs/fs_bindings.zig").error_sets);
     try expectErrorEnumsMatchSets(stdSource("url"), @import("runtime/std/url/url_bindings.zig").error_sets);
     try expectErrorEnumsMatchSets(stdSource("http"), @import("runtime/std/http/http_bindings.zig").error_sets);

@@ -1,5 +1,5 @@
 import "std/buffer"
-import "std/string"
+import "std/str"
 
 func label[T: string | buffer](suffix: ?T = null) -> string
     if suffix == null then

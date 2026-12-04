@@ -1,6 +1,6 @@
 import "std/array": append, len
 import "std/sqlite"
-import "std/string"
+import "std/str"
 import "std/task"
 import "std/time"
 
@@ -58,7 +58,7 @@ func main() -> !void
         has_failed = true
     end
     assert(has_failed)
-    assert(string::contains(diagnostic.message, "CHECK"))
+    assert(str::contains(diagnostic.message, "CHECK"))
     assert((try db.query_one_with[int]("select balance from accounts where holder = :holder", @(holder = "Ana"))) == 70)
     assert((try db.query_one_with[int]("select balance from accounts where holder = :holder", @(holder = "Bo"))) == 80)
 
@@ -130,7 +130,7 @@ func main() -> !void
         end
     end)
     assert(busy_failure)
-    assert(string::len(busy_diagnostic.message) > 0)
+    assert(str::len(busy_diagnostic.message) > 0)
     assert((try second.query_one_with[int]("select balance from accounts where holder = :holder", @(holder = "Ana"))) == 210)
 
     let closed_db = try sqlite::open(":memory:")

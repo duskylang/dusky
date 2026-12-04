@@ -1,11 +1,11 @@
 import "std/array": len
-import "std/string"
+import "std/str"
 import "std/io"
 
 func repeat_reason(count: int) -> string
-    let repeated = string::repeat("ab", count) catch e then
+    let repeated = str::repeat("ab", count) catch e then
         return when e
-            string::StringError.NegativeCount then "negative count" end
+            str::StringError.NegativeCount then "negative count" end
             else then "other" end
         end
     end
@@ -13,30 +13,30 @@ func repeat_reason(count: int) -> string
 end
 
 func main() -> !void
-    io::println("[${string::trim("  \t hello world \n\r")}]")
-    io::println("[${string::trim("   ")}]")
-    io::println("[${string::trim("none")}]")
-    io::println("[${string::trim("\u{0B}\u{0C}x\u{0C}")}]")
-    io::println("[${string::trim("\u{A0}x\u{A0}")}]")
-    io::println("${string::split("a,b,,c", ",")}")
-    io::println("${string::split("abc", ",")}")
-    io::println("${len(string::split("", ","))}")
-    io::println("${string::split("a::b::c", "::")}")
-    io::println("${string::split("olá mundo", " ")}")
-    io::println("${string::replace("a-b-c", "-", "+")}")
-    io::println("${string::replace("aaa", "a", "bb")}")
-    io::println("${string::replace("hello", "l", "")}")
-    io::println("${string::replace("abc", "z", "y")}")
-    io::println("${string::upper("hello, ação! ß ÿ × ÷ α")}")
-    io::println("${string::lower("HELLO, AÇÃO! Ž Ω")}")
-    io::println("${try string::repeat("ab", 3)}")
-    io::println("[${try string::repeat("ab", 0)}]")
-    io::println("[${try string::repeat("", 5)}]")
-    io::println("${string::split("olá", "")}")
-    io::println("${len(string::split("", ""))}")
-    io::println("${string::split("a,b", ",")}")
-    io::println("${string::replace("abc", "", "x")}")
+    io::println("[${str::trim("  \t hello world \n\r")}]")
+    io::println("[${str::trim("   ")}]")
+    io::println("[${str::trim("none")}]")
+    io::println("[${str::trim("\u{0B}\u{0C}x\u{0C}")}]")
+    io::println("[${str::trim("\u{A0}x\u{A0}")}]")
+    io::println("${str::split("a,b,,c", ",")}")
+    io::println("${str::split("abc", ",")}")
+    io::println("${len(str::split("", ","))}")
+    io::println("${str::split("a::b::c", "::")}")
+    io::println("${str::split("olá mundo", " ")}")
+    io::println("${str::replace("a-b-c", "-", "+")}")
+    io::println("${str::replace("aaa", "a", "bb")}")
+    io::println("${str::replace("hello", "l", "")}")
+    io::println("${str::replace("abc", "z", "y")}")
+    io::println("${str::upper("hello, ação! ß ÿ × ÷ α")}")
+    io::println("${str::lower("HELLO, AÇÃO! Ž Ω")}")
+    io::println("${try str::repeat("ab", 3)}")
+    io::println("[${try str::repeat("ab", 0)}]")
+    io::println("[${try str::repeat("", 5)}]")
+    io::println("${str::split("olá", "")}")
+    io::println("${len(str::split("", ""))}")
+    io::println("${str::split("a,b", ",")}")
+    io::println("${str::replace("abc", "", "x")}")
     io::println("${repeat_reason(-1)}")
     io::println("${repeat_reason(2)}")
-    io::println("${"  a, b ,c  " |> string::trim() |> string::split(",")}")
+    io::println("${"  a, b ,c  " |> str::trim() |> str::split(",")}")
 end

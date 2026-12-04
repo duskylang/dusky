@@ -1,6 +1,6 @@
 import "std/serialization"
 import "std/json"
-import "std/string"
+import "std/str"
 import "std/buffer"
 import "std/array"
 import "std/task"
@@ -73,8 +73,8 @@ struct JsonReader
             end
             self.pos = self.pos + 1
         end
-        let text = string::slice(self.text, start, self.pos) catch "x"
-        let number = string::to_float(text) catch e then
+        let text = str::slice(self.text, start, self.pos) catch "x"
+        let number = str::to_float(text) catch e then
             return serialization::SerializationError.InvalidInput
         end
         return number
@@ -99,7 +99,7 @@ struct JsonReader
         for self.pos < buffer::len(self.data) and self.data[self.pos] != '"' do
             self.pos = self.pos + 1
         end
-        let text = string::slice(self.text, start, self.pos) catch ""
+        let text = str::slice(self.text, start, self.pos) catch ""
         self.pos = self.pos + 1
         return text
     end
@@ -324,7 +324,7 @@ struct JsonWriter
 end
 
 func text_of(writer: JsonWriter) -> string
-    return string::join(writer.parts)
+    return str::join(writer.parts)
 end
 
 schema Api(case = "snake")
@@ -407,7 +407,7 @@ func name_list[S: schema]() -> string
     for 0..serialization::field_count(plan) - 1: i do
         array::append(parts, serialization::field_name(plan, i))
     end
-    return string::join(parts, " ")
+    return str::join(parts, " ")
 end
 
 func json_error(text: string) -> ?json::JsonError

@@ -4,7 +4,7 @@ import "std/fs"
 import "std/http"
 import "std/io"
 import "std/net"
-import "std/string"
+import "std/str"
 import "std/task"
 import "std/url"
 import "std/time"
@@ -57,13 +57,13 @@ func route(req: http::Request) -> AppError!http::Response
                 end
                 return AppError.Broken
             end
-            return http::text("got ${string::len(body)}: $body")
+            return http::text("got ${str::len(body)}: $body")
         end
         "/upload-strict" then
             let body = try_text(req) catch e then
                 return AppError.Broken
             end
-            return http::text("${string::len(body)}")
+            return http::text("${str::len(body)}")
         end
         "/upload-bytes" then
             let data = req.bytes() catch e then
@@ -99,7 +99,7 @@ func start_strict(server: http::Server) -> Task[void]
     return spawn(func() -> void
         server.serve(func(req: http::Request) -> http::HttpError!http::Response
             let body = try req.text()
-            return http::text("${string::len(body)}")
+            return http::text("${str::len(body)}")
         end)
     end)
 end
@@ -126,7 +126,7 @@ func check_routing(base: string) -> !void
     assert(try hello.text() == "hello dusk lang")
     assert(hello.headers.get("content-type") == "text/plain; charset=utf-8")
     assert(hello.headers.get("content-length") == "15")
-    assert(string::ends_with(hello.headers.get("date") orelse "", " GMT"))
+    assert(str::ends_with(hello.headers.get("date") orelse "", " GMT"))
 
     let echo = try http::request("$base/echo?a=1", method = "PUT", headers = {"X-Trace": "t-1"})
     assert(try echo.text() == "PUT /echo?a=1 t-1")
@@ -249,34 +249,34 @@ end
 
 func check_raw(port: int) -> !void
     let malformed = try raw_exchange(port, "GARBAGE\r\n\r\n")
-    assert(string::starts_with(malformed, "HTTP/1.1 400 Bad Request\r\n"))
-    assert(string::contains(malformed, "Connection: close"))
+    assert(str::starts_with(malformed, "HTTP/1.1 400 Bad Request\r\n"))
+    assert(str::contains(malformed, "Connection: close"))
 
     let smuggled = try raw_exchange(port, "POST / HTTP/1.1\r\nContent-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n")
-    assert(string::starts_with(smuggled, "HTTP/1.1 400 "))
+    assert(str::starts_with(smuggled, "HTTP/1.1 400 "))
 
     let bad_path = try raw_exchange(port, "GET /%zz HTTP/1.1\r\nHost: x\r\n\r\n")
-    assert(string::starts_with(bad_path, "HTTP/1.1 400 "))
+    assert(str::starts_with(bad_path, "HTTP/1.1 400 "))
 
-    let huge = try raw_exchange(port, "GET / HTTP/1.1\r\nX-Big: ${string::repeat("a", 70000) catch ""}\r\n\r\n")
-    assert(string::starts_with(huge, "HTTP/1.1 431 Request Header Fields Too Large\r\n"))
+    let huge = try raw_exchange(port, "GET / HTTP/1.1\r\nX-Big: ${str::repeat("a", 70000) catch ""}\r\n\r\n")
+    assert(str::starts_with(huge, "HTTP/1.1 431 Request Header Fields Too Large\r\n"))
 
     let pipelined = try raw_exchange(port, "GET /?name=one HTTP/1.1\r\nHost: x\r\n\r\nGET /?name=two HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
-    let one = string::find(pipelined, "hello one") orelse -1
-    let two = string::find(pipelined, "hello two") orelse -1
+    let one = str::find(pipelined, "hello one") orelse -1
+    let two = str::find(pipelined, "hello two") orelse -1
     assert(one > 0)
     assert(two > one)
-    assert(string::count(pipelined, "HTTP/1.1 200 OK") == 2)
+    assert(str::count(pipelined, "HTTP/1.1 200 OK") == 2)
 
     let old = try raw_exchange(port, "GET /?name=old HTTP/1.0\r\n\r\n")
-    assert(string::starts_with(old, "HTTP/1.1 200 OK\r\n"))
-    assert(string::contains(old, "Connection: close"))
-    assert(string::ends_with(old, "hello old"))
+    assert(str::starts_with(old, "HTTP/1.1 200 OK\r\n"))
+    assert(str::contains(old, "Connection: close"))
+    assert(str::ends_with(old, "hello old"))
 
     let absolute = try raw_exchange(port, "GET http://example.com/?name=abs HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n")
-    assert(string::ends_with(absolute, "hello abs"))
+    assert(str::ends_with(absolute, "hello abs"))
     let star = try raw_exchange(port, "OPTIONS * HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
-    assert(string::ends_with(star, "star OPTIONS"))
+    assert(str::ends_with(star, "star OPTIONS"))
 end
 
 func check_bodies(base: string, port: int) -> !void
@@ -286,16 +286,16 @@ func check_bodies(base: string, port: int) -> !void
     assert(try bytes.text() == "bytes 6")
     let empty = try http::request("$base/upload", method = "POST")
     assert(try empty.text() == "got 0: ")
-    let big = string::repeat("x", 300000) catch ""
+    let big = str::repeat("x", 300000) catch ""
     let streamed = try http::request("$base/stream", method = "POST", body = @(text = big))
     assert(try streamed.text() == "streamed 300000")
 
     let chunked = try raw_exchange(port, "POST /upload HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n")
-    assert(string::ends_with(chunked, "got 11: hello world"))
+    assert(str::ends_with(chunked, "got 11: hello world"))
 
     let broken = try raw_exchange(port, "POST /upload HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\nhello\r\n0\r\n\r\n")
-    assert(string::starts_with(broken, "HTTP/1.1 400 Bad Request\r\n"))
-    assert(string::contains(broken, "Connection: close"))
+    assert(str::starts_with(broken, "HTTP/1.1 400 Bad Request\r\n"))
+    assert(str::contains(broken, "Connection: close"))
 
     let unread_small = try http::request("$base/peer", method = "POST", body = @(text = "small and ignored"))
     let after_small = try http::request("$base/peer")
@@ -312,9 +312,9 @@ func check_bodies(base: string, port: int) -> !void
     conn.close()
 
     let skipped = try raw_exchange(port, "POST /?name=nobody HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\nExpect: 100-continue\r\n\r\n")
-    assert(!string::contains(skipped, "100 Continue"))
-    assert(string::contains(skipped, "Connection: close"))
-    assert(string::ends_with(skipped, "hello nobody"))
+    assert(!str::contains(skipped, "100 Continue"))
+    assert(str::contains(skipped, "Connection: close"))
+    assert(str::ends_with(skipped, "hello nobody"))
 end
 
 func check_body_limits() -> !void
@@ -329,8 +329,8 @@ func check_body_limits() -> !void
     let partial = try net::tcp_connect("127.0.0.1", server.port())
     try partial.write("POST /upload?custom=1 HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n0123456789abc")
     let partial_answer = try partial.read_all(timeout = time::seconds(3))
-    assert(string::starts_with(partial_answer, "HTTP/1.1 400 Bad Request\r\n"))
-    assert(string::contains(partial_answer, "Connection: close"))
+    assert(str::starts_with(partial_answer, "HTTP/1.1 400 Bad Request\r\n"))
+    assert(str::contains(partial_answer, "Connection: close"))
     partial.close()
     server.close()
     await(running)
@@ -355,7 +355,7 @@ func check_timeouts() -> !void
     let slow = try net::tcp_connect("127.0.0.1", port)
     try slow.write("GET / HTTP/1.1\r\n")
     let slow_answer = try slow.read_all(timeout = time::seconds(3))
-    assert(string::starts_with(slow_answer, "HTTP/1.1 408 Request Timeout\r\n"))
+    assert(str::starts_with(slow_answer, "HTTP/1.1 408 Request Timeout\r\n"))
     slow.close()
 
     let silent = try net::tcp_connect("127.0.0.1", port)
@@ -365,8 +365,8 @@ func check_timeouts() -> !void
     let idle = try net::tcp_connect("127.0.0.1", port)
     try idle.write("GET /?name=idle HTTP/1.1\r\nHost: x\r\n\r\n")
     let idle_answer = try idle.read_all(timeout = time::seconds(3))
-    assert(string::ends_with(idle_answer, "hello idle"))
-    assert(!string::contains(idle_answer, "Connection: close"))
+    assert(str::ends_with(idle_answer, "hello idle"))
+    assert(!str::contains(idle_answer, "Connection: close"))
     idle.close()
 
     server.close()
@@ -406,21 +406,21 @@ func check_body_timeout() -> !void
     let stalled = try net::tcp_connect("127.0.0.1", port)
     try stalled.write("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nabc")
     let stalled_answer = try stalled.read_all(timeout = time::seconds(3))
-    assert(string::starts_with(stalled_answer, "HTTP/1.1 408 Request Timeout\r\n"))
-    assert(string::contains(stalled_answer, "Connection: close"))
+    assert(str::starts_with(stalled_answer, "HTTP/1.1 408 Request Timeout\r\n"))
+    assert(str::contains(stalled_answer, "Connection: close"))
     assert((time::monotonic_ns() - started) // 1000000 < 2000)
     stalled.close()
 
     let trickled = try net::tcp_connect("127.0.0.1", port)
     try trickled.write("POST /pieces HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nabc")
     let trickled_answer = try trickled.read_all(timeout = time::seconds(3))
-    assert(string::starts_with(trickled_answer, "HTTP/1.1 408 Request Timeout\r\n"))
-    assert(string::ends_with(trickled_answer, "pieces 3 timed out"))
+    assert(str::starts_with(trickled_answer, "HTTP/1.1 408 Request Timeout\r\n"))
+    assert(str::ends_with(trickled_answer, "pieces 3 timed out"))
     trickled.close()
 
     let complete = try net::tcp_connect("127.0.0.1", port)
     try complete.write("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nConnection: close\r\n\r\nxyz")
-    assert(string::ends_with(try complete.read_all(timeout = time::seconds(3)), "xyz"))
+    assert(str::ends_with(try complete.read_all(timeout = time::seconds(3)), "xyz"))
     complete.close()
 
     server.close()
@@ -497,7 +497,7 @@ func check_https() -> !void
     end
     assert(untrusted == http::HttpError.UntrustedCertificate)
     let plain = try raw_exchange(server.port(), "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
-    assert(!string::contains(plain, "HTTP/1.1 200"))
+    assert(!str::contains(plain, "HTTP/1.1 200"))
     let still = try http::request("$base/?name=again", ca = ca)
     assert(try still.text() == "hello again")
     server.close()

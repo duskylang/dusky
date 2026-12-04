@@ -1,5 +1,5 @@
-import "std/string"
+import "std/str"
 
 func main() -> void
-    spawn(func() -> return try string::to_int("x"))
+    spawn(func() -> return try str::to_int("x"))
 end

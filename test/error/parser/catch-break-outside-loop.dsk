@@ -1,5 +1,5 @@
-import "std/string"
+import "std/str"
 
 func main() -> void
-    let n = string::to_int("1") catch break
+    let n = str::to_int("1") catch break
 end

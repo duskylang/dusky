@@ -1,6 +1,6 @@
 import "std/task"
 import "std/array": len, append
-import "std/string"
+import "std/str"
 import "std/io"
 import "std/time"
 
@@ -17,7 +17,7 @@ func fetch(id: int) -> FetchError!string
 end
 
 func join(parts: []string) -> string
-    return string::join(parts, ",")
+    return str::join(parts, ",")
 end
 
 func fetch_both(a: int, b: int) -> FetchError!string

@@ -1,6 +1,6 @@
 import "std/compression"
 import "std/buffer"
-import "std/string"
+import "std/str"
 import "std/array"
 import "std/fs"
 
@@ -214,7 +214,7 @@ func main() -> !void
     for 0..199: i do
         let mut compressor = many[i]
         let part = try compressor.write_bytes(buffer::from_string(" more"))
-        let filler = try string::repeat("x", 3000)
+        let filler = try str::repeat("x", 3000)
         let ending = try compressor.finish()
         let packed = try joined([first_parts[i], part, ending])
         assert(same_bytes(try compression::decompress(packed, formats[i % 3]), buffer::from_string("stream ${i} more")))

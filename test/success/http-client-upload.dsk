@@ -3,7 +3,7 @@ import "std/fs"
 import "std/http"
 import "std/io"
 import "std/net"
-import "std/string"
+import "std/str"
 
 struct Calls
     count: int = 0
@@ -14,7 +14,7 @@ func describe(req: http::Request) -> !http::Response
     let chunked = req.headers.get("transfer-encoding") orelse "-"
     let expect = req.headers.get("expect") orelse "-"
     let body = try req.text()
-    return http::text("$length|$chunked|$expect|${string::len(body)}|$body")
+    return http::text("$length|$chunked|$expect|${str::len(body)}|$body")
 end
 
 func route(req: http::Request) -> !http::Response
@@ -37,7 +37,7 @@ func route(req: http::Request) -> !http::Response
 end
 
 func parts_of(answer: http::Response) -> ![]string
-    return string::split(try answer.text(), "|", limit = 5)
+    return str::split(try answer.text(), "|", limit = 5)
 end
 
 func upload_error(base: string, length: int, words: []string) -> ?http::HttpError
@@ -75,8 +75,8 @@ func silent_server(listener: net::TcpListener) -> Task[string]
             if text == "" then
                 break
             end
-            if string::starts_with(string::lower(text), "content-length: ") then
-                length = string::to_int(string::slice(text, 16, string::len(text)) catch "0") catch 0
+            if str::starts_with(str::lower(text), "content-length: ") then
+                length = str::to_int(str::slice(text, 16, str::len(text)) catch "0") catch 0
             end
         end
         let body = conn.read_exact(length) catch e then
@@ -86,7 +86,7 @@ func silent_server(listener: net::TcpListener) -> Task[string]
         end
         conn.close()
         if body: data then
-            return string::from_bytes(data) catch ""
+            return str::from_bytes(data) catch ""
         end
         return ""
     end)
@@ -119,7 +119,7 @@ func main() -> !void
     end, length = try file.size())))
     try file.close()
     let sized_parts = try parts_of(sized)
-    assert(sized_parts[0] == "${string::len(sample)}")
+    assert(sized_parts[0] == "${str::len(sample)}")
     assert(sized_parts[1] == "-")
     assert(sized_parts[4] == sample)
 
@@ -149,7 +149,7 @@ func main() -> !void
     assert(changed_parts[3] == "0")
     assert(changed_parts[2] == "-")
 
-    let big = string::repeat("x", 1048576) catch ""
+    let big = str::repeat("x", 1048576) catch ""
     let big_answer = try http::request("$base/echo", method = "POST", body = @(text = big))
     let big_parts = try parts_of(big_answer)
     assert(big_parts[2] == "100-continue")

@@ -1,38 +1,38 @@
-import "std/string"
+import "std/str"
 import "std/math"
 import "std/buffer"
 
 func from_byte_or(value: byte, fallback: string) -> string
-    return string::from_byte(value) catch e then
-        assert(e == string::StringError.InvalidUtf8)
+    return str::from_byte(value) catch e then
+        assert(e == str::StringError.InvalidUtf8)
         return fallback
     end
 end
 
 func to_bool_or(text: string) -> ?bool
-    return string::to_bool(text) catch e then
+    return str::to_bool(text) catch e then
         assert(e == ConversionError.Invalid)
         return null
     end
 end
 
 func main() -> !void
-    assert(try string::from_byte('A') == "A")
-    assert(try string::from_byte(0) == "\u{0}")
-    assert(try string::from_byte(127) == "\u{7f}")
+    assert(try str::from_byte('A') == "A")
+    assert(try str::from_byte(0) == "\u{0}")
+    assert(try str::from_byte(127) == "\u{7f}")
     assert(from_byte_or(128, "bad") == "bad")
     assert(from_byte_or(255, "bad") == "bad")
     let text = "hi!"
     let mut rebuilt = ""
     let mut i = 0
-    for i < string::len(text) do
-        rebuilt = "$rebuilt${try string::from_byte(string::byte_at(text, i) orelse 0)}"
+    for i < str::len(text) do
+        rebuilt = "$rebuilt${try str::from_byte(str::byte_at(text, i) orelse 0)}"
         i = i + 1
     end
     assert(rebuilt == text)
 
-    assert(try string::to_bool("true"))
-    assert(try string::to_bool("false") == false)
+    assert(try str::to_bool("true"))
+    assert(try str::to_bool("false") == false)
     for ["", "True", "TRUE", "1", "0", "t", " true", "false ", "yes"]: t do
         assert(to_bool_or(t) == null)
     end

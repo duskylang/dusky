@@ -91,7 +91,7 @@ pub const CompileErrorReporter = struct {
     }
 
     pub fn stdNeedsModule(self: *Self, loc: Loc) CompileError {
-        self.log("'std' is the standard library, not a module: import one of its modules, like \"std/string\"", loc);
+        self.log("'std' is the standard library, not a module: import one of its modules, like \"std/str\"", loc);
         return CompileError.ParserError;
     }
 
@@ -180,7 +180,7 @@ pub const CompileErrorReporter = struct {
     }
 
     pub fn stringIndexing(self: *Self, loc: Loc) CompileError {
-        self.log("Strings can't be indexed: use string::byte_at(s, i) or string::char_at(s, i) from std/string", loc);
+        self.log("Strings can't be indexed: use str::byte_at(s, i) or str::char_at(s, i) from std/str", loc);
         return error.InvalidIndexing;
     }
 

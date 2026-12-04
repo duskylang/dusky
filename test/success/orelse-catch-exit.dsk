@@ -1,5 +1,5 @@
 import "std/array": len, append
-import "std/string"
+import "std/str"
 
 error LookupError
     Missing
@@ -53,14 +53,14 @@ func add(a: int, b: int) -> int
 end
 
 func parse_or_zero(text: string) -> int
-    let n = string::to_int(text) catch return 0
+    let n = str::to_int(text) catch return 0
     return n
 end
 
 func parse_all(texts: []string) -> int
     let mut total = 0
     for texts: text do
-        total = total + (string::to_int(text) catch continue)
+        total = total + (str::to_int(text) catch continue)
     end
     return total
 end
@@ -68,14 +68,14 @@ end
 func parse_until_bad(texts: []string) -> int
     let mut total = 0
     for texts: text do
-        let n = string::to_int(text) catch break
+        let n = str::to_int(text) catch break
         total = total + n
     end
     return total
 end
 
 func parse_or_fail(text: string) -> LookupError!int
-    return string::to_int(text) catch return LookupError.Missing
+    return str::to_int(text) catch return LookupError.Missing
 end
 
 func keep_present(value: ?string, mut log: []string) -> void

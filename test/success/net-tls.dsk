@@ -1,7 +1,7 @@
 import "std/io"
 import "std/net"
 import "std/fs"
-import "std/string"
+import "std/str"
 import "std/buffer"
 import "std/task"
 import "std/time"
@@ -101,7 +101,7 @@ func main() -> !void
     assert(!(try await(plain_accept)))
     plain_listener.close()
 
-    let big = try string::repeat("0123456789abcdef", 200000)
+    let big = try str::repeat("0123456789abcdef", 200000)
     let big_server = spawn(func() -> io::IoError!int
         let conn = try listener.accept()
         task::sleep(time::milliseconds(20))

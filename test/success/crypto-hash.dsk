@@ -1,7 +1,7 @@
 import "std/buffer"
 import "std/crypto"
 import "std/encoding"
-import "std/string"
+import "std/str"
 
 func hex_hash(data: string, algorithm: crypto::Hash) -> string
     return encoding::to_hex(crypto::hash(data, algorithm))

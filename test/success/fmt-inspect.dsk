@@ -1,6 +1,6 @@
 import "std/array": append
 import "std/fmt"
-import "std/string"
+import "std/str"
 import "std/buffer"
 
 enum Color
@@ -61,13 +61,13 @@ func main() -> void
     assert(fmt::inspect(numbers, max_items = 3) == "[0, 1, 2, ... 997 more items]")
     assert(fmt::inspect(numbers, max_items = 0) == "[... 1000 more items]")
     let shortened = fmt::inspect(numbers)
-    assert(string::starts_with(shortened, "[\n    0, 1, 2, 3,"))
-    assert(string::ends_with(shortened, "97, 98, 99,\n    ... 900 more items\n]"))
-    for string::split(shortened, "\n"): line do
-        assert(string::char_count(line) <= 80)
+    assert(str::starts_with(shortened, "[\n    0, 1, 2, 3,"))
+    assert(str::ends_with(shortened, "97, 98, 99,\n    ... 900 more items\n]"))
+    for str::split(shortened, "\n"): line do
+        assert(str::char_count(line) <= 80)
     end
     let everything = fmt::inspect(numbers, max_items = -1)
-    assert(string::ends_with(everything, "998, 999,\n]"))
+    assert(str::ends_with(everything, "998, 999,\n]"))
 
     let counts = {"a": 1, "b": 2, "c": 3}
     assert(fmt::inspect(counts, max_items = 1) == "{\"a\": 1, ... 2 more entries}")

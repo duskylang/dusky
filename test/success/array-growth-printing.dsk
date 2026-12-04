@@ -1,5 +1,5 @@
 import "std/array": len, append
-import "std/string"
+import "std/str"
 import "std/io"
 
 func main() -> void
@@ -10,14 +10,14 @@ func main() -> void
     io::println("${numbers}")
     io::println("${numbers}")
 
-    let mut parts = string::split("a", ",")
+    let mut parts = str::split("a", ",")
     for 0..20: i do
         append(parts, "x")
     end
     assert(len(parts) == 22)
     assert(parts[0] == "a")
     assert(parts[21] == "x")
-    let mut short = string::split("a", ",")
+    let mut short = str::split("a", ",")
     append(short, "b")
     append(short, "c")
     io::println("${short}")

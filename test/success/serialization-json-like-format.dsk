@@ -1,5 +1,5 @@
 import "std/serialization"
-import "std/string"
+import "std/str"
 import "std/buffer"
 import "std/array"
 import "std/task"
@@ -73,8 +73,8 @@ struct JsonReader
             end
             self.pos = self.pos + 1
         end
-        let text = string::slice(self.text, start, self.pos) catch "x"
-        let number = string::to_float(text) catch e then
+        let text = str::slice(self.text, start, self.pos) catch "x"
+        let number = str::to_float(text) catch e then
             return serialization::SerializationError.InvalidInput
         end
         return number
@@ -99,7 +99,7 @@ struct JsonReader
         for self.pos < buffer::len(self.data) and self.data[self.pos] != '"' do
             self.pos = self.pos + 1
         end
-        let text = string::slice(self.text, start, self.pos) catch ""
+        let text = str::slice(self.text, start, self.pos) catch ""
         self.pos = self.pos + 1
         return text
     end
@@ -296,7 +296,7 @@ end
 func encode_user(user: User) -> serialization::SerializationError!string
     let mut writer = JsonWriter()
     try serialization::encode(user, writer)
-    return string::join(writer.parts)
+    return str::join(writer.parts)
 end
 
 func main() -> !void
@@ -338,14 +338,14 @@ func main() -> !void
     let tree: Node = try serialization::decode(tree_reader)
     let mut tree_writer = JsonWriter()
     try serialization::encode(tree, tree_writer)
-    assert(string::join(tree_writer.parts) == "{\"value\":1,\"next\":{\"value\":2,\"next\":{\"value\":3,\"next\":null,\"children\":[]},\"children\":[]},\"children\":[{\"value\":4,\"next\":null,\"children\":[{\"value\":5,\"next\":null,\"children\":[]}]}]}")
+    assert(str::join(tree_writer.parts) == "{\"value\":1,\"next\":{\"value\":2,\"next\":{\"value\":3,\"next\":null,\"children\":[]},\"children\":[]},\"children\":[{\"value\":4,\"next\":null,\"children\":[{\"value\":5,\"next\":null,\"children\":[]}]}]}")
 
-    let long_name = try string::repeat("x", 5000)
+    let long_name = try str::repeat("x", 5000)
     let big = "{\"id\": 3, \"name\": \"${long_name}\", \"score\": 1, \"is_active\": true, \"email\": \"${long_name}\", \"address\": {\"city\": \"${long_name}\", \"zip\": \"z\"}, \"friends\": [{\"city\": \"a\", \"zip\": \"b\"}, {\"city\": \"c\", \"zip\": null}], \"created\": 1}"
     let mut total = 0
     for 0..1999: i do
         let decoded = try decode_user(big)
-        total = total + string::len(decoded.name) + string::len(decoded.address.city) + array::len(decoded.friends)
+        total = total + str::len(decoded.name) + str::len(decoded.address.city) + array::len(decoded.friends)
     end
     assert(total == 2000 * 10002)
 end

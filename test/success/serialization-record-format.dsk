@@ -1,5 +1,5 @@
 import "std/serialization"
-import "std/string"
+import "std/str"
 import "std/buffer"
 import "std/array"
 
@@ -39,13 +39,13 @@ struct RecordReader
         if self.pos == start then
             return serialization::SerializationError.InvalidInput
         end
-        let text = string::slice(self.text, start, self.pos) catch ""
+        let text = str::slice(self.text, start, self.pos) catch ""
         return text
     end
 
     pub func read_int(mut self: @) -> serialization::SerializationError!int
         let text = try self.atom()
-        let number = string::to_int(text) catch e then
+        let number = str::to_int(text) catch e then
             return serialization::SerializationError.TypeMismatch
         end
         return number
@@ -53,7 +53,7 @@ struct RecordReader
 
     pub func read_float(mut self: @) -> serialization::SerializationError!float
         let text = try self.atom()
-        let number = string::to_float(text) catch e then
+        let number = str::to_float(text) catch e then
             return serialization::SerializationError.TypeMismatch
         end
         return number
@@ -207,7 +207,7 @@ end
 func to_record[T](value: T) -> serialization::SerializationError!string
     let mut writer = RecordWriter()
     try serialization::encode(value, writer)
-    return string::join(writer.parts)
+    return str::join(writer.parts)
 end
 
 enum Role

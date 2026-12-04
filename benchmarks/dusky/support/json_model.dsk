@@ -1,5 +1,5 @@
 import "std/array"
-import "std/string"
+import "std/str"
 
 pub struct Profile
     city: string
@@ -23,5 +23,5 @@ pub func bulk_text() -> string
     for 0..255: i do
         array::append(rows, record_text)
     end
-    return "[${string::join(rows, ",")}]"
+    return "[${str::join(rows, ",")}]"
 end

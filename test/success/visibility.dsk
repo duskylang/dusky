@@ -1,6 +1,6 @@
 import "std/array": len, append, remove
 import "std/json"
-import "std/string"
+import "std/str"
 
 let LIMIT = 3
 pub let VERSION = "1"
@@ -75,7 +75,7 @@ func describe[T: Named](item: T) -> string
 end
 
 pub func parse(text: string) -> ParseError!int
-    if string::len(text) == 0 then
+    if str::len(text) == 0 then
         return ParseError.Empty
     end
     return 1

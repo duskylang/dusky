@@ -1,0 +1,53 @@
+func main() -> !void
+    let manifest = try fs::read("build.zig.zon")
+    let pins = try read_pins(manifest)
+    assert(map::has(pins, "mbedtls"))
+    let mut is_rejected = false
+    read_pins(str::replace(manifest, ".libuv =", ".unclassified =")) catch err then
+        is_rejected = true
+    end
+    assert(is_rejected)
+    let header = "#define TF_PSA_CRYPTO_VERSION_MAJOR  1\n#define TF_PSA_CRYPTO_VERSION_MINOR  2\n#define TF_PSA_CRYPTO_VERSION_PATCH  3\n"
+    assert((try crypto_version(header)) == "1.2.3")
+
+    let span = ProductRange(true, "cpe:2.3:a:arm:mbed_tls:*:*:*:*:*:*:*:*", versionStartIncluding = "4.1.0", versionEndExcluding = "4.1.2")
+    assert(!(try matches_product(span, "arm:mbed_tls", "4.0.9")))
+    assert(try matches_product(span, "arm:mbed_tls", "4.1.1"))
+    assert(!(try matches_product(span, "arm:mbed_tls", "4.1.2")))
+    assert(!(try matches_product(span, "arm:mbed_tls", "4.2.0")))
+
+    try decode_osv_page("{}")
+    is_rejected = false
+    decode_osv_page("{\"error\":\"unavailable\"}") catch err then
+        is_rejected = true
+    end
+    assert(is_rejected)
+
+    let cve = "CVE-2026-12345"
+    let hints = Evidence(releases = ["1.0.1", "1.0.2", "1.0.10"])
+    let evidence = {cve: hints}
+    let mut lib = Library("libuv", "libuv/libuv", "v", ["libuv:libuv"], "1.0.0")
+    lib.evidence_cache["1.0.2"] = copy(evidence)
+    lib.evidence_cache["1.0.10"] = {}
+    try select_fixes(lib, evidence, ["1.0.10", "1.0.2"])
+    assert(lib.affected[cve] == "1.0.10")
+
+    let mut changes: []Change = []
+    try plan_changes(lib, "", [], changes)
+    assert(array::len(changes) == 1 and changes[0].method == "POST")
+    let created = try json::decode[map[string, string]](changes[0].payload)
+    let issue = Issue(1, Author("github-actions[bot]"), created["body"])
+    changes = []
+    try plan_changes(lib, "", [issue], changes)
+    assert(array::len(changes) == 0)
+    lib.affected[cve] = ""
+    try plan_changes(lib, "", [], changes)
+    assert(array::len(changes) == 0)
+    map::remove(lib.affected, cve)
+    lib.version = "1.0.10"
+    try plan_changes(lib, "", [issue], changes)
+    assert(array::len(changes) == 1 and changes[0].method == "PATCH")
+    let closed = try json::decode[map[string, string]](changes[0].payload)
+    assert(closed["state"] == "closed")
+    assert(str::contains(closed["body"] orelse "", "1.0.10"))
+end

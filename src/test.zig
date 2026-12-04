@@ -21,6 +21,19 @@ fn runCaseOutput(src_file: []const u8, expected: []const u8) !void {
     try testing.expectEqualStrings(expected, output.written());
 }
 
+test "vendor security: dependency pins, advisory ranges and issue lifecycle" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    const cwd = std.Io.Dir.cwd();
+    const checker = try cwd.readFileAlloc(testing.io, "tools/vendor_security.dsk", allocator, .unlimited);
+    const cases = try cwd.readFileAlloc(testing.io, "test/vendor-security.dsk", allocator, .unlimited);
+    const library = try std.mem.replaceOwned(u8, allocator, checker, "func main()", "func audit_main()");
+    const source = try std.mem.concat(allocator, u8, &.{ library, cases });
+    var dusky = Dusky{ .allocator = allocator, .io = testing.io };
+    try dusky.compileAndRun(source);
+}
+
 test "gc: else branches do not retain roots from the skipped then branch" {
     try runCase("gc-if-branches.dsk");
 }

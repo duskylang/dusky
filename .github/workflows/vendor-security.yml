@@ -27,7 +27,32 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: python3 -m unittest discover -s test -p test_vendor_security.py
-      - run: python3 tools/vendor_security.py ${{ inputs.dry_run && '--dry-run' || '' }}
+      - name: Check out the released runtime
+        uses: actions/checkout@v4
+        with:
+          ref: release
+          path: release-runtime
+          persist-credentials: false
+      - name: Read the release toolchain version
+        id: toolchain
+        working-directory: release-runtime
+        run: |
+          version=$(sed -nE 's/^ *\.minimum_zig_version = "([^"]+)",$/\1/p' build.zig.zon)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
+        with:
+          version: ${{ steps.toolchain.outputs.version }}
+      - name: Build the release runtime
+        working-directory: release-runtime
+        run: zig build -Doptimize=ReleaseFast
+      - name: Test the vendor checker
+        run: |
+          test_script="$RUNNER_TEMP/vendor-security-test.dsk"
+          sed 's/^func main()/func audit_main()/' tools/vendor_security.dsk > "$test_script"
+          cat test/vendor-security.dsk >> "$test_script"
+          release-runtime/zig-out/bin/dusky "$test_script"
+      - name: Audit vendor pins
+        run: release-runtime/zig-out/bin/dusky tools/vendor_security.dsk ${{ inputs.dry_run && '--dry-run' || '' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}

@@ -1,0 +1,588 @@
+import "std/array"
+import "std/fs"
+import "std/http"
+import "std/io"
+import "std/json"
+import "std/map"
+import "std/os"
+import "std/string" as str
+import "std/task"
+import "std/time"
+
+let GITHUB = "https://api.github.com/repos/"
+let OSV = "https://api.osv.dev/v1/query"
+let NVD = "https://services.nvd.nist.gov/rest/json/cves/2.0"
+
+error AuditError
+    InvalidManifest
+    InvalidResponse
+    InvalidVersion
+    RequestFailed
+    InvalidArguments
+end
+
+struct Library
+    name: string
+    repo: string
+    prefix: string
+    products: []string
+    version: string = ""
+    affected: map[string, string] = {}
+    evidence_cache: map[string, map[string, Evidence]] = {}
+end
+
+struct Evidence
+    releases: []string = []
+    commits: []string = []
+end
+
+func main() -> !void
+    let args = try os::args()
+    let is_dry_run = array::contains(args, "--dry-run")
+    if array::len(args) > 0 and !(array::len(args) == 1 and is_dry_run) then
+        return AuditError.InvalidArguments
+    end
+    audit(is_dry_run) catch err then
+        try report("Vendor audit incomplete. See the failed step for details.")
+        return err
+    end
+end
+
+func audit(is_dry_run: bool) -> !void
+    let mut libraries = try read_pins(try fs::read("build.zig.zon"))
+    let mbedtls_version = libraries["mbedtls"]?.version orelse ""
+    let header = try request("https://raw.githubusercontent.com/duskylang/mbedtls/v${mbedtls_version}-dusk/tf-psa-crypto/include/tf-psa-crypto/build_info.h")
+    libraries["tf-psa-crypto"] = Library("tf-psa-crypto", "Mbed-TLS/TF-PSA-Crypto", "tf-psa-crypto-", ["trustedfirmware:tf-psa-crypto"], try crypto_version(header))
+    try report("timezone_data is a data bundle excluded from this library audit.")
+    for libraries: mut lib do
+        try report("Checking ${lib.repo} ${lib.version}")
+        try scan(lib)
+    end
+    let repo = (try os::env("GITHUB_REPOSITORY")) orelse "duskylang/dusky"
+    let url = "${GITHUB}$repo/issues"
+    let issues = try github_pages[Issue](url, "&state=open")
+    let mut changes: []Change = []
+    for libraries: lib do
+        try plan_changes(lib, mbedtls_version, issues, changes)
+    end
+    for changes: change do
+        try report("${change.method} $url${change.path} — ${change.summary}")
+        if !is_dry_run then
+            try request("$url${change.path}", change.method, change.payload)
+        end
+    end
+end
+
+func read_pins(manifest: string) -> !map[string, Library]
+    let catalog = [
+        Library("libuv", "libuv/libuv", "v", ["libuv:libuv"]),
+        Library("mbedtls", "Mbed-TLS/mbedtls", "mbedtls-", ["trustedfirmware:mbed_tls", "arm:mbed_tls"]),
+        Library("llhttp", "nodejs/llhttp", "v", ["llhttp:llhttp"]),
+        Library("zlib_ng", "zlib-ng/zlib-ng", "", ["zlib-ng:zlib-ng"]),
+        Library("sqlite", "sqlite/sqlite", "version-", ["sqlite:sqlite"])
+    ]
+    let mut pins: map[string, Library] = {}
+    let section = str::split(manifest, ".dependencies = .{", 2)
+    if array::len(section) != 2 then
+        return AuditError.InvalidManifest
+    end
+    let mut name = ""
+    for str::split(section[1], "\n"): raw do
+        let line = str::trim(raw)
+        if line == "" then
+            continue
+        end
+        if line == "}," then
+            if name == "" then
+                if !map::has(pins, "mbedtls") then
+                    return AuditError.InvalidManifest
+                end
+                return pins
+            end
+            if name != "timezone_data" and !map::has(pins, name) then
+                return AuditError.InvalidManifest
+            end
+            name = ""
+        elif name == "" then
+            if !str::starts_with(line, ".") or !str::ends_with(line, " = .{") then
+                return AuditError.InvalidManifest
+            end
+            name = try str::slice(line, 1, str::len(line) - 5)
+            if map::has(pins, name) then
+                return AuditError.InvalidManifest
+            end
+        elif str::starts_with(line, ".url") and name != "timezone_data" then
+            let fork = str::replace(name, "_", "-")
+            let prefix = ".url = \"https://github.com/duskylang/$fork/archive/refs/tags/v"
+            let suffix = "-dusk.tar.gz\","
+            if !str::starts_with(line, prefix) or !str::ends_with(line, suffix) then
+                io::eprintln("Unrecognized dependency $name")
+                return AuditError.InvalidManifest
+            end
+            for catalog: entry do
+                if entry.name == name then
+                    let mut lib = copy(entry)
+                    lib.version = try str::slice(line, str::len(prefix), str::len(line) - str::len(suffix))
+                    if !is_version(lib.version) then
+                        return AuditError.InvalidVersion
+                    end
+                    pins[name] = lib
+                    break
+                end
+            end
+        end
+    end
+    return AuditError.InvalidManifest
+end
+
+func crypto_version(header: string) -> !string
+    let mut parts: []string = []
+    for ["MAJOR", "MINOR", "PATCH"]: part do
+        let prefix = "#define TF_PSA_CRYPTO_VERSION_$part "
+        for str::split(header, "\n"): line do
+            if str::starts_with(line, prefix) then
+                array::append(parts, str::trim(try str::slice(line, str::len(prefix), str::len(line))))
+                break
+            end
+        end
+    end
+    let version = str::join(parts, ".")
+    if !is_version(version) then
+        return AuditError.InvalidVersion
+    end
+    return version
+end
+
+func scan(mut lib: Library) -> !void
+    let evidence = try advisory_evidence(lib, lib.version)
+    if map::len(evidence) == 0 then
+        return
+    end
+    let mut releases: []string = []
+    for (try github_pages[Tag]("${GITHUB}${lib.repo}/tags", "")): tag do
+        if str::starts_with(tag.name, lib.prefix) then
+            let version = try str::slice(tag.name, str::len(lib.prefix), str::len(tag.name))
+            if is_version(version) then
+                array::append(releases, version)
+            end
+        end
+    end
+    if array::len(releases) == 0 then
+        return AuditError.InvalidResponse
+    end
+    try select_fixes(lib, evidence, releases)
+end
+
+func select_fixes(mut lib: Library, evidence: map[string, Evidence], mut releases: []string) -> !void
+    array::sort_by(releases, earlier_version)
+    for evidence: hints, cve do
+        lib.affected[cve] = ""
+        for releases: release do
+            if !earlier_version(lib.version, release) then
+                continue
+            end
+            let mut is_fixed = array::contains(hints.releases, release)
+            if !is_fixed then
+                for hints.commits: commit do
+                    if try contains_fix(lib, release, commit) then
+                        is_fixed = true
+                        break
+                    end
+                end
+            end
+            if is_fixed then
+                let affected = try advisory_evidence(lib, release)
+                if !map::has(affected, cve) then
+                    lib.affected[cve] = release
+                    break
+                end
+            end
+        end
+        if lib.affected[cve] == "" then
+            try report("$cve affects ${lib.repo} ${lib.version}. Fixed release needs verification.")
+        end
+    end
+end
+
+struct Tag
+    name: string
+end
+
+func advisory_evidence(mut lib: Library, version: string) -> !map[string, Evidence]
+    if lib.evidence_cache[version]: cached then
+        return cached
+    end
+    let tag = "${lib.prefix}$version"
+    let reference = try json::decode[Reference](try request("${GITHUB}${lib.repo}/git/ref/tags/$tag"))
+    if reference.ref != "refs/tags/$tag" then
+        return AuditError.InvalidResponse
+    end
+    let mut evidence: map[string, Evidence] = {}
+    try osv_evidence(lib, tag, evidence)
+    for lib.products: product do
+        try nvd_evidence(product, version, evidence)
+    end
+    lib.evidence_cache[version] = evidence
+    return evidence
+end
+
+struct Reference
+    ref: string
+end
+
+struct OsvPage
+    vulns: ?[]Advisory = null
+    next_page_token: string = ""
+end
+
+struct Advisory
+    id: string
+    aliases: []string = []
+    affected: []Affected = []
+end
+
+struct Affected
+    ranges: []Span = []
+end
+
+struct Span
+    type: string
+    repo: string = ""
+    events: []Event
+end
+
+struct Event
+    fixed: string = ""
+end
+
+func osv_evidence(lib: Library, tag: string, mut evidence: map[string, Evidence]) -> !void
+    let repo = "https://github.com/${lib.repo}"
+    let package = @(ecosystem = "GIT", name = "$repo.git")
+    let mut payload = try json::encode(@(package = package, version = tag))
+    for true do
+        let page = try decode_osv_page(try request(OSV, "POST", payload))
+        let advisories = page.vulns orelse []
+        for advisories: advisory do
+            let mut ids = copy(advisory.aliases)
+            array::append(ids, advisory.id)
+            for ids: cve do
+                if !is_cve(cve) then
+                    continue
+                end
+                let mut hints = evidence[cve] orelse Evidence()
+                for advisory.affected: affected do
+                    for affected.ranges: span do
+                        let upstream = str::lower(span.repo)
+                        if span.type == "GIT" and (upstream == str::lower(repo) or upstream == str::lower("$repo.git")) then
+                            for span.events: event do
+                                if event.fixed != "" then
+                                    array::append(hints.commits, event.fixed)
+                                end
+                            end
+                        end
+                    end
+                end
+                evidence[cve] = hints
+            end
+        end
+        if page.next_page_token == "" then
+            return
+        end
+        payload = try json::encode(@(package = package, version = tag, page_token = page.next_page_token))
+    end
+end
+
+func decode_osv_page(text: string) -> !OsvPage
+    let page = try json::decode[OsvPage](text)
+    if page.vulns == null and page.next_page_token == "" then
+        let fields = try json::decode[map[string, string]](text)
+        if map::len(fields) > 0 then
+            return AuditError.InvalidResponse
+        end
+    end
+    return page
+end
+
+struct NvdPage
+    startIndex: int
+    totalResults: int
+    vulnerabilities: []Record
+end
+
+struct Record
+    cve: NvdCve
+end
+
+struct NvdCve
+    id: string
+    configurations: []Configuration = []
+end
+
+struct Configuration
+    nodes: []Node
+end
+
+struct Node
+    cpeMatch: []ProductRange
+end
+
+struct ProductRange
+    vulnerable: bool
+    criteria: string
+    versionStartIncluding: ?string = null
+    versionStartExcluding: ?string = null
+    versionEndIncluding: ?string = null
+    versionEndExcluding: ?string = null
+end
+
+func nvd_evidence(product: string, version: string, mut evidence: map[string, Evidence]) -> !void
+    let mut start = 0
+    for true do
+        let page = try json::decode[NvdPage](try request("$NVD?virtualMatchString=cpe:2.3:a:$product:$version&startIndex=$start"))
+        if page.startIndex != start then
+            return AuditError.InvalidResponse
+        end
+        for page.vulnerabilities: record do
+            for record.cve.configurations: config do
+                for config.nodes: node do
+                    for node.cpeMatch: span do
+                        if try matches_product(span, product, version) then
+                            let id = record.cve.id
+                            let mut hints = evidence[id] orelse Evidence()
+                            if span.versionEndExcluding: fix then
+                                array::append(hints.releases, fix)
+                            end
+                            evidence[id] = hints
+                        end
+                    end
+                end
+            end
+        end
+        start = start + array::len(page.vulnerabilities)
+        if start >= page.totalResults then
+            return
+        end
+        if array::len(page.vulnerabilities) == 0 then
+            return AuditError.InvalidResponse
+        end
+    end
+end
+
+func matches_product(span: ProductRange, product: string, version: string) -> !bool
+    let fields = str::split(span.criteria, ":")
+    if array::len(fields) < 6 then
+        return AuditError.InvalidResponse
+    end
+    let is_product = span.vulnerable and "${fields[3]}:${fields[4]}" == product
+    if !is_product or (fields[5] != "*" and fields[5] != version) then
+        return false
+    end
+    for [span.versionStartIncluding, span.versionStartExcluding, span.versionEndIncluding, span.versionEndExcluding]: item, i do
+        if item: bound then
+            if !is_version(bound) then
+                return AuditError.InvalidVersion
+            end
+            if i == 0 and earlier_version(version, bound) then
+                return false
+            end
+            if i == 1 and !earlier_version(bound, version) then
+                return false
+            end
+            if i == 2 and earlier_version(bound, version) then
+                return false
+            end
+            if i == 3 and !earlier_version(version, bound) then
+                return false
+            end
+        end
+    end
+    return true
+end
+
+func is_version(value: string) -> bool
+    let parts = str::split(value, ".")
+    if array::len(parts) < 3 or array::len(parts) > 4 then
+        return false
+    end
+    for parts: part do
+        if !has_digits(part) then
+            return false
+        end
+        str::to_int(part) catch _ then
+            return false
+        end
+    end
+    return true
+end
+
+func has_digits(text: string) -> bool
+    for text: digit do
+        if digit < 48 or digit > 57 then
+            return false
+        end
+    end
+    return text != ""
+end
+
+func earlier_version(left: string, right: string) -> bool
+    let a = str::split(left, ".")
+    let b = str::split(right, ".")
+    for 0..4: i do
+        let mut x = 0
+        let mut y = 0
+        if i < array::len(a) then
+            x = str::to_int(a[i]) catch 0
+        end
+        if i < array::len(b) then
+            y = str::to_int(b[i]) catch 0
+        end
+        if x != y then
+            return x < y
+        end
+    end
+    return false
+end
+
+func contains_fix(lib: Library, version: string, fix: string) -> !bool
+    let result = try json::decode[Comparison](try request("${GITHUB}${lib.repo}/compare/$fix...${lib.prefix}$version?per_page=1"))
+    return result.status == "ahead" or result.status == "identical"
+end
+
+struct Comparison
+    status: string
+end
+
+struct Issue
+    number: int
+    user: Author
+    body: ?string = null
+    pull_request: ?PullRequest = null
+end
+
+struct Author
+    login: string
+end
+
+struct PullRequest
+    url: string
+end
+
+struct Change
+    method: string
+    path: string
+    summary: string
+    payload: string
+end
+
+func plan_changes(lib: Library, mbedtls_version: string, issues: []Issue, mut changes: []Change) -> !void
+    let mut existing: map[string, bool] = {}
+    let prefix = "<!-- dusky-vendor ${lib.name} "
+    for issues: issue do
+        if issue.pull_request != null or issue.user.login != "github-actions[bot]" then
+            continue
+        end
+        let body = issue.body orelse ""
+        let parts = str::split(body, prefix, 2)
+        if array::len(parts) < 2 then
+            continue
+        end
+        let tail = str::split(parts[1], " -->", 2)
+        let fields = str::split(tail[0], " fixed=")
+        if array::len(tail) != 2 or array::len(fields) != 2 then
+            continue
+        end
+        let cve = fields[0]
+        let fixed = fields[1]
+        if !is_cve(cve) or !is_version(fixed) then
+            continue
+        end
+        existing[cve] = true
+        if map::has(lib.affected, cve) then
+            continue
+        end
+        if fixed == lib.version or (try contains_fix(lib, lib.version, "${lib.prefix}$fixed")) then
+            let closed = try json::encode(@(state = "closed", body = "$body\n\nVerified fixed in Dusky's pin ${lib.version}."))
+            array::append(changes, Change("PATCH", "/${issue.number}", "close $cve", closed))
+        end
+    end
+    for lib.affected: fixed, cve do
+        if fixed == "" or map::has(existing, cve) then
+            continue
+        end
+        let title = "Update ${lib.repo} for $cve"
+        let mut body = "Dusky pins ${lib.repo} at ${lib.version}. The upstream fix is available in [$fixed](https://github.com/${lib.repo}/tree/${lib.prefix}$fixed).\n\n[$cve](https://www.cve.org/CVERecord?id=$cve)\n\n$prefix$cve fixed=$fixed -->"
+        if lib.name == "tf-psa-crypto" then
+            body = "$body\n\nUpdate the Mbed TLS fork (pinned at $mbedtls_version) to a release bundling the fix."
+        end
+        array::append(changes, Change("POST", "", title, try json::encode(@(title = title, body = body))))
+    end
+end
+
+func is_cve(text: string) -> bool
+    let parts = str::split(text, "-")
+    if array::len(parts) != 3 or parts[0] != "CVE" then
+        return false
+    end
+    return str::len(parts[1]) == 4 and str::len(parts[2]) >= 4 and has_digits(parts[1]) and has_digits(parts[2])
+end
+
+func github_pages[T](url: string, query: string) -> ![]T
+    let mut result: []T = []
+    let mut page = 1
+    for true do
+        let items = try json::decode[[]T](try request("$url?per_page=100&page=$page$query"))
+        for items: item do
+            array::append(result, copy(item))
+        end
+        if array::len(items) < 100 then
+            break
+        end
+        page = page + 1
+    end
+    return result
+end
+
+func request(url: string, method: string = "GET", payload: string = "") -> !string
+    let mut headers = {"User-Agent": "dusky-vendor-security"}
+    if str::starts_with(url, GITHUB) then
+        if (try os::env("GITHUB_TOKEN")): token then
+            headers["Authorization"] = "Bearer $token"
+        end
+    end
+    let mut body: ?http::Body = null
+    if payload != "" then
+        headers["Content-Type"] = "application/json"
+        body = http::Body(text = payload)
+    end
+    let can_retry = method == "GET" or url == OSV
+    for 0..3: attempt do
+        if str::starts_with(url, NVD) then
+            task::sleep(time::milliseconds(6100))
+        end
+        if attempt > 0 then
+            task::sleep(time::seconds(attempt))
+        end
+        let response = http::request(url, method = method, headers = headers, body = body, timeout = time::seconds(30), max_redirects = 0) catch err then
+            if can_retry and attempt < 2 then
+                continue
+            end
+            io::eprintln("$method $url failed: $err")
+            return err
+        end
+        if response.status >= 200 and response.status < 300 then
+            return try response.text()
+        end
+        if !(can_retry and array::contains([429, 500, 502, 503, 504], response.status) and attempt < 2) then
+            try report("$method $url returned HTTP ${response.status}")
+            return AuditError.RequestFailed
+        end
+    end
+    return AuditError.RequestFailed
+end
+
+func report(message: string) -> !void
+    io::println(message)
+    if (try os::env("GITHUB_STEP_SUMMARY")): path then
+        try fs::append(path, "- $message\n")
+    end
+end

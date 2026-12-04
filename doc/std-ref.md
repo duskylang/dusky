@@ -956,14 +956,14 @@ The module declares the error set `MathError` (`InvalidBounds`, `Empty`).
 
 ## std/io
 
-Writes text to the standard output (stdout) and the standard error output (stderr). The functions take a `string`: use [interpolation](language-ref.md#string-interpolation) for any other value.
+Writes text and values to the standard output (stdout) and the standard error output (stderr). Strings (and present `?string` values) print as is; any other value formats with `fmt::inspect`'s defaults (multi-line past 80 columns, `depth = 4`, `max_items = 100`, `max_string = 10000`, quoted nested strings, `<cycle>`).
 
 | Function | Returns | Description |
 | :------- | :------ | :---------- |
-| `print(text: string)` | `void` | Writes `text` to stdout. |
-| `println(text: string)` | `void` | Writes `text` and a newline to stdout. |
-| `eprint(text: string)` | `void` | Writes `text` to stderr. |
-| `eprintln(text: string)` | `void` | Writes `text` and a newline to stderr. |
+| `print[T](value: T)` | `void` | Writes `value` to stdout. |
+| `println[T](value: T)` | `void` | Writes `value` and a newline to stdout. |
+| `eprint[T](value: T)` | `void` | Writes `value` to stderr. |
+| `eprintln[T](value: T)` | `void` | Writes `value` and a newline to stderr. |
 
 ```nim
 import "std/io"
@@ -971,6 +971,7 @@ import "std/io"
 func main() -> void
     let scores = [10, 20]
     io::println("hello")
+    io::println(scores)               # [10, 20]
     io::println("scores: $scores")    # scores: [10, 20]
     io::print("no newline, ")
     io::println("then one")

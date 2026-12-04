@@ -16,10 +16,8 @@ pub error IoError
     Other
 end
 
-pub extern func print(text: string) -> void
-pub extern func println(text: string) -> void
-pub extern func eprint(text: string) -> void
-pub extern func eprintln(text: string) -> void
+extern func format_of[T]() -> int
+extern func write_value[T](fd: int, value: T, format_id: int, has_newline: bool) -> void
 extern func stdin_stream_id() -> int
 extern func stream_read_bytes(stream_id: int, max: int, timeout_ms: int) -> IoError!?buffer
 extern func stream_read_exact(stream_id: int, count: int, timeout_ms: int) -> IoError!?buffer
@@ -158,6 +156,22 @@ func timeout_ms(timeout: ?time::Duration) -> int
         return milliseconds
     end
     return -1
+end
+
+pub func print[T](value: T) -> void
+    write_value(1, value, format_of[T](), false)
+end
+
+pub func println[T](value: T) -> void
+    write_value(1, value, format_of[T](), true)
+end
+
+pub func eprint[T](value: T) -> void
+    write_value(2, value, format_of[T](), false)
+end
+
+pub func eprintln[T](value: T) -> void
+    write_value(2, value, format_of[T](), true)
 end
 
 pub func stdin() -> Stdin

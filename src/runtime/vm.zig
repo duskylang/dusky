@@ -890,7 +890,7 @@ pub const VM = struct {
         return self.stringFromScratch();
     }
 
-    fn releaseLargeScratch(self: *Self) void {
+    pub fn releaseLargeScratch(self: *Self) void {
         if (self.scratch.writer.buffer.len <= MAX_RETAINED_SCRATCH_BYTES) return;
         self.scratch.deinit();
         self.scratch = .init(std.heap.page_allocator);

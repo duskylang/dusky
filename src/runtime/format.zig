@@ -13,11 +13,19 @@ pub const Options = struct {
     max_items: ?usize = null,
     max_string: ?usize = null,
     is_inspect: bool = false,
+    should_quote_top_string: bool = false,
+};
+
+pub const inspect_defaults = Options{
+    .depth = 4,
+    .max_items = 100,
+    .max_string = 10000,
+    .is_inspect = true,
 };
 
 pub fn printValue(writer: *std.Io.Writer, program: *const bc.Program, value: v.Value, format_id: u16, options: Options) Error!void {
     var printer = Printer{ .writer = writer, .program = program, .options = options };
-    try printer.print(value, format_id, options.is_inspect);
+    try printer.print(value, format_id, options.should_quote_top_string);
 }
 
 const Layout = enum { flat, lines, filled };

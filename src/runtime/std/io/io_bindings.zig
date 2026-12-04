@@ -1,5 +1,6 @@
 const v = @import("../../value.zig");
 const VM = @import("../../vm.zig").VM;
+const format = @import("../../format.zig");
 const native = @import("../../native.zig");
 const Binding = native.Binding;
 const NativeResult = native.NativeResult;
@@ -15,10 +16,8 @@ const Stream = @import("stdio.zig").Stream;
 pub const error_sets = .{IoError};
 
 pub const bindings = native.BindingMap.initComptime(.{
-    .{ "print", Binding{ .native = &print } },
-    .{ "println", Binding{ .native = &println } },
-    .{ "eprint", Binding{ .native = &eprint } },
-    .{ "eprintln", Binding{ .native = &eprintln } },
+    .{ "format_of", Binding.format_of },
+    .{ "write_value", Binding{ .native = &writeValue } },
     .{ "stdin_stream_id", Binding{ .native = &stdinStreamId } },
     .{ "stream_read_bytes", Binding{ .native = &streamReadBytes } },
     .{ "stream_read_exact", Binding{ .native = &streamReadExact } },
@@ -35,24 +34,29 @@ pub const bindings = native.BindingMap.initComptime(.{
     .{ "stdio_flush", Binding{ .native = &stdioFlush } },
 });
 
-fn print(vm: *VM, args: []v.Value) anyerror!NativeResult {
-    try vm.stdio.writeBytes(.stdout, bytesArg(args, 0));
+fn writeValue(vm: *VM, args: []v.Value) anyerror!NativeResult {
+    const stream = stdioStream(args[0].int64);
+    const format_id: u16 = @intCast(args[2].int64);
+    const has_newline = args[3].bool;
+    const format_type = vm.program.format_types[format_id];
+    const is_plain_string = format_type == .value and format_type.value == .string;
+    if (is_plain_string) {
+        try writeStdio(vm, stream, bytesArg(args, 1), has_newline);
+        return ok(.{ .null = {} });
+    }
+    vm.scratch.clearRetainingCapacity();
+    defer vm.releaseLargeScratch();
+    format.printValue(&vm.scratch.writer, vm.program, args[1], format_id, format.inspect_defaults) catch return error.OutOfMemory;
+    try writeStdio(vm, stream, vm.scratch.written(), has_newline);
     return ok(.{ .null = {} });
 }
 
-fn println(vm: *VM, args: []v.Value) anyerror!NativeResult {
-    try vm.stdio.writeLine(.stdout, bytesArg(args, 0));
-    return ok(.{ .null = {} });
-}
-
-fn eprint(vm: *VM, args: []v.Value) anyerror!NativeResult {
-    try vm.stdio.writeBytes(.stderr, bytesArg(args, 0));
-    return ok(.{ .null = {} });
-}
-
-fn eprintln(vm: *VM, args: []v.Value) anyerror!NativeResult {
-    try vm.stdio.writeLine(.stderr, bytesArg(args, 0));
-    return ok(.{ .null = {} });
+fn writeStdio(vm: *VM, stream: Stream, bytes: []const u8, has_newline: bool) !void {
+    if (has_newline) {
+        try vm.stdio.writeLine(stream, bytes);
+        return;
+    }
+    try vm.stdio.writeBytes(stream, bytes);
 }
 
 fn stdinStreamId(vm: *VM, _: []v.Value) anyerror!NativeResult {

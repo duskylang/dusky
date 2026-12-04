@@ -1115,14 +1115,31 @@ test "io: print and println write to stdout, eprint and eprintln to stderr" {
         .io = testing.io,
     };
     try dusky.compileAndRun(source);
-    try testing.expectEqualStrings("hello\nno newline\nDusky\n42 1.5 true [1, 2, 3] null Point(x = 1, y = 2)\n", stdout.written());
-    try testing.expectEqualStrings("this goes to stderr\nso does this", stderr.written());
+    try testing.expectEqualStrings(
+        \\hello
+        \\no newline
+        \\Dusky
+        \\42
+        \\1.5 true
+        \\[1, 2, 3]
+        \\null
+        \\plain
+        \\null
+        \\Point(x = 1, y = 2)
+        \\User(
+        \\    id = 1,
+        \\    name = "alice",
+        \\    roles = ["admin", "developer", "reviewer"],
+        \\    home = Point(x = 10, y = 20),
+        \\)
+        \\
+    , stdout.written());
+    try testing.expectEqualStrings("this goes to stderr\nPoint(x = 3, y = 4)\n99", stderr.written());
 }
 
-test "io: needs an import, only prints strings, and replaces echo" {
+test "io: needs an import and replaces echo" {
     try runCaseError("sema/echo-removed.dsk", error.NotDefined);
     try runCaseError("sema/io-without-import.dsk", error.ModuleNotImported);
-    try runCaseError("sema/io-print-not-string.dsk", error.InvalidType);
 }
 
 test "fs: exists and stat, errors after a park, other tasks keep running" {

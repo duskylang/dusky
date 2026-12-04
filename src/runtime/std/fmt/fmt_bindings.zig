@@ -34,6 +34,7 @@ fn inspectText(vm: *VM, args: []v.Value) anyerror!NativeResult {
         .max_items = limitArg(args[3]),
         .max_string = limitArg(args[4]),
         .is_inspect = true,
+        .should_quote_top_string = true,
     });
     return ok(text);
 }

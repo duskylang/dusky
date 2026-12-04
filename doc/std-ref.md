@@ -1000,6 +1000,11 @@ Interpolation formats every value completely, on one line:
 
 A value that contains itself prints `<cycle>` where it repeats (`Node(value = 1, next = <cycle>)`), and values nested more than 32 levels deep are cut at that depth: `Node(...)`, `[...]`, `{...}`.
 
+Passing a value directly (`io::println(user)`) differs from interpolating it (`io::println("$user")`):
+
+- `io::println(user)` wraps across lines past 80 columns and caps output with `fmt::inspect`'s defaults (`depth = 4`, `max_items = 100`, `max_string = 10000`), writing straight to the output without allocating a string.
+- `io::println("$user")` evaluates the interpolation first: it keeps everything on one line with no item or string length cap (only `<cycle>` and the 32-level depth cap) and builds the full string in memory first. Use `io::println("user: ${fmt::inspect(user)}")` when you want a label with `inspect`'s layout and limits.
+
 #### Reading stdin
 
 `io::stdin()` returns the program's standard input as an `io::Stdin`. Every call gives the same input, whether it's a terminal, a pipe (`cat data.txt | dusky app.dsk`) or a file (`dusky app.dsk < data.txt`). Reading waits without blocking the program: only the reading task waits, and other tasks keep running.

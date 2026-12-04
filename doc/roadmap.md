@@ -47,14 +47,14 @@
 - Regex
 
 ## Version 0.21 - Killua
-- Improve VM Performance
-- Improve memory usage
-  - Special look at compiler phase
 - Building a single binary
 - Test suite platform
 - Auto gen docs
 
 ## Version 0.22 - Gon Freecs
+- Improve VM Performance
+- Improve memory usage
+  - Special look at compiler phase
 - `task::all` and `task::race`
 - Source line numbers in runtime errors (instruction-to-line map in bytecode)
 

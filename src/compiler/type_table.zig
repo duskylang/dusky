@@ -515,6 +515,7 @@ pub const Struct = struct {
     fields_in_order: []const TypedIdentifier,
     field_index_by_name: std.StringHashMap(u8),
     methods: std.StringHashMap(TypeId),
+    is_opaque_format: bool = false,
 };
 
 pub const Schema = struct {

@@ -2,6 +2,7 @@ import "std/array": append
 import "std/buffer"
 import "std/crypto"
 import "std/encoding"
+import "std/fmt"
 import "std/string"
 
 func sample(size: int) -> !buffer
@@ -104,9 +105,41 @@ func check_state_survives_collections() -> !void
     end
 end
 
+struct HasherHolder
+    label: string
+    hasher: crypto::Hasher
+    optional: ?crypto::Hasher
+end
+
+func check_formatting_is_opaque() -> void
+    let mut plain = crypto::hasher(crypto::Hash.Sha256)
+    plain.update("secret-plaintext-chunk")
+    let mut keyed = crypto::hmac_hasher("top-secret-hmac-key", crypto::Hash.Sha256)
+    keyed.update("unprocessed-message")
+
+    assert("${plain}" == "<Hasher>")
+    assert("${keyed}" == "<Hasher>")
+    assert(fmt::inspect(plain) == "<Hasher>")
+    assert(fmt::inspect(keyed) == "<Hasher>")
+    assert(fmt::inspect(keyed, depth = -1, max_items = -1, max_string = -1) == "<Hasher>")
+
+    let holder = HasherHolder(label = "a", hasher = keyed, optional = plain)
+    assert("${holder}" == "HasherHolder(label = \"a\", hasher = <Hasher>, optional = <Hasher>)")
+    assert(fmt::inspect(holder, depth = -1, max_items = -1, max_string = -1) == "HasherHolder(label = \"a\", hasher = <Hasher>, optional = <Hasher>)")
+
+    let list = [plain, keyed]
+    assert("${list}" == "[<Hasher>, <Hasher>]")
+    assert(fmt::inspect(list, max_items = -1) == "[<Hasher>, <Hasher>]")
+
+    let missing: ?crypto::Hasher = null
+    assert("${missing}" == "null")
+    assert(fmt::inspect(missing) == "null")
+end
+
 func main() -> !void
     try check_streaming_matches_one_shot()
     try check_digest_keeps_state()
     try check_copies_are_independent()
     try check_state_survives_collections()
+    check_formatting_is_opaque()
 end

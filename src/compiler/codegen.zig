@@ -644,7 +644,10 @@ pub const BytecodeGen = struct {
             .array => |item| .{ .array = try self.formatTypeId(item) },
             .map => |map| .{ .map = .{ .key = try self.formatTypeId(map.key), .value = try self.formatTypeId(map.value) } },
             .@"enum" => |enumeration| if (enumeration.error_set != null) .error_value else .{ .enumeration = try self.enumNames(enumeration) },
-            .@"struct" => |structure| .{ .structure = try self.structFormat(structure) },
+            .@"struct" => |structure| if (structure.is_opaque_format)
+                .{ .opaque_type = try self.displayTypeName(structure.identifier) }
+            else
+                .{ .structure = try self.structFormat(structure) },
             .@"union" => |tagged_union| .{ .tagged_union = try self.unionFormat(tagged_union) },
             else => .{ .value = valueTypeFromTypeId(self.type_table, type_id) },
         };

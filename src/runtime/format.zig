@@ -39,6 +39,7 @@ const Printer = struct {
             .value => |kind| return self.printPlain(value, kind, is_nested),
             .enumeration => |names| return self.printEnum(value.int64, names),
             .error_value => return self.printError(value.int64),
+            .opaque_type => |name| return self.printOpaque(value, name),
             .nullable => |inner| return self.printNullable(value, inner, is_nested),
             .array, .map, .structure, .tagged_union => {},
         }
@@ -211,6 +212,14 @@ const Printer = struct {
         try self.writer.writeAll(names[@intCast(id)]);
     }
 
+    fn printOpaque(self: *Self, value: v.Value, name: []const u8) Error!void {
+        if (isNull(value)) {
+            try self.writer.writeAll("null");
+            return;
+        }
+        try self.writer.print("<{s}>", .{name});
+    }
+
     fn printNullable(self: *Self, value: v.Value, inner: u16, is_nested: bool) Error!void {
         if (isNull(value)) {
             try self.writer.writeAll("null");
@@ -298,7 +307,7 @@ const Printer = struct {
     fn isScalarFormat(self: *Self, format_id: u16) bool {
         return switch (self.program.format_types[format_id]) {
             .value => |kind| kind != .buffer,
-            .enumeration, .error_value => true,
+            .enumeration, .error_value, .opaque_type => true,
             .nullable => |inner| self.isScalarFormat(inner),
             .array, .map, .structure, .tagged_union => false,
         };

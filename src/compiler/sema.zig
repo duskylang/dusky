@@ -1755,10 +1755,12 @@ pub const SemaAnalyzer = struct {
             try field_index_by_name.put(field.identifier, @intCast(i));
         }
 
+        const is_crypto_hasher = self.module.bindings != null and std.mem.eql(u8, self.module.path, "std/crypto") and std.mem.eql(u8, struct_symbol.identifier, "Hasher");
         const struct_type_ptr = self.type_table.getTypePtrById(blueprint_type_id);
         struct_type_ptr.kind.@"struct".fields_in_order = try fields_in_order.toOwnedSlice(self.allocator);
         struct_type_ptr.kind.@"struct".field_index_by_name = field_index_by_name;
         struct_type_ptr.kind.@"struct".fields = fields;
+        struct_type_ptr.kind.@"struct".is_opaque_format = is_crypto_hasher;
         self.type_table.syncNullableCopy(blueprint_type_id);
     }
 

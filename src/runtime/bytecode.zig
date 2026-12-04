@@ -69,6 +69,7 @@ pub const FormatType = union(enum) {
     value: v.ValueType,
     enumeration: []const EnumName,
     error_value,
+    opaque_type: []const u8,
     array: u16,
     map: MapFormat,
     nullable: u16,

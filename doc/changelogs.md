@@ -39,6 +39,7 @@
 
 ### Fixes
 
+- The vendor security audit reports CVEs even when no fixed release can be verified, using one tracking issue per library and comments for new CVEs and newly verified fixes. Findings include advisory links, fix evidence and verification results; repeated runs do not duplicate notifications, and unresolved findings keep their issue open
 - Interpolating a very large value (a long array, a big string) no longer keeps the memory used to format it until the program ends
 - A TLS connection that ends in the middle of a record fails the read with `UnexpectedEnd` instead of returning the data before it as if it were complete
 - HTTP server handlers returning an informational status (`100–199`) are now rejected as invalid responses (`500`) instead of being sent as final responses on a kept-alive connection, and the default failure logger replaces control characters in `request.path` with `?`

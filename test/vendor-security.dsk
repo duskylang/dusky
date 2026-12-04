@@ -38,37 +38,189 @@ func main() -> !void
     lib.evidence_cache["1.0.10"] = {}
     try select_fixes(lib, evidence, ["1.0.10", "1.0.2"])
     assert(lib.affected[cve]?.fixed == "1.0.10")
+    assert(str::contains(lib.affected[cve]?.verification orelse "", "Verified release: 1.0.10."))
+
+    try test_fix_diagnostics()
+    try test_library_issue()
+    try test_issue_comments()
+    try test_issue_closure()
+    try test_legacy_issues()
+end
+
+func test_fix_diagnostics() -> !void
+    let cve = "CVE-2026-12345"
+    let mut library = Library("sqlite", "sqlite/sqlite", "version-", ["sqlite:sqlite"], "3.54.1")
+    let no_hints = Evidence(summary = "Example advisory.")
+    try select_fixes(library, {cve: no_hints}, ["3.54.2"])
+    let missing_hints = library.affected[cve] orelse Finding()
+    assert(missing_hints.fixed == "")
+    assert(str::contains(missing_hints.verification, "provide no fixed-version or fix-commit evidence"))
+
+    try select_fixes(library, {cve: Evidence(releases = ["3.54.3"])}, ["3.54.2"])
+    assert(str::contains(library.affected[cve]?.verification orelse "", "No newer tag matched"))
+
+    try select_fixes(library, {cve: no_hints}, ["3.54.1"])
+    assert(str::contains(library.affected[cve]?.verification orelse "", "No newer version tags"))
+
+    let evidence = {cve: Evidence(releases = ["3.54.2"])}
+    library.evidence_cache["3.54.2"] = copy(evidence)
+    try select_fixes(library, evidence, ["3.54.2"])
+    assert(str::contains(library.affected[cve]?.verification orelse "", "still report the CVE for candidate releases: 3.54.2"))
+end
+
+func test_library_issue() -> !void
+    let cve = "CVE-2026-12345"
+    let decoded = try json::decode[Issue]("{\"number\":1,\"user\":{\"login\":\"github-actions[bot]\"},\"comments\":2}")
+    assert(array::len(decoded.history) == 0)
+    let mut library = Library("sqlite", "sqlite/sqlite", "version-", ["sqlite:sqlite"], "3.54.1")
+    library.affected[cve] = Finding(summary = "Example advisory summary.", verification = "No fixed-version or fix-commit evidence.")
+    library.affected["CVE-2026-12346"] = Finding(fixed = "3.54.2")
 
     let mut changes: []Change = []
-    try plan_changes(lib, "", [], changes)
-    assert(array::len(changes) == 1 and changes[0].method == "POST")
+    try plan_changes(library, "", [], changes)
+    assert(array::len(changes) == 1)
+    assert(changes[0].method == "POST" and changes[0].path == "")
     let created = try json::decode[map[string, string]](changes[0].payload)
+    assert(created["title"] == "Known CVEs in sqlite/sqlite")
     let body = created["body"] orelse ""
     assert(str::contains(body, "[$cve](https://www.cve.org/CVERecord?id=$cve)\n\n> Example advisory summary."))
+    assert(str::contains(body, "No fixed release verified"))
+    assert(str::contains(body, "No fixed-version or fix-commit evidence"))
+    assert(str::contains(body, "https://nvd.nist.gov/vuln/detail/$cve"))
+    assert(str::contains(body, "https://osv.dev/list?q=$cve"))
+    assert(str::contains(body, "https://github.com/sqlite/sqlite/tree/version-3.54.2"))
+    assert(map::len(finding_markers(library, body)) == 2)
+    assert(str::contains(cve_reference(cve, "Unsafe <!-- marker -->"), "&lt;!-- marker -->"))
+
     let issue = Issue(1, Author("github-actions[bot]"), body)
     changes = []
-    try plan_changes(lib, "", [issue], changes)
+    try plan_changes(library, "", [issue], changes)
     assert(array::len(changes) == 0)
-    let old_body = str::replace(body, "> Example advisory summary.\n\n", "")
-    let old_issue = Issue(1, Author("github-actions[bot]"), "$old_body\n\nTriage notes.")
-    try plan_changes(lib, "", [old_issue], changes)
-    assert(array::len(changes) == 1 and changes[0].method == "PATCH")
-    let updated = try json::decode[map[string, string]](changes[0].payload)
-    assert(updated["body"] == "$body\n\nTriage notes.")
+
+    let human_issue = Issue(2, Author("maintainer"), body)
+    let pull_request = Issue(3, Author("github-actions[bot]"), body, PullRequest("https://example.com/pull/3"))
+    assert(!is_library_issue(library, human_issue))
+    assert(!is_library_issue(library, pull_request))
+    try plan_changes(library, "", [human_issue, pull_request], changes)
+    assert(array::len(changes) == 1 and changes[0].path == "")
+
+    let unrelated = Library("libuv", "libuv/libuv", "v", ["libuv:libuv"], "1.0.0")
+    assert(!is_library_issue(unrelated, issue))
     changes = []
-    lib.affected[cve] = Finding(fixed = "1.0.10")
-    try plan_changes(lib, "", [], changes)
-    let without_summary = try json::decode[map[string, string]](changes[0].payload)
-    assert(without_summary["body"] == old_body)
-    changes = []
-    lib.affected[cve] = Finding()
-    try plan_changes(lib, "", [], changes)
+    try plan_changes(unrelated, "", [], changes)
     assert(array::len(changes) == 0)
-    map::remove(lib.affected, cve)
-    lib.version = "1.0.10"
-    try plan_changes(lib, "", [issue], changes)
-    assert(array::len(changes) == 1 and changes[0].method == "PATCH")
+
+    let component = Library("tf-psa-crypto", "Mbed-TLS/TF-PSA-Crypto", "tf-psa-crypto-", [], "1.0.0")
+    assert(str::contains(finding_body(component, cve, Finding(), "4.1.1"), "bundled in the Mbed TLS fork, pinned at 4.1.1"))
+end
+
+func test_issue_comments() -> !void
+    let first_cve = "CVE-2026-12345"
+    let second_cve = "CVE-2026-12346"
+    let third_cve = "CVE-2026-12347"
+    let mut library = Library("sqlite", "sqlite/sqlite", "version-", ["sqlite:sqlite"], "3.54.1")
+    library.affected[first_cve] = Finding()
+    let body = "${library_issue_body(library, "")}\n\nMaintainer triage notes."
+    let mut issue = Issue(10, Author("github-actions[bot]"), body)
+    library.affected[second_cve] = Finding()
+    library.affected[third_cve] = Finding()
+    let mut changes: []Change = []
+    try plan_changes(library, "", [issue], changes)
+    assert(array::len(changes) == 2)
+    assert(changes[0].method == "POST" and changes[0].path == "/10/comments")
+    assert(str::contains(try change_body(changes[0]), second_cve))
+    assert(str::contains(try change_body(changes[1]), third_cve))
+
+    array::append(issue.history, IssueComment(Author("github-actions[bot]"), try change_body(changes[0])))
+    changes = []
+    try plan_changes(library, "", [issue], changes)
+    assert(array::len(changes) == 1)
+    assert(str::contains(try change_body(changes[0]), third_cve))
+
+    array::append(issue.history, IssueComment(Author("github-actions[bot]"), try change_body(changes[0])))
+    changes = []
+    try plan_changes(library, "", [issue], changes)
+    assert(array::len(changes) == 0)
+    assert(issue.body == body)
+
+    library.affected[second_cve] = Finding(fixed = "3.54.2")
+    let fake_comment = finding_body(library, second_cve, library.affected[second_cve] orelse Finding(), "")
+    array::append(issue.history, IssueComment(Author("maintainer"), fake_comment))
+    try plan_changes(library, "", [issue], changes)
+    assert(array::len(changes) == 1)
+    assert(str::contains(try change_body(changes[0]), "Fixed release verified"))
+
+    array::append(issue.history, IssueComment(Author("github-actions[bot]"), try change_body(changes[0])))
+    changes = []
+    try plan_changes(library, "", [issue], changes)
+    assert(array::len(changes) == 0)
+
+    library.affected[second_cve] = Finding()
+    try plan_changes(library, "", [issue], changes)
+    assert(array::len(changes) == 0)
+end
+
+func test_issue_closure() -> !void
+    let cve = "CVE-2026-12345"
+    let mut library = Library("sqlite", "sqlite/sqlite", "version-", ["sqlite:sqlite"], "3.54.1")
+    library.affected[cve] = Finding()
+    let mut issue = Issue(10, Author("github-actions[bot]"), library_issue_body(library, ""))
+    map::clear(library.affected)
+    let mut changes: []Change = []
+    try plan_changes(library, "", [issue], changes)
+    assert(array::len(changes) == 0)
+
+    array::append(issue.history, IssueComment(Author("github-actions[bot]"), finding_body(library, cve, Finding(fixed = "3.54.2"), "")))
+    library.version = "3.54.2"
+    library.affected[cve] = Finding()
+    try plan_changes(library, "", [issue], changes)
+    assert(array::len(changes) == 0)
+
+    map::clear(library.affected)
+    library.affected["CVE-2026-12346"] = Finding()
+    try plan_changes(library, "", [issue], changes)
+    assert(array::len(changes) == 1 and changes[0].method == "POST")
+    changes = []
+
+    map::clear(library.affected)
+    try plan_changes(library, "", [issue], changes)
+    assert(array::len(changes) == 1)
+    assert(changes[0].method == "PATCH" and changes[0].path == "/10")
     let closed = try json::decode[map[string, string]](changes[0].payload)
     assert(closed["state"] == "closed")
-    assert(str::contains(closed["body"] orelse "", "1.0.10"))
+    assert(str::contains(closed["body"] orelse "", "All tracked CVEs verified fixed"))
+end
+
+func test_legacy_issues() -> !void
+    let cve = "CVE-2026-12345"
+    let mut library = Library("libuv", "libuv/libuv", "v", ["libuv:libuv"], "1.0.0")
+    library.affected[cve] = Finding(fixed = "1.0.10")
+    let body = "Original CVE issue.\n\n<!-- dusky-vendor libuv $cve fixed=1.0.10 -->\n\nMaintainer triage notes."
+    let legacy = Issue(5, Author("github-actions[bot]"), body)
+    let mut changes: []Change = []
+    try plan_changes(library, "", [legacy], changes)
+    assert(array::len(changes) == 1 and changes[0].method == "PATCH")
+    let migrated = try change_body(changes[0])
+    assert(str::starts_with(migrated, body))
+    assert(str::contains(migrated, library_marker(library)))
+
+    changes = []
+    let current = Issue(7, Author("github-actions[bot]"), migrated)
+    try plan_changes(library, "", [legacy, current], changes)
+    assert(array::len(changes) == 0)
+
+    map::clear(library.affected)
+    library.version = "1.0.10"
+    try plan_changes(library, "", [legacy, current], changes)
+    assert(array::len(changes) == 2)
+    assert(changes[0].path == "/7" and changes[1].path == "/5")
+
+    let malformed = "<!-- dusky-vendor libuv CVE-2026-12345 fixed=nope -->\n<!-- dusky-vendor libuv invalid fixed=unknown -->"
+    assert(map::len(finding_markers(library, malformed)) == 0)
+    assert(map::len(finding_markers(library, "<!-- dusky-vendor libuv CVE-2026-12345 fixed=unknown")) == 0)
+end
+
+func change_body(change: Change) -> !string
+    let payload = try json::decode[map[string, string]](change.payload)
+    return payload["body"] orelse ""
 end

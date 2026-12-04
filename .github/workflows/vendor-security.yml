@@ -2,7 +2,7 @@ name: Vendor security updates
 
 on:
   schedule:
-    - cron: '0 6,18 * * *'
+    - cron: '19 0,12 * * *'
       timezone: America/Sao_Paulo
   workflow_dispatch:
     inputs:

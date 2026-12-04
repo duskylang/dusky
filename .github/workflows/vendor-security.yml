@@ -30,6 +30,6 @@ jobs:
           persist-credentials: false
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
       - name: Audit vendor pins
-        run: zig build run -Doptimize=ReleaseFast -- tools/vendor_security.dsk ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: zig build run -Doptimize=ReleaseFast -- tools/vendor_security/main.dsk ${{ inputs.dry_run && '--dry-run' || '' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}

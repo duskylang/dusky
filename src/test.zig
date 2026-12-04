@@ -26,11 +26,11 @@ test "vendor security: dependency pins, advisory ranges and issue lifecycle" {
     defer arena.deinit();
     const allocator = arena.allocator();
     const cwd = std.Io.Dir.cwd();
-    const checker_path = "tools/vendor_security.dsk";
+    const checker_path = "tools/vendor_security/main.dsk";
     const checker = try cwd.readFileAlloc(testing.io, checker_path, allocator, .unlimited);
     var dusky = Dusky{ .allocator = allocator, .io = testing.io };
     _ = try dusky.compileEntry(checker, EntryFile.fromPath(checker_path));
-    try dusky.runFile("tools/vendor_security_test.dsk");
+    try dusky.runFile("tools/vendor_security/test.dsk");
 }
 
 test "gc: else branches do not retain roots from the skipped then branch" {

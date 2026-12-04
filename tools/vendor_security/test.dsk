@@ -3,12 +3,12 @@ import "std/fs"
 import "std/json"
 import "std/map"
 import "std/str"
-import "@/vendor_security/model": Library, Finding, Evidence
-import "@/vendor_security/pins": read_pins, crypto_version
-import "@/vendor_security/osv": decode_osv_page
-import "@/vendor_security/nvd": NvdCve, ProductRange, matches_product
-import "@/vendor_security/releases": select_fixes
-import "@/vendor_security/issues": Issue, IssueComment, Author, PullRequest, Change, plan_changes,
+import "@/model": Library, Finding, Evidence
+import "@/pins": read_pins, crypto_version
+import "@/osv": decode_osv_page
+import "@/nvd": NvdCve, ProductRange, matches_product
+import "@/releases": select_fixes
+import "@/issues": Issue, IssueComment, Author, PullRequest, Change, plan_changes,
     is_library_issue, library_marker, finding_markers, library_issue_body, finding_body,
     cve_reference
 

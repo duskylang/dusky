@@ -3,8 +3,8 @@ import "std/fs"
 import "std/io"
 import "std/map"
 import "std/str"
-import "@/vendor_security/model": AuditError, Library, is_version
-import "@/vendor_security/client": request
+import "@/model": AuditError, Library, is_version
+import "@/client": request
 
 pub func load_libraries() -> !map[string, Library]
     let mut libraries = try read_pins(try fs::read("build.zig.zon"))

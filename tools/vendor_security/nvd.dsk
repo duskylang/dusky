@@ -1,8 +1,8 @@
 import "std/array"
 import "std/json"
 import "std/str"
-import "@/vendor_security/model": AuditError, Evidence, is_version, is_earlier_version
-import "@/vendor_security/client": NVD, request
+import "@/model": AuditError, Evidence, is_version, is_earlier_version
+import "@/client": NVD, request
 
 struct NvdPage
     startIndex: int

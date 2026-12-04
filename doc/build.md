@@ -34,7 +34,7 @@ Cross-builds check compilation and linking; runtime behavior, particularly syste
 
 ## Vendor security audit
 
-The `Vendor security updates` workflow audits dependency pins daily at 00:19 and 12:19 in `America/Sao_Paulo`. Manual runs default to `dry_run`, which logs planned issue and comment changes without applying them. To preview locally, run `zig build run -- tools/vendor_security.dsk --dry-run` with `GITHUB_REPOSITORY` set to the target repository and `GITHUB_TOKEN` available for GitHub API requests.
+The `Vendor security updates` workflow audits dependency pins daily at 00:19 and 12:19 in `America/Sao_Paulo`. Manual runs default to `dry_run`, which logs planned issue and comment changes without applying them. To preview locally, run `zig build run -- tools/vendor_security/main.dsk --dry-run` with `GITHUB_REPOSITORY` set to the target repository and `GITHUB_TOKEN` available for GitHub API requests.
 
 Each affected library gets one open tracking issue, including CVEs whose fixed release is unknown. Later CVEs and newly verified fixes are added as comments; unchanged findings do not produce another notification. The audit recognizes its own issues and comments, preserves maintainer notes, and reuses existing issues from the previous per-CVE format. It closes an issue only when all its tracked CVEs have verified fixes contained in the current pin and none are still reported as affected. A CVE disappearing from advisory results without a verified fix keeps its issue open for investigation.
 

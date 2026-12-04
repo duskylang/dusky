@@ -2,8 +2,8 @@ import "std/array"
 import "std/json"
 import "std/map"
 import "std/str"
-import "@/vendor_security/model": AuditError, Library, Evidence, is_cve
-import "@/vendor_security/client": OSV, request
+import "@/model": AuditError, Library, Evidence, is_cve
+import "@/client": OSV, request
 
 pub struct OsvPage
     vulns: ?[]Advisory = null

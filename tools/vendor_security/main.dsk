@@ -1,10 +1,10 @@
 import "std/array"
 import "std/os"
-import "@/vendor_security/model": AuditError
-import "@/vendor_security/client": GITHUB, request, github_pages, report
-import "@/vendor_security/pins": load_libraries
-import "@/vendor_security/releases": scan
-import "@/vendor_security/issues": Issue, IssueComment, Change, plan_changes, is_audit_issue
+import "@/model": AuditError
+import "@/client": GITHUB, request, github_pages, report
+import "@/pins": load_libraries
+import "@/releases": scan
+import "@/issues": Issue, IssueComment, Change, plan_changes, is_audit_issue
 
 func main() -> !void
     let args = try os::args()

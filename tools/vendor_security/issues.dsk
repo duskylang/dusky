@@ -2,8 +2,8 @@ import "std/array"
 import "std/json"
 import "std/map"
 import "std/str"
-import "@/vendor_security/model": Library, Finding, is_version, is_cve
-import "@/vendor_security/client": contains_fix
+import "@/model": Library, Finding, is_version, is_cve
+import "@/client": contains_fix
 
 pub struct Issue
     number: int

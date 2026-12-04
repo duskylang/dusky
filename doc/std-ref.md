@@ -395,7 +395,7 @@ let file_key = try crypto::scrypt(password, salt, 32)
 let legacy = try crypto::pbkdf2(password, salt, 600000, 32)
 ```
 
-`pbkdf2` takes `iterations` from 1 to 4294967295 (OWASP suggests 600000 with `Sha256`) and any `Hash`. `scrypt`'s `n` is the cost (a power of two, at least 2), `r` the block size and `p` how many times the work is repeated, each at least 1; the defaults use 16 MiB (`128 * n * r` bytes). Both need a `length` of at least 1. Settings outside these ranges, or that need more memory than the system can give, fail with `InvalidOptions`. Use a random salt per password (`random::secure_bytes(16)`) and store it with the result. `pbkdf2` and `scrypt` run on the same background threads as password hashing (below), so only the calling task waits, and fail with `Busy` like it; `hkdf` is fast and runs on the calling task.
+`pbkdf2` takes `iterations` from 1 to 4294967295 (OWASP suggests 600000 with `Sha256`) and any `Hash`. `scrypt`'s `n` is the cost (a power of two, at least 2), `r` the block size and `p` how many times the work is repeated, each at least 1; the defaults use 16 MiB (`128 * n * r` bytes). Both need a `length` from 1 to 64 MiB. Settings outside these ranges, or that need more memory than the system can give, fail with `InvalidOptions`. Use a random salt per password (`random::secure_bytes(16)`) and store it with the result. `pbkdf2` and `scrypt` run on the same background threads as password hashing (below), so only the calling task waits, and fail with `Busy` like it; `hkdf` is fast and runs on the calling task.
 
 **Passwords.** Never store a password, or a plain hash of one: `hash_password` turns it into a slow, salted hash, and `verify_password` checks a password against it.
 
@@ -417,7 +417,7 @@ end
 
 The settings decide how long each hash takes, which is what makes guessing slow. For `Argon2id`, `memory_cost` is the memory each hash uses, in KiB (at least 8), and `time_cost` how many passes it makes over it (at least 1); the defaults are the minimum OWASP recommends, a few tens of milliseconds. For `Bcrypt`, `cost` goes from `4` to `31`, and each step doubles the time; `10` is the usual default. Settings outside these ranges, or that need more memory than the system can give, fail with `InvalidOptions`. The options of the algorithm not chosen are ignored. Bcrypt only reads the first 72 bytes of a password, so `hash_password` fails with `PasswordTooLong` for longer ones instead of silently ignoring the rest; `verify_password` reads the first 72 bytes, like other bcrypt programs.
 
-Hashing and verifying run on background threads (up to four): only the calling task waits, and other tasks keep running. Up to 1024 calls can wait for a thread; past that they fail with `Busy`. `verify_password` uses the settings written in the hash, so the hashes it checks must come from storage the program controls: a hash written by someone else can ask for any amount of time and memory.
+Hashing and verifying run on background threads (up to four): only the calling task waits, and other tasks keep running. Up to 1024 calls and 64 MiB of queued input and output buffers can wait for a thread; past that they fail with `Busy` (a single call whose own buffers exceed 64 MiB fails with `InvalidOptions`). `verify_password` uses the settings written in the hash (bcrypt costs must be 4 to 31), so the hashes it checks must come from storage the program controls: a hash written by someone else can ask for any amount of time and memory.
 
 **Signing.** A signature proves who wrote some data to anyone holding the matching public key, without letting them sign anything themselves: the private key signs, the public key checks. Keys are `crypto::PrivateKey` and `crypto::PublicKey` values, made once and used for many calls.
 
@@ -452,9 +452,12 @@ A key that doesn't fit the algorithm fails with `KeyMismatch`. `verify` returns 
 
 ```nim
 let pair = try crypto::generate_key_pair(crypto::KeyAlgorithm.Ed25519)
-try fs::write("signing-key.pem", pair.private.to_pem())
+let key_file = try fs::open("/var/lib/myapp/signing-key.pem", fs::Mode.CreateNew, permissions = 384, follow_symlinks = false)
+defer key_file.close()
+try key_file.write(pair.private.to_pem())
+try key_file.flush()
 
-let key = try crypto::import_private_key_pem(try fs::read_bytes("signing-key.pem"))
+let key = try crypto::import_private_key_pem(try fs::read_bytes("/var/lib/myapp/signing-key.pem"))
 let signature = try crypto::sign(release, key, crypto::SignatureAlgorithm.Ed25519)
 
 let public_key = try crypto::import_public_key_pem(published_pem)
@@ -471,7 +474,7 @@ A key lives as long as some value refers to it: `copy` of a key, or of a struct 
 
 Signing and checking run on the calling task. Ed25519 and ECDSA take well under a millisecond. RSA signing takes a few milliseconds (about 20 for 4096 bits), and generating an RSA key takes from a fraction of a second (2048 bits) to several seconds (4096 bits), while other tasks wait. Prefer Ed25519 or P-256 for new keys, and generate RSA keys ahead of time rather than while serving requests.
 
-The module declares the error set `CryptoError` (`InvalidHash`, `InvalidOptions`, `PasswordTooLong`, `Busy`, `InvalidKey`, `InvalidNonce`, `KeyMismatch`, `AuthenticationFailed`).
+The module declares the error set `CryptoError` (`InvalidHash`, `InvalidOptions`, `PasswordTooLong`, `Busy`, `InvalidKey`, `InvalidNonce`, `KeyMismatch`, `AuthenticationFailed`, `EntropyUnavailable`). `generate_key_pair` and ECDSA `sign` fail with `EntropyUnavailable` if the system's secure random source can't be read.
 
 ## std/encoding
 

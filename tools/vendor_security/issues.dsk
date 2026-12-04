@@ -1,0 +1,248 @@
+import "std/array"
+import "std/json"
+import "std/map"
+import "std/str"
+import "@/vendor_security/model": Library, Finding, is_version, is_cve
+import "@/vendor_security/client": contains_fix
+
+pub struct Issue
+    number: int
+    user: Author
+    body: ?string = null
+    pull_request: ?PullRequest = null
+    history: []IssueComment = []
+end
+
+pub struct IssueComment
+    user: Author
+    body: ?string = null
+end
+
+pub struct Author
+    login: string
+end
+
+pub struct PullRequest
+    url: string
+end
+
+pub struct Change
+    method: string
+    path: string
+    summary: string
+    payload: string
+end
+
+pub func plan_changes(library: Library, mbedtls_version: string, issues: []Issue, mut changes: []Change) -> !void
+    let mut tracking_issue: ?Issue = null
+
+    for issues: issue do
+        if !is_library_issue(library, issue) then
+            continue
+        end
+
+        if tracking_issue == null then
+            tracking_issue = copy(issue)
+        end
+
+        if str::contains(issue.body orelse "", library_marker(library)) then
+            tracking_issue = copy(issue)
+            break
+        end
+    end
+
+    if tracking_issue: issue then
+        try plan_library_updates(library, mbedtls_version, issue, changes)
+
+        for issues: previous do
+            let is_other_library_issue = previous.number != issue.number and is_library_issue(library, previous)
+
+            if is_other_library_issue then
+                try plan_issue_closure(library, previous, changes)
+            end
+        end
+
+        return
+    end
+
+    if map::len(library.affected) == 0 then
+        return
+    end
+
+    let title = "Known CVEs in ${library.repo}"
+    let body = library_issue_body(library, mbedtls_version)
+    array::append(changes, Change("POST", "", title, try json::encode(@(title = title, body = body))))
+end
+
+pub func is_audit_issue(issue: Issue) -> bool
+    let is_bot_issue = issue.pull_request == null and issue.user.login == "github-actions[bot]"
+    let body = issue.body orelse ""
+    return is_bot_issue and (str::contains(body, "<!-- dusky-vendor ") or str::contains(body, "<!-- dusky-vendor-library "))
+end
+
+pub func is_library_issue(library: Library, issue: Issue) -> bool
+    if !is_audit_issue(issue) then
+        return false
+    end
+
+    let body = issue.body orelse ""
+    return str::contains(body, library_marker(library)) or map::len(finding_markers(library, body)) > 0
+end
+
+pub func library_marker(library: Library) -> string
+    return "<!-- dusky-vendor-library ${library.name} -->"
+end
+
+pub func finding_markers(library: Library, body: string) -> map[string, string]
+    let mut findings: map[string, string] = {}
+    let parts = str::split(body, "<!-- dusky-vendor ${library.name} ")
+
+    for parts: part, i do
+        if i == 0 then
+            continue
+        end
+
+        let tail = str::split(part, " -->", 2)
+        let fields = str::split(tail[0], " fixed=")
+        let has_valid_fields = array::len(tail) == 2 and array::len(fields) == 2
+
+        if !has_valid_fields then
+            continue
+        end
+
+        let cve = fields[0]
+        let fixed = fields[1]
+        let is_valid_finding = is_cve(cve) and (fixed == "unknown" or is_version(fixed))
+
+        if is_valid_finding then
+            findings[cve] = fixed
+        end
+    end
+
+    return findings
+end
+
+func tracked_findings(library: Library, issue: Issue) -> map[string, string]
+    let mut findings = finding_markers(library, issue.body orelse "")
+
+    for issue.history: comment do
+        if comment.user.login != "github-actions[bot]" then
+            continue
+        end
+
+        for finding_markers(library, comment.body orelse ""): fixed, cve do
+            findings[cve] = fixed
+        end
+    end
+
+    return findings
+end
+
+pub func library_issue_body(library: Library, mbedtls_version: string) -> string
+    let mut body = "Known CVEs reported for ${library.repo}, pinned at ${library.version}. New CVEs and verified fixes will be added as comments.\n\n${library_marker(library)}"
+
+    for finding_ids(library): cve do
+        let finding = library.affected[cve] orelse continue
+        body = "$body\n\n${finding_body(library, cve, finding, mbedtls_version)}"
+    end
+
+    return body
+end
+
+func finding_ids(library: Library) -> []string
+    let mut identifiers = map::keys(library.affected)
+    array::sort(identifiers)
+    return identifiers
+end
+
+pub func finding_body(library: Library, cve: string, finding: Finding, mbedtls_version: string) -> string
+    let fixed = if finding.fixed == "" then "unknown" else finding.fixed end
+    let marker = "<!-- dusky-vendor ${library.name} $cve fixed=$fixed -->"
+    let mut status = "No fixed release verified. This CVE remains open for investigation."
+
+    if finding.fixed != "" then
+        status = "Verified upstream fix: [${finding.fixed}](https://github.com/${library.repo}/tree/${library.prefix}${finding.fixed})."
+    end
+
+    let mut body = "${cve_reference(cve, finding.summary)}\n\nReported affected pin: ${library.version}. $status"
+
+    if finding.verification != "" then
+        body = "$body\n\n${finding.verification}"
+    end
+
+    body = "$body\n\nSources: [NVD](https://nvd.nist.gov/vuln/detail/$cve), [OSV](https://osv.dev/list?q=$cve), [upstream tags](https://github.com/${library.repo}/tags)."
+
+    if library.name == "tf-psa-crypto" then
+        body = "$body\n\nThe affected component is bundled in the Mbed TLS fork, pinned at $mbedtls_version."
+    end
+
+    return "$body\n\n$marker"
+end
+
+func plan_library_updates(library: Library, mbedtls_version: string, issue: Issue, mut changes: []Change) -> !void
+    if map::len(library.affected) == 0 then
+        try plan_issue_closure(library, issue, changes)
+        return
+    end
+
+    let findings = tracked_findings(library, issue)
+    let body = issue.body orelse ""
+
+    if !str::contains(body, library_marker(library)) then
+        let payload = try json::encode(@(title = "Known CVEs in ${library.repo}", body = "$body\n\n${library_marker(library)}"))
+        array::append(changes, Change("PATCH", "/${issue.number}", "track ${library.repo} CVEs together", payload))
+    end
+
+    for finding_ids(library): cve do
+        let finding = library.affected[cve] orelse continue
+        let previous = findings[cve]
+        let is_new_cve = previous == null
+        let has_new_fix = finding.fixed != "" and previous != finding.fixed
+        let needs_notification = is_new_cve or has_new_fix
+
+        if !needs_notification then
+            continue
+        end
+
+        let description = if is_new_cve then "New CVE detected" else "Fixed release verified" end
+        let comment = "$description for ${library.repo}.\n\n${finding_body(library, cve, finding, mbedtls_version)}"
+        array::append(changes, Change("POST", "/${issue.number}/comments", "$description: $cve", try json::encode(@(body = comment))))
+    end
+end
+
+func plan_issue_closure(library: Library, issue: Issue, mut changes: []Change) -> !void
+    let findings = tracked_findings(library, issue)
+    let can_check_closure = map::len(library.affected) == 0 and map::len(findings) > 0
+
+    if !can_check_closure then
+        return
+    end
+
+    for findings: fixed do
+        if fixed == "unknown" then
+            return
+        end
+
+        let is_fixed_in_pin = fixed == library.version or (try contains_fix(library, library.version, "${library.prefix}$fixed"))
+
+        if !is_fixed_in_pin then
+            return
+        end
+    end
+
+    let body = issue.body orelse ""
+    let payload = try json::encode(@(state = "closed", body = "$body\n\nAll tracked CVEs verified fixed in Dusky's pin ${library.version}."))
+    array::append(changes, Change("PATCH", "/${issue.number}", "close resolved ${library.repo} CVEs", payload))
+end
+
+pub func cve_reference(cve: string, summary: string = "") -> string
+    let link = "[$cve](https://www.cve.org/CVERecord?id=$cve)"
+
+    if summary == "" then
+        return link
+    end
+
+    let text = str::replace(str::replace(summary, "&", "&amp;"), "<", "&lt;")
+    let quote = str::replace(text, "\n", "\n> ")
+    return "$link\n\n> $quote"
+end

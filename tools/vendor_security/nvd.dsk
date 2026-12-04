@@ -1,0 +1,157 @@
+import "std/array"
+import "std/json"
+import "std/str"
+import "@/vendor_security/model": AuditError, Evidence, is_version, is_earlier_version
+import "@/vendor_security/client": NVD, request
+
+struct NvdPage
+    startIndex: int
+    totalResults: int
+    vulnerabilities: []Record
+end
+
+struct Record
+    cve: NvdCve
+end
+
+pub struct NvdCve
+    id: string
+    descriptions: []Description = []
+    configurations: []Configuration = []
+
+    pub func english_description(self: @) -> string
+        for self.descriptions: description do
+            if description.lang != "en" then
+                continue
+            end
+
+            let text = str::trim(description.value)
+
+            if text != "" then
+                return text
+            end
+        end
+
+        return ""
+    end
+end
+
+pub struct Description
+    lang: string
+    value: string
+end
+
+pub struct Configuration
+    nodes: []Node
+end
+
+pub struct Node
+    cpeMatch: []ProductRange
+end
+
+pub struct ProductRange
+    vulnerable: bool
+    criteria: string
+    versionStartIncluding: ?string = null
+    versionStartExcluding: ?string = null
+    versionEndIncluding: ?string = null
+    versionEndExcluding: ?string = null
+end
+
+pub func nvd_evidence(product: string, version: string, mut evidence: map[string, Evidence]) -> !void
+    let mut start = 0
+
+    for true do
+        let page = try json::decode[NvdPage](try request("$NVD?virtualMatchString=cpe:2.3:a:$product:$version&startIndex=$start"))
+
+        if page.startIndex != start then
+            return AuditError.InvalidResponse
+        end
+
+        for page.vulnerabilities: record do
+            try collect_product_evidence(record.cve, product, version, evidence)
+        end
+
+        start = start + array::len(page.vulnerabilities)
+
+        if start >= page.totalResults then
+            return
+        end
+
+        if array::len(page.vulnerabilities) == 0 then
+            return AuditError.InvalidResponse
+        end
+    end
+end
+
+func collect_product_evidence(advisory: NvdCve, product: string, version: string, mut evidence: map[string, Evidence]) -> !void
+    for advisory.configurations: configuration do
+        for configuration.nodes: node do
+            for node.cpeMatch: product_range do
+                if !(try matches_product(product_range, product, version)) then
+                    continue
+                end
+
+                let mut hints = evidence[advisory.id] orelse Evidence()
+
+                if hints.summary == "" then
+                    hints.summary = advisory.english_description()
+                end
+
+                if product_range.versionEndExcluding: fixed_version then
+                    array::append(hints.releases, fixed_version)
+                end
+
+                evidence[advisory.id] = hints
+            end
+        end
+    end
+end
+
+pub func matches_product(span: ProductRange, product: string, version: string) -> !bool
+    let fields = str::split(span.criteria, ":")
+
+    if array::len(fields) < 6 then
+        return AuditError.InvalidResponse
+    end
+
+    let is_product = span.vulnerable and "${fields[3]}:${fields[4]}" == product
+
+    if !is_product or (fields[5] != "*" and fields[5] != version) then
+        return false
+    end
+
+    if !(try is_above_minimum(version, span.versionStartIncluding, true)) then
+        return false
+    end
+
+    if !(try is_above_minimum(version, span.versionStartExcluding, false)) then
+        return false
+    end
+
+    if !(try is_below_maximum(version, span.versionEndIncluding, true)) then
+        return false
+    end
+
+    return try is_below_maximum(version, span.versionEndExcluding, false)
+end
+
+func is_above_minimum(version: string, bound: ?string, is_inclusive: bool) -> !bool
+    let minimum = bound orelse return true
+
+    if !is_version(minimum) then
+        return AuditError.InvalidVersion
+    end
+
+    return if is_inclusive then !is_earlier_version(version, minimum) else is_earlier_version(minimum, version) end
+end
+
+func is_below_maximum(version: string, bound: ?string, is_inclusive: bool) -> !bool
+    let maximum = bound orelse return true
+
+    if !is_version(maximum) then
+        return AuditError.InvalidVersion
+    end
+
+    return if is_inclusive then !is_earlier_version(maximum, version) else is_earlier_version(version, maximum) end
+end

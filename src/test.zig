@@ -30,10 +30,7 @@ test "vendor security: dependency pins, advisory ranges and issue lifecycle" {
     const checker = try cwd.readFileAlloc(testing.io, checker_path, allocator, .unlimited);
     var dusky = Dusky{ .allocator = allocator, .io = testing.io };
     _ = try dusky.compileEntry(checker, EntryFile.fromPath(checker_path));
-    const cases = try cwd.readFileAlloc(testing.io, "test/vendor-security.dsk", allocator, .unlimited);
-    const library = try std.mem.replaceOwned(u8, allocator, checker, "func main()", "func audit_main()");
-    const source = try std.mem.concat(allocator, u8, &.{ library, cases });
-    try dusky.compileAndRun(source);
+    try dusky.runFile("tools/vendor_security_test.dsk");
 }
 
 test "gc: else branches do not retain roots from the skipped then branch" {

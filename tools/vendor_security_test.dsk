@@ -1,3 +1,17 @@
+import "std/array"
+import "std/fs"
+import "std/json"
+import "std/map"
+import "std/str"
+import "@/vendor_security/model": Library, Finding, Evidence
+import "@/vendor_security/pins": read_pins, crypto_version
+import "@/vendor_security/osv": decode_osv_page
+import "@/vendor_security/nvd": NvdCve, ProductRange, matches_product
+import "@/vendor_security/releases": select_fixes
+import "@/vendor_security/issues": Issue, IssueComment, Author, PullRequest, Change, plan_changes,
+    is_library_issue, library_marker, finding_markers, library_issue_body, finding_body,
+    cve_reference
+
 func main() -> !void
     let manifest = try fs::read("build.zig.zon")
     let pins = try read_pins(manifest)
@@ -6,6 +20,7 @@ func main() -> !void
     read_pins(str::replace(manifest, ".libuv =", ".unclassified =")) catch err then
         is_rejected = true
     end
+
     assert(is_rejected)
     let header = "#define TF_PSA_CRYPTO_VERSION_MAJOR  1\n#define TF_PSA_CRYPTO_VERSION_MINOR  2\n#define TF_PSA_CRYPTO_VERSION_PATCH  3\n"
     assert((try crypto_version(header)) == "1.2.3")
@@ -16,11 +31,17 @@ func main() -> !void
     assert(!(try matches_product(span, "arm:mbed_tls", "4.1.2")))
     assert(!(try matches_product(span, "arm:mbed_tls", "4.2.0")))
 
+    let range = ProductRange(true, span.criteria, versionStartExcluding = "4.1.0", versionEndIncluding = "4.1.2")
+    assert(!(try matches_product(range, "arm:mbed_tls", "4.1.0")))
+    assert(try matches_product(range, "arm:mbed_tls", "4.1.2"))
+    assert(!(try matches_product(range, "arm:mbed_tls", "4.1.3")))
+
     try decode_osv_page("{}")
     is_rejected = false
     decode_osv_page("{\"error\":\"unavailable\"}") catch err then
         is_rejected = true
     end
+
     assert(is_rejected)
 
     let cve = "CVE-2026-12345"
@@ -33,12 +54,12 @@ func main() -> !void
     assert(NvdCve(cve).english_description() == "")
     let hints = Evidence(releases = ["1.0.1", "1.0.2", "1.0.10"], summary = summary)
     let evidence = {cve: hints}
-    let mut lib = Library("libuv", "libuv/libuv", "v", ["libuv:libuv"], "1.0.0")
-    lib.evidence_cache["1.0.2"] = copy(evidence)
-    lib.evidence_cache["1.0.10"] = {}
-    try select_fixes(lib, evidence, ["1.0.10", "1.0.2"])
-    assert(lib.affected[cve]?.fixed == "1.0.10")
-    assert(str::contains(lib.affected[cve]?.verification orelse "", "Verified release: 1.0.10."))
+    let mut library = Library("libuv", "libuv/libuv", "v", ["libuv:libuv"], "1.0.0")
+    library.evidence_cache["1.0.2"] = copy(evidence)
+    library.evidence_cache["1.0.10"] = {}
+    try select_fixes(library, evidence, ["1.0.10", "1.0.2"])
+    assert(library.affected[cve]?.fixed == "1.0.10")
+    assert(str::contains(library.affected[cve]?.verification orelse "", "Verified release: 1.0.10."))
 
     try test_fix_diagnostics()
     try test_library_issue()

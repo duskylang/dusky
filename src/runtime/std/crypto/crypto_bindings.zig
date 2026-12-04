@@ -230,8 +230,7 @@ fn startPasswordJob(vm: *VM, request: PasswordJob.Request, password: []const u8,
 
 fn newPrivateKey(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const io = vm.io orelse return error.IoUnavailable;
-    const key = try CryptoKey.generate(vm.event_loop.allocator, io, @enumFromInt(args[0].int64));
-    return addKey(vm, key);
+    return addCreatedKey(vm, CryptoKey.generate(vm.event_loop.allocator, io, @enumFromInt(args[0].int64)));
 }
 
 fn addKey(vm: *VM, key: *CryptoKey) anyerror!NativeResult {
@@ -264,6 +263,7 @@ fn keyFailure(failure: crypto_keys.KeyError) anyerror!NativeResult {
     return switch (failure) {
         error.InvalidKey => fail(CryptoError.InvalidKey),
         error.KeyMismatch => fail(CryptoError.KeyMismatch),
+        error.EntropyUnavailable => fail(CryptoError.EntropyUnavailable),
         else => failure,
     };
 }

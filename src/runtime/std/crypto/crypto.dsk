@@ -7,6 +7,7 @@ pub error CryptoError
     InvalidNonce
     KeyMismatch
     AuthenticationFailed
+    EntropyUnavailable
 end
 
 pub enum Hash
@@ -114,7 +115,7 @@ pub struct KeyPair
 end
 
 pub func generate_key_pair(algorithm: KeyAlgorithm) -> CryptoError!KeyPair
-    let private_key = private_key_handle(new_private_key(algorithm))
+    let private_key = private_key_handle(try new_private_key(algorithm))
     return KeyPair(public = private_key.public_key(), private = private_key)
 end
 
@@ -155,7 +156,7 @@ func private_key_handle(key_id: int) -> PrivateKey
 end
 
 extern func own(kind: int, id: int) -> resource
-extern func new_private_key(algorithm: KeyAlgorithm) -> int
+extern func new_private_key(algorithm: KeyAlgorithm) -> CryptoError!int
 extern func public_key_of(key_id: int) -> int
 extern func parse_public_key_pem[T: string | buffer](pem: T) -> CryptoError!int
 extern func parse_private_key_pem[T: string | buffer](pem: T) -> CryptoError!int

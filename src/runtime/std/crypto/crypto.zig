@@ -16,7 +16,7 @@ pub const Password = enum { argon2id, bcrypt };
 
 pub const Aead = enum { aes256gcm, chacha20poly1305 };
 
-pub const CryptoError = enum { InvalidHash, InvalidOptions, PasswordTooLong, Busy, InvalidKey, InvalidNonce, KeyMismatch, AuthenticationFailed };
+pub const CryptoError = enum { InvalidHash, InvalidOptions, PasswordTooLong, Busy, InvalidKey, InvalidNonce, KeyMismatch, AuthenticationFailed, EntropyUnavailable };
 
 pub fn HashType(comptime algorithm: Hash) type {
     return switch (algorithm) {

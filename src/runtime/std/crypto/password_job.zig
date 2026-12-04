@@ -122,7 +122,9 @@ pub const PasswordJob = struct {
 
     fn isArgon2Hash(text: []const u8) bool {
         for (argon2_prefixes) |prefix| {
-            if (std.mem.startsWith(u8, text, prefix)) return true;
+            if (std.mem.startsWith(u8, text, prefix)) {
+                return true;
+            }
         }
         return false;
     }

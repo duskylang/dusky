@@ -59,7 +59,9 @@ fn nextPemBlock(text: []const u8) ?PemBlock {
 
 fn isAcceptedLabel(label: []const u8, accepted_labels: []const []const u8) bool {
     for (accepted_labels) |accepted| {
-        if (std.mem.eql(u8, label, accepted)) return true;
+        if (std.mem.eql(u8, label, accepted)) {
+            return true;
+        }
     }
     return false;
 }
@@ -244,7 +246,9 @@ pub fn ecPrivateKey(allocator: std.mem.Allocator, secret: []const u8, public_sec
 pub fn rsaPublicKey(allocator: std.mem.Allocator, modulus: []const u8, exponent: []const u8) EncodingError![]u8 {
     const n = std.mem.trimStart(u8, modulus, &.{0});
     const e = std.mem.trimStart(u8, exponent, &.{0});
-    if (n.len == 0 or e.len == 0) {
+    const is_valid_modulus = n.len >= 256 and n.len <= 512;
+    const is_valid_exponent = e.len > 0 and e.len <= n.len;
+    if (!is_valid_modulus or !is_valid_exponent) {
         return error.InvalidKey;
     }
     const body_length = encodedLength(integerLength(n)) + encodedLength(integerLength(e));

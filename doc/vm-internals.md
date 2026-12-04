@@ -50,6 +50,7 @@ Program
 ├── struct_descriptors: []StructDescriptor
 ├── union_descriptors: []UnionDescriptor
 ├── error_names: [][]const u8      error id -> name, for unhandled-error messages
+├── format_types: []FormatType     static formatting table for interpolation and fmt::inspect
 ├── serialization_plans: []Plan    one per (type, schema) a program serializes (std-internals 13)
 ├── global_count: usize            number of runtime global / static variable slots (max 65,535)
 ├── global_heap_bitmap: []u64      packed 1-bit-per-slot GC root mask for VM.globals
@@ -76,7 +77,7 @@ Chunk {
     constants: []Value,                 // ints, floats, bools, null; strings use the pool
     shadow_types: []ValueType,          // type of each constant, for the disassembler
     heap_maps: []HeapMap,               // GC roots per instruction (section 9)
-    build_recipes: [][]ValueType,       // part kinds for each STR_BUILD
+    build_recipes: [][]u16,             // format type ids for each STR_BUILD
     jump_tables: []JumpTable,           // for JUMP_TABLE
     capture_kinds: []ValueType,         // one per capture, for closures (section 8)
 }
@@ -286,8 +287,8 @@ Mixed int/float arithmetic is lowered with `I_TO_F` on the int operand first (`g
 
 | Instruction | Effect |
 |---|---|
-| `STR_BUILD R[a] RECIPE[bEx]` | formats `R[a+1 ..]` using the recipe's kinds into one new string (section 6.4) |
-| `TO_STRING R[a] FORMAT[b]` | formats `R[a]` with format type `b` (16-bit) into a new string, in place |
+| `STR_BUILD R[a] RECIPE[bEx]` | formats `R[a+1 ..]` using the recipe's format type ids into one new string (section 6.4) |
+| `TO_STRING R[a] FORMAT[bEx]` | formats `R[a]` with format type `bEx` (16-bit) into a new string, in place |
 | `BYTES_NEW R[a] R[b]` | new zeroed buffer of length `R[b]` |
 | `BYTES_LEN R[a] R[b]` | length of a string or buffer |
 | `STR_EQ R[a] R[b] R[c]` | `R[b]` and `R[c]` are `?string`: `true` when both are `null` or have the same bytes. Same pointer is `true` right away, so a string compared with itself or with the same literal (string pool) skips the byte comparison |
@@ -672,12 +673,12 @@ WakeResult {                    // src/runtime/tasks/scheduler.zig
     value: Value, kind: ValueType,
     has_failed: bool,
     error_is_relative: bool,    // value is a variant of the parked native's own error set
-    payload: none | ints: []i64 | bytes: []u8 | names: [][]u8 | local_timezone: LocalResult,   // C memory, built into a Dusky value at wake
+    payload: none | ints: []i64 | bytes: []u8 | secret_bytes: []u8 | names: [][]u8 | local_timezone: LocalResult,   // C memory, built into a Dusky value at wake
 }
 ```
 
 - **Why the value waits** instead of going straight into the register: other tasks run in between, and any of them can start a collection. The `CALL`'s target register isn't in its heap map (section 9.2), so a pointer written there early wouldn't be kept alive. A heap `value` (an `await` result) is a GC root while it waits.
-- **Payloads.** A result produced off the VM's thread (an fs job or local timezone job) can't be a GC value yet, since only the VM thread allocates in the heap. It comes as a payload in C memory, and `finishParkedCall` builds the Dusky value from it (`buildWakeValue`: a string or buffer for `bytes` depending on `kind`, an `[]int` for `ints`, a `[]string` for `names`, or installs the snapshot into `VM.timezones` for `local_timezone`), then frees the C memory. Like `str::split`, it sizes everything first and calls `maybeCollectGarbage` once, so no collection runs between its allocations, and it writes the register only after allocating. A collection there is safe for the same reason as during a native call: the parked frame's `cur_inst` points after its `CALL`. An unconsumed payload is freed with its `TaskState`.
+- **Payloads.** A result produced off the VM's thread (an fs job, KDF/password job or local timezone job) can't be a GC value yet, since only the VM thread allocates in the heap. It comes as a payload in C memory, and `finishParkedCall` builds the Dusky value from it (`buildWakeValue`: a string or buffer for `bytes` / `secret_bytes` depending on `kind`, an `[]int` for `ints`, a `[]string` for `names`, or installs the snapshot into `VM.timezones` for `local_timezone`), then frees the C memory (zeroing `secret_bytes` with `secureZero` before freeing). Like `str::split`, it sizes everything first and calls `maybeCollectGarbage` once, so no collection runs between its allocations, and it writes the register only after allocating. A collection there is safe for the same reason as during a native call: the parked frame's `cur_inst` points after its `CALL`. An unconsumed payload is freed with its `TaskState`.
 - **Error ids.** A native that fails right away returns a variant of its own error set, and the `CALL` handler adds the extern's `error_base`. A parked native's error arrives later through `wake`, so `error_is_relative` says which kind it is: fs jobs send their `FsError` variant (relative), and `finishParkedCall` adds the `error_base` of the native the `CALL` points to; `await` sends the awaited task's error id, which is already absolute.
 
 | Native | What it does |
@@ -716,5 +717,4 @@ A task that isn't done is never freed, even with no handle left (a task nobody k
 - **Repeated `CAPTURE_GET`.** A lambda reloads the same capture each time it uses it.
 - **Array relocation chains.** Each growth leaves the old copy until the next GC, and references that still point to an old copy walk the chain on every access.
 - **Union reads allocate.** Each `u.variant` read of an active primitive variant allocates a new `NullBox`.
-- **Struct printing.** `format.printValue` prints every struct field as an `int64`.
 - **Task stacks aren't reused.** Each `spawn` allocates a new stack and frame array, and a finished task frees them. A free list of default-size stacks would make spawning cheaper.

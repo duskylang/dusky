@@ -112,7 +112,9 @@ pub fn pbkdf2Into(algorithm: Hash, out: []u8, password: []const u8, salt: []cons
 }
 
 pub fn isEqualInConstantTime(a: []const u8, b: []const u8) bool {
-    if (a.len != b.len) return false;
+    if (a.len != b.len) {
+        return false;
+    }
     var difference: u8 = 0;
     for (a, b) |left, right| {
         difference |= left ^ right;

@@ -5451,12 +5451,17 @@ test "visibility: declarations are private unless 'pub', struct fields are publi
 test "globals: module-level globals and static type variables" {
     try runModuleCase("globals/main.dsk");
     try runCaseError("sema/global-init-call.dsk", error.GlobalInitNotAllowed);
+    try runCaseError("sema/global-init-default-call.dsk", error.GlobalInitNotAllowed);
+    try runCaseError("sema/global-init-anon-default-call.dsk", error.GlobalInitNotAllowed);
     try runCaseError("sema/global-init-reads-global.dsk", error.GlobalInitNotAllowed);
     try runCaseError("sema/global-init-reads-static.dsk", error.GlobalInitNotAllowed);
     try runCaseError("sema/global-not-mutable.dsk", error.NotMutable);
     try runCaseError("sema/global-mut-param.dsk", error.NotMutable);
     try runCaseError("sema/global-readonly-into-mut.dsk", error.ReadOnlyIntoMutable);
     try runCaseError("sema/static-readonly-into-mut.dsk", error.ReadOnlyIntoMutable);
+    try runCaseError("sema/static-generic-readonly-mutate.dsk", error.NotMutable);
+    try runCaseError("sema/static-generic-readonly-into-mut.dsk", error.ReadOnlyIntoMutable);
+    try runCaseError("sema/static-generic-named-arg-readonly-mutate.dsk", error.NotMutable);
     try runCaseError("sema/global-private-type.dsk", error.PrivateTypeInPublicSignature);
     try runCaseError("sema/static-private-type.dsk", error.PrivateTypeInPublicSignature);
     try runCaseError("sema/static-generic-slot-type.dsk", error.StaticFieldUsesSlot);
@@ -5513,12 +5518,14 @@ test "generics: methods with their own type slots on generic types" {
 
 test "generics: error slots take the errors of failing callbacks" {
     try runCase("error-slots.dsk");
+    try runCase("error-slot-widening.dsk");
     try runCaseError("sema/error-slot-not-marked.dsk", error.SlotNotMarkedError);
     try runCaseError("sema/error-slot-not-error-set.dsk", error.SlotNeedsErrorSet);
     try runCaseError("sema/error-slot-struct-not-error-set.dsk", error.SlotNeedsErrorSet);
     try runCaseError("sema/error-slot-when.dsk", error.CantMatchSlotErrors);
-    try runCaseError("sema/error-slot-conflict.dsk", error.InvalidType);
+    try runCaseError("sema/error-slot-conflict.dsk", error.ConflictingSlotTypes);
     try runCaseError("sema/error-slot-none-conflict.dsk", error.InvalidType);
+    try runCaseError("sema/error-slot-pinned-no-widen.dsk", error.InvalidType);
     try runCaseError("sema/error-slot-other-error.dsk", error.ErrorNotInSet);
     try runCaseError("sema/slot-none.dsk", error.InvalidSlotType);
     try runCaseError("sema/error-slot-try-none.dsk", error.NotAFailingCall);

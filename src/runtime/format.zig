@@ -30,13 +30,16 @@ const Printer = struct {
     options: Options,
     depth: usize = 0,
     indent: usize = 0,
-    is_flattening: bool = false,
+    flat_line_start: ?usize = null,
+    has_exceeded_flat_line: bool = false,
     ancestors: [max_depth]*const v.HeapValue = undefined,
 
     fn print(self: *Self, value: v.Value, format_id: u16, is_nested: bool) Error!void {
+        if (self.hasExceededFlatLine()) return;
         const format_type = self.program.format_types[format_id];
         switch (format_type) {
             .value => |kind| return self.printPlain(value, kind, is_nested),
+            .void_value => return self.writer.writeAll("void"),
             .enumeration => |names| return self.printEnum(value.int64, names),
             .error_value => return self.printError(value.int64),
             .opaque_type => |name| return self.printOpaque(value, name),
@@ -102,6 +105,10 @@ const Printer = struct {
     }
 
     fn printQuoted(self: *Self, text: []const u8) Error!void {
+        if (self.flat_line_start != null and text.len > line_width * 4) {
+            self.has_exceeded_flat_line = true;
+            return;
+        }
         const max_string = self.options.max_string orelse return writeQuoted(self.writer, text);
         const shown_end = byteOffsetOfCharacter(text, max_string);
         try writeQuoted(self.writer, text[0..shown_end]);
@@ -111,16 +118,15 @@ const Printer = struct {
 
     fn printBuffer(self: *Self, bytes: []const u8) Error!void {
         const items = ByteItems{ .bytes = bytes };
-        const can_break = self.options.is_inspect and !self.is_flattening;
+        const can_break = self.options.is_inspect and self.flat_line_start == null;
         if (!can_break) {
             try self.printBracketed(items, bytes.len, .flat);
             return;
         }
         const start = self.writer.end;
-        self.is_flattening = true;
+        self.beginFlatProbe(start);
         try self.printBracketed(items, bytes.len, .flat);
-        self.is_flattening = false;
-        if (self.fitsOnLine(start)) return;
+        if (self.finishFlatProbe(start)) return;
         self.writer.end = start;
         self.indent += 1;
         defer self.indent -= 1;
@@ -131,6 +137,7 @@ const Printer = struct {
         try self.writer.writeByte('[');
         const shown = self.shownItemCount(count);
         for (0..shown) |i| {
+            if (self.hasExceededFlatLine()) return;
             const start = self.writer.end;
             try self.beginMember(layout, i);
             try items.printItem(self, i);
@@ -143,6 +150,7 @@ const Printer = struct {
                 try self.endMember(layout);
             }
         }
+        if (self.hasExceededFlatLine()) return;
         if (shown < count) {
             try self.beginMember(if (layout == .flat) .flat else .lines, shown);
             try self.writer.print("... {d} more items", .{count - shown});
@@ -183,6 +191,32 @@ const Printer = struct {
         self.indent -= 1;
         defer self.indent += 1;
         try self.writeIndent();
+    }
+
+    fn beginFlatProbe(self: *Self, start: usize) void {
+        const written = self.writer.buffered();
+        self.flat_line_start = if (std.mem.lastIndexOfScalar(u8, written[0..start], '\n')) |i| i + 1 else 0;
+        self.has_exceeded_flat_line = false;
+    }
+
+    fn finishFlatProbe(self: *Self, start: usize) bool {
+        const fits = !self.hasExceededFlatLine() and self.fitsOnLine(start);
+        self.flat_line_start = null;
+        self.has_exceeded_flat_line = false;
+        return fits;
+    }
+
+    fn hasExceededFlatLine(self: *Self) bool {
+        if (self.has_exceeded_flat_line) {
+            return true;
+        }
+        const line_start = self.flat_line_start orelse return false;
+        const line = self.writer.buffered()[line_start..];
+        const has_exceeded = line.len > line_width * 4 or std.mem.indexOfScalar(u8, line, '\n') != null or countCharacters(line) > line_width;
+        if (has_exceeded) {
+            self.has_exceeded_flat_line = true;
+        }
+        return has_exceeded;
     }
 
     fn fitsOnLine(self: *Self, start: usize) bool {
@@ -238,16 +272,15 @@ const Printer = struct {
         if (!try self.enterObject(obj, format_type)) return;
         defer self.leaveObject();
 
-        const can_break = self.options.is_inspect and !self.is_flattening;
+        const can_break = self.options.is_inspect and self.flat_line_start == null;
         if (!can_break) {
             try self.printMembers(value, format_type, .flat);
             return;
         }
         const start = self.writer.end;
-        self.is_flattening = true;
+        self.beginFlatProbe(start);
         try self.printMembers(value, format_type, .flat);
-        self.is_flattening = false;
-        if (self.fitsOnLine(start)) return;
+        if (self.finishFlatProbe(start)) return;
         self.writer.end = start;
         try self.printMembers(value, format_type, .lines);
     }
@@ -307,7 +340,7 @@ const Printer = struct {
     fn isScalarFormat(self: *Self, format_id: u16) bool {
         return switch (self.program.format_types[format_id]) {
             .value => |kind| kind != .buffer,
-            .enumeration, .error_value, .opaque_type => true,
+            .void_value, .enumeration, .error_value, .opaque_type => true,
             .nullable => |inner| self.isScalarFormat(inner),
             .array, .map, .structure, .tagged_union => false,
         };
@@ -323,6 +356,7 @@ const Printer = struct {
         for (entries) |entry| {
             if (entry.isRemoved()) continue;
             if (printed == shown) break;
+            if (self.hasExceededFlatLine()) return;
             try self.beginMember(layout, printed);
             try self.print(entry.key, map_format.key, true);
             try self.writer.writeAll(": ");
@@ -343,6 +377,7 @@ const Printer = struct {
         try self.writer.writeAll(structure.name);
         try self.writer.writeByte('(');
         for (structure.fields, 0..) |field, i| {
+            if (self.hasExceededFlatLine()) return;
             try self.beginMember(layout, i);
             try self.writer.print("{s} = ", .{field.name});
             try self.print(instance.get(field.slot), field.format, true);
@@ -407,7 +442,9 @@ fn byteOffsetOfCharacter(text: []const u8, character_index: usize) usize {
     var seen: usize = 0;
     for (text, 0..) |byte, i| {
         if (isContinuationByte(byte)) continue;
-        if (seen == character_index) return i;
+        if (seen == character_index) {
+            return i;
+        }
         seen += 1;
     }
     return text.len;

@@ -229,12 +229,16 @@ fn passwordRequest(algorithm: crypto.Password, memory_cost: i64, time_cost: i64,
             const memory = std.math.cast(u32, memory_cost) orelse return null;
             const passes = std.math.cast(u32, time_cost) orelse return null;
             const are_valid = memory >= argon2_min_memory_kib and passes >= 1;
-            if (!are_valid) return null;
+            if (!are_valid) {
+                return null;
+            }
             return .{ .hash_argon2id = .{ .t = passes, .m = memory, .p = 1 } };
         },
         .bcrypt => {
             const is_valid = cost >= bcrypt_min_cost and cost <= bcrypt_max_cost;
-            if (!is_valid) return null;
+            if (!is_valid) {
+                return null;
+            }
             return .{ .hash_bcrypt = @intCast(cost) };
         },
     }

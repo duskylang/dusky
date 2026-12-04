@@ -641,6 +641,7 @@ pub const BytecodeGen = struct {
             return .{ .nullable = try self.formatTypeId(inner) };
         }
         return switch (ty.kind) {
+            .void => .void_value,
             .array => |item| .{ .array = try self.formatTypeId(item) },
             .map => |map| .{ .map = .{ .key = try self.formatTypeId(map.key), .value = try self.formatTypeId(map.value) } },
             .@"enum" => |enumeration| if (enumeration.error_set != null) .error_value else .{ .enumeration = try self.enumNames(enumeration) },

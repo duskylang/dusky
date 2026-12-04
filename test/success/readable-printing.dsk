@@ -119,4 +119,12 @@ func main() -> void
     assert(wrap("raw") == "<raw>")
     assert(wrap(["x"]) == "<[\"x\"]>")
     assert(wrap(user.tags) == "<[\"a\", \"b\"]>")
+
+    let present_void: ?void = void
+    let missing_void: ?void = null
+    let void_map: map[string, void] = {"a": void}
+    assert("$present_void" == "void")
+    assert("$missing_void" == "null")
+    assert("${Box(value = void)}" == "Box[void](value = void)")
+    assert("$void_map" == "{\"a\": void}")
 end

@@ -75,7 +75,7 @@ pub const Cryptography = struct {
         if (self.workers) |workers| {
             return workers;
         }
-        const thread_count = @min(std.Thread.getCpuCount() catch 1, max_threads);
+        const thread_count = @max(1, @min(std.Thread.getCpuCount() catch 1, max_threads));
         const workers = try event_loop.startWorkerDispatch(.{ .thread_count = thread_count, .max_outstanding = max_outstanding });
         self.workers = workers;
         return workers;

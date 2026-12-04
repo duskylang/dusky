@@ -93,16 +93,19 @@ fn fromBase64(vm: *VM, args: []v.Value) anyerror!NativeResult {
 }
 
 fn base64CharacterFailure(decoder: *const std.base64.Base64Decoder, text: []const u8) ?EncodingError {
-    var has_padding = false;
+    var padding_count: usize = 0;
     for (text) |char| {
         if (char == '=') {
-            has_padding = true;
+            padding_count += 1;
+            if (padding_count > 2) {
+                return .InvalidPadding;
+            }
             continue;
         }
         if (decoder.char_to_index[char] == base64_invalid_index) {
             return .InvalidCharacter;
         }
-        if (has_padding) {
+        if (padding_count > 0) {
             return .InvalidPadding;
         }
     }

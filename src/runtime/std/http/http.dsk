@@ -469,6 +469,9 @@ pub struct Request
     end
 
     pub func read_bytes(self: @, max: int) -> io::IoError!?buffer
+        if max < 1 then
+            return try stream_body_bytes(self.stream_id, max, -1)
+        end
         if self.test_read: read_chunk then
             return read_chunk(max)
         end

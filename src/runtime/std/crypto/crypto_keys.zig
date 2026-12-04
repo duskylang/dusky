@@ -58,21 +58,23 @@ pub const CryptoKey = union(enum) {
 
     pub fn generate(allocator: std.mem.Allocator, io: std.Io, algorithm: KeyAlgorithm) KeyError!*Self {
         return switch (algorithm) {
-            .ed25519 => create(allocator, .{ .ed25519_private = try generateKeyPair(Ed25519, io) }),
-            .p256 => create(allocator, .{ .p256_private = try generateKeyPair(EcdsaP256, io) }),
-            .p384 => create(allocator, .{ .p384_private = try generateKeyPair(EcdsaP384, io) }),
+            .ed25519 => createGeneratedKeyPair(Ed25519, "ed25519_private", allocator, io),
+            .p256 => createGeneratedKeyPair(EcdsaP256, "p256_private", allocator, io),
+            .p384 => createGeneratedKeyPair(EcdsaP384, "p384_private", allocator, io),
             .rsa2048 => generateRsa(allocator, 2048),
             .rsa3072 => generateRsa(allocator, 3072),
             .rsa4096 => generateRsa(allocator, 4096),
         };
     }
 
-    fn generateKeyPair(comptime Scheme: type, io: std.Io) KeyError!Scheme.KeyPair {
+    fn createGeneratedKeyPair(comptime Scheme: type, comptime field_name: []const u8, allocator: std.mem.Allocator, io: std.Io) KeyError!*Self {
         var seed: [Scheme.KeyPair.seed_length]u8 = undefined;
         defer std.crypto.secureZero(u8, &seed);
         while (true) {
             io.randomSecure(&seed) catch return error.EntropyUnavailable;
-            return Scheme.KeyPair.generateDeterministic(seed) catch continue;
+            var key_pair = Scheme.KeyPair.generateDeterministic(seed) catch continue;
+            defer std.crypto.secureZero(u8, std.mem.asBytes(&key_pair));
+            return create(allocator, @unionInit(Self, field_name, key_pair));
         }
     }
 
@@ -104,8 +106,11 @@ pub const CryptoKey = union(enum) {
             }
         }
         if (visibility == .private) {
-            if (key_encoding.ed25519SeedOf(der)) |seed| {
-                const key_pair = Ed25519.KeyPair.generateDeterministic(seed) catch return error.InvalidKey;
+            if (key_encoding.ed25519SeedOf(der)) |seed_bytes| {
+                var seed = seed_bytes;
+                defer std.crypto.secureZero(u8, &seed);
+                var key_pair = Ed25519.KeyPair.generateDeterministic(seed) catch return error.InvalidKey;
+                defer std.crypto.secureZero(u8, std.mem.asBytes(&key_pair));
                 return create(allocator, .{ .ed25519_private = key_pair });
             }
         }
@@ -131,24 +136,26 @@ pub const CryptoKey = union(enum) {
 
     fn createEc(allocator: std.mem.Allocator, visibility: KeyVisibility, bits: usize, material: []const u8) KeyError!*Self {
         return switch (bits) {
-            256 => create(allocator, try ecKey(EcdsaP256, "p256", visibility, material)),
-            384 => create(allocator, try ecKey(EcdsaP384, "p384", visibility, material)),
+            256 => createEcKey(EcdsaP256, "p256", allocator, visibility, material),
+            384 => createEcKey(EcdsaP384, "p384", allocator, visibility, material),
             else => error.InvalidKey,
         };
     }
 
-    fn ecKey(comptime Ecdsa: type, comptime curve_name: []const u8, visibility: KeyVisibility, material: []const u8) KeyError!Self {
+    fn createEcKey(comptime Ecdsa: type, comptime curve_name: []const u8, allocator: std.mem.Allocator, visibility: KeyVisibility, material: []const u8) KeyError!*Self {
         if (visibility == .public) {
             const public_key = Ecdsa.PublicKey.fromSec1(material) catch return error.InvalidKey;
             public_key.p.rejectIdentity() catch return error.InvalidKey;
-            return @unionInit(Self, curve_name ++ "_public", public_key);
+            return create(allocator, @unionInit(Self, curve_name ++ "_public", public_key));
         }
         if (material.len != Ecdsa.SecretKey.encoded_length) {
             return error.InvalidKey;
         }
-        const secret_key = Ecdsa.SecretKey.fromBytes(material[0..Ecdsa.SecretKey.encoded_length].*) catch return error.InvalidKey;
-        const key_pair = Ecdsa.KeyPair.fromSecretKey(secret_key) catch return error.InvalidKey;
-        return @unionInit(Self, curve_name ++ "_private", key_pair);
+        var secret_key = Ecdsa.SecretKey.fromBytes(material[0..Ecdsa.SecretKey.encoded_length].*) catch return error.InvalidKey;
+        defer std.crypto.secureZero(u8, std.mem.asBytes(&secret_key));
+        var key_pair = Ecdsa.KeyPair.fromSecretKey(secret_key) catch return error.InvalidKey;
+        defer std.crypto.secureZero(u8, std.mem.asBytes(&key_pair));
+        return create(allocator, @unionInit(Self, curve_name ++ "_private", key_pair));
     }
 
     pub fn fromEcPoint(allocator: std.mem.Allocator, curve: Curve, x: []const u8, y: []const u8) KeyError!*Self {
@@ -206,21 +213,21 @@ pub const CryptoKey = union(enum) {
     fn toDer(self: *const Self, allocator: std.mem.Allocator) error{OutOfMemory}![]u8 {
         return switch (self.*) {
             .ed25519_public => |public_key| key_encoding.subjectPublicKeyInfo(allocator, .ed25519, &public_key.toBytes()),
-            .ed25519_private => |key_pair| {
+            .ed25519_private => |*key_pair| {
                 var private_key = key_encoding.ed25519PrivateKey(key_pair.secret_key.seed());
                 defer std.crypto.secureZero(u8, &private_key);
                 return key_encoding.privateKeyInfo(allocator, .ed25519, &private_key);
             },
             .p256_public => |public_key| key_encoding.subjectPublicKeyInfo(allocator, .p256, &public_key.toUncompressedSec1()),
-            .p256_private => |key_pair| ecPrivateKeyInfo(EcdsaP256, allocator, .p256, key_pair),
+            .p256_private => |*key_pair| ecPrivateKeyInfo(EcdsaP256, allocator, .p256, key_pair),
             .p384_public => |public_key| key_encoding.subjectPublicKeyInfo(allocator, .p384, &public_key.toUncompressedSec1()),
-            .p384_private => |key_pair| ecPrivateKeyInfo(EcdsaP384, allocator, .p384, key_pair),
+            .p384_private => |*key_pair| ecPrivateKeyInfo(EcdsaP384, allocator, .p384, key_pair),
             .rsa_public => |rsa| key_encoding.subjectPublicKeyInfo(allocator, .rsa, rsa.der),
             .rsa_private => |rsa| key_encoding.privateKeyInfo(allocator, .rsa, rsa.der),
         };
     }
 
-    fn ecPrivateKeyInfo(comptime Ecdsa: type, allocator: std.mem.Allocator, algorithm: key_encoding.KeyAlgorithmId, key_pair: Ecdsa.KeyPair) error{OutOfMemory}![]u8 {
+    fn ecPrivateKeyInfo(comptime Ecdsa: type, allocator: std.mem.Allocator, algorithm: key_encoding.KeyAlgorithmId, key_pair: *const Ecdsa.KeyPair) error{OutOfMemory}![]u8 {
         var secret = key_pair.secret_key.toBytes();
         defer std.crypto.secureZero(u8, &secret);
         const private_key = try key_encoding.ecPrivateKey(allocator, &secret, &key_pair.public_key.toUncompressedSec1());
@@ -239,7 +246,7 @@ pub const CryptoKey = union(enum) {
         switch (algorithm) {
             .ed25519 => {
                 const key_pair = switch (self.*) {
-                    .ed25519_private => |key_pair| key_pair,
+                    .ed25519_private => |*key_pair| key_pair,
                     else => return error.KeyMismatch,
                 };
                 const signature = key_pair.sign(message, null) catch return error.CryptoFailed;
@@ -247,14 +254,14 @@ pub const CryptoKey = union(enum) {
             },
             .ecdsa_p256_sha256 => {
                 const key_pair = switch (self.*) {
-                    .p256_private => |key_pair| key_pair,
+                    .p256_private => |*key_pair| key_pair,
                     else => return error.KeyMismatch,
                 };
                 return ecdsaSign(EcdsaP256, io, key_pair, message, out);
             },
             .ecdsa_p384_sha384 => {
                 const key_pair = switch (self.*) {
-                    .p384_private => |key_pair| key_pair,
+                    .p384_private => |*key_pair| key_pair,
                     else => return error.KeyMismatch,
                 };
                 return ecdsaSign(EcdsaP384, io, key_pair, message, out);
@@ -275,7 +282,7 @@ pub const CryptoKey = union(enum) {
         return out[0..signature.len];
     }
 
-    fn ecdsaSign(comptime Ecdsa: type, io: std.Io, key_pair: Ecdsa.KeyPair, message: []const u8, out: *[max_signature_length]u8) KeyError![]u8 {
+    fn ecdsaSign(comptime Ecdsa: type, io: std.Io, key_pair: *const Ecdsa.KeyPair, message: []const u8, out: *[max_signature_length]u8) KeyError![]u8 {
         var noise: [Ecdsa.noise_length]u8 = undefined;
         io.randomSecure(&noise) catch return error.EntropyUnavailable;
         defer std.crypto.secureZero(u8, &noise);

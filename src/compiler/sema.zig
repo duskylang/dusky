@@ -1129,8 +1129,11 @@ pub const SemaAnalyzer = struct {
                     value_exp.loc,
                 );
             }
-            if (value.type_id != type_id) value = try ir.Value.init(self.allocator, .{ .data = value.data, .type_id = type_id });
+            if (value.type_id != type_id) {
+                value = try ir.Value.init(self.allocator, .{ .data = value.data, .type_id = type_id });
+            }
         }
+        try self.validateGlobalInitValue(value, value_exp.loc);
         if (!constant.let_stmt.is_file_only) {
             try self.checkPublicType(constant.let_stmt.identifier, value.type_id, constant.loc);
         }
@@ -1190,6 +1193,7 @@ pub const SemaAnalyzer = struct {
             try self.coerceValue(value, type_id, value_exp.loc)
         else
             value;
+        try self.validateGlobalInitValue(coerced_value, value_exp.loc);
         if (!global.let_stmt.is_file_only) {
             try self.checkPublicType(global.let_stmt.identifier, final_type_id, global.loc);
         }
@@ -1240,6 +1244,7 @@ pub const SemaAnalyzer = struct {
             return self.err_reporter.staticFieldUsesSlot(pending.field.identifier, value_exp.loc);
         }
         const coerced_value = try self.coerceValue(typed.default_value.?, typed.type_id, value_exp.loc);
+        try self.validateGlobalInitValue(coerced_value, value_exp.loc);
         if (!pending.field.is_file_only and !pending.owner_is_file_only) {
             try self.checkPublicType(pending.field.identifier, typed.type_id, value_exp.loc);
         }
@@ -1356,13 +1361,83 @@ pub const SemaAnalyzer = struct {
     }
 
     fn isUnionConstructorCall(self: *Self, call: ast.FnCall) bool {
-        if (call.target.data != .identifier) return false;
-        const symbol = self.scope.symbol_table.get(call.target.data.identifier) orelse return false;
-        return switch (symbol.kind) {
-            .defined_type => |dt| self.type_table.getTypePtrById(dt.blueprint_type_id).kind == .@"union",
-            .generic_type => |index| self.generic_types.items[index].def == .@"union",
-            else => false,
-        };
+        const target_id = self.staticOwnerTypeOf(call.target) orelse return false;
+        return self.type_table.getTypePtrById(target_id).kind == .@"union";
+    }
+
+    fn isStringsEqualCall(self: *Self, call: ir.FnCall) bool {
+        const symbol = self.prelude_module.root.symbols.get("strings_equal") orelse return false;
+        const func = self.type_table.getTypePtrById(symbol.type_id).kind.function;
+        return call.fn_uid == func.uid;
+    }
+
+    fn validateGlobalInitValue(self: *Self, value: *const ir.Value, loc: err.Loc) CompileError!void {
+        switch (value.data) {
+            .i_float, .i_int, .i_bool, .i_string, .i_void, .i_null, .format_of, .func_ref => {},
+            .unary_op => |unary| try self.validateGlobalInitValue(unary.right, loc),
+            .binary_op => |binary| {
+                try self.validateGlobalInitValue(binary.left, loc);
+                try self.validateGlobalInitValue(binary.right, loc);
+            },
+            .int_to_float => |inner| try self.validateGlobalInitValue(inner, loc),
+            .string_interpolation => |parts| {
+                for (parts) |part| {
+                    try self.validateGlobalInitValue(part, loc);
+                }
+            },
+            .i_array => |array| {
+                for (array.values) |item| {
+                    try self.validateGlobalInitValue(item, loc);
+                }
+            },
+            .map_init => |map| {
+                for (map.keys) |key| {
+                    try self.validateGlobalInitValue(key, loc);
+                }
+                for (map.values) |item| {
+                    try self.validateGlobalInitValue(item, loc);
+                }
+            },
+            .struct_init => |s| {
+                for (s.values) |item| {
+                    try self.validateGlobalInitValue(item, loc);
+                }
+            },
+            .union_init => |u| {
+                if (u.value) |inner| {
+                    try self.validateGlobalInitValue(inner, loc);
+                }
+            },
+            .null_box_init => |box| {
+                if (box.value) |inner| {
+                    try self.validateGlobalInitValue(inner, loc);
+                }
+            },
+            .fn_call => |call| {
+                if (self.isStringsEqualCall(call)) {
+                    for (call.args) |arg| {
+                        try self.validateGlobalInitValue(arg, loc);
+                    }
+                    return;
+                }
+                return self.err_reporter.globalInitNotAllowed("function and method calls are not allowed in a global initializer", loc);
+            },
+            .global_var => {
+                return self.err_reporter.globalInitNotAllowed("cannot read another runtime global variable in an initializer", loc);
+            },
+            .identifier, .capture_ref, .capture_raw, .var_cell => {
+                return self.err_reporter.globalInitNotAllowed("cannot reference a runtime variable in an initializer", loc);
+            },
+            .indexed, .union_tag, .union_payload, .array_length, .bytes_length, .map_advance, .map_entry_key, .map_entry_value => {
+                return self.err_reporter.globalInitNotAllowed("indexing is not allowed in a global initializer", loc);
+            },
+            .call_value => {
+                return self.err_reporter.globalInitNotAllowed("function and method calls are not allowed in a global initializer", loc);
+            },
+            .make_closure, .try_call, .catch_call, .block_value => {
+                return self.err_reporter.globalInitNotAllowed("control flow, lambdas, and error handling are not allowed in a global initializer", loc);
+            },
+        }
     }
 
     fn isConstantIrValue(self: *Self, value: *const ir.Value) bool {
@@ -1857,6 +1932,7 @@ pub const SemaAnalyzer = struct {
         if (is_const_candidate) {
             try self.validateGlobalInitExp(field.default_value.?);
             var typed = try self.createField(field, current_struct_type_id);
+            try self.validateGlobalInitValue(typed.default_value.?, loc);
             if (generic_index != null and self.containsSlot(&.{typed.type_id})) {
                 return self.err_reporter.staticFieldUsesSlot(field.identifier, loc);
             }
@@ -2216,7 +2292,19 @@ pub const SemaAnalyzer = struct {
                     if (query == .leaves_block) return true;
                 },
                 .store_var => |store| {
-                    if (doesValueExit(store.value, query)) return true;
+                    if (doesValueExit(store.value, query)) {
+                        return true;
+                    }
+                },
+                .store_global => |store| {
+                    if (doesValueExit(store.value, query)) {
+                        return true;
+                    }
+                },
+                .update_capture => |update| {
+                    if (doesValueExit(update.value, query)) {
+                        return true;
+                    }
                 },
                 .expression_stmt => |expression| {
                     if (doesValueExit(expression.value, query)) return true;
@@ -2652,10 +2740,16 @@ pub const SemaAnalyzer = struct {
         const slots = if (outer_count == 0) func_stmt.slots else try std.mem.concat(self.allocator, ast.Slot, &.{ generic.outer_slots, func_stmt.slots });
         const bindings = try self.allocator.alloc(?tt.TypeId, slots.len);
         @memset(bindings, null);
+        const pinned = try self.allocator.alloc(bool, slots.len);
+        @memset(pinned, false);
         for (generic.outer_args, 0..) |arg, i| {
             bindings[i] = arg;
+            pinned[i] = true;
         }
         try self.bindExplicitTypeArguments(func_stmt.identifier, func_stmt.slots, fn_call.type_arguments, bindings[outer_count..], loc);
+        for (0..fn_call.type_arguments.len) |i| {
+            pinned[outer_count + i] = true;
+        }
 
         const param_names = try self.allocator.alloc([]const u8, func_stmt.def.params.len);
         for (func_stmt.def.params, param_names) |param, *name| {
@@ -2665,7 +2759,7 @@ pub const SemaAnalyzer = struct {
         var has_lambda_args = false;
         for (func_stmt.def.params, 0..) |param, param_index| {
             const annotation = param.type_annotation orelse continue;
-            if (!mentionsSlot(annotation, slots) or areMentionedSlotsBound(annotation, slots, bindings)) continue;
+            if (!mentionsSlot(annotation, slots) or areMentionedSlotsFinal(annotation, slots, bindings, pinned)) continue;
             const arg_exp = matched[param_index] orelse continue;
             if (arg_exp.data == .lambda) {
                 has_lambda_args = true;
@@ -2673,14 +2767,14 @@ pub const SemaAnalyzer = struct {
             }
             const value = inferred_values.get(arg_exp) orelse try self.evalSlotArgument(annotation, slots, arg_exp);
             try inferred_values.put(self.allocator, arg_exp, value);
-            try self.inferSlots(annotation, value.type_id, slots, bindings, arg_exp.loc);
+            try self.inferSlots(annotation, value.type_id, slots, bindings, pinned, arg_exp.loc);
         }
         if (has_lambda_args) {
             const owner_type_id: ?tt.TypeId = if (generic.owner) |owner| owner.kind.defined_type.blueprint_type_id else null;
             for (func_stmt.def.params, 0..) |param, param_index| {
                 const annotation = param.type_annotation orelse continue;
                 const arg_exp = matched[param_index] orelse continue;
-                try self.inferSlotsFromLambda(annotation, arg_exp, slots, bindings, inferred_values, generic.module, owner_type_id);
+                try self.inferSlotsFromLambda(annotation, arg_exp, slots, bindings, pinned, inferred_values, generic.module, owner_type_id);
             }
         }
         try self.inferSlotsFromExpectedType(func_stmt, slots, expected_type, bindings, loc);
@@ -2739,7 +2833,7 @@ pub const SemaAnalyzer = struct {
         defer self.can_resolve_schema = could_resolve_schema;
         for (arguments, 0..) |argument, i| {
             const type_id = try self.resolveTypeAnnotation(argument, self.enclosing_type_id);
-            try self.bindSlot(slots, bindings, i, type_id, argument.loc);
+            try self.bindSlot(slots, bindings, null, i, type_id, argument.loc);
         }
     }
 
@@ -2749,20 +2843,21 @@ pub const SemaAnalyzer = struct {
         arg_exp: *const ast.ExpNode,
         slots: []const ast.Slot,
         bindings: []?tt.TypeId,
+        pinned: ?[]const bool,
         inferred_values: *std.AutoHashMapUnmanaged(*const ast.ExpNode, *ir.Value),
         declaring_module: *ModuleScope,
         owner_type_id: ?tt.TypeId,
     ) CompileError!void {
         if (arg_exp.data != .lambda) return;
-        if (areMentionedSlotsBound(annotation, slots, bindings)) return;
-        const hints = try self.lambdaHints(annotation, slots, bindings, declaring_module, owner_type_id, arg_exp.loc);
+        if (areMentionedSlotsFinal(annotation, slots, bindings, pinned)) return;
+        const hints = try self.lambdaHints(annotation, slots, bindings, pinned, declaring_module, owner_type_id, arg_exp.loc);
         const value = try self.evalLambda(arg_exp, hints);
         try self.exp_types.put(self.allocator, arg_exp, value.type_id);
         try inferred_values.put(self.allocator, arg_exp, value);
-        try self.inferSlots(annotation, value.type_id, slots, bindings, arg_exp.loc);
+        try self.inferSlots(annotation, value.type_id, slots, bindings, pinned, arg_exp.loc);
     }
 
-    fn lambdaHints(self: *Self, annotation: *const ast.TypeAnnotation, slots: []const ast.Slot, bindings: []const ?tt.TypeId, declaring_module: *ModuleScope, owner_type_id: ?tt.TypeId, loc: err.Loc) CompileError!?LambdaHints {
+    fn lambdaHints(self: *Self, annotation: *const ast.TypeAnnotation, slots: []const ast.Slot, bindings: []const ?tt.TypeId, pinned: ?[]const bool, declaring_module: *ModuleScope, owner_type_id: ?tt.TypeId, loc: err.Loc) CompileError!?LambdaHints {
         if (annotation.type != .function) {
             return null;
         }
@@ -2778,7 +2873,7 @@ pub const SemaAnalyzer = struct {
             hint.* = .{ .type_id = try self.resolveTypeAnnotation(param.type, owner_type_id), .is_mut = param.is_mut };
         }
         const error_set = if (func.error_set) |set_name| blk: {
-            if (!isErrorSetBound(set_name, slots, bindings)) {
+            if (!isErrorSetFinal(set_name, slots, bindings, pinned)) {
                 break :blk null;
             }
             break :blk try self.resolveFnErrorSet(.{ .named = .{ .identifier = set_name, .loc = loc } }, "");
@@ -2817,7 +2912,7 @@ pub const SemaAnalyzer = struct {
 
         const from_expected = try self.allocator.alloc(?tt.TypeId, bindings.len);
         @memset(from_expected, null);
-        try self.inferSlots(return_annotation, expected, slots, from_expected, loc);
+        try self.inferSlots(return_annotation, expected, slots, from_expected, null, loc);
         for (bindings, from_expected) |*binding, expected_binding| {
             if (binding.* == null) {
                 binding.* = expected_binding;
@@ -2860,7 +2955,7 @@ pub const SemaAnalyzer = struct {
         return matched;
     }
 
-    fn inferSlots(self: *Self, annotation: *const ast.TypeAnnotation, arg_type: tt.TypeId, slots: []const ast.Slot, bindings: []?tt.TypeId, loc: err.Loc) CompileError!void {
+    fn inferSlots(self: *Self, annotation: *const ast.TypeAnnotation, arg_type: tt.TypeId, slots: []const ast.Slot, bindings: []?tt.TypeId, pinned: ?[]const bool, loc: err.Loc) CompileError!void {
         var type_id = arg_type;
         if (annotation.is_nullable) {
             if (self.type_table.getTypePtrById(type_id).kind == .null) return;
@@ -2871,15 +2966,15 @@ pub const SemaAnalyzer = struct {
             .@"struct" => |name| {
                 const is_map_pair = kind == .map and std.mem.eql(u8, name, map_type_name) and annotation.args.len == 2;
                 if (is_map_pair) {
-                    try self.inferSlots(annotation.args[0], kind.map.key, slots, bindings, loc);
-                    try self.inferSlots(annotation.args[1], kind.map.value, slots, bindings, loc);
+                    try self.inferSlots(annotation.args[0], kind.map.key, slots, bindings, pinned, loc);
+                    try self.inferSlots(annotation.args[1], kind.map.value, slots, bindings, pinned, loc);
                     return;
                 }
                 const is_task_pair = kind == .task and std.mem.eql(u8, name, task_type_name) and annotation.args.len > 0;
                 if (is_task_pair) {
-                    try self.inferSlots(annotation.args[0], kind.task.payload, slots, bindings, loc);
+                    try self.inferSlots(annotation.args[0], kind.task.payload, slots, bindings, pinned, loc);
                     if (annotation.args.len > 1) {
-                        try self.inferSlots(annotation.args[1], kind.task.error_set, slots, bindings, loc);
+                        try self.inferSlots(annotation.args[1], kind.task.error_set, slots, bindings, pinned, loc);
                     }
                     return;
                 }
@@ -2892,34 +2987,34 @@ pub const SemaAnalyzer = struct {
                     const generic = self.generic_types.items[copy.generic];
                     if (!namesDeclaration(name, generic.identifier) or annotation.args.len != copy.args.len) return;
                     for (annotation.args, copy.args) |arg_annotation, copied_arg| {
-                        try self.inferSlots(arg_annotation, copied_arg, slots, bindings, loc);
+                        try self.inferSlots(arg_annotation, copied_arg, slots, bindings, pinned, loc);
                     }
                     return;
                 };
-                try self.bindSlot(slots, bindings, slot_index, type_id, loc);
+                try self.bindSlot(slots, bindings, pinned, slot_index, type_id, loc);
             },
             .array => |inner| {
                 if (kind == .unknown or kind == .null) return;
                 if (kind != .array) {
                     return self.err_reporter.invalidType("an array", try self.type_table.name(arg_type, self.allocator), loc);
                 }
-                try self.inferSlots(inner, kind.array, slots, bindings, loc);
+                try self.inferSlots(inner, kind.array, slots, bindings, pinned, loc);
             },
             .function => |func| {
                 const is_same_shape = kind == .func_type and kind.func_type.params.len == func.params.len;
                 if (!is_same_shape) return;
                 for (func.params, kind.func_type.params) |param, arg_param| {
-                    try self.inferSlots(param.type, arg_param.type_id, slots, bindings, loc);
+                    try self.inferSlots(param.type, arg_param.type_id, slots, bindings, pinned, loc);
                 }
                 const return_type = self.type_table.getTypePtrById(kind.func_type.return_type_id);
                 const is_arg_failing = return_type.kind == .error_union;
                 if (slotIndex(func.error_set, slots)) |set_slot| {
                     const arg_set = if (is_arg_failing) return_type.kind.error_union.error_set else self.none_error_set;
-                    try self.bindSlot(slots, bindings, set_slot, arg_set, loc);
+                    try self.bindSlot(slots, bindings, pinned, set_slot, arg_set, loc);
                 }
                 const are_both_failing = func.error_set != null and is_arg_failing;
                 const arg_return = if (are_both_failing) return_type.kind.error_union.payload else kind.func_type.return_type_id;
-                try self.inferSlots(func.return_type, arg_return, slots, bindings, loc);
+                try self.inferSlots(func.return_type, arg_return, slots, bindings, pinned, loc);
             },
             else => {},
         }
@@ -2931,7 +3026,7 @@ pub const SemaAnalyzer = struct {
         return std.mem.eql(u8, name[separator + 2 ..], identifier);
     }
 
-    fn bindSlot(self: *Self, slots: []const ast.Slot, bindings: []?tt.TypeId, slot_index: usize, type_id: tt.TypeId, loc: err.Loc) CompileError!void {
+    fn bindSlot(self: *Self, slots: []const ast.Slot, bindings: []?tt.TypeId, pinned: ?[]const bool, slot_index: usize, type_id: tt.TypeId, loc: err.Loc) CompileError!void {
         const slot = slots[slot_index];
         const kind = self.type_table.getTypePtrById(type_id).kind;
         if (kind == .unknown or kind == .null) return;
@@ -2945,7 +3040,18 @@ pub const SemaAnalyzer = struct {
         };
         if (bound == type_id) return;
         if (slot.is_error_set) {
+            const is_pinned = isSlotPinned(pinned, slot_index);
+            if (!is_pinned and bound == self.none_error_set) {
+                try self.checkSlotFits(slot, type_id, loc);
+                bindings[slot_index] = type_id;
+                return;
+            }
             if (try self.canCoerce(type_id, bound, loc)) return;
+            if (!is_pinned and try self.canCoerce(bound, type_id, loc)) {
+                try self.checkSlotFits(slot, type_id, loc);
+                bindings[slot_index] = type_id;
+                return;
+            }
         } else if (self.canConvertTo(type_id, bound)) {
             return;
         }
@@ -3062,7 +3168,12 @@ pub const SemaAnalyzer = struct {
         const generic = self.generic_types.items[index];
         const bindings = try self.allocator.alloc(?tt.TypeId, generic.slots.len);
         @memset(bindings, null);
+        const pinned = try self.allocator.alloc(bool, generic.slots.len);
+        @memset(pinned, false);
         try self.bindExplicitTypeArguments(generic.identifier, generic.slots, fn_call.type_arguments, bindings, loc);
+        for (0..fn_call.type_arguments.len) |i| {
+            pinned[i] = true;
+        }
 
         switch (generic.def) {
             .@"struct" => |struct_def| {
@@ -3074,7 +3185,7 @@ pub const SemaAnalyzer = struct {
                 var has_lambda_args = false;
                 for (struct_def.fields, 0..) |field, field_index| {
                     const annotation = field.type orelse continue;
-                    if (!mentionsSlot(annotation, generic.slots) or areMentionedSlotsBound(annotation, generic.slots, bindings)) continue;
+                    if (!mentionsSlot(annotation, generic.slots) or areMentionedSlotsFinal(annotation, generic.slots, bindings, pinned)) continue;
                     const arg_exp = matched[field_index] orelse continue;
                     if (arg_exp.data == .lambda) {
                         has_lambda_args = true;
@@ -3082,13 +3193,13 @@ pub const SemaAnalyzer = struct {
                     }
                     const value = try self.evalSlotArgument(annotation, generic.slots, arg_exp);
                     try inferred_values.put(self.allocator, arg_exp, value);
-                    try self.inferSlots(annotation, value.type_id, generic.slots, bindings, arg_exp.loc);
+                    try self.inferSlots(annotation, value.type_id, generic.slots, bindings, pinned, arg_exp.loc);
                 }
                 if (has_lambda_args) {
                     for (struct_def.fields, 0..) |field, field_index| {
                         const annotation = field.type orelse continue;
                         const arg_exp = matched[field_index] orelse continue;
-                        try self.inferSlotsFromLambda(annotation, arg_exp, generic.slots, bindings, inferred_values, generic.module, null);
+                        try self.inferSlotsFromLambda(annotation, arg_exp, generic.slots, bindings, pinned, inferred_values, generic.module, null);
                     }
                 }
             },
@@ -3097,11 +3208,11 @@ pub const SemaAnalyzer = struct {
                     const name = arg.identifier orelse continue;
                     for (union_def.variants) |variant| {
                         const variant_type = variant.type orelse continue;
-                        const needs_inference = std.mem.eql(u8, variant.identifier, name) and mentionsSlot(variant_type, generic.slots) and !areMentionedSlotsBound(variant_type, generic.slots, bindings);
+                        const needs_inference = std.mem.eql(u8, variant.identifier, name) and mentionsSlot(variant_type, generic.slots) and !areMentionedSlotsFinal(variant_type, generic.slots, bindings, pinned);
                         if (!needs_inference) continue;
                         const value = try self.evalSlotArgument(variant_type, generic.slots, arg.exp);
                         try inferred_values.put(self.allocator, arg.exp, value);
-                        try self.inferSlots(variant_type, value.type_id, generic.slots, bindings, arg.exp.loc);
+                        try self.inferSlots(variant_type, value.type_id, generic.slots, bindings, pinned, arg.exp.loc);
                     }
                 }
             },
@@ -3785,6 +3896,36 @@ pub const SemaAnalyzer = struct {
     fn isErrorSetBound(error_set: ?[]const u8, slots: []const ast.Slot, bindings: []const ?tt.TypeId) bool {
         const slot_index = slotIndex(error_set, slots) orelse return true;
         return bindings[slot_index] != null;
+    }
+
+    fn isSlotPinned(pinned: ?[]const bool, slot_index: usize) bool {
+        const flags = pinned orelse return false;
+        return flags[slot_index];
+    }
+
+    fn areMentionedSlotsFinal(annotation: *const ast.TypeAnnotation, slots: []const ast.Slot, bindings: []const ?tt.TypeId, pinned: ?[]const bool) bool {
+        return switch (annotation.type) {
+            .@"struct" => |name| for (slots, bindings, 0..) |slot, binding, i| {
+                if (std.mem.eql(u8, slot.identifier, name)) {
+                    if (slot.is_error_set) {
+                        break binding != null and isSlotPinned(pinned, i);
+                    }
+                    break binding != null;
+                }
+            } else for (annotation.args) |arg| {
+                if (!areMentionedSlotsFinal(arg, slots, bindings, pinned)) break false;
+            } else true,
+            .array => |inner| areMentionedSlotsFinal(inner, slots, bindings, pinned),
+            .function => |func| for (func.params) |param| {
+                if (!areMentionedSlotsFinal(param.type, slots, bindings, pinned)) break false;
+            } else isErrorSetFinal(func.error_set, slots, bindings, pinned) and areMentionedSlotsFinal(func.return_type, slots, bindings, pinned),
+            else => true,
+        };
+    }
+
+    fn isErrorSetFinal(error_set: ?[]const u8, slots: []const ast.Slot, bindings: []const ?tt.TypeId, pinned: ?[]const bool) bool {
+        const slot_index = slotIndex(error_set, slots) orelse return true;
+        return bindings[slot_index] != null and isSlotPinned(pinned, slot_index);
     }
 
     fn visitStructStmt(self: *Self, stmt: *const ast.StatementNode) !?ir.Instruction {
@@ -5698,7 +5839,9 @@ pub const SemaAnalyzer = struct {
                 var values: std.ArrayList(*ir.Value) = .empty;
                 for (parts) |part| {
                     const value = try self.evalExp(part);
-                    if (self.type_table.getTypePtrById(value.type_id).kind == .void and !isValueLeaving(value)) {
+                    const part_type = self.type_table.getTypePtrById(value.type_id);
+                    const is_bare_void = part_type.kind == .void and !part_type.is_nullable;
+                    if (is_bare_void and !isValueLeaving(value)) {
                         return self.err_reporter.invalidExpression("value in string interpolation", "void", part.loc);
                     }
                     try values.append(self.allocator, value);
@@ -6356,7 +6499,7 @@ pub const SemaAnalyzer = struct {
         for (method_stmt.def.params, 0..) |param, param_index| {
             const annotation = param.type_annotation orelse continue;
             const is_self_or_slot = annotation.type == .type_self or mentionsSlot(annotation, generic.slots);
-            const is_already_bound = annotation.type != .type_self and areMentionedSlotsBound(annotation, generic.slots, bindings);
+            const is_already_bound = annotation.type != .type_self and areMentionedSlotsFinal(annotation, generic.slots, bindings, null);
             const should_skip = !is_self_or_slot or is_already_bound or mentionsSlot(annotation, method_stmt.slots);
             if (should_skip) continue;
             const arg_exp = matched[param_index] orelse continue;
@@ -6372,7 +6515,7 @@ pub const SemaAnalyzer = struct {
             for (method_stmt.def.params, 0..) |param, param_index| {
                 const annotation = param.type_annotation orelse continue;
                 const arg_exp = matched[param_index] orelse continue;
-                try self.inferSlotsFromLambda(annotation, arg_exp, generic.slots, bindings, inferred_values, generic.module, null);
+                try self.inferSlotsFromLambda(annotation, arg_exp, generic.slots, bindings, null, inferred_values, generic.module, null);
             }
         }
 
@@ -6615,6 +6758,23 @@ pub const SemaAnalyzer = struct {
             return self.retypedValue(number, enum_type);
         }
         const value = try self.evalExp(argument);
+        if (fn_call.type_arguments.len > 0) {
+            if (fn_call.type_arguments.len > 1) {
+                return self.err_reporter.wrongSlotCount("to_int", 1, fn_call.type_arguments.len, argument.loc);
+            }
+            const expected = try self.resolveTypeAnnotation(fn_call.type_arguments[0], self.enclosing_type_id);
+            if (!self.typeContainsSlot(expected)) {
+                try self.checkIsEnum("to_int", expected, fn_call.type_arguments[0].loc);
+            }
+            const are_concrete_mismatch = !self.typeContainsSlot(value.type_id) and !self.typeContainsSlot(expected) and value.type_id != expected;
+            if (are_concrete_mismatch) {
+                return self.err_reporter.invalidType(
+                    try self.type_table.name(expected, self.allocator),
+                    try self.type_table.name(value.type_id, self.allocator),
+                    argument.loc,
+                );
+            }
+        }
         if (!self.typeContainsSlot(value.type_id)) {
             try self.checkIsEnum("to_int", value.type_id, argument.loc);
         }
@@ -7883,13 +8043,13 @@ pub const SemaAnalyzer = struct {
         self.err_reporter.file_path = module.file_path;
 
         if (func_stmt.def.params[0].type_annotation) |param_annotation| {
-            try self.inferSlots(param_annotation, param_type, func_stmt.slots, bindings, loc);
+            try self.inferSlots(param_annotation, param_type, func_stmt.slots, bindings, null, loc);
         }
         try self.inferSlotsFromExpectedType(func_stmt, func_stmt.slots, return_type, bindings, loc);
 
         const args = try self.allocator.alloc(tt.TypeId, func_stmt.slots.len);
         for (bindings, func_stmt.slots, 0..) |binding, slot, slot_index| {
-            args[slot_index] = binding orelse {
+            args[slot_index] = binding orelse (try self.defaultSlotType(slot)) orelse {
                 return self.schemaError(module, try allocPrint(self.allocator, "can't work out '{s}' for '{s}'", .{ slot.identifier, func_stmt.identifier }), loc);
             };
         }
@@ -8441,7 +8601,7 @@ pub const SemaAnalyzer = struct {
                 const copy = self.copied_types.get(type_id) orelse return;
                 if (copy.generic != generic_type_index or copy.args.len != slots.len) return;
                 for (copy.args, 0..) |copied_arg, i| {
-                    try self.bindSlot(slots, bindings, i, copied_arg, loc);
+                    try self.bindSlot(slots, bindings, null, i, copied_arg, loc);
                 }
             },
             .array => |inner| {
@@ -8459,12 +8619,12 @@ pub const SemaAnalyzer = struct {
                 const is_arg_failing = return_type.kind == .error_union;
                 if (slotIndex(fn_annotation.error_set, slots)) |set_slot| {
                     const arg_set = if (is_arg_failing) return_type.kind.error_union.error_set else self.none_error_set;
-                    try self.bindSlot(slots, bindings, set_slot, arg_set, loc);
+                    try self.bindSlot(slots, bindings, null, set_slot, arg_set, loc);
                 }
                 const expected_return = if (is_arg_failing) return_type.kind.error_union.payload else kind.func_type.return_type_id;
                 try self.inferGenericTypeMethodSlots(fn_annotation.return_type, expected_return, generic_type_index, slots, bindings, loc);
             },
-            else => try self.inferSlots(annotation, expected_type_id, slots, bindings, loc),
+            else => try self.inferSlots(annotation, expected_type_id, slots, bindings, null, loc),
         }
     }
 
@@ -8820,13 +8980,13 @@ pub const SemaAnalyzer = struct {
         if (func_stmt.def.params.len == func_type.params.len) {
             for (func_stmt.def.params, func_type.params) |param, expected_param| {
                 const annotation = param.type_annotation orelse continue;
-                try self.inferSlots(annotation, expected_param.type_id, func_stmt.slots, bindings, exp.loc);
+                try self.inferSlots(annotation, expected_param.type_id, func_stmt.slots, bindings, null, exp.loc);
             }
         }
         if (func_stmt.def.return_type) |return_annotation| {
             const return_type = self.type_table.getTypePtrById(func_type.return_type_id);
             const expected_return = if (return_type.kind == .error_union) return_type.kind.error_union.payload else func_type.return_type_id;
-            try self.inferSlots(return_annotation, expected_return, func_stmt.slots, bindings, exp.loc);
+            try self.inferSlots(return_annotation, expected_return, func_stmt.slots, bindings, null, exp.loc);
         }
 
         const args = try self.allocator.alloc(tt.TypeId, bindings.len);
@@ -8873,9 +9033,31 @@ pub const SemaAnalyzer = struct {
         return sym.kind.defined_type.blueprint_type_id;
     }
 
+    fn staticOwnerTypeOf(self: *Self, exp: *const ast.ExpNode) ?tt.TypeId {
+        if (self.definedTypeOf(exp)) |type_id| {
+            return type_id;
+        }
+        return switch (exp.data) {
+            .type_application => |application| self.definedTypeOf(application.target),
+            .indexed => |indexed| {
+                const is_single_type_arg = indexed.is_bracket and !indexed.is_nullable;
+                if (!is_single_type_arg) {
+                    return null;
+                }
+                if (self.genericTypeIndexOf(indexed.target) == null) {
+                    return null;
+                }
+                return self.definedTypeOf(indexed.target);
+            },
+            else => null,
+        };
+    }
+
     fn staticFieldOf(self: *Self, indexed: ast.IndexedExp) ?tt.TypedIdentifier {
-        const type_id = self.definedTypeOf(indexed.target) orelse return null;
-        if (indexed.index.data != .identifier) return null;
+        if (indexed.is_bracket or indexed.is_nullable or indexed.index.data != .identifier) {
+            return null;
+        }
+        const type_id = self.staticOwnerTypeOf(indexed.target) orelse return null;
         const static_fields = switch (self.type_table.getTypePtrById(type_id).kind) {
             .@"struct" => |s| s.static_fields,
             .@"enum" => |e| e.static_fields,

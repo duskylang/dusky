@@ -126,4 +126,10 @@ func main() -> void
     assert(array::index_of(maybe_strs, null) == 0)
     assert(array::index_of(maybe_strs, "hello") == 1)
     assert(array::index_of(maybe_strs, "world") == null)
+
+    let nan_val: ?float = 0.0 / 0.0
+    let maybe_floats: []?float = [nan_val, 1.5]
+    assert(!array::contains(maybe_floats, nan_val))
+    assert(!array::contains(maybe_floats, 0.0 / 0.0))
+    assert(array::contains(maybe_floats, 1.5))
 end

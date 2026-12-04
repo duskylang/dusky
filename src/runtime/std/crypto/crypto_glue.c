@@ -71,6 +71,7 @@ int dusky_crypto_parse_key(const unsigned char *der, size_t der_length, int is_p
     psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
     psa_key_usage_t usage = is_private ? PSA_KEY_USAGE_SIGN_HASH : PSA_KEY_USAGE_VERIFY_HASH;
     if (mbedtls_pk_get_psa_attributes(&pk, usage, &attributes) != 0) {
+        psa_reset_key_attributes(&attributes);
         mbedtls_pk_free(&pk);
         return DUSKY_CRYPTO_INVALID_KEY;
     }
@@ -79,7 +80,7 @@ int dusky_crypto_parse_key(const unsigned char *der, size_t der_length, int is_p
     psa_reset_key_attributes(&attributes);
     mbedtls_pk_free(&pk);
     if (imported != 0) {
-        return import_failure(imported);
+        return imported == MBEDTLS_ERR_PK_ALLOC_FAILED ? DUSKY_CRYPTO_OUT_OF_MEMORY : DUSKY_CRYPTO_INVALID_KEY;
     }
     status = export_key_material(key_id, is_private, kind, bits, out, capacity, out_length);
     psa_destroy_key(key_id);

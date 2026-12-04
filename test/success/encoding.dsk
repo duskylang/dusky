@@ -84,6 +84,8 @@ func check_base64() -> !void
     assert(base64_failure("Zh==") == encoding::EncodingError.InvalidPadding)
     assert(base64_failure("Zh") == encoding::EncodingError.InvalidPadding)
     assert(base64_failure("=") == encoding::EncodingError.InvalidPadding)
+    assert(base64_failure("====") == encoding::EncodingError.InvalidPadding)
+    assert(base64_failure("A===") == encoding::EncodingError.InvalidPadding)
 end
 
 func check_large() -> !void

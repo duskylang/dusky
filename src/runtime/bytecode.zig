@@ -67,6 +67,7 @@ pub const StructDescriptor = struct {
 
 pub const FormatType = union(enum) {
     value: v.ValueType,
+    void_value,
     enumeration: []const EnumName,
     error_value,
     opaque_type: []const u8,

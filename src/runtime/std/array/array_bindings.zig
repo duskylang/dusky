@@ -174,14 +174,13 @@ fn areArraysEqual(left: v.Value, right: v.Value) bool {
 fn areNullBoxesEqual(left: v.Value, right: v.Value) bool {
     const left_bits: u64 = @bitCast(left);
     const right_bits: u64 = @bitCast(right);
-    if (left_bits == right_bits) {
-        return true;
-    }
-    const is_either_null = left_bits == 0 or right_bits == 0;
-    if (is_either_null) {
-        return false;
+    if (left_bits == 0 or right_bits == 0) {
+        return left_bits == right_bits;
     }
     const left_box = v.HeapValue.getParentPtr(v.NullBox, left.heap_obj);
+    if (left_bits == right_bits and left_box.kind != .float64) {
+        return true;
+    }
     const right_box = v.HeapValue.getParentPtr(v.NullBox, right.heap_obj);
     return isSameItem(left_box.kind, left_box.value, right_box.value);
 }

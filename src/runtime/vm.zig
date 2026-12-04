@@ -930,7 +930,9 @@ pub const VM = struct {
     fn readMapEntry(self: *Self, map_slot: *const v.Value, key_slot: *const v.Value) !v.Value {
         const map = mapInSlot(map_slot);
         const value = map.get(key_slot.*) orelse return v.NULL_VALUE;
-        if (map.value_type.isHeapType()) return value;
+        if (map.value_type.isHeapType()) {
+            return value;
+        }
         return self.allocNullBox(value, map.value_type);
     }
 

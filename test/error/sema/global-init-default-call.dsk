@@ -1,0 +1,14 @@
+struct Config
+    first: int = read_nums()
+end
+
+let cfg = Config()
+let nums = [10, 20, 30]
+
+func read_nums() -> int
+    return nums[0]
+end
+
+func main() -> void
+    let _ = cfg
+end

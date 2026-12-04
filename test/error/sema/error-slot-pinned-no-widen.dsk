@@ -1,0 +1,27 @@
+error ReadError
+    Missing
+end
+
+error ParseError
+    Invalid
+end
+
+error LoadError = ReadError | ParseError
+
+func parse_only() -> ParseError!int
+    return 1
+end
+
+func load_all() -> LoadError!int
+    return ReadError.Missing
+end
+
+func run_both[E: error](first: func() -> E!int, second: func() -> E!int) -> E!int
+    let a = try first()
+    let b = try second()
+    return a + b
+end
+
+func main() -> LoadError!void
+    let x = try run_both[ParseError](parse_only, load_all)
+end

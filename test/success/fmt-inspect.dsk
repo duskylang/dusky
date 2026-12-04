@@ -102,4 +102,18 @@ func main() -> void
     let data = buffer::from_string("abc")
     assert(fmt::inspect(data) == "[97, 98, 99]")
     assert(fmt::inspect(data, max_items = 1) == "[97, ... 2 more items]")
+
+    let present_void: ?void = void
+    let missing_void: ?void = null
+    assert(fmt::inspect(present_void) == "void")
+    assert(fmt::inspect(missing_void) == "null")
+
+    let mut big_text = "x"
+    i = 0
+    for i < 12 do
+        big_text = "$big_text$big_text"
+        i = i + 1
+    end
+    let wide = fmt::inspect([big_text, big_text], max_string = -1)
+    assert(str::starts_with(wide, "[\n    \"xxxx"))
 end

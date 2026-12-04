@@ -5431,6 +5431,8 @@ test "visibility: declarations are private unless 'pub', struct fields are publi
     try runCaseError("parser/tilde-local-variable.dsk", error.ParserError);
     try runCaseError("parser/tilde-enum-variant.dsk", error.ParserError);
     try runCaseError("parser/tilde-param.dsk", error.ParserError);
+    try runCaseError("sema/std-private-selected.dsk", error.NotVisible);
+    try runCaseError("sema/trait-fit-std-private-method.dsk", error.DoesntFitTrait);
 }
 
 test "globals: module-level globals and static type variables" {

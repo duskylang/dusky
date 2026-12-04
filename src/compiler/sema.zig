@@ -252,7 +252,7 @@ pub const SemaAnalyzer = struct {
                 while (target_symbols.next()) |entry| {
                     if (!entry.value_ptr.is_file_only) continue;
                     const hidden_name = try std.fmt.allocPrint(self.allocator, "{s}::{s}", .{ module_name, entry.key_ptr.* });
-                    try self.module.hidden_names.put(self.allocator, hidden_name, {});
+                    try self.module.hidden_names.put(self.allocator, hidden_name, .{ .std_module = target.stdPath() });
                 }
             }
             for (import.stmt.selected) |selected| {
@@ -260,7 +260,7 @@ pub const SemaAnalyzer = struct {
                     return self.err_reporter.notDefinedInModule(selected.identifier, target.path, selected.loc);
                 };
                 if (symbol.is_file_only) {
-                    return self.err_reporter.notVisible(selected.identifier, selected.loc);
+                    return self.err_reporter.notVisible(selected.identifier, target.stdPath(), selected.loc);
                 }
                 if (self.module.root.get(selected.name) != null) {
                     return self.err_reporter.alreadyDefined(selected.name, selected.loc);
@@ -3528,7 +3528,10 @@ pub const SemaAnalyzer = struct {
         };
         const is_hidden_method = self.file_only_methods.contains(actual_type_id) and self.isOutsideTypeModule(type_id);
         if (is_hidden_method) {
-            const reason = try allocPrint(self.allocator, "its '{s}' is private (mark it 'pub' to use it from other files)", .{name});
+            const reason = if (self.typeStdPath(type_id)) |module|
+                try allocPrint(self.allocator, "its '{s}' is private to {s}", .{ name, module })
+            else
+                try allocPrint(self.allocator, "its '{s}' is private (mark it 'pub' to use it from other files)", .{name});
             return self.err_reporter.doesntFitTrait(try self.fitTypeText(type_id), try self.constraintText(slot), reason, loc);
         }
         const actual = self.type_table.getTypePtrById(actual_type_id).kind.function;
@@ -4748,6 +4751,12 @@ pub const SemaAnalyzer = struct {
         const base = self.type_table.typeIdByNullableTypeId.get(type_id) orelse type_id;
         const module = self.type_modules.get(base) orelse return false;
         return module != self.module;
+    }
+
+    fn typeStdPath(self: *Self, type_id: tt.TypeId) ?[]const u8 {
+        const base = self.type_table.typeIdByNullableTypeId.get(type_id) orelse type_id;
+        const module = self.type_modules.get(base) orelse return null;
+        return module.stdPath();
     }
 
     fn checkMemberVisible(self: *Self, type_id: tt.TypeId, member: []const u8, is_file_only: bool, loc: err.Loc) CompileError!void {
@@ -9960,12 +9969,17 @@ const ModuleScope = struct {
     bindings: ?*const native.BindingMap = null,
     imports: std.StringArrayHashMapUnmanaged(*ModuleScope) = .empty,
     selected: std.StringHashMapUnmanaged(Symbol) = .empty,
-    hidden_names: std.StringHashMapUnmanaged(void) = .empty,
+    hidden_names: std.StringHashMapUnmanaged(err.HiddenName) = .empty,
 
     fn create(allocator: std.mem.Allocator, path: []const u8, src: []const u8, root: *SymbolTable, is_prelude: bool) !*Self {
         const ptr = try allocator.create(Self);
         ptr.* = .{ .path = path, .src = src, .root = root, .is_prelude = is_prelude };
         return ptr;
+    }
+
+    fn stdPath(self: *const Self) ?[]const u8 {
+        const is_std = self.bindings != null and !self.is_prelude;
+        return if (is_std) self.path else null;
     }
 
     fn getQualified(self: *Self, identifier: []const u8) ?Symbol {

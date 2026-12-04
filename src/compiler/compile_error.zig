@@ -14,7 +14,7 @@ pub const CompileErrorReporter = struct {
     copy_context: ?CopyContext = null,
     file_path: ?[]const u8 = null,
     imported_modules: []const []const u8 = &.{},
-    hidden_names: ?*const std.StringHashMapUnmanaged(void) = null,
+    hidden_names: ?*const std.StringHashMapUnmanaged(HiddenName) = null,
 
     const LINE_MAX_CHAR_COUNT = 256;
     const padding = " " ** LINE_MAX_CHAR_COUNT;
@@ -64,9 +64,9 @@ pub const CompileErrorReporter = struct {
     fn checkModuleImported(self: *Self, name: []const u8, loc: Loc) CompileError!void {
         const separator = std.mem.indexOf(u8, name, "::") orelse return;
         const module = name[0..separator];
-        const is_hidden = if (self.hidden_names) |hidden| hidden.contains(name) else false;
-        if (is_hidden) {
-            return self.notVisible(name, loc);
+        const hidden_name = if (self.hidden_names) |hidden| hidden.get(name) else null;
+        if (hidden_name) |hidden| {
+            return self.notVisible(name, hidden.std_module, loc);
         }
         for (self.imported_modules) |imported| {
             if (std.mem.eql(u8, imported, module)) return;
@@ -753,7 +753,11 @@ pub const CompileErrorReporter = struct {
         return error.TraitUsedAsType;
     }
 
-    pub fn notVisible(self: *Self, name: []const u8, loc: Loc) CompileError {
+    pub fn notVisible(self: *Self, name: []const u8, std_module: ?[]const u8, loc: Loc) CompileError {
+        if (std_module) |module| {
+            self.log(try allocPrint(self.allocator, "'{s}' is private to {s}: it can't be used outside that module", .{ name, module }), loc);
+            return error.NotVisible;
+        }
         self.log(try allocPrint(self.allocator, "'{s}' is private to its file: mark it 'pub' to use it from other files", .{name}), loc);
         return error.NotVisible;
     }
@@ -1252,6 +1256,10 @@ pub const CopyContext = struct {
     name: []const u8,
     call_loc: Loc,
     call_src: []const u8,
+};
+
+pub const HiddenName = struct {
+    std_module: ?[]const u8,
 };
 
 pub const CompileError = error{

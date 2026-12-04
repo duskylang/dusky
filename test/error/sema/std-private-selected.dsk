@@ -1,0 +1,3 @@
+import "std/time": format_timestamp
+func main() -> void
+end

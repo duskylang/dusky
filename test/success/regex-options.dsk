@@ -1,0 +1,31 @@
+import "std/regex"
+
+func main() -> !void
+    # ignore_case, also for non-ASCII letters.
+    let hello = try regex::compile("hello", regex::Options(ignore_case = true))
+    assert(try hello.is_match("Say HELLO"))
+    assert(!(try (try regex::compile("hello")).is_match("HELLO")))
+    assert(try (try regex::compile("é", @(ignore_case = true))).is_match("É"))
+
+    # multiline: ^ and $ at every line.
+    let line_start = try regex::compile("^b", @(multiline = true))
+    assert(try line_start.is_match("a\nb"))
+    assert(!(try (try regex::compile("^b")).is_match("a\nb")))
+
+    # dot_all: . also matches a line break.
+    assert(try (try regex::compile("a.b", @(dot_all = true))).is_match("a\nb"))
+    assert(!(try (try regex::compile("a.b")).is_match("a\nb")))
+
+    # Inline flags work too.
+    assert(try (try regex::compile("(?i)hello")).is_match("HeLLo"))
+
+    # \d, \w, \s and \b are ASCII only.
+    assert(!(try (try regex::compile(r"^\d$")).is_match("٣")))
+    assert(!(try (try regex::compile(r"^\w$")).is_match("é")))
+    assert(try (try regex::compile(r"^\w+$")).is_match("abc_123"))
+    assert(!(try (try regex::compile(r"\s")).is_match("\u{a0}")))
+    assert(try (try regex::compile(r"\bcat\b")).is_match("a cat sat"))
+    # Unicode properties are there when asked for.
+    assert(try (try regex::compile(r"^\p{L}+$")).is_match("olá"))
+    assert(try (try regex::compile(r"^\p{Nd}$")).is_match("٣"))
+end

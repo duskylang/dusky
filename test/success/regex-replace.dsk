@@ -1,0 +1,83 @@
+import "std/regex"
+import "std/str"
+
+error Rejected
+    Shouting
+end
+
+func shout_once(caps: regex::Captures) -> Rejected!string
+    let word = caps.get(0)?.text orelse ""
+    if word == "STOP" then
+        return Rejected.Shouting
+    end
+    return str::upper(word)
+end
+
+func doubled(caps: regex::Captures) -> ConversionError!string
+    return "${try str::to_int(caps.get(0)?.text orelse "") * 2}"
+end
+
+func replace_failure(re: regex::Regex, text: string) -> string
+    let out = re.replace_with(text, shout_once) catch e then
+        return "$e"
+    end
+    return out
+end
+
+func main() -> !void
+    let date = try regex::compile(r"(?<year>\d{4})-(?<month>\d{2})")
+    assert(try date.replace("2026-12 and 2027-01", "$2/$1") == "12/2026 and 01/2027")
+    assert(try date.replace("2026-12", r"${month}.${year}") == "12.2026")
+    assert(try date.replace("2026-12", r"${1}0") == "20260")
+    assert(try date.replace("2026-12", "$$1 costs $$5 $") == "\$1 costs \$5 \$")
+    assert(try date.replace("2026-12", "[$0]") == "[2026-12]")
+    assert(try date.replace("2026-12", "$ x") == "\$ x")
+    assert(try date.replace("no dates", "$1") == "no dates")
+    assert(try date.replace("", "x") == "")
+
+    # A group that took no part gives empty text.
+    let optional = try regex::compile("a(b)?c")
+    assert(try optional.replace("ac abc", "[$1]") == "[] [b]")
+
+    # Empty matches insert between every character.
+    assert(try (try regex::compile("")).replace("abc", "-") == "-a-b-c-")
+    assert(try (try regex::compile("x*")).replace("aé", "-") == "-a-é-")
+
+    # A reference to a group that doesn't exist, or an unclosed ${, is InvalidReplacement.
+    let mut is_invalid = false
+    date.replace("2026-12", "$3") catch e then
+        is_invalid = e == regex::RegexError.InvalidReplacement
+    end
+    assert(is_invalid)
+    is_invalid = false
+    date.replace("2026-12", r"${day}") catch e then
+        is_invalid = e == regex::RegexError.InvalidReplacement
+    end
+    assert(is_invalid)
+    is_invalid = false
+    date.replace("2026-12", r"${year") catch e then
+        is_invalid = e == regex::RegexError.InvalidReplacement
+    end
+    assert(is_invalid)
+    is_invalid = false
+    date.replace("2026-12", r"${}") catch e then
+        is_invalid = e == regex::RegexError.InvalidReplacement
+    end
+    assert(is_invalid)
+
+    # replace_with: a callback that can't fail needs only RegexError handled.
+    let words = try regex::compile(r"\w+")
+    assert(try words.replace_with("hi there", func(c) -> return str::upper(c.get(0)?.text orelse "")) == "HI THERE")
+    assert(try words.replace_with("a b", func(c) -> return "<${c.get(0)?.start}>") == "<0> <2>")
+
+    # A callback that can fail: its errors pass on through the same call.
+    let numbers = try regex::compile(r"\d+")
+    assert(try numbers.replace_with("1 and 21", doubled) == "2 and 42")
+    assert(replace_failure(words, "go now") == "GO NOW")
+    assert(replace_failure(words, "go STOP now") == "Rejected.Shouting")
+    let big = numbers.replace_with("99999999999999999999", doubled) catch e then
+        assert(e == ConversionError.Overflow)
+        return
+    end
+    assert(false)
+end

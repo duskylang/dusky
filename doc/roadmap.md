@@ -26,6 +26,7 @@
 - [x] Optional failure message on `assert(cond, message)`
 - [x] First-class `void` unit type and value (`let u = void`, `map[string, void]`, `_` params), plus generic slot ergonomics (unfilled type-list slots default to their first type, unconstrained `E: error` slots default to `none`)
 - [x] Module-level globals (`[pub] let [mut] name[: Type] = value`) and mutable/runtime static variables on `struct`, `enum`, and `union` (with private-unless-`pub` static fields, shared generic static slots, and strict no-calls initializers)
+- [x] `std/regex` over PCRE2 (`compile`, `find`/`find_all`, captures and named groups, `replace` templates, `replace_with`, `split`, `escape`, match limits), with raw strings (`r"..."`) and in-place merged error sets in return types (`(RegexError | E)!T`)
 
 ## Version 0.19 - Kageyama
 - Zero-copy views over byte ranges in strings and buffers (`str::view` and `buffer::view`)
@@ -44,7 +45,6 @@
 - Worker Threads
 - HTTP/2
 - Websockets
-- Regex
 
 ## Version 0.21 - Killua
 - Building a single binary

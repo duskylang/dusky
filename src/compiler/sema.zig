@@ -1928,13 +1928,26 @@ pub const SemaAnalyzer = struct {
             try field_index_by_name.put(field.identifier, @intCast(i));
         }
 
-        const is_crypto_hasher = self.module.bindings != null and std.mem.eql(u8, self.module.path, "std/crypto") and std.mem.eql(u8, struct_symbol.identifier, "Hasher");
+        const is_opaque_format = self.module.bindings != null and isOpaqueStdStruct(self.module.path, struct_symbol.identifier);
         const struct_type_ptr = self.type_table.getTypePtrById(blueprint_type_id);
         struct_type_ptr.kind.@"struct".fields_in_order = try fields_in_order.toOwnedSlice(self.allocator);
         struct_type_ptr.kind.@"struct".field_index_by_name = field_index_by_name;
         struct_type_ptr.kind.@"struct".fields = fields;
-        struct_type_ptr.kind.@"struct".is_opaque_format = is_crypto_hasher;
+        struct_type_ptr.kind.@"struct".is_opaque_format = is_opaque_format;
         self.type_table.syncNullableCopy(blueprint_type_id);
+    }
+
+    // std structs that print as `<Name>`: their fields are handles or raw state, meaningless to show.
+    const opaque_std_structs = [_]struct { module: []const u8, name: []const u8 }{
+        .{ .module = "std/crypto", .name = "Hasher" },
+        .{ .module = "std/regex", .name = "Regex" },
+    };
+
+    fn isOpaqueStdStruct(module_path: []const u8, name: []const u8) bool {
+        for (opaque_std_structs) |entry| {
+            if (std.mem.eql(u8, entry.module, module_path) and std.mem.eql(u8, entry.name, name)) return true;
+        }
+        return false;
     }
 
     fn createStaticFields(self: *Self, fields: []const ast.Field, owner_type_id: tt.TypeId, owner_is_file_only: bool) CompileError!std.StringHashMap(tt.TypedIdentifier) {

@@ -9,6 +9,7 @@ Each module is imported with `import "std/<name>"` and used through its name (`i
 - [std/array](#stdarray)
 - [std/map](#stdmap)
 - [std/str](#stdstr)
+- [std/regex](#stdregex)
 - [std/buffer](#stdbuffer)
 - [std/compression](#stdcompression)
 - [std/crypto](#stdcrypto)
@@ -176,6 +177,69 @@ func main() -> void
     io::println(describe_age("abc"))    # not a number
 end
 ```
+
+## std/regex
+
+Regular expressions, from PCRE2: Perl-style patterns over UTF-8 text. Import with `import "std/regex"`. [Raw strings](language-ref.md#raw-strings) keep a pattern's backslashes as written: `r"\d+"` instead of `"\\d+"`.
+
+```nim
+let date = try regex::compile(r"(?<year>\d{4})-(?<month>\d{2})")
+if try date.captures(text): found then
+    io::println(found.named("year")?.text orelse "")
+end
+let swapped = try date.replace(text, "$2/$1")                 # "12/2026" for "2026-12"
+let parts = try (try regex::compile(r"\s*,\s*")).split("a , b,c")   # ["a", "b", "c"]
+```
+
+| Function | Returns | Description |
+| :------- | :------ | :---------- |
+| `compile(pattern: string, options: Options = @(), mut diagnostic: ?Diagnostic = null)` | `RegexError!Regex` | Compiles a pattern once, to match it as often as needed. |
+| `escape(text: string)` | `string` | `text` with a `\` before every character that means something in a pattern, so it matches itself: `escape("1+1")` is `1\+1`. |
+| `is_match(pattern: string, text: string)` | `RegexError!bool` | Compiles `pattern` and checks `text` once. To match many times, compile once. |
+
+`regex::Options` has three fields, all `false` by default: `ignore_case`, `multiline` (`^` and `$` match at every line, not just at the ends of the text) and `dot_all` (`.` matches a line break too). The same switches work inside a pattern: `(?i)`, `(?m)`, `(?s)`.
+
+A `Regex` has these methods. Each match is a `regex::Match`, with the matched `text` and its `start` and `stop`:
+
+| Method | Returns | Description |
+| :----- | :------ | :---------- |
+| `is_match(text: string)` | `RegexError!bool` | Whether the pattern matches anywhere in `text`. Anchor it with `^` and `$` to match the whole text. |
+| `find(text: string)` | `RegexError!?Match` | The first match, or `null`. |
+| `find_all(text: string)` | `RegexError![]Match` | Every match, left to right, never overlapping. |
+| `captures(text: string)` | `RegexError!?Captures` | The first match with its groups, or `null`. |
+| `captures_all(text: string)` | `RegexError![]Captures` | Every match with its groups. |
+| `replace(text: string, replacement: string)` | `RegexError!string` | `text` with every match replaced. In `replacement`, `$1` is group 1, `$0` the whole match, `${name}` a named group, `${1}` group 1 when a digit follows, and `$$` a `$`. A `$` before anything else is a `$`. |
+| `replace_with[E: error](text: string, f: func(Captures) -> E!string)` | `(RegexError \| E)!string` | `text` with every match replaced by what `f` returns for it. When `f` can fail, its errors pass on: `replace_with(text, parse)` fails with `RegexError` or `parse`'s errors. |
+| `split(text: string, limit: int = -1)` | `RegexError![]string` | The text between matches, empty parts included, like `str::split`. A positive `limit` caps the number of parts and keeps the rest of the text in the last one; `0` gives none. Groups in the pattern don't add parts. |
+| `source()` | `string` | The pattern it was compiled from. |
+
+A `regex::Captures` holds the groups of one match. `get(index: int) -> ?Match` gives a group by number, `0` being the whole match; `named(name: string) -> ?Match` gives one written `(?<name>...)`; `len()` counts the groups, the whole match included. A group that took no part in the match (`(b)?` with no `b`), a number past the last group and an unknown name are `null`; a group that matched empty text is an empty `Match`. `replace` writes empty text for a group that took no part.
+
+**Positions are byte offsets**, like `str::find` and `str::slice`, and the text is UTF-8: `.`, `[...]` and literals match whole characters, and a match never starts or stops inside one. `"é+"` in `"aééb"` is `start = 1`, `stop = 5`. An empty match, like `x*` against `"ab"`, is found at every position (`0`, `1`, `2`), and the next match always starts after it, so `find_all`, `replace` and `split` never loop in place.
+
+**Character classes are ASCII.** `\d` is `[0-9]`, `\w` is `[A-Za-z0-9_]`, `\s` is ASCII whitespace and `\b` is a boundary between those: `\w` doesn't match `é`, and `\d` doesn't match `٣`. Unicode properties are there when asked for: `\p{L}` (any letter), `\p{Nd}` (any decimal digit), `\p{Greek}`. `ignore_case` folds non-ASCII letters too (`é` matches `É`).
+
+**Patterns** are PCRE2's: groups `(...)`, non-capturing `(?:...)`, named `(?<name>...)`, alternation `|`, quantifiers `* + ? {n,m}` and their lazy (`*?`) and possessive (`*+`) forms, lookahead and lookbehind (`(?=...)`, `(?<!...)`), backreferences (`\1`, `\k<name>`), atomic groups and Unicode properties. See [PCRE2's pattern syntax](https://www.pcre.org/current/doc/html/pcre2pattern.html) for the details.
+
+**Diagnostics.** A pattern that doesn't compile fails with `InvalidPattern`. Pass a mutable `regex::Diagnostic()` to see why: `message: string` is PCRE2's explanation and `offset: ?int` the byte offset in the pattern where it stopped. A call that succeeds clears it.
+
+```nim
+let mut diagnostic = regex::Diagnostic()
+let re = regex::compile("ab(c", diagnostic = diagnostic) catch e then
+    io::println("${diagnostic.message} at ${diagnostic.offset}")   # missing closing parenthesis at 4
+    return
+end
+```
+
+**Match limits.** Some patterns take exponential time on text they almost match: `(a+)+$` against `"aaaa…ab"` tries every way of splitting the `a`s before giving up. A match stops with `MatchLimit` after ten million backtracking steps (a few tenths of a second) or 128 MiB of backtracking memory, instead of hanging the program. The memory limit can also stop a legitimate match of a group repeated hundreds of thousands of times (`(a|b)*` or `(?:a|b)*` over a long text); a character class (`[ab]*`) keeps no backtracking memory. The limits bound backtracking, not every slow pattern: `\w+@\w+` against a long run of letters with no `@` after them rescans the text from each position, which takes time growing with the square of its length without reaching them. Don't compile patterns from untrusted input.
+
+The module declares the error set `RegexError`:
+
+| Variant | When |
+| :------ | :--- |
+| `InvalidPattern` | `compile` or the top-level `is_match` with a pattern that doesn't compile (see `Diagnostic`) |
+| `MatchLimit` | A match reached the backtracking step or memory limit |
+| `InvalidReplacement` | `replace` with a `$` reference to a group the pattern doesn't have, an unknown `${name}`, an empty `${}` or a `${` without its `}` |
 
 ## std/buffer
 

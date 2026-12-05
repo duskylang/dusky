@@ -1,0 +1,320 @@
+import "std/array": append, len
+import "std/str"
+
+let RESOURCE_REGEX = 9
+let IGNORE_CASE_FLAG = 1
+let MULTILINE_FLAG = 2
+let DOT_ALL_FLAG = 4
+
+pub error RegexError
+    InvalidPattern
+    MatchLimit
+    InvalidReplacement
+end
+
+pub struct Options
+    ignore_case: bool = false
+    multiline: bool = false
+    dot_all: bool = false
+end
+
+pub struct Diagnostic
+    message: string = ""
+    offset: ?int = null
+end
+
+pub struct Match
+    text: string
+    start: int
+    stop: int
+end
+
+pub struct Captures
+    ~groups: []?Match
+    ~names: []string
+
+    # Group `index`, 0 being the whole match: `null` for a group that took no part, or that doesn't exist.
+    pub func get(self: @, index: int) -> ?Match
+        if index < 0 or index >= len(self.groups) then
+            return null
+        end
+        return self.groups[index]
+    end
+
+    # The group written `(?<name>...)`: `null` when it took no part, or when there's no group by that name.
+    pub func named(self: @, name: string) -> ?Match
+        for self.names: group_name, i do
+            if group_name == name then
+                return self.groups[i]
+            end
+        end
+        return null
+    end
+
+    # How many groups the pattern has, the whole match included.
+    pub func len(self: @) -> int
+        return len(self.groups)
+    end
+end
+
+pub struct Regex
+    ~id: int
+    ~owner: resource
+    ~pattern: string
+    ~names: []string
+
+    # The pattern it was compiled from.
+    pub func source(self: @) -> string
+        return self.pattern
+    end
+
+    pub func is_match(self: @, text: string) -> RegexError!bool
+        return try is_match_at(self.id, text, 0)
+    end
+
+    # The first match, or `null`.
+    pub func find(self: @, text: string) -> RegexError!?Match
+        let offsets = try match_at(self.id, text, 0)
+        if len(offsets) == 0 then
+            return null
+        end
+        return group_at(text, offsets, 0)
+    end
+
+    # Every match, left to right, never overlapping.
+    pub func find_all(self: @, text: string) -> RegexError![]Match
+        let offsets = try match_all(self.id, text, 0, -1)
+        let width = 2 * len(self.names)
+        let mut found: []Match = []
+        for 0..len(offsets) // width - 1: i do
+            append(found, group_at(text, offsets, i * width) orelse Match(text = "", start = 0, stop = 0))
+        end
+        return found
+    end
+
+    # The first match with its groups, or `null`.
+    pub func captures(self: @, text: string) -> RegexError!?Captures
+        let offsets = try match_at(self.id, text, 0)
+        if len(offsets) == 0 then
+            return null
+        end
+        return captures_at(text, offsets, 0, self.names)
+    end
+
+    # Every match with its groups.
+    pub func captures_all(self: @, text: string) -> RegexError![]Captures
+        let offsets = try match_all(self.id, text, 0, -1)
+        let width = 2 * len(self.names)
+        let mut found: []Captures = []
+        for 0..len(offsets) // width - 1: i do
+            append(found, captures_at(text, offsets, i * width, self.names))
+        end
+        return found
+    end
+
+    # Replaces every match with `replacement`, where `$1` is group 1, `${name}` a named group (or
+    # `${1}`, to write a digit right after it) and `$$` a `$`. A `$` before anything else is a `$`.
+    # A group that took no part gives empty text; one that doesn't exist is `InvalidReplacement`.
+    pub func replace(self: @, text: string, replacement: string) -> RegexError!string
+        let template = try parse_template(replacement, self.names)
+        let offsets = try match_all(self.id, text, 0, -1)
+        let width = 2 * len(self.names)
+        let mut parts: []string = []
+        let mut last = 0
+        for 0..len(offsets) // width - 1: i do
+            let base = i * width
+            append(parts, cut(text, last, offsets[base]))
+            for template: piece do
+                if piece.group < 0 then
+                    append(parts, piece.text)
+                elif offsets[base + 2 * piece.group] >= 0 then
+                    append(parts, cut(text, offsets[base + 2 * piece.group], offsets[base + 2 * piece.group + 1]))
+                end
+            end
+            last = offsets[base + 1]
+        end
+        append(parts, cut(text, last, str::len(text)))
+        return str::join(parts)
+    end
+
+    # Replaces every match with what `f` returns for its groups. `f` can fail: its errors pass on.
+    pub func replace_with[E: error](self: @, text: string, f: func(Captures) -> E!string) -> (RegexError | E)!string
+        let offsets = try match_all(self.id, text, 0, -1)
+        let width = 2 * len(self.names)
+        let mut parts: []string = []
+        let mut last = 0
+        for 0..len(offsets) // width - 1: i do
+            let base = i * width
+            append(parts, cut(text, last, offsets[base]))
+            append(parts, try f(captures_at(text, offsets, base, self.names)))
+            last = offsets[base + 1]
+        end
+        append(parts, cut(text, last, str::len(text)))
+        return str::join(parts)
+    end
+
+    # The text between matches. A positive `limit` caps the number of parts, leaving the rest of the
+    # text in the last one; `-1` means no limit and `0` gives no parts, like `str::split`.
+    pub func split(self: @, text: string, limit: int = -1) -> RegexError![]string
+        let mut parts: []string = []
+        if limit == 0 then
+            return parts
+        end
+        let offsets = try match_all(self.id, text, 0, if limit > 0 then limit - 1 else -1 end)
+        let width = 2 * len(self.names)
+        let mut last = 0
+        for 0..len(offsets) // width - 1: i do
+            let base = i * width
+            append(parts, cut(text, last, offsets[base]))
+            last = offsets[base + 1]
+        end
+        append(parts, cut(text, last, str::len(text)))
+        return parts
+    end
+end
+
+# Compiles `pattern`. A pattern that doesn't compile is `InvalidPattern`; `diagnostic`, when given,
+# gets PCRE2's message and the byte offset where it stopped.
+pub func compile(pattern: string, options: Options = @(), mut diagnostic: ?Diagnostic = null) -> RegexError!Regex
+    if diagnostic: mut found then
+        found.message = ""
+        found.offset = null
+    end
+    let mut flags = 0
+    if options.ignore_case then
+        flags = flags + IGNORE_CASE_FLAG
+    end
+    if options.multiline then
+        flags = flags + MULTILINE_FLAG
+    end
+    if options.dot_all then
+        flags = flags + DOT_ALL_FLAG
+    end
+    let result = compile_program(pattern, flags)
+    if len(result) == 2 then
+        if diagnostic: mut found then
+            found.message = pattern_error_message(result[0])
+            found.offset = result[1]
+        end
+        return RegexError.InvalidPattern
+    end
+    let id = result[0]
+    return Regex(id = id, owner = own(RESOURCE_REGEX, id), pattern = pattern, names = group_names(id))
+end
+
+# `text` with every character that means something in a pattern escaped, so it matches itself.
+pub func escape(text: string) -> string
+    return escape_text(text)
+end
+
+# Compiles `pattern` and checks it against `text` once. Compile once with `compile` to match many times.
+pub func is_match(pattern: string, text: string) -> RegexError!bool
+    return try (try compile(pattern)).is_match(text)
+end
+
+struct Piece
+    text: string
+    group: int
+end
+
+func parse_template(replacement: string, names: []string) -> RegexError![]Piece
+    let mut pieces: []Piece = []
+    let size = str::len(replacement)
+    let mut literal_start = 0
+    let mut i = 0
+    for i < size do
+        if (str::byte_at(replacement, i) orelse ' ') != '$' or i + 1 >= size then
+            i = i + 1
+            continue
+        end
+        let next = str::byte_at(replacement, i + 1) orelse ' '
+        if next == '$' then
+            append(pieces, Piece(text = cut(replacement, literal_start, i + 1), group = -1))
+            i = i + 2
+            literal_start = i
+            continue
+        end
+        if next == '{' then
+            let close = str::find(replacement, "}", i + 2) orelse return RegexError.InvalidReplacement
+            append(pieces, Piece(text = cut(replacement, literal_start, i), group = -1))
+            append(pieces, Piece(text = "", group = try group_by_reference(cut(replacement, i + 2, close), names)))
+            i = close + 1
+            literal_start = i
+            continue
+        end
+        if is_digit(next) then
+            let mut stop = i + 1
+            for stop < size and is_digit(str::byte_at(replacement, stop) orelse ' ') do
+                stop = stop + 1
+            end
+            append(pieces, Piece(text = cut(replacement, literal_start, i), group = -1))
+            append(pieces, Piece(text = "", group = try group_by_reference(cut(replacement, i + 1, stop), names)))
+            i = stop
+            literal_start = i
+            continue
+        end
+        i = i + 1
+    end
+    append(pieces, Piece(text = cut(replacement, literal_start, size), group = -1))
+    return pieces
+end
+
+func group_by_reference(reference: string, names: []string) -> RegexError!int
+    if str::len(reference) == 0 then
+        return RegexError.InvalidReplacement
+    end
+    let mut is_number = true
+    for reference: b do
+        if !is_digit(b) then
+            is_number = false
+        end
+    end
+    if is_number then
+        let index = str::to_int(reference) catch return RegexError.InvalidReplacement
+        if index >= len(names) then
+            return RegexError.InvalidReplacement
+        end
+        return index
+    end
+    for names: name, i do
+        if name == reference then
+            return i
+        end
+    end
+    return RegexError.InvalidReplacement
+end
+
+func is_digit(b: byte) -> bool
+    return b >= '0' and b <= '9'
+end
+
+func group_at(text: string, offsets: []int, base: int) -> ?Match
+    let start = offsets[base]
+    if start < 0 then
+        return null
+    end
+    let stop = offsets[base + 1]
+    return Match(text = cut(text, start, stop), start = start, stop = stop)
+end
+
+func captures_at(text: string, offsets: []int, base: int, names: []string) -> Captures
+    let mut groups: []?Match = []
+    for 0..len(names) - 1: g do
+        append(groups, group_at(text, offsets, base + 2 * g))
+    end
+    return Captures(groups = groups, names = names)
+end
+
+# Offsets from PCRE2 always fall on character boundaries.
+func cut(text: string, start: int, stop: int) -> string
+    return str::slice(text, start, stop) catch ""
+end
+
+extern func own(kind: int, id: int) -> resource
+extern func compile_program(pattern: string, flags: int) -> []int
+extern func pattern_error_message(code: int) -> string
+extern func group_names(id: int) -> []string
+extern func is_match_at(id: int, text: string, start: int) -> RegexError!bool
+extern func match_at(id: int, text: string, start: int) -> RegexError![]int
+extern func match_all(id: int, text: string, start: int, max: int) -> RegexError![]int
+extern func escape_text(text: string) -> string

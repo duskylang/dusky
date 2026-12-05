@@ -1,0 +1,72 @@
+import "std/array": len
+import "std/regex"
+
+func main() -> !void
+    let date = try regex::compile(r"\d{4}-\d{2}-\d{2}")
+    assert(date.source() == r"\d{4}-\d{2}-\d{2}")
+
+    # is_match finds a match anywhere unless the pattern is anchored.
+    assert(try date.is_match("due 2026-12-05."))
+    assert(!(try date.is_match("due 2026-12")))
+    assert(!(try date.is_match("")))
+    assert(try (try regex::compile("^ab$")).is_match("ab"))
+    assert(!(try (try regex::compile("^ab$")).is_match("xab")))
+
+    # find gives the first match with byte offsets; stop is exclusive.
+    let found = (try date.find("from 2026-12-05 to 2027-01-01")) orelse return
+    assert(found.text == "2026-12-05")
+    assert(found.start == 5)
+    assert(found.stop == 15)
+    assert((try date.find("no dates")) == null)
+
+    # find_all never overlaps and goes left to right.
+    let all = try date.find_all("2026-12-05, 2027-01-01 and 2028-02-29")
+    assert(len(all) == 3)
+    assert(all[0].text == "2026-12-05")
+    assert(all[2].text == "2028-02-29")
+    assert(all[2].start == 27)
+    assert(len(try date.find_all("none")) == 0)
+    let aas = try (try regex::compile("aa")).find_all("aaaaa")
+    assert(len(aas) == 2)
+    assert(aas[1].start == 2)
+
+    # Empty matches: one at each position, never stuck in place.
+    let empty = try (try regex::compile("x*")).find_all("ab")
+    assert(len(empty) == 3)
+    assert(empty[0].start == 0 and empty[0].stop == 0)
+    assert(empty[2].start == 2)
+    let mixed = try (try regex::compile("a*")).find_all("baaac")
+    assert(len(mixed) == 4)
+    assert(mixed[1].text == "aaa")
+    assert(mixed[1].start == 1)
+    assert(mixed[2].start == 4 and mixed[2].stop == 4)
+
+    # Offsets count bytes, like str::find; '.' and literals see whole characters.
+    let accents = try (try regex::compile("é+")).find_all("aééb é")
+    assert(len(accents) == 2)
+    assert(accents[0].text == "éé")
+    assert(accents[0].start == 1 and accents[0].stop == 5)
+    assert(accents[1].start == 7)
+    let dots = try (try regex::compile(".")).find_all("aé🌙")
+    assert(len(dots) == 3)
+    assert(dots[2].text == "🌙")
+    assert(dots[2].start == 3 and dots[2].stop == 7)
+    let empty_utf8 = try (try regex::compile("x*")).find_all("é")
+    assert(len(empty_utf8) == 2)
+    assert(empty_utf8[1].start == 2)
+
+    # escape makes text match itself.
+    let special = "a.b*c (1+1) [x] {2} | ^$ \\ é ok_9"
+    assert(try regex::is_match("^${regex::escape(special)}$", special))
+    assert(!(try regex::is_match(regex::escape("a.b"), "axb")))
+    assert(regex::escape("plain_text9") == "plain_text9")
+    assert(regex::escape("1+1") == r"1\+1")
+
+    # The top-level is_match compiles once per call.
+    assert(try regex::is_match(r"^\w+$", "hello"))
+    assert(!(try regex::is_match(r"^\w+$", "hello world")))
+
+    # A Regex prints as <Regex>.
+    assert("$date" == "<Regex>")
+    assert("${[date]}" == "[<Regex>]")
+end

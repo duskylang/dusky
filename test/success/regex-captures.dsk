@@ -1,0 +1,42 @@
+import "std/array": len
+import "std/regex"
+
+func main() -> !void
+    let re = try regex::compile(r"(?<key>\w+)=(?<value>\w*)(;)?")
+    let caps = (try re.captures("x key=val y")) orelse return
+    assert(caps.len() == 4)
+    assert((caps.get(0)?.text orelse "") == "key=val")
+    assert((caps.get(1)?.text orelse "") == "key")
+    assert((caps.named("value")?.text orelse "") == "val")
+    assert((caps.named("value")?.start orelse -1) == 6)
+
+    # A group that took no part, a group past the end and an unknown name are all null.
+    assert(caps.get(3) == null)
+    assert(caps.get(4) == null)
+    assert(caps.get(-1) == null)
+    assert(caps.named("nope") == null)
+
+    # An empty group that matched is an empty match, not null.
+    let blank = (try re.captures("k=")) orelse return
+    assert((blank.named("value")?.text orelse "missing") == "")
+    assert((blank.named("value")?.start orelse -1) == 2)
+
+    assert((try re.captures("===")) == null)
+
+    let all = try re.captures_all("a=1; b=2 c=")
+    assert(len(all) == 3)
+    assert((all[0].get(3)?.text orelse "") == ";")
+    assert(all[1].get(3) == null)
+    assert((all[1].named("key")?.text orelse "") == "b")
+    assert((all[2].named("value")?.text orelse "x") == "")
+
+    # Nested and alternative groups; a pattern without groups still has group 0.
+    let nested = (try (try regex::compile("((a)|(b))+")).captures("abab")) orelse return
+    assert((nested.get(0)?.text orelse "") == "abab")
+    assert((nested.get(1)?.text orelse "") == "b")
+    assert((nested.get(2)?.text orelse "") == "a")
+    assert((nested.get(3)?.text orelse "") == "b")
+    let plain = (try (try regex::compile("b+")).captures("abbc")) orelse return
+    assert(plain.len() == 1)
+    assert((plain.get(0)?.start orelse -1) == 1)
+end

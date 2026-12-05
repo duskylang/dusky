@@ -1,0 +1,6 @@
+import "std/regex"
+
+func main() -> !void
+    let re = try regex::compile("a")
+    let id = re.id
+end

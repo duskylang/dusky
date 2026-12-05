@@ -1273,6 +1273,57 @@ test "std/crypto: keys nobody holds are freed after a collection" {
     try testing.expect(vm.event_loop.resources.liveCount() < 3000);
 }
 
+test "std/regex: compile, is_match, find, find_all, empty matches, UTF-8 byte offsets, escape and printing" {
+    try runCase("regex-basics.dsk");
+}
+
+test "std/regex: captures, named groups, groups that took no part and captures_all" {
+    try runCase("regex-captures.dsk");
+}
+
+test "std/regex: replace templates, InvalidReplacement and replace_with passing on the callback's errors" {
+    try runCase("regex-replace.dsk");
+}
+
+test "std/regex: split with limits, edges and empty matches" {
+    try runCase("regex-split.dsk");
+}
+
+test "std/regex: options, inline flags, ASCII classes and Unicode properties" {
+    try runCase("regex-options.dsk");
+}
+
+test "std/regex: InvalidPattern with a diagnostic, and MatchLimit on catastrophic backtracking" {
+    try runCase("regex-errors.dsk");
+}
+
+test "sema error: Regex keeps its fields file-only" {
+    try runCaseError("sema/regex-private-fields.dsk", error.NotVisible);
+}
+
+test "std/regex: compiled patterns nobody holds are freed after a collection" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+    const source =
+        \\import "std/buffer"
+        \\import "std/regex"
+        \\func main() -> !void
+        \\    for 1..3000: i do
+        \\        let re = try regex::compile("(?<n>\\d+)-$i")
+        \\        assert(try re.is_match("12-$i"))
+        \\        let padding = try buffer::new(1024)
+        \\    end
+        \\end
+    ;
+    const program = try dusky.compile(source);
+    var vm = @import("runtime/vm.zig").VM.init(&program, .{}, testing.io);
+    defer vm.deinit();
+    try vm.run();
+    try testing.expect(vm.event_loop.regex.programs.liveCount() < 3000);
+    try testing.expect(vm.event_loop.resources.liveCount() < 3000);
+}
+
 test "std/crypto: hash_password and verify_password (argon2id, bcrypt, hashes from other programs, options, invalid hashes, parallel logins)" {
     try runCase("crypto-password.dsk");
 }
@@ -5798,6 +5849,7 @@ test "builtins: each native error enum matches its error set, names and order" {
     try expectErrorEnumsMatchSets(stdSource("encoding"), @import("runtime/std/encoding/encoding_bindings.zig").error_sets);
     try expectErrorEnumsMatchSets(stdSource("crypto"), @import("runtime/std/crypto/crypto_bindings.zig").error_sets);
     try expectErrorEnumsMatchSets(stdSource("fmt"), @import("runtime/std/fmt/fmt_bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(stdSource("regex"), @import("runtime/std/regex/regex_bindings.zig").error_sets);
     try expectErrorEnumsMatchSets(stdSource("uuid"), @import("runtime/std/uuid/uuid_bindings.zig").error_sets);
 }
 

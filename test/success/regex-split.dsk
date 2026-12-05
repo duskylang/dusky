@@ -1,0 +1,33 @@
+import "std/array": len
+import "std/regex"
+
+func main() -> !void
+    let commas = try regex::compile(r"\s*,\s*")
+    let parts = try commas.split("a , b,c  ,d")
+    assert(len(parts) == 4)
+    assert(parts[0] == "a" and parts[3] == "d")
+
+    # Separators at the edges and next to each other leave empty parts, like str::split.
+    let edges = try commas.split(",a,,b,")
+    assert(len(edges) == 5)
+    assert(edges[0] == "" and edges[2] == "" and edges[4] == "")
+    assert(len(try commas.split("")) == 1)
+    assert(len(try commas.split("no separators")) == 1)
+
+    # A limit caps the parts and keeps the rest in the last one; 0 gives none.
+    let two = try commas.split("a, b, c", 2)
+    assert(len(two) == 2)
+    assert(two[1] == "b, c")
+    assert(len(try commas.split("a, b, c", 1)) == 1)
+    assert((try commas.split("a, b, c", 1))[0] == "a, b, c")
+    assert(len(try commas.split("a, b, c", 0)) == 0)
+    assert(len(try commas.split("a, b, c", 10)) == 3)
+
+    # Empty matches split between characters.
+    let chars = try (try regex::compile("x*")).split("aé")
+    assert(len(chars) == 4)
+    assert(chars[0] == "" and chars[1] == "a" and chars[2] == "é" and chars[3] == "")
+
+    # Groups in the pattern don't add parts.
+    assert(len(try (try regex::compile("(-)")).split("a-b-c")) == 3)
+end

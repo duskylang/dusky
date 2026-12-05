@@ -1,0 +1,59 @@
+import "std/regex"
+import "std/str"
+
+func main() -> !void
+    # A pattern that doesn't compile: InvalidPattern, with PCRE2's message and byte offset.
+    let mut diagnostic = regex::Diagnostic()
+    let mut failed = false
+    regex::compile("ab(c", diagnostic = diagnostic) catch e then
+        failed = e == regex::RegexError.InvalidPattern
+    end
+    assert(failed)
+    assert(diagnostic.message == "missing closing parenthesis")
+    assert(diagnostic.offset == 4)
+
+    failed = false
+    regex::compile("é[", diagnostic = diagnostic) catch e then
+        failed = true
+    end
+    assert(failed)
+    assert(str::contains(diagnostic.message, "terminating"))
+    assert(diagnostic.offset == 3)
+
+    # A diagnostic is cleared by a call that succeeds.
+    let ok = try regex::compile("fine", diagnostic = diagnostic)
+    assert(diagnostic.message == "")
+    assert(diagnostic.offset == null)
+
+    failed = false
+    regex::compile(r"\") catch e then
+        failed = true
+    end
+    assert(failed)
+    failed = false
+    regex::is_match("*", "x") catch e then
+        failed = e == regex::RegexError.InvalidPattern
+    end
+    assert(failed)
+
+    # Catastrophic backtracking stops with MatchLimit instead of running for minutes.
+    let slow = try regex::compile("(a+)+$")
+    let text = "${try str::repeat("a", 40)}b"
+    let mut limited = false
+    slow.is_match(text) catch e then
+        limited = e == regex::RegexError.MatchLimit
+    end
+    assert(limited)
+    limited = false
+    slow.find_all(text) catch e then
+        limited = e == regex::RegexError.MatchLimit
+    end
+    assert(limited)
+    limited = false
+    slow.replace_with(text, func(c) -> return "") catch e then
+        limited = e == regex::RegexError.MatchLimit
+    end
+    assert(limited)
+    # The same pattern on text it can settle quickly is fine.
+    assert(try slow.is_match("aaaa"))
+end

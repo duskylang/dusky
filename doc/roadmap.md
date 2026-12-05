@@ -34,7 +34,7 @@
 - Code Formatter
 - Package Manager
 - Module re-exports (so modules and libraries can centralize their public API across multiple files)
-- Watch mode
+- [x] Watch mode (`dusky --watch <file.dsk>` restarts the program when a `.dsk` file changes)
 
 ## Version 0.20 - Shouyou
 - Native SQL Support:

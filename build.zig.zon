@@ -28,6 +28,10 @@
             .url = "https://github.com/duskylang/sqlite/archive/refs/tags/v3.54.1-dusk.tar.gz",
             .hash = "sqlite-3.54.1-9go_m6acnQBOTbOcTPMO8aNTC0aI4qBbVEIuAtcHb47C",
         },
+        .nghttp2 = .{
+            .url = "https://github.com/duskylang/nghttp2/archive/refs/tags/v1.71.0-dusk.tar.gz",
+            .hash = "nghttp2-1.71.0-QuhIX-eQEAAgBjZUp3IQdZEnsjN1IPhD1xPmN-Za4Cs7",
+        },
     },
     .paths = .{
         "build.zig",

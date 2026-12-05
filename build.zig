@@ -7,10 +7,11 @@ pub fn build(b: *std.Build) void {
     const libuv = b.dependency("libuv", .{ .target = target, .optimize = optimize }).artifact("uv");
     const mbedtls = b.dependency("mbedtls", .{ .target = target, .optimize = optimize }).artifact("mbedtls");
     const llhttp = b.dependency("llhttp", .{ .target = target, .optimize = optimize }).artifact("llhttp");
+    const nghttp2 = b.dependency("nghttp2", .{ .target = target, .optimize = optimize }).artifact("nghttp2");
     const timezone_data = b.dependency("timezone_data", .{}).module("timezone_data");
     const zlib_ng = b.dependency("zlib_ng", .{ .target = target, .optimize = optimize }).artifact("z-ng");
     const sqlite = b.dependency("sqlite", .{ .target = target, .optimize = optimize }).artifact("sqlite");
-    const libraries: RuntimeLibraries = .{ .libuv = libuv, .mbedtls = mbedtls, .llhttp = llhttp, .zlib_ng = zlib_ng, .sqlite = sqlite };
+    const libraries: RuntimeLibraries = .{ .libuv = libuv, .mbedtls = mbedtls, .llhttp = llhttp, .nghttp2 = nghttp2, .zlib_ng = zlib_ng, .sqlite = sqlite };
 
     const exe = b.addExecutable(.{
         .name = "dusky",
@@ -95,6 +96,7 @@ const RuntimeLibraries = struct {
     libuv: *std.Build.Step.Compile,
     mbedtls: *std.Build.Step.Compile,
     llhttp: *std.Build.Step.Compile,
+    nghttp2: *std.Build.Step.Compile,
     zlib_ng: *std.Build.Step.Compile,
     sqlite: *std.Build.Step.Compile,
 };
@@ -103,12 +105,14 @@ fn linkRuntimeLibraries(b: *std.Build, module: *std.Build.Module, libraries: Run
     module.linkLibrary(libraries.libuv);
     module.linkLibrary(libraries.mbedtls);
     module.linkLibrary(libraries.llhttp);
+    module.linkLibrary(libraries.nghttp2);
     module.linkLibrary(libraries.zlib_ng);
     module.linkLibrary(libraries.sqlite);
     const flags = &[_][]const u8{ "-std=c99", "-fno-strict-aliasing" };
     module.addCSourceFile(.{ .file = b.path("src/runtime/std/net/tls_glue.c"), .flags = flags });
     module.addCSourceFile(.{ .file = b.path("src/runtime/std/crypto/crypto_glue.c"), .flags = flags });
     module.addCSourceFile(.{ .file = b.path("src/runtime/std/http/http_glue.c"), .flags = flags });
+    module.addCSourceFile(.{ .file = b.path("src/runtime/std/http/h2_glue.c"), .flags = flags });
     module.addCSourceFile(.{ .file = b.path("src/runtime/std/time/timezone_glue.c"), .flags = flags });
     if (module.resolved_target.?.result.os.tag == .windows) {
         module.linkSystemLibrary("advapi32", .{});

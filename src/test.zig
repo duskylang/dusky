@@ -83,7 +83,6 @@ test "string: from_codepoint encodes valid Unicode scalars and rejects invalid o
 
 test "small helpers: str::from_byte, str::to_bool, math::sum and buffer?[i]" {
     try runCase("small-helpers.dsk");
-    try runCaseRuntimeError("math-sum-overflow.dsk", error.IntegerOverflow);
 }
 
 test "sema: anonymous coercions preserve private-field visibility" {

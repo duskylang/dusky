@@ -37,15 +37,26 @@ func main() -> !void
         assert(to_bool_or(t) == null)
     end
 
-    assert(math::sum([1, 2, 3, 4]) == 10)
-    assert(math::sum([-5, 5]) == 0)
+    assert(try math::sum([1, 2, 3, 4]) == 10)
+    assert(try math::sum([-5, 5]) == 0)
     let no_ints: []int = []
-    assert(math::sum(no_ints) == 0)
-    assert(math::sum([0.5, 0.25, 1.0]) == 1.75)
+    assert(try math::sum(no_ints) == 0)
+    assert(try math::sum([0.5, 0.25, 1.0]) == 1.75)
     let no_floats: []float = []
-    assert(math::sum(no_floats) == 0.0)
-    assert(math::is_nan(math::sum([1.0, math::nan])))
-    assert(math::sum([9223372036854775807, -1, 1]) == 9223372036854775807)
+    assert(try math::sum(no_floats) == 0.0)
+    assert(math::is_nan(try math::sum([1.0, math::nan])))
+    assert(try math::sum([1e308, 1e308]) == math::inf)
+    let max_int = 9223372036854775807
+    let min_int = -max_int - 1
+    for [[max_int, 1, -1], [min_int, -1, 1]]: values do
+        let mut has_overflowed = false
+        math::sum(values) catch err then
+            assert(err == math::MathError.Overflow)
+            has_overflowed = true
+        end
+        assert(has_overflowed)
+    end
+    assert(try math::sum([max_int, -1, 1]) == max_int)
 
     let mut buf = try buffer::new(3)
     buf[0] = 7

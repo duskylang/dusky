@@ -935,7 +935,7 @@ Numbers. Import with `import "std/math"`.
 | `pi`, `tau`, `e` | `float` | The constants π, 2π and e. |
 | `inf`, `nan` | `float` | Positive infinity and not-a-number. |
 | `min(values: []T)`, `max(values: []T)` | `MathError!T` | The smallest or largest item of an `[]int` or `[]float`; fails with `MathError.Empty` for an empty array. |
-| `sum(values: []T)` | `T` | The total of an `[]int` or `[]float`; `0` for an empty array. An `int` total that doesn't fit stops the program, like `+`. |
+| `sum(values: []T)` | `MathError!T` | Adds an `[]int` or `[]float` from left to right. An empty array sums to zero. Returns `MathError.Overflow` if any running integer total falls outside the `int` range. Float sums can produce infinity or `nan`. |
 | `abs(value: int)` | `int` | Absolute value of an `int`. `abs` of the smallest `int` doesn't fit and stops the program, like any integer overflow. |
 | `f_abs(value: float)` | `float` | Absolute value of a `float`. |
 | `clamp(value: int, lower: int, upper: int)`, `f_clamp(value: float, lower: float, upper: float)` | `MathError!int` / `MathError!float` | `value` limited to `lower..upper`; fails with `MathError.InvalidBounds` when `lower > upper` (or a bound is `nan`). `f_clamp` keeps a `nan` value as it is. |
@@ -946,7 +946,7 @@ Numbers. Import with `import "std/math"`.
 
 `floor`, `ceil`, `round` and `trunc` return an `int`, so a `float` that isn't a finite number in the `int` range (`nan`, an infinity, `1e300`) stops the program. When the value comes from outside (parsed text, a computation that can overflow), check it with `math::is_finite` first, or use the prelude's `to_int`, which truncates toward zero and fails with `ConversionError.Overflow` instead of stopping.
 
-The module declares the error set `MathError` (`InvalidBounds`, `Empty`).
+The module declares the error set `MathError` (`InvalidBounds`, `Empty`, `Overflow`).
 
 ## std/task
 

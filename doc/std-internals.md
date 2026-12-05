@@ -6,6 +6,7 @@ How the standard library's modules work inside the runtime: fs jobs on libuv's t
 
 | File | What it holds |
 |---|---|
+| `src/runtime/std/math/math_bindings.zig` | `arraySum` checks each integer addition and returns the native failure `MathError.Overflow` on the first overflow. Float sums use ordinary floating-point addition. |
 | `src/runtime/std/fs/fs_job.zig`, `fs_ops.zig` | `FsJob` lifecycle and wake results (`fs_job.zig`) plus the synchronous `uv_fs_*` operations run on libuv's thread pool (`fs_ops.zig`) (section 2) |
 | `src/runtime/std/fs/fs_glue.c` | Iterative POSIX `openat`/`unlinkat` (`O_NOFOLLOW`) recursive directory deletion (section 2) |
 | `src/runtime/std/io/stream.zig` | `Stream`: stdin, a TCP connection, an opened file, or a child process pipe, with its C-side read buffer, parked reader, timers, libuv callbacks and write path; read rules in `stream_read.zig`, file buffering in `stream_file.zig`, TLS in `stream_tls.zig`, HTTP framing and pool hooks in `stream_http.zig` (section 3) |

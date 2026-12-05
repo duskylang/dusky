@@ -557,6 +557,34 @@ extern func stream_hold_host_slot(stream_id: int, host: string) -> void
 extern func own(kind: int, id: int) -> resource
 extern func release(owner: ?resource) -> void
 extern func invalid_compression_level(level: int) -> void
+extern func stream_alpn_protocol(stream_id: int) -> ?string
+extern func stream_check_h2_preface(stream_id: int) -> int
+extern func h2_pool_take(pool_key: string) -> int
+extern func h2_client_promote(stream_id: int, pool_key: string) -> HttpError!int
+extern func h2_server_promote(stream_id: int, server_id: int, max_concurrent_streams: int) -> HttpError!int
+extern func h2_submit_request(session_id: int, names: []string, values: []string, has_body: bool) -> HttpError!int
+extern func h2_await_response_head(h2_stream_id: int, timeout_ms: int) -> HttpError!void
+extern func h2_response_status(h2_stream_id: int) -> int
+extern func h2_stream_headers(h2_stream_id: int) -> []string
+extern func h2_stream_was_refused(h2_stream_id: int) -> bool
+extern func h2_accept_stream(session_id: int, timeout_ms: int) -> int
+extern func h2_request_pseudo(h2_stream_id: int) -> []string
+extern func h2_submit_response(h2_stream_id: int, names: []string, values: []string, has_body: bool) -> io::IoError!void
+extern func h2_send_continue(h2_stream_id: int) -> io::IoError!void
+extern func h2_reset_stream(h2_stream_id: int, error_code: int) -> void
+extern func h2_session_close(session_id: int) -> void
+extern func h2_stream_write(h2_stream_id: int, text: string, is_eof: bool) -> io::IoError!void
+extern func h2_stream_write_bytes(h2_stream_id: int, data: buffer, is_eof: bool) -> io::IoError!void
+extern func h2_stream_read_whole_body(h2_stream_id: int, max_bytes: int, timeout_ms: int) -> HttpError!buffer
+extern func h2_stream_body_bytes(h2_stream_id: int, max: int, timeout_ms: int) -> io::IoError!?buffer
+extern func h2_stream_body_line(h2_stream_id: int, max: int, timeout_ms: int) -> io::IoError!?string
+extern func h2_stream_body_all(h2_stream_id: int, max_bytes: int, timeout_ms: int) -> io::IoError!string
+extern func h2_stream_body_all_bytes(h2_stream_id: int, max_bytes: int, timeout_ms: int) -> io::IoError!buffer
+extern func h2_stream_decode_body(h2_stream_id: int, format: int) -> void
+extern func h2_stream_set_read_timeout(h2_stream_id: int, timeout_ms: int) -> void
+extern func h2_stream_body_too_large(h2_stream_id: int) -> bool
+extern func h2_stream_close(h2_stream_id: int) -> void
+extern func h2_stream_release(h2_stream_id: int) -> void
 
 let REDIRECT_DRAIN_LIMIT = 65536
 let REQUEST_DRAIN_LIMIT = 65536

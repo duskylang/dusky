@@ -9,6 +9,9 @@ const WakeResult = @import("../../tasks/scheduler.zig").WakeResult;
 const SlotTable = @import("../../tasks/loop/slot_table.zig").SlotTable;
 const ConnectionPool = @import("connection_pool.zig").ConnectionPool;
 const HostSlots = @import("host_slots.zig").HostSlots;
+const H2Pool = @import("h2_pool.zig").H2Pool;
+const H2Session = @import("h2_session.zig").H2Session;
+const H2Stream = @import("h2_stream.zig").H2Stream;
 const HttpError = @import("http.zig").HttpError;
 
 const handle_alignment = std.mem.Alignment.@"16";
@@ -19,16 +22,60 @@ pub const HttpConnections = struct {
     pool: ConnectionPool = .{},
     host_slots: HostSlots = .{},
     servers: SlotTable(ServerState) = .{},
+    h2_pool: H2Pool = .{},
+    h2_sessions: SlotTable(H2Session) = .{},
+    h2_streams: SlotTable(H2Stream) = .{},
 
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         self.pool.deinit(allocator);
         self.host_slots.deinit(allocator);
+        self.h2_pool.deinit(allocator);
+        for (self.h2_streams.entries.items) |entry| {
+            const stream = entry orelse continue;
+            stream.releaseFromDusky(false);
+        }
+        self.h2_streams.deinit(allocator);
+        self.h2_sessions.deinit(allocator);
         for (self.servers.entries.items) |entry| {
             const server = entry orelse continue;
             server.deinit(allocator);
             allocator.destroy(server);
         }
         self.servers.deinit(allocator);
+    }
+
+    pub fn closeAllH2Sessions(self: *Self) void {
+        for (self.h2_sessions.entries.items) |entry| {
+            const session = entry orelse continue;
+            session.close(.Closed, .Closed);
+        }
+    }
+
+    pub fn registerH2Session(self: *Self, allocator: std.mem.Allocator, session: *H2Session) !i64 {
+        try self.h2_sessions.reserve(allocator);
+        const id = self.h2_sessions.addAssumeCapacity(session);
+        session.id = id;
+        return id;
+    }
+
+    pub fn h2SessionAt(self: *Self, session_id: i64) ?*H2Session {
+        return self.h2_sessions.get(session_id);
+    }
+
+    pub fn registerH2Stream(self: *Self, allocator: std.mem.Allocator, stream: *H2Stream) !i64 {
+        try self.h2_streams.reserve(allocator);
+        const id = self.h2_streams.addAssumeCapacity(stream);
+        stream.handle_id = id;
+        return id;
+    }
+
+    pub fn h2StreamAt(self: *Self, handle_id: i64) ?*H2Stream {
+        return self.h2_streams.get(handle_id);
+    }
+
+    pub fn releaseH2Stream(self: *Self, _: *EventLoop, handle_id: i64, send_cancel: bool) void {
+        const stream = self.h2_streams.remove(handle_id) orelse return;
+        stream.releaseFromDusky(send_cancel);
     }
 
     pub fn parkForHostSlot(self: *Self, event_loop: *EventLoop, scheduler: *Scheduler, task: *TaskState, key: []const u8, timeout_ms: ?u64) !void {
@@ -105,6 +152,11 @@ pub const HttpConnections = struct {
         for (server.idle_streams.keys()) |stream_id| {
             event_loop.closeStream(stream_id);
         }
+        for (server.h2_sessions.keys()) |session_id| {
+            if (self.h2SessionAt(session_id)) |session| {
+                session.beginShutdown();
+            }
+        }
     }
 };
 
@@ -151,9 +203,11 @@ pub const ServerState = struct {
     const Self = @This();
 
     idle_streams: std.AutoArrayHashMapUnmanaged(i64, void) = .empty,
+    h2_sessions: std.AutoArrayHashMapUnmanaged(i64, void) = .empty,
 
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         self.idle_streams.deinit(allocator);
+        self.h2_sessions.deinit(allocator);
     }
 
     pub fn setIdle(self: *Self, allocator: std.mem.Allocator, stream_id: i64, is_idle: bool) !void {
@@ -162,5 +216,13 @@ pub const ServerState = struct {
             return;
         }
         try self.idle_streams.put(allocator, stream_id, {});
+    }
+
+    pub fn addH2Session(self: *Self, allocator: std.mem.Allocator, session_id: i64) !void {
+        try self.h2_sessions.put(allocator, session_id, {});
+    }
+
+    pub fn removeH2Session(self: *Self, session_id: i64) void {
+        _ = self.h2_sessions.swapRemove(session_id);
     }
 };

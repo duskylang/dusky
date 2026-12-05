@@ -271,7 +271,7 @@ fn streamIsTls(vm: *VM, args: []v.Value) anyerror!NativeResult {
     return ok(.{ .bool = stream.isTls() });
 }
 
-fn streamAlpnProtocol(vm: *VM, args: []v.Value) anyerror!NativeResult {
+pub fn streamAlpnProtocol(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const stream = vm.event_loop.streamAt(args[0].int64) orelse return ok(v.NULL_VALUE);
     const protocol = stream.alpnProtocol() orelse return ok(v.NULL_VALUE);
     return ok(try vm.allocBytesValue(protocol, .string));

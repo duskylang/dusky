@@ -59,6 +59,7 @@ pub const EventLoop = struct {
         self.signals.closeAll();
         defer self.signals.deinit(self.allocator);
         self.console.closeOutputs();
+        self.http.closeAllH2Sessions();
         for (self.streams.entries.items) |entry| {
             const stream = entry orelse continue;
             stream.releaseAtExit();
@@ -129,6 +130,7 @@ pub const EventLoop = struct {
             },
             .http_server => self.http.closeServer(self, slot.table_id),
             .crypto_key => self.crypto.closeKey(self.allocator, slot.table_id),
+            .h2_stream => self.http.releaseH2Stream(self, slot.table_id, true),
         }
     }
 

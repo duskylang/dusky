@@ -79,6 +79,7 @@ pub const Stream = struct {
     host_key: ?[]u8 = null,
     http_reader: ?*HttpReader = null,
     ws_reader: ?*WsReader = null,
+    h2_session_id: ?i64 = null,
     id: i64 = 0,
     owns_file: bool = false,
     has_uv_file_ownership: bool = false,
@@ -218,6 +219,12 @@ pub const Stream = struct {
     }
 
     pub fn close(self: *Self) void {
+        if (self.h2_session_id) |session_id| {
+            self.h2_session_id = null;
+            if (self.event_loop.http.h2SessionAt(session_id)) |session| {
+                session.onTransportClosed(.Closed);
+            }
+        }
         if (self.waiter) |waiter| {
             self.waiter = null;
             self.stopTimer();
@@ -344,7 +351,7 @@ pub const Stream = struct {
     }
 
     pub fn pauseReadingWhenIdle(self: *Self) void {
-        if (self.waiter != null) return;
+        if (self.waiter != null or self.h2_session_id != null) return;
         self.stopReading();
     }
 
@@ -375,18 +382,27 @@ pub const Stream = struct {
     }
 
     pub fn serveWaiter(self: *Self) void {
+        if (self.h2_session_id) |session_id| {
+            if (self.event_loop.http.h2SessionAt(session_id)) |session| {
+                const data = self.bufferedBytes();
+                if (data.len > 0) {
+                    const copy = self.allocator.dupe(u8, data) catch {
+                        session.onTransportClosed(.Other);
+                        return;
+                    };
+                    defer self.allocator.free(copy);
+                    self.consume(data.len);
+                    session.receiveBytes(copy);
+                }
+                if (self.has_ended or self.failure != null) {
+                    session.onTransportClosed(self.failure);
+                }
+            }
+            return;
+        }
         const waiter = self.waiter orelse return;
         const outcome = self.readyOutcome(waiter.mode) orelse return;
-        const wake_result: WakeResult = switch (outcome.result) {
-            .data => |data| result: {
-                const bytes = self.allocator.dupe(u8, data) catch break :result stream_read.failureResult(.Other);
-                break :result .{ .value = v.NULL_VALUE, .kind = waiter.mode.valueKind(), .payload = .{ .bytes = bytes } };
-            },
-            .end => .{ .value = v.NULL_VALUE, .kind = .null },
-            .failure => |failure| waiter.mode.wakeFailure(failure),
-            .http_failure => |failure| stream_read.httpFailureResult(failure),
-            .ws_failure => |failure| stream_read.wsFailureResult(failure),
-        };
+        const wake_result = stream_read.wakeResultFromOutcome(self.allocator, waiter.mode, outcome);
         self.consume(outcome.consumed);
         self.waiter = null;
         self.stopTimer();
@@ -402,6 +418,12 @@ pub const Stream = struct {
     }
 
     pub fn applyBackpressure(self: *Self) void {
+        if (self.h2_session_id != null) {
+            if (self.has_ended or self.failure != null) {
+                self.stopReading();
+            }
+            return;
+        }
         const is_full = self.waiter == null and self.bufferedBytes().len >= high_water_mark;
         if (is_full or self.has_ended or self.failure != null) {
             self.stopReading();

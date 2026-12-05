@@ -217,3 +217,16 @@ pub fn wsFailureResult(failure: WsError) WakeResult {
 pub fn doneResult() WakeResult {
     return .{ .value = v.NULL_VALUE, .kind = .null };
 }
+
+pub fn wakeResultFromOutcome(allocator: std.mem.Allocator, mode: ReadMode, outcome: ReadOutcome) WakeResult {
+    return switch (outcome.result) {
+        .data => |data| result: {
+            const bytes = allocator.dupe(u8, data) catch break :result failureResult(.Other);
+            break :result .{ .value = v.NULL_VALUE, .kind = mode.valueKind(), .payload = .{ .bytes = bytes } };
+        },
+        .end => .{ .value = v.NULL_VALUE, .kind = .null },
+        .failure => |failure| mode.wakeFailure(failure),
+        .http_failure => |failure| httpFailureResult(failure),
+        .ws_failure => |failure| wsFailureResult(failure),
+    };
+}

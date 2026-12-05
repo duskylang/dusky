@@ -1,0 +1,4 @@
+pub import "@/core": VERSION as assert
+
+func main() -> void
+end

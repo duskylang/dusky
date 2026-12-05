@@ -1,0 +1,52 @@
+pub let VERSION = 1
+pub let mut counter = 10
+
+pub error CoreError
+    Bad
+end
+
+pub enum Color
+    Red
+    Blue
+end
+
+pub struct Box
+    value: int
+    ~secret: int = 99
+end
+
+pub union Item
+    num: int
+    none_item
+end
+
+pub trait Named
+    func name(self: @) -> string
+end
+
+pub struct Tag
+    label: string
+
+    pub func name(self: @) -> string
+        return self.label
+    end
+end
+
+pub schema Api(omit_null = true)
+end
+
+pub func make_box(v: int) -> Box
+    return Box(value = v, secret = v + 1)
+end
+
+pub func identity[T](x: T) -> T
+    return x
+end
+
+pub func fail_bad() -> CoreError!int
+    return CoreError.Bad
+end
+
+func secret_helper() -> int
+    return 42
+end

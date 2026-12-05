@@ -29,7 +29,7 @@ After cloning the project you can also run a file directly:
 - A program that is still running when a file changes, such as a server, is stopped first: `SIGTERM`, then `SIGKILL` if it hasn't exited after a second.
 - A compile error or a failed run doesn't stop the watcher: it reports the exit code and waits for the next change.
 - Messages from the watcher go to stderr and start with `[watch]`. Stop it with Ctrl-C; the program stops with it, and the watcher exits with `130` (or `143` for `SIGTERM`).
-- Watch mode is POSIX only for now.
+- Watch mode is built for Linux and other POSIX systems. Windows is not supported yet: `dusky --watch` there prints `error: watch mode is not supported on this platform yet` and exits with `1`.
 
 From a checkout: `zig build run -- --watch <file.dsk>`.
 

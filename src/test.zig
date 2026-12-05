@@ -1831,6 +1831,10 @@ test "net: start_tls on a plain connection, handshake() and its errors, handshak
     try runCase("net-tls-handshake.dsk");
 }
 
+test "http: HTTP/2 client and server (TLS ALPN, h2c, multiplexing, flow control, streaming, gzip, SSE, redirects, limits, upgrade rejection, GOAWAY shutdown)" {
+    try runCase("http2.dsk");
+}
+
 test "net: accept_tls upgrades an accepted plain connection (STARTTLS), early client hello, handshake failure, timeout, twice" {
     try runCase("net-starttls.dsk");
     try runCaseRuntimeError("net-accept-tls-twice.dsk", error.TlsAlreadyStarted);

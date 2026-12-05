@@ -52,6 +52,7 @@ pub const H2Stream = struct {
 
     body: std.ArrayList(u8) = .empty,
     body_offset: usize = 0,
+    unconsumed_flow: usize = 0,
     decoder: ?*compression.Zip = null,
     decoder_format: compression.Format = .gzip,
     plain: std.ArrayList(u8) = .empty,
@@ -201,6 +202,7 @@ pub const H2Stream = struct {
     pub fn appendData(self: *Self, data: []const u8) !void {
         if (data.len == 0) return;
         try self.body.appendSlice(self.allocator, data);
+        self.unconsumed_flow += data.len;
         self.serveReadWaiter();
     }
 
@@ -231,8 +233,12 @@ pub const H2Stream = struct {
         }
         self.serveReadWaiter();
         if (self.write_waiter != null) {
-            const err = self.failure_io orelse .BrokenPipe;
-            self.wakeWriteWaiter(stream_read.failureResult(err));
+            if (error_code == h2.ErrorCode.no_error) {
+                self.wakeWriteWaiter(stream_read.doneResult());
+            } else {
+                const err = self.failure_io orelse .BrokenPipe;
+                self.wakeWriteWaiter(stream_read.failureResult(err));
+            }
         }
         self.destroyIfDone();
     }
@@ -261,11 +267,13 @@ pub const H2Stream = struct {
 
     pub fn releaseFromDusky(self: *Self, send_cancel: bool) void {
         if (self.is_released_by_dusky) return;
-        self.is_released_by_dusky = true;
-        if (send_cancel) {
-            if (self.session) |session| {
-                if (!self.is_closed_by_nghttp2 and !session.is_closed) {
+        if (self.session) |session| {
+            if (!self.is_closed_by_nghttp2 and !session.is_closed) {
+                if (send_cancel) {
                     _ = h2.dusky_h2_submit_rst_stream(session.raw, self.stream_id, h2.ErrorCode.cancel);
+                    session.flushOutput();
+                } else if (self.is_server_stream and !self.is_end_stream) {
+                    _ = h2.dusky_h2_submit_rst_stream(session.raw, self.stream_id, h2.ErrorCode.no_error);
                     session.flushOutput();
                 }
             }
@@ -283,6 +291,7 @@ pub const H2Stream = struct {
             self.wakeWriteWaiter(stream_read.failureResult(.Closed));
         }
         self.closeReadTimer();
+        self.is_released_by_dusky = true;
         self.destroyIfDone();
     }
 
@@ -429,6 +438,9 @@ pub const H2Stream = struct {
         if (self.is_end_stream) {
             return .{ .result = .{ .data = available }, .consumed = available.len };
         }
+        if (self.unconsumed_flow > 0) {
+            self.reportFlowControlConsume(self.unconsumed_flow);
+        }
         return null;
     }
 
@@ -451,8 +463,16 @@ pub const H2Stream = struct {
             if (ready.result == .failure and ready.result.failure == .TooLarge) {
                 self.was_body_too_large = true;
             }
+            return ready;
         }
-        return outcome;
+        const is_reading_all = switch (read) {
+            .all_text, .all_bytes => true,
+            else => false,
+        };
+        if (is_reading_all and self.unconsumed_flow > 0) {
+            self.reportFlowControlConsume(self.unconsumed_flow);
+        }
+        return null;
     }
 
     fn bodyReadSource(self: *const Self) ReadSource {
@@ -542,9 +562,12 @@ pub const H2Stream = struct {
     }
 
     fn reportFlowControlConsume(self: *Self, count: usize) void {
+        const to_report = @min(count, self.unconsumed_flow);
+        if (to_report == 0) return;
+        self.unconsumed_flow -= to_report;
         const session = self.session orelse return;
-        if (count == 0 or self.is_closed_by_nghttp2 or session.is_closed) return;
-        _ = h2.dusky_h2_consume(session.raw, self.stream_id, count);
+        if (self.is_closed_by_nghttp2 or session.is_closed) return;
+        _ = h2.dusky_h2_consume(session.raw, self.stream_id, to_report);
         session.flushOutput();
     }
 

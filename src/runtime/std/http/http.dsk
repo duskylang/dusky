@@ -1931,7 +1931,7 @@ func serve_h2_stream[E: error](server: Server, conn: net::TcpConn, h2_stream_id:
     end
     h2_stream_set_read_timeout(h2_stream_id, server.body_timeout_ms)
     let response = handler(request) catch e then
-        if h2_stream_body_too_large(h2_stream_id) then
+        if h2_stream_body_too_large(h2_stream_id) or request.is_declared_too_large() then
             let _ = write_h2_response(server, request, status(413), report)
             h2_stream_release(h2_stream_id)
             return

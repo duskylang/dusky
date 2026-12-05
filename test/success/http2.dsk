@@ -1,0 +1,278 @@
+import "std/array": append
+import "std/buffer"
+import "std/fs"
+import "std/http"
+import "std/io"
+import "std/net"
+import "std/str"
+import "std/task"
+import "std/time"
+
+func fixture(name: string) -> fs::FsError!string
+    return try fs::read("test/fixtures/tls/${name}")
+end
+
+func is_body_too_large(e: http::HttpError) -> bool
+    return when e
+        http::HttpError.BodyTooLarge then true end
+        else then false end
+    end
+end
+
+func is_timed_out(e: http::HttpError) -> bool
+    return when e
+        http::HttpError.TimedOut then true end
+        else then false end
+    end
+end
+
+func main() -> !void
+    let ca = try fixture("ca.pem")
+    let cert = try net::certificate(try fixture("server.pem"), try fixture("server.key"))
+
+    let mut invalid_upgrade_reported = false
+    let server = try http::listen("127.0.0.1", 0, cert = cert, max_body = 524288, stop_on_signal = false)
+    let port = server.port()
+    let base = "https://127.0.0.1:$port"
+
+    let server_task = spawn(func() -> void
+        server.serve(func(req: http::Request) -> !http::Response
+            if req.path == "/version" then
+                let ver = when req.version
+                    http::Version.Http1_0 then "1.0" end
+                    http::Version.Http1_1 then "1.1" end
+                    http::Version.Http2 then "2" end
+                end
+                return http::text(ver)
+            end
+            if req.path == "/echo" then
+                let body = try req.bytes()
+                return http::bytes(body, content_type = http::ContentType.BINARY)
+            end
+            if req.path == "/slow-id" then
+                let id = req.query_param("id") orelse ""
+                task::sleep(time::milliseconds(15))
+                return http::text("id:$id")
+            end
+            if req.path == "/large" then
+                return http::stream(func(mut writer: http::BodyWriter) -> io::IoError!void
+                    let chunk = str::repeat("A", 16384) catch ""
+                    let mut i = 0
+                    for i < 25 do
+                        try writer.write(chunk)
+                        i = i + 1
+                    end
+                end, content_type = http::ContentType.BINARY, length = 25 * 16384)
+            end
+            if req.path == "/infinite" then
+                return http::stream(func(mut writer: http::BodyWriter) -> io::IoError!void
+                    let chunk = str::repeat("B", 8192) catch ""
+                    let mut i = 0
+                    for i < 100 do
+                        try writer.write(chunk)
+                        try writer.flush()
+                        task::sleep(time::milliseconds(5))
+                        i = i + 1
+                    end
+                end, content_type = http::ContentType.BINARY)
+            end
+            if req.path == "/gzip" then
+                return http::text(str::repeat("hello-http2-gzip-", 200) catch "")
+            end
+            if req.path == "/sse" then
+                return http::stream(func(mut writer: http::BodyWriter) -> io::IoError!void
+                    try writer.write("data: one\n\n")
+                    try writer.flush()
+                    task::sleep(time::milliseconds(10))
+                    try writer.write("data: two\n\n")
+                    try writer.flush()
+                end, content_type = http::ContentType.EVENT_STREAM)
+            end
+            if req.path == "/redirect" then
+                return http::redirect("/version", status = 302)
+            end
+            if req.path == "/timeout" then
+                task::sleep(time::milliseconds(200))
+                return http::text("late")
+            end
+            if req.path == "/upgrade" then
+                let mut h = http::status(101).headers
+                h.add("Upgrade", "websocket")
+                return http::upgrade(h, func(c: net::TcpConn) -> void
+                    c.close()
+                end)
+            end
+            return http::status(404)
+        end, on_error = func(req: http::Request, failure: http::Failure[http::HttpError]) -> void
+            when failure
+                invalid_response: _ then
+                    if req.path == "/upgrade" then
+                        invalid_upgrade_reported = true
+                    end
+                end
+                else then end
+            end
+        end)
+    end)
+
+    let h2_client = http::Client(base_url = base, ca = ca, max_connections_per_host = 1)
+    let r1 = try h2_client.request("/version")
+    assert(r1.status == 200, "r1 status")
+    assert(r1.version == http::Version.Http2, "r1 version")
+    assert(r1.reason == "", "r1 reason")
+    assert((try r1.text()) == "2", "r1 server saw h2")
+
+    let h1_client = http::Client(base_url = base, ca = ca, http2 = false)
+    let r_h1 = try h1_client.request("/version")
+    assert(r_h1.status == 200, "h1 status")
+    assert(r_h1.version == http::Version.Http1_1, "h1 version")
+    assert((try r_h1.text()) == "1.1", "h1 server saw 1.1")
+
+    let mut tasks: []Task[string] = []
+    let mut i = 0
+    for i < 50 do
+        let n = i
+        append(tasks, spawn(func() -> string
+            let resp = h2_client.request("/slow-id?id=$n") catch e then
+                return "err:$e"
+            end
+            assert(resp.version == http::Version.Http2, "mux version")
+            return resp.text() catch e then
+                return "err:$e"
+            end
+        end))
+        i = i + 1
+    end
+    let mut j = 0
+    for tasks: t do
+        let text = await(t)
+        assert(text == "id:$j", "mux result")
+        j = j + 1
+    end
+
+    let upload_size = 400000
+    let upload_resp = try h2_client.request("/echo", method = "POST", body = @(stream = http::BodyStream(write = func(mut writer: http::BodyWriter) -> io::IoError!void
+        let piece = str::repeat("X", 10000) catch ""
+        let mut k = 0
+        for k < 40 do
+            try writer.write(piece)
+            k = k + 1
+        end
+    end, length = upload_size)))
+    assert(upload_resp.status == 200, "upload status")
+    assert(upload_resp.version == http::Version.Http2, "upload version")
+    assert(buffer::len(upload_resp.body) == upload_size, "upload size")
+
+    let mut dl_stream = try h2_client.open("/large")
+    assert(dl_stream.version == http::Version.Http2, "dl version")
+    let dl_bytes = try dl_stream.read_all_bytes()
+    assert(buffer::len(dl_bytes) == 25 * 16384, "dl size")
+    dl_stream.close()
+
+    let mut mid_stream = try h2_client.open("/infinite")
+    let first_chunk = try mid_stream.read_bytes(1024)
+    assert(first_chunk != null, "mid chunk")
+    mid_stream.close()
+    let after_cancel = try h2_client.request("/version")
+    assert(after_cancel.version == http::Version.Http2, "sibling after cancel")
+    assert((try after_cancel.text()) == "2", "sibling text")
+
+    let gz_resp = try h2_client.request("/gzip")
+    assert(gz_resp.version == http::Version.Http2, "gz version")
+    assert((try gz_resp.text()) == (try str::repeat("hello-http2-gzip-", 200)), "gz text")
+
+    let mut gz_stream = try h2_client.open("/gzip")
+    assert(gz_stream.version == http::Version.Http2, "gz stream version")
+    assert((try gz_stream.read_all()) == (try str::repeat("hello-http2-gzip-", 200)), "gz stream text")
+    gz_stream.close()
+
+    let mut sse = try h2_client.open("/sse")
+    assert(sse.version == http::Version.Http2, "sse version")
+    assert((try sse.read_line()) == "data: one", "sse line 1")
+    assert((try sse.read_line()) == "", "sse blank 1")
+    assert((try sse.read_line()) == "data: two", "sse line 2")
+    sse.close()
+
+    let redir = try h2_client.request("/redirect")
+    assert(redir.status == 200, "redir status")
+    assert(redir.version == http::Version.Http2, "redir version")
+    assert((try redir.text()) == "2", "redir body")
+
+    let too_large_err = request_error(h2_client, "/large", max_body = 1024)
+    assert(too_large_err != null, "client max_body err")
+    if too_large_err: e then
+        assert(is_body_too_large(e), "client BodyTooLarge")
+    end
+
+    let server_413 = try h2_client.request("/echo", method = "POST", body = @(text = try str::repeat("Z", 600000)))
+    assert(server_413.status == 413, "server 413")
+
+    let timeout_err = request_timeout_error(h2_client, "/timeout")
+    assert(timeout_err != null, "timeout err")
+    if timeout_err: e then
+        assert(is_timed_out(e), "TimedOut")
+    end
+
+    let upg = try h2_client.request("/upgrade")
+    assert(upg.status == 500, "upgrade 500")
+    assert(invalid_upgrade_reported, "upgrade reported")
+
+    let inflight = spawn(func() -> http::HttpError!string
+        let resp = try h2_client.request("/slow-id?id=graceful")
+        return try resp.text()
+    end)
+    task::sleep(time::milliseconds(5))
+    server.close()
+    assert((try await(inflight)) == "id:graceful", "graceful inflight finished")
+    await(server_task)
+
+    let h1_only_server = try http::listen("127.0.0.1", 0, cert = cert, http2 = false, stop_on_signal = false)
+    let h1_only_task = spawn(func() -> void
+        h1_only_server.serve(func(req: http::Request) -> http::HttpError!http::Response
+            return http::text(if req.version == http::Version.Http1_1 then "1.1" else "other" end)
+        end)
+    end)
+    let fallback_resp = try http::request("https://127.0.0.1:${h1_only_server.port()}/", ca = ca)
+    assert(fallback_resp.version == http::Version.Http1_1, "server http2=false fallback")
+    assert((try fallback_resp.text()) == "1.1", "server http2=false text")
+    h1_only_server.close()
+    await(h1_only_task)
+
+    let h2c_server = try http::listen("127.0.0.1", 0, h2c = true, stop_on_signal = false)
+    let h2c_task = spawn(func() -> void
+        h2c_server.serve(func(req: http::Request) -> http::HttpError!http::Response
+            let ver = when req.version
+                http::Version.Http1_0 then "1.0" end
+                http::Version.Http1_1 then "1.1" end
+                http::Version.Http2 then "2" end
+            end
+            return http::text(ver)
+        end)
+    end)
+    let h2c_base = "http://127.0.0.1:${h2c_server.port()}"
+    let h2c_client = http::Client(base_url = h2c_base, h2c = true)
+    let r_h2c = try h2c_client.request("/")
+    assert(r_h2c.version == http::Version.Http2, "h2c version")
+    assert((try r_h2c.text()) == "2", "h2c server saw 2")
+
+    let plain_h1 = try http::request("$h2c_base/")
+    assert(plain_h1.version == http::Version.Http1_1, "h2c server still serves h1")
+    assert((try plain_h1.text()) == "1.1", "h2c server saw 1.1")
+
+    h2c_server.close()
+    await(h2c_task)
+end
+
+func request_error(client: http::Client, path: string, max_body: int) -> ?http::HttpError
+    let _ = client.request(path, max_body = max_body) catch e then
+        return e
+    end
+    return null
+end
+
+func request_timeout_error(client: http::Client, path: string) -> ?http::HttpError
+    let _ = client.request(path, timeout = time::milliseconds(40)) catch e then
+        return e
+    end
+    return null
+end

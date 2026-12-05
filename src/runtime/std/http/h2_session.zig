@@ -43,6 +43,7 @@ pub const H2Session = struct {
     is_goaway_received: bool = false,
     last_stream_id: i32 = std.math.maxInt(i32),
     is_in_callback: bool = false,
+    should_close_after_flush: bool = false,
     is_closing: bool = false,
     is_closed: bool = false,
     pool_key: ?[]u8 = null,
@@ -177,11 +178,23 @@ pub const H2Session = struct {
     pub fn flushOutput(self: *Self) void {
         if (self.is_closed) return;
         const stream = self.event_loop.streamAt(self.stream_id) orelse return;
+        const was_in_callback = self.is_in_callback;
+        self.is_in_callback = true;
+        defer {
+            self.is_in_callback = was_in_callback;
+            if (!was_in_callback) {
+                self.destroyIfDone();
+            }
+        }
         while (true) {
             var out_ptr: [*]const u8 = undefined;
             const count = h2.dusky_h2_mem_send(self.raw, &out_ptr);
             if (count <= 0) break;
             stream.writeFireAndForget(out_ptr[0..@intCast(count)]);
+        }
+        if (self.should_close_after_flush and !self.is_closed) {
+            self.should_close_after_flush = false;
+            self.close(.Closed, .Closed);
         }
     }
 
@@ -463,7 +476,11 @@ pub const H2Session = struct {
         removed.value.onStreamClose(error_code);
         if (self.streams.count() == 0) {
             if (self.is_goaway_sent or self.is_goaway_received or self.is_closing) {
-                self.close(.Closed, .Closed);
+                if (self.is_in_callback) {
+                    self.should_close_after_flush = true;
+                } else {
+                    self.close(.Closed, .Closed);
+                }
             } else {
                 self.startIdleTimerIfEmpty();
             }

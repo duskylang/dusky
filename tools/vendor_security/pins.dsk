@@ -19,6 +19,7 @@ pub func read_pins(manifest: string) -> !map[string, Library]
         Library("libuv", "libuv/libuv", "v", ["libuv:libuv"]),
         Library("mbedtls", "Mbed-TLS/mbedtls", "mbedtls-", ["trustedfirmware:mbed_tls", "arm:mbed_tls"]),
         Library("llhttp", "nodejs/llhttp", "v", ["llhttp:llhttp"]),
+        Library("nghttp2", "nghttp2/nghttp2", "v", ["nghttp2:nghttp2"]),
         Library("zlib_ng", "zlib-ng/zlib-ng", "", ["zlib-ng:zlib-ng"]),
         Library("sqlite", "sqlite/sqlite", "version-", ["sqlite:sqlite"])
     ]

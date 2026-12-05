@@ -9,6 +9,10 @@ const uv = @import("runtime/tasks/loop/libuv.zig");
 const WorkerPool = @import("runtime/tasks/loop/worker_pool.zig").WorkerPool;
 const PoolJob = @import("runtime/tasks/loop/worker_pool.zig").Job;
 
+test {
+    _ = @import("watch.zig");
+}
+
 fn runCaseOutput(src_file: []const u8, expected: []const u8) !void {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();

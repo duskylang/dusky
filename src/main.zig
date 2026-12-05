@@ -6,6 +6,7 @@ const Stdio = dusky.Stdio;
 
 const build_zon = @import("build_zon");
 const CliErrorReporter = @import("cli_error.zig").CliErrorReporter;
+const watch = @import("watch.zig");
 const CompileErrorReporter = @import("compiler/compile_error.zig").CompileErrorReporter;
 const RuntimeErrorReporter = @import("runtime/runtime_error.zig").RuntimeErrorReporter;
 
@@ -36,6 +37,11 @@ pub fn main(init: std.process.Init) !u8 {
         return 0;
     }
 
+    const is_watch_request = args.len >= 2 and std.mem.eql(u8, args[1], "--watch");
+    if (is_watch_request) {
+        return runWatch(init, args);
+    }
+
     if (args.len < 2) {
         CliErrorReporter.usage();
         std.process.exit(1);
@@ -52,6 +58,30 @@ pub fn main(init: std.process.Init) !u8 {
     };
     try stderr_file_writer.interface.flush();
     return dusky_c.exit_code;
+}
+
+fn runWatch(init: std.process.Init, args: []const [:0]const u8) u8 {
+    if (comptime builtin.os.tag == .windows) {
+        CliErrorReporter.watchUnsupported();
+        std.process.exit(1);
+    }
+    if (args.len < 3) {
+        CliErrorReporter.usage();
+        std.process.exit(1);
+    }
+    const program_args = init.arena.allocator().alloc([]const u8, args.len - 3) catch std.process.exit(1);
+    for (program_args, args[3..]) |*program_arg, arg| program_arg.* = arg;
+    return watch.run(.{
+        .gpa = std.heap.smp_allocator,
+        .io = init.io,
+        .environ_map = init.environ_map,
+        .argv0 = args[0],
+        .file_name = args[2],
+        .program_args = program_args,
+    }) catch |failure| {
+        reportUnreportedFailure(failure);
+        std.process.exit(1);
+    };
 }
 
 fn writeVersion(stdio: *Stdio) !void {

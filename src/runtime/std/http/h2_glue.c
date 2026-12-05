@@ -32,6 +32,7 @@ typedef struct {
     int (*on_stream_close)(void *ctx, int32_t stream_id, uint32_t error_code);
     int (*on_goaway)(void *ctx, int32_t last_stream_id, uint32_t error_code);
     int (*on_rst_stream)(void *ctx, int32_t stream_id, uint32_t error_code);
+    void (*on_frame_not_send)(void *ctx, int32_t stream_id, int is_headers_too_large);
     ptrdiff_t (*on_data_source_read)(void *ctx, int32_t stream_id, uint8_t *buf, size_t length, int *out_is_eof);
 } DuskyH2Callbacks;
 
@@ -39,6 +40,8 @@ typedef struct {
     nghttp2_session *session;
     DuskyH2Callbacks callbacks;
     void *ctx;
+    uint8_t pending_headers_cat;
+    int pending_headers_end_stream;
 } DuskyH2Session;
 
 static int on_begin_headers_cb(nghttp2_session *session, const nghttp2_frame *frame, void *user_data) {
@@ -67,7 +70,8 @@ static int on_header_cb(
     (void)session;
     (void)flags;
     DuskyH2Session *self = (DuskyH2Session *)user_data;
-    if (frame->hd.type != NGHTTP2_HEADERS) {
+    int is_headers = frame->hd.type == NGHTTP2_HEADERS || frame->hd.type == NGHTTP2_CONTINUATION;
+    if (!is_headers) {
         return 0;
     }
     if (self->callbacks.on_header == NULL) {
@@ -81,11 +85,25 @@ static int on_frame_recv_cb(nghttp2_session *session, const nghttp2_frame *frame
     (void)session;
     DuskyH2Session *self = (DuskyH2Session *)user_data;
     if (frame->hd.type == NGHTTP2_HEADERS) {
+        self->pending_headers_cat = (uint8_t)frame->headers.cat;
+        self->pending_headers_end_stream = (frame->hd.flags & NGHTTP2_FLAG_END_STREAM) != 0 ? 1 : 0;
+        if ((frame->hd.flags & NGHTTP2_FLAG_END_HEADERS) == 0) {
+            return 0;
+        }
         if (self->callbacks.on_headers_complete == NULL) {
             return 0;
         }
-        int is_end_stream = (frame->hd.flags & NGHTTP2_FLAG_END_STREAM) != 0 ? 1 : 0;
-        int status = self->callbacks.on_headers_complete(self->ctx, frame->hd.stream_id, (uint8_t)frame->headers.cat, is_end_stream);
+        int status = self->callbacks.on_headers_complete(self->ctx, frame->hd.stream_id, self->pending_headers_cat, self->pending_headers_end_stream);
+        return status == 0 ? 0 : NGHTTP2_ERR_TEMPORAL_CALLBACK_FAILURE;
+    }
+    if (frame->hd.type == NGHTTP2_CONTINUATION) {
+        if ((frame->hd.flags & NGHTTP2_FLAG_END_HEADERS) == 0) {
+            return 0;
+        }
+        if (self->callbacks.on_headers_complete == NULL) {
+            return 0;
+        }
+        int status = self->callbacks.on_headers_complete(self->ctx, frame->hd.stream_id, self->pending_headers_cat, self->pending_headers_end_stream);
         return status == 0 ? 0 : NGHTTP2_ERR_TEMPORAL_CALLBACK_FAILURE;
     }
     if (frame->hd.type == NGHTTP2_DATA) {
@@ -173,6 +191,25 @@ static nghttp2_ssize data_source_read_cb(
     return count;
 }
 
+static int on_frame_not_send_cb(
+    nghttp2_session *session,
+    const nghttp2_frame *frame,
+    int lib_error_code,
+    void *user_data
+) {
+    (void)session;
+    DuskyH2Session *self = (DuskyH2Session *)user_data;
+    if (frame->hd.type != NGHTTP2_HEADERS || frame->hd.stream_id <= 0) {
+        return 0;
+    }
+    if (self->callbacks.on_frame_not_send == NULL) {
+        return 0;
+    }
+    int is_headers_too_large = (lib_error_code == NGHTTP2_ERR_HEADER_COMP || lib_error_code == NGHTTP2_ERR_FRAME_SIZE_ERROR) ? 1 : 0;
+    self->callbacks.on_frame_not_send(self->ctx, frame->hd.stream_id, is_headers_too_large);
+    return 0;
+}
+
 static int configure_callbacks(nghttp2_session_callbacks **out_callbacks) {
     if (nghttp2_session_callbacks_new(out_callbacks) != 0) {
         return -1;
@@ -182,6 +219,7 @@ static int configure_callbacks(nghttp2_session_callbacks **out_callbacks) {
     nghttp2_session_callbacks_set_on_frame_recv_callback(*out_callbacks, on_frame_recv_cb);
     nghttp2_session_callbacks_set_on_data_chunk_recv_callback(*out_callbacks, on_data_chunk_recv_cb);
     nghttp2_session_callbacks_set_on_stream_close_callback(*out_callbacks, on_stream_close_cb);
+    nghttp2_session_callbacks_set_on_frame_not_send_callback(*out_callbacks, on_frame_not_send_cb);
     return 0;
 }
 

@@ -16,6 +16,7 @@ const H2Stream = @import("h2_stream.zig").H2Stream;
 
 const handle_alignment = std.mem.Alignment.@"16";
 const client_idle_timeout_ms: u64 = 30 * 1000;
+const max_queued_outbound_bytes: usize = 4 * 1024 * 1024;
 
 pub const H2Session = struct {
     const Self = @This();
@@ -187,6 +188,10 @@ pub const H2Session = struct {
             }
         }
         while (true) {
+            if (stream.queued_write_bytes > max_queued_outbound_bytes) {
+                self.should_close_after_flush = true;
+                break;
+            }
             var out_ptr: [*]const u8 = undefined;
             const count = h2.dusky_h2_mem_send(self.raw, &out_ptr);
             if (count <= 0) break;
@@ -271,8 +276,7 @@ pub const H2Session = struct {
     }
 
     pub fn remoteMaxConcurrentStreams(self: *const Self) u32 {
-        const max = h2.dusky_h2_remote_max_concurrent_streams(self.raw);
-        return if (max == 0) h2.default_max_concurrent_streams else max;
+        return h2.dusky_h2_remote_max_concurrent_streams(self.raw);
     }
 
     pub fn submitClientRequest(
@@ -451,9 +455,11 @@ pub const H2Session = struct {
         h2_stream.finishHeaders(is_end_stream);
         if (self.role == .server and category == @intFromEnum(h2.HeaderCategory.request)) {
             if (self.accept_waiter != null) {
+                h2_stream.is_handed_to_dusky = true;
                 self.wakeAcceptWaiter(.{ .value = .{ .int64 = h2_stream.handle_id }, .kind = .int64 });
             } else {
                 self.incoming_streams.append(self.allocator, h2_stream.handle_id) catch return -1;
+                h2_stream.is_handed_to_dusky = true;
             }
         }
         return 0;
@@ -514,6 +520,22 @@ pub const H2Session = struct {
         return 0;
     }
 
+    fn handleFrameNotSend(self: *Self, stream_id: i32, is_headers_too_large: bool) void {
+        if (self.streams.get(stream_id)) |h2_stream| {
+            if (h2_stream.failure_http == null) {
+                h2_stream.failure_http = if (is_headers_too_large) .HeadersTooLarge else .Other;
+            }
+            if (h2_stream.failure_io == null) {
+                h2_stream.failure_io = if (is_headers_too_large) .TooLarge else .BrokenPipe;
+            }
+        }
+        if (h2.dusky_h2_submit_rst_stream(self.raw, stream_id, h2.ErrorCode.internal_error) != 0) {
+            if (self.streams.fetchRemove(stream_id)) |removed| {
+                removed.value.onStreamClose(h2.ErrorCode.internal_error);
+            }
+        }
+    }
+
     fn handleDataSourceRead(self: *Self, stream_id: i32, buf: []u8, out_is_eof: *c_int) isize {
         const h2_stream = self.streams.get(stream_id) orelse {
             out_is_eof.* = 1;
@@ -532,6 +554,7 @@ const session_callbacks: h2.Callbacks = .{
     .on_stream_close = onStreamCloseCb,
     .on_goaway = onGoawayCb,
     .on_rst_stream = onRstStreamCb,
+    .on_frame_not_send = onFrameNotSendCb,
     .on_data_source_read = onDataSourceReadCb,
 };
 
@@ -569,6 +592,10 @@ fn onGoawayCb(ctx: ?*anyopaque, last_stream_id: i32, error_code: u32) callconv(.
 
 fn onRstStreamCb(ctx: ?*anyopaque, stream_id: i32, error_code: u32) callconv(.c) c_int {
     return sessionOf(ctx).handleRstStream(stream_id, error_code);
+}
+
+fn onFrameNotSendCb(ctx: ?*anyopaque, stream_id: i32, is_headers_too_large: c_int) callconv(.c) void {
+    sessionOf(ctx).handleFrameNotSend(stream_id, is_headers_too_large != 0);
 }
 
 fn onDataSourceReadCb(ctx: ?*anyopaque, stream_id: i32, buf: [*]u8, length: usize, out_is_eof: *c_int) callconv(.c) isize {

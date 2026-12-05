@@ -278,7 +278,7 @@ pub fn streamAlpnProtocol(vm: *VM, args: []v.Value) anyerror!NativeResult {
 }
 
 fn readAlpnArg(allocator: std.mem.Allocator, value: v.Value) error{ InvalidAlpn, OutOfMemory }![]const []const u8 {
-    const array = v.HeapValue.getParentPtr(v.Array, value.heap_obj);
+    const array = v.HeapValue.getParentPtr(v.Array, value.heap_obj).newestCopy();
     if (array.len == 0) {
         return &.{};
     }

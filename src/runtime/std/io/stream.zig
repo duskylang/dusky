@@ -63,6 +63,7 @@ pub const Stream = struct {
     read_timeout_ms: ?u64 = null,
     write_timeout_ms: ?u64 = null,
     queued_writes: usize = 0,
+    queued_write_bytes: usize = 0,
     has_write_timed_out: bool = false,
     buffered: std.ArrayList(u8) = .empty,
     read_offset: usize = 0,
@@ -477,6 +478,7 @@ pub const Stream = struct {
         }
         self.requests_in_flight += 1;
         self.queued_writes += 1;
+        self.queued_write_bytes += request.bytes.len;
         if (task != null) {
             self.event_loop.pending_operations += 1;
         }
@@ -712,6 +714,7 @@ fn onWrite(uv_request: *uv.Request, status: c_int) callconv(.c) void {
     const request: *WriteRequest = @ptrCast(@alignCast(uv.uv_req_get_data(uv_request).?));
     defer request.destroy();
     const stream = request.stream;
+    stream.queued_write_bytes -|= request.bytes.len;
     stream.finishQueuedWrite();
     const failure: IoError = if (stream.has_write_timed_out) .TimedOut else stream_read.ioErrorFromStatus(status);
     if (request.task) |task| {

@@ -18,7 +18,7 @@ const fail = native.fail;
 const bytesArg = native.bytesArg;
 
 pub fn streamCheckH2Preface(vm: *VM, args: []v.Value) anyerror!NativeResult {
-    const stream = vm.event_loop.streamAt(args[0].int64) orelse return ok(.{ .int64 = 0 });
+    const stream = vm.event_loop.streamAt(args[0].int64) orelse return ok(.{ .int64 = -2 });
     const data = stream.bufferedBytes();
     const preface = h2.client_preface;
     const compare_len = @min(data.len, preface.len);
@@ -27,6 +27,9 @@ pub fn streamCheckH2Preface(vm: *VM, args: []v.Value) anyerror!NativeResult {
     }
     if (data.len >= preface.len) {
         return ok(.{ .int64 = 1 });
+    }
+    if (stream.has_ended or stream.failure != null) {
+        return ok(.{ .int64 = -2 });
     }
     return ok(.{ .int64 = -1 });
 }
@@ -351,8 +354,8 @@ fn readH2Io(vm: *VM, handle_id: i64, mode: ReadMode, timeout_ms: i64) anyerror!N
 }
 
 fn buildHeaders(allocator: std.mem.Allocator, names_val: v.Value, values_val: v.Value) ![]h2.Header {
-    const names = v.HeapValue.getParentPtr(v.Array, names_val.heap_obj);
-    const values = v.HeapValue.getParentPtr(v.Array, values_val.heap_obj);
+    const names = v.HeapValue.getParentPtr(v.Array, names_val.heap_obj).newestCopy();
+    const values = v.HeapValue.getParentPtr(v.Array, values_val.heap_obj).newestCopy();
     if (names.len != values.len) {
         return error.MismatchedHeaders;
     }

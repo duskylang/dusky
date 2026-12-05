@@ -26,6 +26,20 @@ func is_timed_out(e: http::HttpError) -> bool
     end
 end
 
+func is_connection_reset(e: http::HttpError) -> bool
+    return when e
+        http::HttpError.ConnectionReset then true end
+        else then false end
+    end
+end
+
+func is_headers_too_large(e: http::HttpError) -> bool
+    return when e
+        http::HttpError.HeadersTooLarge then true end
+        else then false end
+    end
+end
+
 func main() -> !void
     let ca = try fixture("ca.pem")
     let cert = try net::certificate(try fixture("server.pem"), try fixture("server.key"))
@@ -94,6 +108,25 @@ func main() -> !void
             if req.path == "/timeout" then
                 task::sleep(time::milliseconds(200))
                 return http::text("late")
+            end
+            if req.path == "/many-headers" then
+                let mut resp = http::text("many")
+                let mut mi = 0
+                for mi < 12 do
+                    resp.headers.add("x-item-$mi", "v$mi")
+                    mi = mi + 1
+                end
+                return resp
+            end
+            if req.path == "/big-headers" then
+                let mut resp = http::text("ok")
+                let val = str::repeat("h", 4096) catch ""
+                let mut hi = 0
+                for hi < 20 do
+                    resp.headers.add("x-pad-$hi", val)
+                    hi = hi + 1
+                end
+                return resp
             end
             if req.path == "/upgrade" then
                 let mut h = http::status(101).headers
@@ -213,6 +246,16 @@ func main() -> !void
         assert(is_timed_out(e), "TimedOut")
     end
 
+    let many_resp = try h2_client.request("/many-headers")
+    assert(many_resp.status == 200, "many headers status")
+    assert((many_resp.headers.get("x-item-11") orelse "") == "v11", "many headers past initial array capacity")
+
+    let big_hdr_err = request_headers_error(h2_client, "/big-headers")
+    assert(big_hdr_err != null, "big headers err")
+    if big_hdr_err: e then
+        assert(is_connection_reset(e) or is_headers_too_large(e), "big headers rejected")
+    end
+
     let upg = try h2_client.request("/upgrade")
     assert(upg.status == 500, "upgrade 500")
     assert(invalid_upgrade_reported, "upgrade reported")
@@ -259,8 +302,41 @@ func main() -> !void
     assert(plain_h1.version == http::Version.Http1_1, "h2c server still serves h1")
     assert((try plain_h1.text()) == "1.1", "h2c server saw 1.1")
 
+    let partial = try net::tcp_connect("127.0.0.1", h2c_server.port())
+    try partial.write("PRI ")
+    partial.close()
+    let after_partial = try h2c_client.request("/")
+    assert(after_partial.version == http::Version.Http2, "h2c healthy after partial preface EOF")
+
+    let fresh_h2c_client = http::Client(base_url = h2c_base, h2c = true)
+    let mut huge_req_headers: map[string, string] = {}
+    let req_pad = str::repeat("q", 4096) catch ""
+    let mut rhi = 0
+    for rhi < 20 do
+        huge_req_headers["x-req-pad-$rhi"] = req_pad
+        rhi = rhi + 1
+    end
+    let big_req_err = request_headers_map_error(fresh_h2c_client, "/", huge_req_headers)
+    assert(big_req_err != null, "server rejects huge h2 request headers")
+    let after_big_req = try h2c_client.request("/")
+    assert(after_big_req.version == http::Version.Http2, "h2c healthy after huge request headers")
+
     h2c_server.close()
     await(h2c_task)
+end
+
+func request_headers_map_error(client: http::Client, path: string, headers: map[string, string]) -> ?http::HttpError
+    let _ = client.request(path, headers = headers) catch e then
+        return e
+    end
+    return null
+end
+
+func request_headers_error(client: http::Client, path: string) -> ?http::HttpError
+    let _ = client.request(path) catch e then
+        return e
+    end
+    return null
 end
 
 func request_error(client: http::Client, path: string, max_body: int) -> ?http::HttpError

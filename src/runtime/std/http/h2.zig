@@ -62,6 +62,7 @@ pub const Callbacks = extern struct {
     on_stream_close: ?*const fn (ctx: ?*anyopaque, stream_id: i32, error_code: u32) callconv(.c) c_int = null,
     on_goaway: ?*const fn (ctx: ?*anyopaque, last_stream_id: i32, error_code: u32) callconv(.c) c_int = null,
     on_rst_stream: ?*const fn (ctx: ?*anyopaque, stream_id: i32, error_code: u32) callconv(.c) c_int = null,
+    on_frame_not_send: ?*const fn (ctx: ?*anyopaque, stream_id: i32, is_headers_too_large: c_int) callconv(.c) void = null,
     on_data_source_read: ?*const fn (ctx: ?*anyopaque, stream_id: i32, buf: [*]u8, length: usize, out_is_eof: *c_int) callconv(.c) isize = null,
 };
 

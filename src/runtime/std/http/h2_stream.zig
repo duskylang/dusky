@@ -40,6 +40,7 @@ pub const H2Stream = struct {
     is_server_stream: bool,
 
     headers: std.ArrayList(HeaderPair) = .empty,
+    header_list_bytes: usize = 0,
     pseudo_status: i32 = 0,
     pseudo_method: ?[]u8 = null,
     pseudo_scheme: ?[]u8 = null,
@@ -70,6 +71,7 @@ pub const H2Stream = struct {
     read_waiter: ?ReadWaiter = null,
     read_timeout_ms: ?u64 = null,
     read_timer_memory: []align(16) u8 = &.{},
+    is_read_timer_open: bool = false,
     is_read_timer_running: bool = false,
     open_handles: u8 = 0,
 
@@ -81,6 +83,7 @@ pub const H2Stream = struct {
     has_sent_continue: bool = false,
     write_waiter: ?*TaskState = null,
 
+    is_handed_to_dusky: bool = false,
     is_closed_by_nghttp2: bool = false,
     is_released_by_dusky: bool = false,
 
@@ -98,6 +101,7 @@ pub const H2Stream = struct {
             .session = session,
             .stream_id = stream_id,
             .is_server_stream = is_server_stream,
+            .is_handed_to_dusky = !is_server_stream,
         };
         return item;
     }
@@ -147,9 +151,17 @@ pub const H2Stream = struct {
             self.pseudo_path = null;
         }
         self.pseudo_status = 0;
+        self.header_list_bytes = 0;
     }
 
     pub fn addHeader(self: *Self, name: []const u8, value: []const u8) !void {
+        const entry_size = name.len +| value.len +| 32;
+        if (self.header_list_bytes +| entry_size > h2.default_max_header_list_size) {
+            self.failure_http = .HeadersTooLarge;
+            self.failure_io = .TooLarge;
+            return error.HeadersTooLarge;
+        }
+        self.header_list_bytes += entry_size;
         if (name.len > 0 and name[0] == ':') {
             if (std.mem.eql(u8, name, ":status")) {
                 self.pseudo_status = std.fmt.parseInt(i32, value, 10) catch 0;
@@ -214,7 +226,7 @@ pub const H2Stream = struct {
     pub fn onStreamClose(self: *Self, error_code: u32) void {
         self.is_closed_by_nghttp2 = true;
         self.session = null;
-        if (error_code == h2.ErrorCode.refused_stream) {
+        if (error_code == h2.ErrorCode.refused_stream and self.failure_http == null) {
             self.was_refused = true;
         }
         if (error_code != h2.ErrorCode.no_error) {
@@ -240,6 +252,10 @@ pub const H2Stream = struct {
                 self.wakeWriteWaiter(stream_read.failureResult(err));
             }
         }
+        if (!self.is_handed_to_dusky and !self.is_released_by_dusky) {
+            _ = self.event_loop.http.h2_streams.remove(self.handle_id);
+            self.is_released_by_dusky = true;
+        }
         self.destroyIfDone();
     }
 
@@ -261,6 +277,10 @@ pub const H2Stream = struct {
         self.serveReadWaiter();
         if (self.write_waiter != null) {
             self.wakeWriteWaiter(stream_read.failureResult(self.failure_io.?));
+        }
+        if (!self.is_handed_to_dusky and !self.is_released_by_dusky) {
+            _ = self.event_loop.http.h2_streams.remove(self.handle_id);
+            self.is_released_by_dusky = true;
         }
         self.destroyIfDone();
     }
@@ -620,6 +640,7 @@ pub const H2Stream = struct {
                 return error.TimerFailed;
             }
             self.read_timer_memory = memory;
+            self.is_read_timer_open = true;
             self.open_handles += 1;
             uv.uv_handle_set_data(self.readTimerHandle(), &self.read_timer_owner);
         }
@@ -637,12 +658,14 @@ pub const H2Stream = struct {
     }
 
     fn closeReadTimer(self: *Self) void {
-        if (self.read_timer_memory.len == 0) return;
+        if (!self.is_read_timer_open) return;
+        self.is_read_timer_open = false;
         self.stopReadTimer();
         uv.uv_close(self.readTimerHandle(), HandleOwner.onClosed);
     }
 
     pub fn markTimerClosed(self: *Self) void {
+        self.is_read_timer_open = false;
         self.open_handles -= 1;
         self.destroyIfDone();
     }

@@ -992,14 +992,17 @@ func send(target: url::Url, exchange: Exchange) -> HttpError!Opened
     let host = "${target.scheme}://${target.host}:${port_of(target)}"
     let uses_h2c = target.scheme == "http" and exchange.h2c and proxy_for(target, exchange) == null
     let wants_h2 = (target.scheme == "https" and exchange.http2) or uses_h2c
+    let mut h2_retries = 0
     for true do
         if wants_h2 then
             let pooled_h2 = h2_pool_take(key)
             if pooled_h2 >= 0 then
-                let answered = try exchange_on_h2(pooled_h2, target, exchange, key, true)
+                let can_retry = h2_retries < 3
+                let answered = try exchange_on_h2(pooled_h2, target, exchange, key, can_retry)
                 if answered: opened then
                     return opened
                 end
+                h2_retries = h2_retries + 1
                 continue
             end
         end
@@ -1022,6 +1025,8 @@ func send(target: url::Url, exchange: Exchange) -> HttpError!Opened
         stream_hold_host_slot(stream_id, host)
         let negotiated_h2 = (target.scheme == "https" and exchange.http2 and (stream_alpn_protocol(stream_id) orelse "") == "h2") or uses_h2c
         if negotiated_h2 then
+            let write_timeout = if exchange.timeout_ms >= 0 then exchange.timeout_ms else 30000 end
+            stream_set_write_timeout(stream_id, write_timeout)
             let session_id = h2_client_promote(stream_id, key) catch e then
                 stream_close(stream_id)
                 return e
@@ -1042,7 +1047,7 @@ func exchange_on_h2(session_id: int, target: url::Url, exchange: Exchange, key: 
     build_h2_request_headers(target, exchange, names, values)
     let has_body = exchange.body != null
     let h2_stream_id = h2_submit_request(session_id, names, values, has_body) catch e then
-        if can_retry_refused and !has_stream_body(exchange) then
+        if can_retry_refused and e == HttpError.Closed and !has_stream_body(exchange) then
             return null
         end
         return e
@@ -1889,6 +1894,9 @@ func detect_h2c_preface(server: Server, stream_id: int) -> int
         if state >= 0 then
             return state
         end
+        if state == -2 or server_is_closing(server.server_id) then
+            return -1
+        end
         if server.head_timeout_ms >= 0 then
             let elapsed_ms = (time::monotonic_ns() - started_ns) // 1000000
             if elapsed_ms >= server.head_timeout_ms then
@@ -1982,8 +1990,18 @@ func h2_request_of(h2_stream_id: int, conn: net::TcpConn, server: Server) -> Htt
         return HttpError.InvalidRequest
     end
     let mut headers = h2_headers_of(h2_stream_headers(h2_stream_id))
-    if authority != "" and !headers.has("host") then
-        headers.add("host", authority)
+    let hosts = headers.get_all("host")
+    if len(hosts) > 1 then
+        return HttpError.InvalidRequest
+    end
+    if authority != "" then
+        if len(hosts) == 1 then
+            if str::lower(hosts[0]) != str::lower(authority) then
+                return HttpError.InvalidRequest
+            end
+        else
+            headers.add("host", authority)
+        end
     end
     let expect_value = str::lower(str::trim(headers.get("expect") orelse ""))
     if expect_value != "" and expect_value != "100-continue" then

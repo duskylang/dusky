@@ -49,6 +49,11 @@ pub const HttpConnections = struct {
             const session = entry orelse continue;
             session.close(.Closed, .Closed);
         }
+        for (self.h2_streams.entries.items) |entry| {
+            const stream = entry orelse continue;
+            _ = self.h2_streams.remove(stream.handle_id);
+            stream.releaseFromDusky(false);
+        }
     }
 
     pub fn registerH2Session(self: *Self, allocator: std.mem.Allocator, session: *H2Session) !i64 {

@@ -1,0 +1,4 @@
+pub import "@/core": secret_helper
+
+func main() -> void
+end

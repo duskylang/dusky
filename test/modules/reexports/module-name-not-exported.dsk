@@ -1,0 +1,5 @@
+import "@/facade"
+
+func main() -> void
+    let _ = facade::core
+end

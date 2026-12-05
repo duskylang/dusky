@@ -126,7 +126,7 @@ A value read through a name that can't change it (a `let` variable, a parameter 
 
 ```nim
 let frozen = [1, 2]
-let mut z = frozen                      # error: 'frozen' can't change, so it can't go into a mutable value
+let mut z = frozen                      # error: 'frozen' is read-only, so it can't go into a mutable value
 let mut x = Obj(items = frozen)         # error, same reason
 let view = Obj(items = frozen)          # fine: nothing changes through 'view'
 let mut owned = Obj(items = copy(frozen))   # fine

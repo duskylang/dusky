@@ -1027,7 +1027,7 @@ pub const CompileErrorReporter = struct {
 
     pub fn readOnlyIntoMutable(self: *Self, text: []const u8, loc: Loc) CompileError {
         self.log(
-            try allocPrint(self.allocator, "'{s}' can't change, so it can't go into a mutable value: use copy({s}), or make it mutable", .{ text, text }),
+            try allocPrint(self.allocator, "'{s}' is read-only, so it can't go into a mutable value: use copy({s}), or make it mutable", .{ text, text }),
             loc,
         );
         return error.ReadOnlyIntoMutable;

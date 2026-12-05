@@ -233,6 +233,9 @@ pub struct Server
     ~compression_level: int
     ~stop_on_signal: bool
     ~shutdown_timeout_ms: int
+    ~http2: bool = true
+    ~h2c: bool = false
+    ~max_concurrent_streams: int = 100
 
     pub func port(self: @) -> int
         return self.listener.port()
@@ -466,6 +469,7 @@ pub struct Request
     ~keeps_alive: bool
     ~max_body: int
     ~expects_continue: bool
+    ~is_h2: bool = false
     ~test_body: ?buffer = null
     ~test_read: ?func(int) -> ?buffer = null
 
@@ -496,32 +500,49 @@ pub struct Request
             return copy(data)
         end
         if self.is_declared_too_large() then
-            mark_request_body_too_large(self.stream_id)
+            if !self.is_h2 then
+                mark_request_body_too_large(self.stream_id)
+            end
             return HttpError.BodyTooLarge
         end
         self.send_continue() catch e then
             return from_io(e)
+        end
+        if self.is_h2 then
+            return try h2_stream_read_whole_body(self.stream_id, self.max_body, timeout_ms(timeout))
         end
         return try stream_read_whole_body(self.stream_id, self.max_body, timeout_ms(timeout))
     end
 
     pub func read_bytes(self: @, max: int) -> io::IoError!?buffer
         if max < 1 then
+            if self.is_h2 then
+                return try h2_stream_body_bytes(self.stream_id, max, -1)
+            end
             return try stream_body_bytes(self.stream_id, max, -1)
         end
         if self.test_read: read_chunk then
             return read_chunk(max)
         end
         if self.is_declared_too_large() then
-            mark_request_body_too_large(self.stream_id)
+            if !self.is_h2 then
+                mark_request_body_too_large(self.stream_id)
+            end
             return io::IoError.Other
         end
         try self.send_continue()
+        if self.is_h2 then
+            return try h2_stream_body_bytes(self.stream_id, max, -1)
+        end
         return try stream_body_bytes(self.stream_id, max, -1)
     end
 
     pub func set_read_timeout(self: @, timeout: ?time::Duration) -> void
         if self.stream_id < 0 then
+            return
+        end
+        if self.is_h2 then
+            h2_stream_set_read_timeout(self.stream_id, timeout_ms(timeout))
             return
         end
         stream_set_read_timeout(self.stream_id, timeout_ms(timeout))
@@ -536,7 +557,14 @@ pub struct Request
     end
 
     func send_continue(self: @) -> io::IoError!void
-        if self.expects_continue and claim_continue(self.stream_id) then
+        if !self.expects_continue then
+            return
+        end
+        if self.is_h2 then
+            try h2_send_continue(self.stream_id)
+            return
+        end
+        if claim_continue(self.stream_id) then
             try stream_write(self.stream_id, "HTTP/1.1 100 Continue\r\n\r\n")
         end
     end
@@ -1765,20 +1793,21 @@ func test_body_bytes(body: ?Body) -> buffer
     return buffer::from_string("")
 end
 
-pub func listen(host: string, port: int, cert: ?net::Certificate = null, max_body: int = 1048576, head_timeout: ?time::Duration = time::seconds(10), body_timeout: ?time::Duration = time::seconds(30), idle_timeout: ?time::Duration = time::seconds(30), backlog: int = 1024, max_connections: int = -1, write_timeout: ?time::Duration = time::seconds(30), compress: bool = true, compression_level: int = 6, stop_on_signal: bool = true, shutdown_timeout: ?time::Duration = time::seconds(10), reuse_port: bool = false) -> HttpError!Server
+pub func listen(host: string, port: int, cert: ?net::Certificate = null, max_body: int = 1048576, head_timeout: ?time::Duration = time::seconds(10), body_timeout: ?time::Duration = time::seconds(30), idle_timeout: ?time::Duration = time::seconds(30), backlog: int = 1024, max_connections: int = -1, write_timeout: ?time::Duration = time::seconds(30), compress: bool = true, compression_level: int = 6, stop_on_signal: bool = true, shutdown_timeout: ?time::Duration = time::seconds(10), reuse_port: bool = false, http2: bool = true, h2c: bool = false, max_concurrent_streams: int = 100) -> HttpError!Server
     if compression_level < 0 or compression_level > 9 then
         invalid_compression_level(compression_level)
     end
-    let listener = open_listener(host, port, cert, backlog, reuse_port) catch e then
+    let listener = open_listener(host, port, cert, backlog, reuse_port, http2) catch e then
         return from_net(e)
     end
     let server_id = server_state_new()
-    return Server(listener = listener, server_id = server_id, owner = own(7, server_id), max_body = max_body, head_timeout_ms = timeout_ms(head_timeout), body_timeout_ms = timeout_ms(body_timeout), idle_timeout_ms = timeout_ms(idle_timeout), write_timeout_ms = timeout_ms(write_timeout), max_connections = max_connections, compress = compress, compression_level = compression_level, stop_on_signal = stop_on_signal, shutdown_timeout_ms = timeout_ms(shutdown_timeout))
+    return Server(listener = listener, server_id = server_id, owner = own(7, server_id), max_body = max_body, head_timeout_ms = timeout_ms(head_timeout), body_timeout_ms = timeout_ms(body_timeout), idle_timeout_ms = timeout_ms(idle_timeout), write_timeout_ms = timeout_ms(write_timeout), max_connections = max_connections, compress = compress, compression_level = compression_level, stop_on_signal = stop_on_signal, shutdown_timeout_ms = timeout_ms(shutdown_timeout), http2 = http2, h2c = h2c, max_concurrent_streams = max_concurrent_streams)
 end
 
-func open_listener(host: string, port: int, cert: ?net::Certificate, backlog: int, reuse_port: bool) -> net::NetError!net::TcpListener
+func open_listener(host: string, port: int, cert: ?net::Certificate, backlog: int, reuse_port: bool, http2: bool) -> net::NetError!net::TcpListener
     if cert: certificate then
-        return try net::tls_listen(host, port, certificate, backlog, reuse_port)
+        let alpn = if http2 then ["h2", "http/1.1"] else ["http/1.1"] end
+        return try net::tls_listen(host, port, certificate, backlog, reuse_port, alpn = alpn)
     end
     return try net::tcp_listen(host, port, backlog, reuse_port)
 end
@@ -1814,11 +1843,266 @@ end
 func serve_connection[E: error](server: Server, conn: net::TcpConn, handler: func(Request) -> E!Response, report: func(Request, Failure[E]) -> void) -> void
     let stream_id = conn_stream_id(conn)
     stream_set_write_timeout(stream_id, server.write_timeout_ms)
+    if conn.is_tls() then
+        let handshake_timeout: ?time::Duration = if server.head_timeout_ms >= 0 then time::milliseconds(server.head_timeout_ms) else null end
+        conn.handshake(timeout = handshake_timeout) catch e then
+            conn.close()
+            return
+        end
+        if server.http2 and (conn.alpn_protocol() orelse "") == "h2" then
+            serve_h2_connection(server, conn, stream_id, handler, report)
+            return
+        end
+    elif server.h2c then
+        let h2c_state = detect_h2c_preface(server, stream_id)
+        if h2c_state == 1 then
+            serve_h2_connection(server, conn, stream_id, handler, report)
+            return
+        end
+        if h2c_state < 0 then
+            conn.close()
+            return
+        end
+    end
     let mut is_first = true
     for serve_request(server, conn, stream_id, handler, report, is_first) do
         is_first = false
     end
     conn.close()
+end
+
+func detect_h2c_preface(server: Server, stream_id: int) -> int
+    let started_ns = time::monotonic_ns()
+    if !server_set_idle(server.server_id, stream_id, true) then
+        return -1
+    end
+    let ready = stream_wait_data(stream_id, server.head_timeout_ms) catch e then
+        server_set_idle(server.server_id, stream_id, false)
+        return -1
+    end
+    server_set_idle(server.server_id, stream_id, false)
+    if ready == null then
+        return -1
+    end
+    for true do
+        let state = stream_check_h2_preface(stream_id)
+        if state >= 0 then
+            return state
+        end
+        if server.head_timeout_ms >= 0 then
+            let elapsed_ms = (time::monotonic_ns() - started_ns) // 1000000
+            if elapsed_ms >= server.head_timeout_ms then
+                return -1
+            end
+        end
+        task::sleep(time::milliseconds(1))
+    end
+end
+
+func serve_h2_connection[E: error](server: Server, conn: net::TcpConn, stream_id: int, handler: func(Request) -> E!Response, report: func(Request, Failure[E]) -> void) -> void
+    let session_id = h2_server_promote(stream_id, server.server_id, server.max_concurrent_streams) catch e then
+        conn.close()
+        return
+    end
+    let mut active_streams = 0
+    for true do
+        let h2_stream_id = h2_accept_stream(session_id, server.idle_timeout_ms)
+        if h2_stream_id < 0 then
+            break
+        end
+        active_streams = active_streams + 1
+        spawn(func() -> void
+            serve_h2_stream(server, conn, h2_stream_id, handler, report)
+            active_streams = active_streams - 1
+        end)
+    end
+    for active_streams > 0 do
+        task::sleep(time::milliseconds(1))
+    end
+    h2_session_close(session_id)
+    conn.close()
+end
+
+func serve_h2_stream[E: error](server: Server, conn: net::TcpConn, h2_stream_id: int, handler: func(Request) -> E!Response, report: func(Request, Failure[E]) -> void) -> void
+    let request = h2_request_of(h2_stream_id, conn, server) catch e then
+        let _ = write_h2_response(server, Request(method = "GET", target = "/", path = "/", query = null, version = Version.Http2, headers = Headers(items = [], lowered = []), remote_address = conn.remote_address(), stream_id = h2_stream_id, keeps_alive = true, max_body = server.max_body, expects_continue = false, is_h2 = true), status(400), report)
+        h2_stream_release(h2_stream_id)
+        return
+    end
+    h2_stream_set_read_timeout(h2_stream_id, server.body_timeout_ms)
+    let response = handler(request) catch e then
+        if h2_stream_body_too_large(h2_stream_id) then
+            let _ = write_h2_response(server, request, status(413), report)
+            h2_stream_release(h2_stream_id)
+            return
+        end
+        report(request, @(handler = e))
+        let _ = write_h2_response(server, request, status(500), report)
+        h2_stream_release(h2_stream_id)
+        return
+    end
+    if response.upgrade != null then
+        report(request, @(invalid_response = "connection upgrades are not supported over HTTP/2"))
+        let _ = write_h2_response(server, request, status(500), report)
+        h2_stream_release(h2_stream_id)
+        return
+    end
+    let checked = checked_response(request, response, report)
+    let _ = write_h2_response(server, request, checked, report)
+    h2_stream_release(h2_stream_id)
+end
+
+func h2_request_of(h2_stream_id: int, conn: net::TcpConn, server: Server) -> HttpError!Request
+    let pseudo = h2_request_pseudo(h2_stream_id)
+    let method = pseudo[0]
+    let authority = pseudo[2]
+    let target = pseudo[3]
+    if method == "" or target == "" then
+        return HttpError.InvalidRequest
+    end
+    let mut raw_path = target
+    let mut query: ?string = null
+    if str::starts_with(target, "/") then
+        let question = str::find(target, "?") orelse -1
+        if question >= 0 then
+            raw_path = str::slice(target, 0, question) catch target
+            query = str::slice(target, question + 1, str::len(target)) catch ""
+        end
+    elif target != "*" then
+        let absolute = url::parse(target) catch e then
+            return HttpError.InvalidRequest
+        end
+        raw_path = absolute.path
+        query = absolute.query
+    end
+    if str::find(str::lower(raw_path), "%00") != null then
+        return HttpError.InvalidRequest
+    end
+    let path = url::decode(raw_path) catch e then
+        return HttpError.InvalidRequest
+    end
+    let mut headers = h2_headers_of(h2_stream_headers(h2_stream_id))
+    if authority != "" and !headers.has("host") then
+        headers.add("host", authority)
+    end
+    let expect_value = str::lower(str::trim(headers.get("expect") orelse ""))
+    if expect_value != "" and expect_value != "100-continue" then
+        return HttpError.InvalidRequest
+    end
+    return Request(method = method, target = target, path = path, query = query, version = Version.Http2, headers = headers, remote_address = conn.remote_address(), stream_id = h2_stream_id, keeps_alive = true, max_body = server.max_body, expects_continue = expect_value == "100-continue", is_h2 = true)
+end
+
+func write_h2_response[E: error](server: Server, request: Request, response: Response, report: func(Request, Failure[E]) -> void) -> bool
+    let code = response.status
+    let has_body = !(code < 200 or code == 204 or code == 304)
+    let can_compress = has_body and is_compressible(server, response)
+    let accept_encoding = str::join(request.headers.get_all("accept-encoding"), ",")
+    let is_gzip_accepted = can_compress and accepts_gzip(accept_encoding)
+    let packed = if is_gzip_accepted and response.stream == null then gzipped(server, response.body) else null end
+    let is_stream_large_enough = response.stream_length < 0 or response.stream_length >= MIN_COMPRESSED_BODY
+    let is_stream_compressed = is_gzip_accepted and response.stream != null and is_stream_large_enough
+    let is_compressed = packed != null or is_stream_compressed
+    let body = packed orelse response.body
+    let mut names: []string = [":status"]
+    let mut values: []string = ["$code"]
+    let mut has_vary = false
+    for response.headers.items: header do
+        let lowered = str::lower(header.name)
+        if is_managed_header(header.name) or is_h2_forbidden_header(lowered) then
+            continue
+        end
+        let needs_vary = can_compress and lowered == "vary"
+        if needs_vary then
+            append(names, "vary")
+            append(values, with_accept_encoding(header.value))
+            has_vary = true
+            continue
+        end
+        if is_compressed and lowered == "etag" and str::starts_with(str::trim(header.value), "\"") then
+            append(names, "etag")
+            append(values, "W/${str::trim(header.value)}")
+            continue
+        end
+        append(names, lowered)
+        append(values, header.value)
+    end
+    if can_compress and !has_vary then
+        append(names, "vary")
+        append(values, "Accept-Encoding")
+    end
+    if is_compressed then
+        append(names, "content-encoding")
+        append(values, "gzip")
+    end
+    if !response.headers.has("date") then
+        append(names, "date")
+        append(values, http_date())
+    end
+    let has_known_length = response.stream == null or (response.stream_length >= 0 and !is_stream_compressed)
+    if has_body and has_known_length then
+        let length = if response.stream != null then response.stream_length else buffer::len(body) end
+        append(names, "content-length")
+        append(values, "$length")
+    end
+    if response.stream: write then
+        let sends_body = has_body and request.method != "HEAD"
+        h2_submit_response(request.stream_id, names, values, sends_body) catch e then
+            return false
+        end
+        return write_h2_stream_body(server, request, write, sends_body, response.stream_length, is_stream_compressed, report)
+    end
+    let sends_body = has_body and request.method != "HEAD" and buffer::len(body) > 0
+    h2_submit_response(request.stream_id, names, values, sends_body) catch e then
+        return false
+    end
+    if !sends_body then
+        return true
+    end
+    h2_stream_write_bytes(request.stream_id, body, true) catch e then
+        return false
+    end
+    return true
+end
+
+func write_h2_stream_body[E: error](server: Server, request: Request, write: func(mut BodyWriter) -> io::IoError!void, sends_body: bool, length: int, is_compressing: bool, report: func(Request, Failure[E]) -> void) -> bool
+    let mut pending = buffer::new(BODY_WRITER_SIZE) catch e then
+        h2_reset_stream(request.stream_id, 2)
+        return false
+    end
+    let mut compressor = compression::Compressor(compression::Format.Gzip, level = server.compression_level)
+    let mut writer = BodyWriter(stream_id = request.stream_id, server_id = server.server_id, is_chunked = false, is_discarding = !sends_body, remaining = length, pending = pending, used = 0, compressor = compressor, is_compressing = is_compressing, is_h2 = true)
+    let is_sent = send_h2_response_stream_body(request, write, writer, sends_body, report)
+    writer.compressor.close()
+    if !is_sent and sends_body then
+        h2_reset_stream(request.stream_id, 2)
+    end
+    return is_sent
+end
+
+func send_h2_response_stream_body[E: error](request: Request, write: func(mut BodyWriter) -> io::IoError!void, mut writer: BodyWriter, sends_body: bool, report: func(Request, Failure[E]) -> void) -> bool
+    write(writer) catch e then
+        if !sends_body and e == io::IoError.Closed then
+            return true
+        end
+        let is_expected = !sends_body or e == io::IoError.Closed
+        if !is_expected then
+            report(request, @(streaming = e))
+        end
+        return false
+    end
+    if !sends_body then
+        return true
+    end
+    writer.finish_body() catch e then
+        return false
+    end
+    if writer.remaining > 0 then
+        return false
+    end
+    h2_stream_write(request.stream_id, "", true) catch e then
+        return false
+    end
+    return true
 end
 
 func serve_request[E: error](server: Server, conn: net::TcpConn, stream_id: int, handler: func(Request) -> E!Response, report: func(Request, Failure[E]) -> void, is_first: bool) -> bool
@@ -1913,7 +2197,8 @@ func request_of(head: buffer, conn: net::TcpConn, stream_id: int, server: Server
         return HttpError.InvalidRequest
     end
     let expects_continue = is_http_11 and expect_value == "100-continue"
-    return Request(method = parts[0], target = target, path = path, query = query, headers = headers, remote_address = conn.remote_address(), stream_id = stream_id, keeps_alive = parts[3] == "1", max_body = server.max_body, expects_continue = expects_continue)
+    let request_version = if is_http_11 then Version.Http1_1 else Version.Http1_0 end
+    return Request(method = parts[0], target = target, path = path, query = query, version = request_version, headers = headers, remote_address = conn.remote_address(), stream_id = stream_id, keeps_alive = parts[3] == "1", max_body = server.max_body, expects_continue = expects_continue)
 end
 
 func finish[E: error](server: Server, conn: net::TcpConn, request: Request, response: Response, report: func(Request, Failure[E]) -> void) -> bool

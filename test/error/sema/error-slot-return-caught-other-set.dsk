@@ -1,0 +1,13 @@
+error MyError
+    Bad
+end
+
+func run[E: error](f: func() -> E!int) -> MyError!int
+    let n = f() catch e then
+        return e
+    end
+    return n
+end
+
+func main() -> void
+end

@@ -1244,6 +1244,15 @@ pub const Parser = struct {
         if (tk.tag == .not) {
             self.walk();
             error_set = .{ .inferred = tk.loc };
+        } else if (tk.tag == .l_paren) {
+            self.walk();
+            const members = try self.parseTypeList();
+            const close = try self.expect(.r_paren);
+            if (self.peekCurrent().tag != .not) {
+                return self.err_reporter.invalidSyntax("'!' after the merged error sets", self.peekCurrent());
+            }
+            self.walk();
+            error_set = .{ .merged = .{ .members = members, .loc = .{ .start = tk.loc.start, .end = close.loc.end } } };
         }
 
         var return_type = try self.parseTypeAnnotation(false);
@@ -2136,6 +2145,9 @@ pub const Parser = struct {
 
         if (self.peekCurrent().tag == .not) {
             return self.err_reporter.invalidSyntax("a named error set before '!' (function types can't infer errors)", self.peekCurrent());
+        }
+        if (self.peekCurrent().tag == .l_paren) {
+            return self.err_reporter.invalidSyntax("a named error set before '!' (function types can't merge error sets in place: declare one with 'error Name = A | B')", self.peekCurrent());
         }
         var return_type = try self.parseTypeAnnotation(false);
         var error_set: ?[]const u8 = null;

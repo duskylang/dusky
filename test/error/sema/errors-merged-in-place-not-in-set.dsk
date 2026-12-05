@@ -1,0 +1,14 @@
+error ScanError
+    TooLong
+end
+
+error OtherError
+    Broken
+end
+
+func run[E: error](f: func() -> E!int) -> (ScanError | E)!int
+    return OtherError.Broken
+end
+
+func main() -> void
+end

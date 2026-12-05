@@ -402,6 +402,8 @@ pub const FnDef = struct {
 pub const FnErrorSet = union(enum) {
     inferred: err.Loc,
     named: struct { identifier: []const u8, loc: err.Loc },
+    // `(A | B | E)!T`: error sets, and error slots, merged in place.
+    merged: struct { members: []const *TypeAnnotation, loc: err.Loc },
 };
 
 pub const FnParam = struct {

@@ -5376,6 +5376,7 @@ test "modules: public declarations can't mention private types" {
     try runModuleCaseError("visibility/private-field.dsk", error.PrivateTypeInPublicSignature);
     try runModuleCaseError("visibility/private-error-set.dsk", error.PrivateTypeInPublicSignature);
     try runModuleCaseError("visibility/private-merged-error-set.dsk", error.PrivateTypeInPublicSignature);
+    try runModuleCaseError("visibility/private-in-place-merged-error-set.dsk", error.PrivateTypeInPublicSignature);
     try runModuleCaseError("visibility/private-variant.dsk", error.PrivateTypeInPublicSignature);
     try runModuleCaseError("visibility/private-method.dsk", error.PrivateTypeInPublicSignature);
     try runModuleCaseError("visibility/private-function-type.dsk", error.PrivateTypeInPublicSignature);
@@ -5545,6 +5546,9 @@ test "generics: error slots take the errors of failing callbacks" {
     try runCaseError("sema/error-slot-other-error.dsk", error.ErrorNotInSet);
     try runCaseError("sema/slot-none.dsk", error.InvalidSlotType);
     try runCaseError("sema/error-slot-try-none.dsk", error.NotAFailingCall);
+    try runCaseError("sema/error-slot-try-into-other-set.dsk", error.ErrorNotInSet);
+    try runCaseError("sema/error-slot-lambda-into-other-set.dsk", error.ErrorNotInSet);
+    try runCaseError("sema/error-slot-return-caught-other-set.dsk", error.ErrorNotInSet);
 }
 
 test "generics: a slot can hold an error value but not a type that can fail" {
@@ -6267,6 +6271,16 @@ test "errors-merged" {
     try runCaseError("sema/errors-merged-self-cycle.dsk", error.ErrorSetRefersToItself);
     try runCaseError("sema/errors-merged-not-in-set.dsk", error.ErrorNotInSet);
     try runCaseError("sema/errors-merged-when-not-exhaustive.dsk", error.WhenNotExhaustive);
+}
+
+test "errors-merged-in-place" {
+    try runCase("errors-merged-in-place.dsk");
+    try runCaseError("sema/errors-merged-in-place-when.dsk", error.CantMatchSlotErrors);
+    try runCaseError("sema/errors-merged-in-place-not-error-set.dsk", error.NotAnErrorSet);
+    try runCaseError("sema/errors-merged-in-place-unknown.dsk", error.UnknownType);
+    try runCaseError("sema/errors-merged-in-place-not-in-set.dsk", error.ErrorNotInSet);
+    try runCaseError("parser/errors-merged-in-place-func-type.dsk", error.ParserError);
+    try runCaseError("parser/errors-merged-in-place-no-bang.dsk", error.ParserError);
 }
 
 test "parser error: stray top-level block keywords" {

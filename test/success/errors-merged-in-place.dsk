@@ -1,0 +1,114 @@
+import "std/array": len, append
+import "std/io"
+import "std/str"
+
+error ScanError
+    TooLong
+end
+
+error OtherError
+    Broken
+end
+
+# A generic function that fails with its own errors and with the callback's.
+func scan[E: error](items: []string, f: func(string) -> E!string) -> (ScanError | E)!string
+    let mut out = ""
+    for items: item do
+        if str::len(item) > 5 then
+            return ScanError.TooLong
+        end
+        out = "${out}${try f(item)}"
+    end
+    return out
+end
+
+func double(s: string) -> ConversionError!string
+    return "${try str::to_int(s) * 2}"
+end
+
+func both(n: int) -> (ScanError | OtherError)!int
+    if n == 1 then
+        return ScanError.TooLong
+    end
+    if n == 2 then
+        return OtherError.Broken
+    end
+    return n
+end
+
+func same(n: int) -> (ScanError | ScanError)!int
+    if n == 0 then
+        return ScanError.TooLong
+    end
+    return n
+end
+
+func passes_on(n: int) -> (ScanError | OtherError)!int
+    return try both(n)
+end
+
+func reversed(n: int) -> (OtherError | ScanError)!int
+    return try both(n)
+end
+
+func takes_named(f: func(int) -> AnyError!int) -> int
+    return f(3) catch 0
+end
+
+error AnyError = ScanError | OtherError
+
+# The slot's errors pass through a lambda inside the generic body.
+func scan_later[E: error](f: func(string) -> E!string) -> (ScanError | E)!string
+    let run = func() -> return try f("4")
+    return try run()
+end
+
+# The caught error has the merged type: it can be compared and printed.
+func scan_failure[E: error](items: []string, f: func(string) -> E!string) -> string
+    let out = scan(items, f) catch e then
+        io::println("$e")
+        return "$e"
+    end
+    return out
+end
+
+func both_failure(n: int) -> string
+    let out = both(n) catch e then
+        when e
+            ScanError.TooLong then return "scan" end
+            OtherError.Broken then return "other" end
+        end
+    end
+    return "$out"
+end
+
+func main() -> !void
+    # A callback that can't fail: E is none, so only ScanError is left.
+    let upper = try scan(["a", "b"], func(s) -> return str::upper(s))
+    assert(upper == "AB")
+    assert(scan_failure(["toolong"], func(s) -> return s) == "ScanError.TooLong")
+
+    # A callback with errors of its own.
+    assert(try scan(["1", "2"], double) == "24")
+    assert(scan_failure(["1", "x"], double) == "ConversionError.Invalid")
+    assert(scan_failure(["1", "123456"], double) == "ScanError.TooLong")
+    assert((scan(["x"], double) catch "caught") == "caught")
+
+    # Concrete sets merged in place.
+    assert(both_failure(1) == "scan")
+    assert(both_failure(2) == "other")
+    assert(both_failure(3) == "3")
+    assert(try both(3) == 3)
+    assert(try same(4) == 4)
+    assert((passes_on(2) catch -3) == -3)
+
+    # Equal merged sets are one type, in any order; a declared merged set takes them too.
+    let mut f = both
+    f = passes_on
+    f = reversed
+    assert((f(1) catch 0) == 0)
+    assert(takes_named(both) == 3)
+
+    assert(try scan_later(double) == "8")
+    io::println("ok")
+end

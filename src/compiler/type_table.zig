@@ -325,7 +325,8 @@ pub const TypeTable = struct {
 
     fn inferredErrorsText(self: *Self, error_set: *const ErrorSet, allocator: std.mem.Allocator) error{OutOfMemory}![]const u8 {
         const ids = error_set.ids.keys();
-        if (ids.len == 0) return "";
+        const slots = error_set.slots.keys();
+        if (ids.len == 0 and slots.len == 0) return "";
         var text: std.ArrayList(u8) = .empty;
         try text.append(allocator, '(');
         for (ids, 0..) |id, i| {
@@ -333,6 +334,12 @@ pub const TypeTable = struct {
                 try text.appendSlice(allocator, " | ");
             }
             try text.appendSlice(allocator, self.error_names.items[@intCast(id)]);
+        }
+        for (slots, 0..) |slot, i| {
+            if (ids.len > 0 or i > 0) {
+                try text.appendSlice(allocator, " | ");
+            }
+            try text.appendSlice(allocator, self.getTypePtrById(slot).kind.@"enum".identifier);
         }
         try text.append(allocator, ')');
         return text.toOwnedSlice(allocator);
@@ -562,6 +569,9 @@ pub const Enum = struct {
 pub const ErrorSet = struct {
     kind: Kind,
     ids: std.AutoArrayHashMapUnmanaged(i64, void) = .empty,
+    // Error slots (`E`) whose errors this set holds: a slot's own set holds itself, `(A | E)` holds `E`.
+    // A slot's errors are unknown until a copy binds it, so only a set that holds the slot holds them.
+    slots: std.AutoArrayHashMapUnmanaged(TypeId, void) = .empty,
 
     pub const Kind = enum { declared, inferred, slot, none };
 
@@ -569,9 +579,16 @@ pub const ErrorSet = struct {
         return self.ids.contains(id);
     }
 
+    pub fn hasSlots(self: *const ErrorSet) bool {
+        return self.slots.count() > 0;
+    }
+
     pub fn isSubsetOf(self: *const ErrorSet, other: *const ErrorSet) bool {
         for (self.ids.keys()) |id| {
             if (!other.has(id)) return false;
+        }
+        for (self.slots.keys()) |slot| {
+            if (!other.slots.contains(slot)) return false;
         }
         return true;
     }

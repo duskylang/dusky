@@ -1,0 +1,11 @@
+error MyError
+    Bad
+end
+
+func run[E: error](f: func() -> E!int) -> MyError!int
+    let later = func() -> return try f()
+    return try later()
+end
+
+func main() -> void
+end

@@ -1,0 +1,14 @@
+pub error Shown
+    Visible
+end
+
+error Oops
+    Bad
+end
+
+pub func run() -> (Shown | Oops)!int
+    return 1
+end
+
+func main() -> void
+end

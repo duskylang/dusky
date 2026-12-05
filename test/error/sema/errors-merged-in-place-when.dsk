@@ -1,0 +1,20 @@
+error ScanError
+    TooLong
+end
+
+func run[E: error](f: func() -> E!int) -> (ScanError | E)!int
+    return try f()
+end
+
+func check[E: error](f: func() -> E!int) -> int
+    let n = run(f) catch e then
+        when e
+            ScanError.TooLong then return 1 end
+        end
+        return 2
+    end
+    return n
+end
+
+func main() -> void
+end

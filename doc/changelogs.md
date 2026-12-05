@@ -4,6 +4,7 @@
 
 ### Features
 
+- A function's return type can merge error sets in place: `-> (fs::FsError | ParseError)!Config` works like a declared `error LoadError = fs::FsError | ParseError`, without declaring it. A member can be an error slot, so a generic function can fail with its own errors and a callback's: `func scan[E: error](items: []string, f: func(string) -> E!string) -> (ScanError | E)!string` fails with just `ScanError` for a callback that can't fail, and with `(ScanError | ConversionError)` for one that returns `ConversionError!string`. Function types still name one error set (`func() -> LoadError!int`)
 - Vendor security audit: checks pinned libraries for known CVEs twice daily, with one tracking issue per affected library and comments for new CVEs and verified fixes. Findings include advisory links and verification details, and CVEs with no verified fixed release remain open for investigation
 - Type lists in generic slots and `trait Name = ...` accept any non-nullable concrete type (enums, structs, unions, arrays, maps, buffers, functions and tasks, in addition to primitives), checking operators and `==`/`!=` against every member; `array::index_of` and `array::contains` now accept any comparable type (including enums, structs, arrays, buffers and nullables) and reject uncomparable types (`CantCompare`)
 - Payload-less union variants (`union Token eof; number: int end`): construct with `Token(eof)` or `@(eof)`, check with `tok.eof` (returns `bool`; `?bool` through `?.`) or `when` (`eof then`, `plus, minus then`), serialize in `std/json` as JSON strings (`"eof"`), and inspect with `serialization::variant_has_payload(variants, index)`
@@ -40,6 +41,7 @@
 
 ### Fixes
 
+- A generic function's body is now checked for every error an error slot `E` can hold: `try f(item)` on a `func() -> E!int`, returning a caught `e`, or passing `E`'s errors on through a lambda, in a function that returns a set without `E` (`-> MyError!int`), is an `ErrorNotInSet` error where it's written. Before, it was accepted there and failed only when a call filled `E` with errors outside the set, or never when nothing did. Merge `E` into the return type (`(MyError | E)!int`) or catch its errors
 - Interpolating a very large value (a long array, a big string) no longer keeps the memory used to format it until the program ends
 - A TLS connection that ends in the middle of a record fails the read with `UnexpectedEnd` instead of returning the data before it as if it were complete
 - HTTP server handlers returning an informational status (`100–199`) are now rejected as invalid responses (`500`) instead of being sent as final responses on a kept-alive connection, and the default failure logger replaces control characters in `request.path` with `?`

@@ -1496,10 +1496,39 @@ io::println("${map(["1", "x"], parse) catch []}")                    # []
 - A slot written before `!` must be marked: `func run[T, E](f: func() -> E!T)` is an error.
 - Only error sets fill an error slot (`'E' is an error slot, so it must be an error set, not 'int'`), and `none` only fills error slots.
 - An error slot that nothing constrains defaults to `none`, so `App.init(void)` on `App[S, E: error]` infers `App[void, none]` without explicit type arguments.
-- A function with an error slot fails only with `E`: `try str::to_int(s)` in its body is an error (`'ConversionError.Invalid' is not in error E`). Catch other errors there.
+- A function with an error slot fails only with `E`: `try str::to_int(s)` in its body is an error (`'ConversionError.Invalid' is not in error E`). Catch other errors there, or merge their set with `E` (below).
+- `E`'s errors only fit a set that holds `E`: in a function returning `MyError!T`, `try f(item)` on a `func(T) -> E!U` is an error (`the errors of 'E' are not in error MyError`), and so are returning a caught `e` and passing them on through a lambda. The body is checked once, for every `E`, so this is caught even if no call ever fills `E` with errors.
 - When `E` is already bound (for example on `self` in a generic struct method), a function whose error set is a subset of `E` (including `none`) fits `E` while inferring the remaining slots. Unrelated or wider error sets are still an error.
 
-`catch e then` on a call that fails with `E` gives `e` the type `E`. It can be returned, passed on, stored (`?E`, `[]E`) or printed, but not matched with `when`, since its errors depend on the call:
+A function that fails with errors of its own and with `E` merges them [in place](#functions-that-can-fail) in its return type:
+
+```nim
+error ScanError
+    TooLong
+end
+
+func scan[E: error](items: []string, f: func(string) -> E!string) -> (ScanError | E)!string
+    let mut out = ""
+    for items: item do
+        if str::len(item) > 5 then
+            return ScanError.TooLong
+        end
+        out = "${out}${try f(item)}"
+    end
+    return out
+end
+
+func twice(s: string) -> ConversionError!string
+    return "${try str::to_int(s) * 2}"
+end
+
+io::println(try scan(["a", "b"], func(s) -> return str::upper(s)))   # AB: fails only with ScanError
+io::println(scan(["1", "x"], twice) catch "bad")                      # bad: ScanError or ConversionError
+```
+
+Each call fails with `ScanError` and the errors `E` takes there: `(ScanError | ConversionError)` for `twice`, just `ScanError` when the callback can't fail.
+
+`catch e then` on a call that fails with `E` gives `e` the type `E` (`(ScanError | E)` for `scan`). It can be returned, passed on, stored (`?E`, `[]E`) or printed, but not matched with `when`, since its errors depend on the call:
 
 ```nim
 func first_error[T, E: error](items: []T, f: func(T) -> E!int) -> ?E
@@ -1657,6 +1686,19 @@ end
 ```
 
 `E!void` and `!void` are allowed: the function can end without a `return`.
+
+A function's return type can also merge error sets in place, in parentheses before `!`, without declaring a merged set first:
+
+```nim
+func load(path: string) -> (fs::FsError | io::IoError | ParseError)!Config
+    let file = try fs::open(path)
+    defer file.close() catch e then end
+    let text = try file.read_all()
+    return try parse(text)
+end
+```
+
+It works like a declared merged set: `try` passes on errors from any member, `return ParseError.Empty` fails, and a caught error can be matched with `when` (each case naming its set). Two functions merging the same sets, in any order, have the same type, and a function merging `A | B` fits a function type that names a declared `error AB = A | B`. A member can also be an [error slot](#error-slots), which is how a generic function fails with its own errors and with a callback's (`(ScanError | E)!T`). In-place merging is only for a function's own return type: a function type names one error set (`func() -> AB!int`), declared with `error AB = A | B` when it needs several.
 
 `T` can itself be an error set: in `E!Kind`, `return Kind.A` succeeds and `return E.Bad` fails. `T` can't be `E` itself (`E!E` or `E!?E` is a compile error), since `return` couldn't tell the two apart.
 

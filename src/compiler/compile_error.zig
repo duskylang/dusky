@@ -964,6 +964,24 @@ pub const CompileErrorReporter = struct {
         return error.ErrorNotInSet;
     }
 
+    pub fn slotErrorsNotInSet(self: *Self, slot: []const u8, set_name: []const u8, loc: Loc) CompileError {
+        self.log(
+            try allocPrint(
+                self.allocator,
+                "the errors of '{s}' are not in {s}: they depend on the call. Add '{s}' to the error set, as in '({s} | {s})!T', or catch them",
+                .{ slot, set_name, slot, bareSetName(set_name), slot },
+            ),
+            loc,
+        );
+        return error.ErrorNotInSet;
+    }
+
+    fn bareSetName(set_name: []const u8) []const u8 {
+        const prefix = "error ";
+        if (std.mem.startsWith(u8, set_name, prefix)) return set_name[prefix.len..];
+        return set_name;
+    }
+
     pub fn catchBlockMustLeave(self: *Self, loc: Loc) CompileError {
         self.log("catch block must return, break or continue when the value is used", loc);
         return error.CatchBlockMustLeave;

@@ -77,6 +77,8 @@ pub const SemaAnalyzer = struct {
     has_none_error_slot: bool = false,
     is_checking_opaque: bool = false,
     none_error_set: tt.TypeId = undefined,
+    // In-place merged error sets (`(A | E)!T`), one per set of errors and slots, so equal ones are one type.
+    merged_error_sets: std.StringHashMapUnmanaged(tt.TypeId) = .empty,
     lambda_contexts: std.ArrayList(LambdaContext) = .empty,
     cell_var_uids: std.AutoHashMapUnmanaged(usize, void) = .empty,
     lambda_binding: ?[]const u8 = null,
@@ -433,9 +435,16 @@ pub const SemaAnalyzer = struct {
             try self.checkPublicAnnotation(declaration, return_type);
         }
         const error_set = def.error_set orelse return;
-        if (error_set != .named) return;
-        if (self.isFileOnlyName(error_set.named.identifier)) {
-            return self.err_reporter.privateTypeInPublicSignature(error_set.named.identifier, declaration, error_set.named.loc);
+        switch (error_set) {
+            .inferred => {},
+            .named => |named| if (self.isFileOnlyName(named.identifier)) {
+                return self.err_reporter.privateTypeInPublicSignature(named.identifier, declaration, named.loc);
+            },
+            .merged => |merged| for (merged.members) |member| {
+                if (member.type == .@"struct" and self.isFileOnlyName(member.type.@"struct")) {
+                    return self.err_reporter.privateTypeInPublicSignature(member.type.@"struct", declaration, member.loc);
+                }
+            },
         }
     }
 
@@ -508,22 +517,28 @@ pub const SemaAnalyzer = struct {
             for (self.error_edges.items) |edge| {
                 const to_set = self.errorSetOf(edge.to);
                 if (to_set.kind != .inferred) continue;
-                for (self.errorSetOf(edge.from).ids.keys()) |id| {
-                    if (to_set.has(id)) continue;
-                    try to_set.ids.put(self.allocator, id, {});
-                    is_changed = true;
-                }
+                if (try self.absorbErrors(to_set, self.errorSetOf(edge.from))) is_changed = true;
             }
         }
 
         for (self.error_edges.items) |edge| {
             const to_set = self.errorSetOf(edge.to);
             if (to_set.kind == .inferred) continue;
-            for (self.errorSetOf(edge.from).ids.keys()) |id| {
+            const from_set = self.errorSetOf(edge.from);
+            for (from_set.ids.keys()) |id| {
                 if (to_set.has(id)) continue;
                 _ = self.enterModuleContext(edge.module);
                 return self.err_reporter.errorNotInSet(
                     self.type_table.error_names.items[@intCast(id)],
+                    try self.type_table.name(edge.to, self.allocator),
+                    edge.loc,
+                );
+            }
+            for (from_set.slots.keys()) |slot| {
+                if (to_set.slots.contains(slot)) continue;
+                _ = self.enterModuleContext(edge.module);
+                return self.err_reporter.slotErrorsNotInSet(
+                    self.type_table.getTypePtrById(slot).kind.@"enum".identifier,
                     try self.type_table.name(edge.to, self.allocator),
                     edge.loc,
                 );
@@ -535,6 +550,10 @@ pub const SemaAnalyzer = struct {
         for (self.pending_when_checks.items) |check| {
             _ = self.enterModuleContext(check.module);
             const set = self.errorSetOf(check.set_type_id);
+            if (set.hasSlots()) {
+                const slot = self.type_table.getTypePtrById(set.slots.keys()[0]).kind.@"enum".identifier;
+                return self.err_reporter.cantMatchSlotErrors(slot, check.when_loc);
+            }
             var seen: std.AutoHashMap(i64, void) = .init(self.allocator);
 
             for (check.when_stmt.prongs, 0..) |prong, prong_idx| {
@@ -626,7 +645,7 @@ pub const SemaAnalyzer = struct {
         });
     }
 
-    fn resolveFnErrorSet(self: *Self, fn_error_set: ast.FnErrorSet, fn_name: []const u8) !tt.TypeId {
+    fn resolveFnErrorSet(self: *Self, fn_error_set: ast.FnErrorSet, fn_name: []const u8) CompileError!tt.TypeId {
         switch (fn_error_set) {
             .inferred => return self.createErrorSet(fn_name, .inferred),
             .named => |named| {
@@ -644,7 +663,72 @@ pub const SemaAnalyzer = struct {
                 }
                 return symbol.kind.defined_type.blueprint_type_id;
             },
+            .merged => |merged| return self.resolveInPlaceMergedErrorSet(merged.members, merged.loc),
         }
+    }
+
+    // `(A | B | E)!T`. In a generic copy `E` is already its bound set, so a copy gets a plain set of errors.
+    fn resolveInPlaceMergedErrorSet(self: *Self, members: []const *ast.TypeAnnotation, loc: err.Loc) CompileError!tt.TypeId {
+        const member_ids = try self.allocator.alloc(tt.TypeId, members.len);
+        var has_inferred_member = false;
+        for (members, member_ids) |member, *member_id| {
+            const is_plain_name = member.type == .@"struct" and !member.is_nullable and member.args.len == 0;
+            if (!is_plain_name) {
+                return self.err_reporter.notAnErrorSet(try member.value(self.allocator), member.loc);
+            }
+            member_id.* = try self.resolveFnErrorSet(.{ .named = .{ .identifier = member.type.@"struct", .loc = member.loc } }, "");
+            try self.resolveMergedErrorSet(member_id.*);
+            if (self.errorSetOf(member_id.*).kind == .inferred) has_inferred_member = true;
+        }
+
+        const name = try self.mergedErrorSetName(member_ids);
+        // A slot bound to a function's inferred errors: those are only known once inference is done,
+        // so the merged set is inferred too, fed by its members.
+        if (has_inferred_member) {
+            const set_type_id = try self.createErrorSet(name, .inferred);
+            for (member_ids) |member_id| try self.addErrorEdge(member_id, set_type_id, loc);
+            return set_type_id;
+        }
+
+        var merged: tt.ErrorSet = .{ .kind = .declared };
+        for (member_ids) |member_id| _ = try self.absorbErrors(&merged, self.errorSetOf(member_id));
+        if (merged.ids.count() == 0 and !merged.hasSlots()) return self.none_error_set;
+        for (member_ids) |member_id| {
+            if (merged.isSubsetOf(self.errorSetOf(member_id))) return member_id;
+        }
+
+        const key = try self.errorSetKey(&merged);
+        if (self.merged_error_sets.get(key)) |existing| return existing;
+        const set_type_id = try self.createErrorSet(name, .declared);
+        _ = try self.absorbErrors(self.errorSetOf(set_type_id), &merged);
+        try self.merged_error_sets.put(self.allocator, key, set_type_id);
+        return set_type_id;
+    }
+
+    fn mergedErrorSetName(self: *Self, member_ids: []const tt.TypeId) ![]const u8 {
+        var name: std.ArrayList(u8) = .empty;
+        try name.append(self.allocator, '(');
+        var count: usize = 0;
+        for (member_ids) |member_id| {
+            if (member_id == self.none_error_set) continue;
+            if (count > 0) try name.appendSlice(self.allocator, " | ");
+            try name.appendSlice(self.allocator, try self.type_table.syntaxName(member_id, self.allocator));
+            count += 1;
+        }
+        try name.append(self.allocator, ')');
+        return name.toOwnedSlice(self.allocator);
+    }
+
+    fn errorSetKey(self: *Self, set: *const tt.ErrorSet) ![]const u8 {
+        const ids = try self.allocator.dupe(i64, set.ids.keys());
+        std.mem.sort(i64, ids, {}, std.sort.asc(i64));
+        const slots = try self.allocator.dupe(tt.TypeId, set.slots.keys());
+        std.mem.sort(tt.TypeId, slots, {}, std.sort.asc(tt.TypeId));
+        var key: std.ArrayList(u8) = .empty;
+        for (ids) |id| try key.print(self.allocator, "{d},", .{id});
+        try key.append(self.allocator, '|');
+        for (slots) |slot| try key.print(self.allocator, "{d},", .{slot});
+        return key.toOwnedSlice(self.allocator);
     }
 
     fn canCoerce(self: *Self, from: tt.TypeId, to: tt.TypeId, loc: err.Loc) !bool {
@@ -771,9 +855,23 @@ pub const SemaAnalyzer = struct {
         try self.error_edges.append(self.allocator, .{ .from = from, .to = to, .loc = loc, .module = self.module });
         const to_set = self.errorSetOf(to);
         if (to_set.kind != .inferred) return;
-        for (self.errorSetOf(from).ids.keys()) |id| {
-            try to_set.ids.put(self.allocator, id, {});
+        _ = try self.absorbErrors(to_set, self.errorSetOf(from));
+    }
+
+    // Adds `from`'s errors and slots to `to`; returns whether anything was new.
+    fn absorbErrors(self: *Self, to: *tt.ErrorSet, from: *const tt.ErrorSet) !bool {
+        var is_changed = false;
+        for (from.ids.keys()) |id| {
+            if (to.has(id)) continue;
+            try to.ids.put(self.allocator, id, {});
+            is_changed = true;
         }
+        for (from.slots.keys()) |slot| {
+            if (to.slots.contains(slot)) continue;
+            try to.slots.put(self.allocator, slot, {});
+            is_changed = true;
+        }
+        return is_changed;
     }
 
     pub fn hoistDeclarations(self: *Self, root: *const ast.Root) !void {
@@ -3380,7 +3478,9 @@ pub const SemaAnalyzer = struct {
 
     fn addSlotType(self: *Self, slot: ast.Slot) CompileError!tt.TypeId {
         if (slot.is_error_set) {
-            return self.createErrorSet(slot.identifier, .slot);
+            const set_type_id = try self.createErrorSet(slot.identifier, .slot);
+            try self.errorSetOf(set_type_id).slots.put(self.allocator, set_type_id, {});
+            return set_type_id;
         }
         const constraint = try self.resolveConstraint(slot);
         const slot_type_id = try self.type_table.addType(.{ .kind = .{ .slot = .{ .identifier = slot.identifier, .type_list = constraint.type_list } }, .is_nullable = false });
@@ -3582,7 +3682,7 @@ pub const SemaAnalyzer = struct {
         if (type_ptr.is_nullable) return false;
         return switch (type_ptr.kind) {
             .int, .float, .byte, .string, .boolean, .buffer, .@"struct", .@"union", .array, .map, .func_type, .task => true,
-            .@"enum" => |e| e.error_set == null or e.error_set.?.kind != .slot,
+            .@"enum" => |e| e.error_set == null or !e.error_set.?.hasSlots(),
             else => false,
         };
     }
@@ -3848,7 +3948,7 @@ pub const SemaAnalyzer = struct {
         }
         return switch (self.type_table.getTypePtrById(base_id).kind) {
             .slot => true,
-            .@"enum" => |e| e.error_set != null and e.error_set.?.kind == .slot,
+            .@"enum" => |e| e.error_set != null and e.error_set.?.hasSlots(),
             .array => |inner| self.typeContainsSlot(inner),
             .map => |m| self.typeContainsSlot(m.key) or self.typeContainsSlot(m.value),
             .error_union => |eu| self.typeContainsSlot(eu.error_set) or self.typeContainsSlot(eu.payload),
@@ -4246,7 +4346,7 @@ pub const SemaAnalyzer = struct {
             .int, .byte, .float, .string, .@"enum", .@"union" => {},
             else => return self.err_reporter.invalidType("int, byte, float, string, enum or union", type_name, exp.loc),
         }
-        const is_slot_error_set = self.type_table.isErrorSet(base_type) and self.errorSetOf(base_type).kind == .slot;
+        const is_slot_error_set = self.type_table.isErrorSet(base_type) and self.errorSetOf(base_type).hasSlots();
         if (is_slot_error_set) {
             return self.err_reporter.cantMatchSlotErrors(base_kind.@"enum".identifier, exp.loc);
         }

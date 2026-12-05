@@ -1,0 +1,4 @@
+pub import "std/io" as io: println
+
+func main() -> void
+end

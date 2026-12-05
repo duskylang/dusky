@@ -1,0 +1,3 @@
+func main() -> void
+    pub import "std/str": trim
+end

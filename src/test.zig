@@ -240,6 +240,12 @@ test "serialization: reference formats written in Dusky (JSON-like, record notat
     try runCaseError("sema/serialization-missing-capability.dsk", error.FormatLacksMethod);
 }
 
+test "toml: decode, encode, syntax and errors" {
+    try runCase("toml.dsk");
+    try runCase("toml-syntax.dsk");
+    try runCase("toml-errors.dsk");
+}
+
 test "process: captured output, arguments, environment, directory and termination" {
     try runProcessCase("process-run.dsk");
 }
@@ -5328,6 +5334,22 @@ test "modules: qualified names, selective imports and aliases across files" {
     try runModuleCase("qualified-access/main.dsk");
     try runModuleCase("non-ident-names/main.dsk");
     try runModuleCase("non-ident-names/selective-only.dsk");
+}
+
+test "modules: pub import re-exports" {
+    try runModuleCase("reexports/main.dsk");
+    try runCaseError("parser/pub-import.dsk", error.ParserError);
+    try runCaseError("parser/pub-import-alias.dsk", error.ParserError);
+    try runCaseError("parser/pub-import-alias-only.dsk", error.ParserError);
+    try runCaseError("parser/pub-import-after-declaration.dsk", error.ParserError);
+    try runCaseError("parser/pub-import-inside-function.dsk", error.ParserError);
+    try runModuleCaseError("reexports/private-target.dsk", error.NotVisible);
+    try runModuleCaseError("reexports/missing-target.dsk", error.NotDefined);
+    try runModuleCaseError("reexports/clash-local.dsk", error.AlreadyDefined);
+    try runModuleCaseError("reexports/clash-two-reexports.dsk", error.AlreadyDefined);
+    try runModuleCaseError("reexports/clash-prelude.dsk", error.AlreadyDefined);
+    try runModuleCaseError("reexports/tilde-stays-private.dsk", error.NotVisible);
+    try runModuleCaseError("reexports/module-name-not-exported.dsk", error.NotDefined);
 }
 
 fn runModuleCase(entry_file: []const u8) !void {

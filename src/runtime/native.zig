@@ -92,5 +92,5 @@ pub fn optionalBytesArg(args: []const v.Value, index: usize) ?[]const u8 {
 }
 
 pub fn bytesArg(args: []const v.Value, index: usize) []const u8 {
-    return v.HeapValue.getParentPtr(v.Bytes, args[index].heap_obj).slice();
+    return v.bytesOf(args[index].heap_obj);
 }

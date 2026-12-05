@@ -24,7 +24,7 @@ pub const Value = extern union {
     heap_obj: *HeapValue,
 };
 
-const HeapValueType = enum(u8) {
+pub const HeapValueType = enum(u8) {
     array,
     @"struct",
     string,
@@ -37,6 +37,7 @@ const HeapValueType = enum(u8) {
     map,
     map_storage,
     resource,
+    bytes_view,
 };
 
 pub const HeapValue = extern struct {
@@ -328,7 +329,7 @@ pub const Map = extern struct {
         const raw: u64 = switch (self.key_type) {
             .int64 => @bitCast(key.int64),
             .bool => @intFromBool(key.bool),
-            .string => std.hash.Wyhash.hash(self.seed, HeapValue.getParentPtr(Bytes, key.heap_obj).slice()),
+            .string => std.hash.Wyhash.hash(self.seed, bytesOf(key.heap_obj)),
             .@"struct" => HeapValue.getParentPtr(Struct, key.heap_obj).ensureIdentity(),
             else => unreachable,
         };
@@ -441,7 +442,7 @@ pub const MapStorage = extern struct {
         return switch (self.key_type) {
             .int64 => a.int64 == b.int64,
             .bool => a.bool == b.bool,
-            .string => HeapValue.getParentPtr(Bytes, a.heap_obj).eql(HeapValue.getParentPtr(Bytes, b.heap_obj)),
+            .string => a.heap_obj == b.heap_obj or std.mem.eql(u8, bytesOf(a.heap_obj), bytesOf(b.heap_obj)),
             .@"struct" => a.heap_obj == b.heap_obj,
             else => unreachable,
         };
@@ -575,6 +576,78 @@ pub const Bytes = extern struct {
         return new_obj;
     }
 };
+
+/// A zero-copy window over `len` bytes of another string or buffer, starting
+/// at `offset`. `parent` always holds a real `Bytes` object (never another
+/// view), so resolving a view is one hop. The GC moves objects, so the byte
+/// pointer is recomputed from `parent` on every access and never stored.
+/// Whether a view behaves as a string or a buffer follows `parent.kind`.
+pub const BytesView = extern struct {
+    const Self = @This();
+
+    obj: HeapValue,
+    parent: Value,
+    offset: usize,
+    len: usize,
+
+    pub fn init(allocator: std.mem.Allocator, parent: *HeapValue, offset: usize, len: usize) !*Self {
+        std.debug.assert(parent.kind == .string or parent.kind == .buffer);
+        const ptr = try allocator.create(Self);
+        ptr.* = .{ .obj = .{ .kind = .bytes_view }, .parent = .{ .heap_obj = parent }, .offset = offset, .len = len };
+        return ptr;
+    }
+
+    pub fn parentBytes(self: *const Self) *Bytes {
+        return HeapValue.getParentPtr(Bytes, self.parent.heap_obj);
+    }
+
+    pub fn parentKind(self: *const Self) HeapValueType {
+        return self.parent.heap_obj.kind;
+    }
+
+    pub fn mutableSlice(self: *const Self) []u8 {
+        return self.parentBytes().getDataPtr()[self.offset..][0..self.len];
+    }
+
+    pub fn slice(self: *const Self) []const u8 {
+        return self.mutableSlice();
+    }
+
+    pub fn clone(self: *const Self, allocator: std.mem.Allocator) !*Self {
+        const ptr = try allocator.create(Self);
+        ptr.* = self.*;
+        ptr.obj.gc_forward = null;
+        return ptr;
+    }
+
+    pub fn calc_size() usize {
+        return @sizeOf(Self);
+    }
+};
+
+/// Returns a `Bytes` object that must not be a view: in safe builds this
+/// asserts, so a call site that forgot about views fails loudly in tests.
+pub fn plainBytes(obj: *HeapValue) *Bytes {
+    std.debug.assert(obj.kind == .string or obj.kind == .buffer);
+    return HeapValue.getParentPtr(Bytes, obj);
+}
+
+/// The bytes of a string or buffer value, whether it is a plain `Bytes`
+/// object or a `BytesView`. Recompute after anything that can collect.
+pub inline fn bytesOf(obj: *HeapValue) []const u8 {
+    return mutableBytesOf(obj);
+}
+
+pub inline fn mutableBytesOf(obj: *HeapValue) []u8 {
+    if (obj.kind == .bytes_view) return HeapValue.getParentPtr(BytesView, obj).mutableSlice();
+    return HeapValue.getParentPtr(Bytes, obj).mutableSlice();
+}
+
+/// Whether the object behaves as a string (`.string`) or a buffer (`.buffer`).
+pub fn bytesKind(obj: *HeapValue) HeapValueType {
+    if (obj.kind == .bytes_view) return HeapValue.getParentPtr(BytesView, obj).parentKind();
+    return obj.kind;
+}
 
 pub const NullBox = extern struct {
     const Self = @This();

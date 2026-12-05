@@ -105,7 +105,7 @@ fn strJoin(vm: *VM, args: []v.Value) anyerror!NativeResult {
     var total: usize = 0;
     for (parts, 0..) |part, i| {
         if (i > 0) total += separator_len;
-        total += v.HeapValue.getParentPtr(v.Bytes, part.heap_obj).len;
+        total += v.bytesOf(part.heap_obj).len;
     }
     const result = try vm.allocString(total);
     parts = joinParts(&args[0]);
@@ -117,7 +117,7 @@ fn strJoin(vm: *VM, args: []v.Value) anyerror!NativeResult {
             @memcpy(data[offset..][0..separator_bytes.len], separator_bytes);
             offset += separator_bytes.len;
         }
-        const part_bytes = v.HeapValue.getParentPtr(v.Bytes, part.heap_obj).slice();
+        const part_bytes = v.bytesOf(part.heap_obj);
         @memcpy(data[offset..][0..part_bytes.len], part_bytes);
         offset += part_bytes.len;
     }
@@ -317,10 +317,21 @@ fn strSlice(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const start_index: usize = @intCast(start);
     const end_index: usize = @intCast(end);
     if (!isCharBoundary(text, start_index) or !isCharBoundary(text, end_index)) return fail(StringError.OutOfRange);
-    const result = try vm.allocString(end_index - start_index);
-    @memcpy(result.mutableSlice(), bytesArg(args, 0)[start_index..end_index]);
-    return stringResult(result);
+    const len = end_index - start_index;
+    if (len == text.len) return ok(args[0]);
+    if (len < min_string_view_len) {
+        const result = try vm.allocString(len);
+        @memcpy(result.mutableSlice(), bytesArg(args, 0)[start_index..end_index]);
+        return stringResult(result);
+    }
+    return ok(try vm.allocBytesView(&args[0], start_index, len));
 }
+
+/// Slices shorter than this are copied instead of viewed: a view object costs
+/// about as much as copying a short string, and copying keeps tiny slices from
+/// holding large parents alive. Strings are immutable, so the choice is not
+/// observable from Dusky code.
+pub const min_string_view_len = 32;
 
 fn strRepeat(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const count = args[1].int64;

@@ -50,7 +50,7 @@ pub const StringPool = struct {
     }
 
     pub fn textAt(self: *const Self, index: usize) []const u8 {
-        return v.HeapValue.getParentPtr(v.Bytes, self.values[index].heap_obj).slice();
+        return v.plainBytes(self.values[index].heap_obj).slice();
     }
 };
 

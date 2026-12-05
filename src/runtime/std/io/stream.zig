@@ -9,6 +9,7 @@ const WakeResult = @import("../../tasks/scheduler.zig").WakeResult;
 const tls = @import("../net/tls.zig");
 const TlsLayer = @import("../net/tls_layer.zig").TlsLayer;
 const ServerCertificate = @import("../net/tls_layer.zig").ServerCertificate;
+const ServerTlsConfig = @import("../net/tls_layer.zig").ServerTlsConfig;
 const HttpReader = @import("../http/http_reader.zig").HttpReader;
 const MessageKind = @import("../http/http_reader.zig").MessageKind;
 const WsReader = @import("../ws/ws_reader.zig").WsReader;
@@ -547,16 +548,21 @@ pub const Stream = struct {
         return stream_tls.startClientTls(self, task, config, owns_config, host, timeout_ms, is_tunneled);
     }
 
-    pub fn startServerTls(self: *Self, task: *TaskState, certificate: *ServerCertificate, timeout_ms: ?u64) !HandshakeWait {
-        return stream_tls.startServerTls(self, task, certificate, timeout_ms);
+    pub fn startServerTls(self: *Self, task: *TaskState, certificate: *ServerCertificate, server_config: ?*ServerTlsConfig, timeout_ms: ?u64) !HandshakeWait {
+        return stream_tls.startServerTls(self, task, certificate, server_config, timeout_ms);
     }
 
     pub fn awaitHandshake(self: *Self, task: *TaskState, timeout_ms: ?u64) !HandshakeWait {
         return stream_tls.awaitHandshake(self, task, timeout_ms);
     }
 
-    pub fn useServerTls(self: *Self, certificate: *ServerCertificate) !void {
-        return stream_tls.useServerTls(self, certificate);
+    pub fn useServerTls(self: *Self, certificate: *ServerCertificate, server_config: ?*ServerTlsConfig) !void {
+        return stream_tls.useServerTls(self, certificate, server_config);
+    }
+
+    pub fn alpnProtocol(self: *const Self) ?[]const u8 {
+        const layer = self.tls_layer orelse return null;
+        return layer.alpnProtocol();
     }
 
     pub fn ensureHandshakeStarted(self: *Self) void {

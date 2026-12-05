@@ -20,29 +20,60 @@ pub const TrustStore = struct {
 
     state: enum { idle, loading, ready } = .idle,
     config: ?*tls.Config = null,
+    http2_config: ?*tls.Config = null,
+    bundle: Bundle = .empty,
     scheduler: ?*Scheduler = null,
     waiters: std.ArrayList(Waiter) = .empty,
+
+    pub const ConfigChoice = struct {
+        config: *tls.Config,
+        owns_config: bool,
+    };
 
     pub const Waiter = struct {
         task: *TaskState,
         stream_id: i64,
         host: []u8,
+        alpn: [][]u8,
         timeout_ms: ?u64,
         started_at_ms: u64,
         is_tunneled: bool,
+
+        fn free(self: Waiter, allocator: std.mem.Allocator) void {
+            allocator.free(self.host);
+            freeAlpnCopy(allocator, self.alpn);
+        }
     };
 
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         for (self.waiters.items) |waiter| {
-            allocator.free(waiter.host);
+            waiter.free(allocator);
         }
         self.waiters.deinit(allocator);
+        self.bundle.deinit(allocator);
         if (self.config) |config| {
+            tls.dusky_tls_config_free(config);
+        }
+        if (self.http2_config) |config| {
             tls.dusky_tls_config_free(config);
         }
     }
 
-    pub fn parkStarter(self: *Self, event_loop: *EventLoop, scheduler: *Scheduler, task: *TaskState, stream_id: i64, host: []const u8, timeout_ms: ?u64, is_tunneled: bool) !void {
+    pub fn configFor(self: *const Self, allocator: std.mem.Allocator, alpn: []const []const u8) error{ InvalidAlpn, OutOfMemory }!?ConfigChoice {
+        const default_config = self.config orelse return null;
+        if (alpn.len == 0) {
+            return .{ .config = default_config, .owns_config = false };
+        }
+        if (isDefaultHttp2Alpn(alpn)) {
+            if (self.http2_config) |h2_config| {
+                return .{ .config = h2_config, .owns_config = false };
+            }
+        }
+        const custom = newSystemConfig(&self.bundle, allocator, alpn) orelse return error.OutOfMemory;
+        return .{ .config = custom, .owns_config = true };
+    }
+
+    pub fn parkStarter(self: *Self, event_loop: *EventLoop, scheduler: *Scheduler, task: *TaskState, stream_id: i64, host: []const u8, alpn: []const []const u8, timeout_ms: ?u64, is_tunneled: bool) !void {
         const allocator = event_loop.allocator;
         self.scheduler = scheduler;
         const loop = try event_loop.ensureLoopStarted();
@@ -52,11 +83,14 @@ pub const TrustStore = struct {
         }
         const host_copy = try allocator.dupe(u8, host);
         errdefer allocator.free(host_copy);
+        const alpn_copy = try copyAlpn(allocator, alpn);
+        errdefer freeAlpnCopy(allocator, alpn_copy);
         uv.uv_update_time(loop);
         try self.waiters.append(allocator, .{
             .task = task,
             .stream_id = stream_id,
             .host = host_copy,
+            .alpn = alpn_copy,
             .timeout_ms = timeout_ms,
             .started_at_ms = uv.uv_now(loop),
             .is_tunneled = is_tunneled,
@@ -64,16 +98,21 @@ pub const TrustStore = struct {
         event_loop.pending_operations += 1;
     }
 
-    fn finishLoading(self: *Self, event_loop: *EventLoop, bundle: *const Bundle) void {
-        self.config = newSystemConfig(bundle);
+    fn finishLoading(self: *Self, event_loop: *EventLoop, bundle: *Bundle) void {
+        const allocator = event_loop.allocator;
+        self.bundle.deinit(allocator);
+        self.bundle = bundle.*;
+        bundle.* = .empty;
+        self.config = newSystemConfig(&self.bundle, allocator, &.{});
+        self.http2_config = newSystemConfig(&self.bundle, allocator, &default_http2_alpn);
         self.state = if (self.config == null) .idle else .ready;
         var waiters = self.waiters;
         self.waiters = .empty;
-        defer waiters.deinit(event_loop.allocator);
+        defer waiters.deinit(allocator);
         for (waiters.items) |waiter| {
-            defer event_loop.allocator.free(waiter.host);
+            defer waiter.free(allocator);
             event_loop.pending_operations -= 1;
-            const wake_result = continueStarter(event_loop, self.config, waiter) orelse continue;
+            const wake_result = continueStarter(event_loop, self, waiter) orelse continue;
             self.scheduler.?.wake(waiter.task, wake_result) catch |failure| {
                 event_loop.callback_failure = failure;
             };
@@ -81,20 +120,66 @@ pub const TrustStore = struct {
     }
 };
 
-fn continueStarter(event_loop: *EventLoop, config: ?*tls.Config, waiter: TrustStore.Waiter) ?WakeResult {
+const default_http2_alpn = [_][]const u8{ "h2", "http/1.1" };
+
+fn isDefaultHttp2Alpn(alpn: []const []const u8) bool {
+    return alpn.len == 2 and std.mem.eql(u8, alpn[0], "h2") and std.mem.eql(u8, alpn[1], "http/1.1");
+}
+
+fn copyAlpn(allocator: std.mem.Allocator, alpn: []const []const u8) ![][]u8 {
+    if (alpn.len == 0) {
+        return &.{};
+    }
+    const items = try allocator.alloc([]u8, alpn.len);
+    var filled: usize = 0;
+    errdefer {
+        for (items[0..filled]) |item| {
+            allocator.free(item);
+        }
+        allocator.free(items);
+    }
+    for (alpn) |proto| {
+        items[filled] = try allocator.dupe(u8, proto);
+        filled += 1;
+    }
+    return items;
+}
+
+fn freeAlpnCopy(allocator: std.mem.Allocator, alpn: [][]u8) void {
+    for (alpn) |item| {
+        allocator.free(item);
+    }
+    if (alpn.len > 0) {
+        allocator.free(alpn);
+    }
+}
+
+fn continueStarter(event_loop: *EventLoop, store: *const TrustStore, waiter: TrustStore.Waiter) ?WakeResult {
     const stream = event_loop.streamAt(waiter.stream_id) orelse return netFailure(.HandshakeFailed);
     stream.is_starting_tls = false;
-    const shared_config = config orelse return netFailure(.Other);
+    var stack_alpn: [16][]const u8 = undefined;
+    const uses_heap = waiter.alpn.len > stack_alpn.len;
+    const alpn_views = if (uses_heap) (event_loop.allocator.alloc([]const u8, waiter.alpn.len) catch return netFailure(.Other)) else stack_alpn[0..waiter.alpn.len];
+    defer if (uses_heap) event_loop.allocator.free(alpn_views);
+    for (waiter.alpn, 0..) |item, i| {
+        alpn_views[i] = item;
+    }
+    const choice = (store.configFor(event_loop.allocator, alpn_views) catch |err| {
+        return netFailure(if (err == error.InvalidAlpn) .HandshakeFailed else .Other);
+    }) orelse return netFailure(.Other);
     const remaining_timeout: ?u64 = if (waiter.timeout_ms) |ms| blk: {
         const loop = event_loop.loop orelse break :blk ms;
         uv.uv_update_time(loop);
         const elapsed = uv.uv_now(loop) -| waiter.started_at_ms;
         if (elapsed >= ms) {
+            if (choice.owns_config) {
+                tls.dusky_tls_config_free(choice.config);
+            }
             return netFailure(.TimedOut);
         }
         break :blk ms - elapsed;
     } else null;
-    const wait = stream.startClientTls(waiter.task, shared_config, false, waiter.host, remaining_timeout, waiter.is_tunneled) catch return netFailure(.Other);
+    const wait = stream.startClientTls(waiter.task, choice.config, choice.owns_config, waiter.host, remaining_timeout, waiter.is_tunneled) catch return netFailure(.Other);
     return switch (wait) {
         .parked => null,
         .done => .{ .value = v.NULL_VALUE, .kind = .null },
@@ -102,7 +187,7 @@ fn continueStarter(event_loop: *EventLoop, config: ?*tls.Config, waiter: TrustSt
     };
 }
 
-fn newSystemConfig(bundle: *const Bundle) ?*tls.Config {
+fn newSystemConfig(bundle: *const Bundle, allocator: std.mem.Allocator, alpn: []const []const u8) ?*tls.Config {
     tls_layer.ensureTlsReady() catch return null;
     const config = tls.dusky_tls_client_config_new(1) orelse return null;
     var offsets = bundle.map.valueIterator();
@@ -111,6 +196,10 @@ fn newSystemConfig(bundle: *const Bundle) ?*tls.Config {
         const certificate = bundle.bytes.items[offset.*..element.slice.end];
         _ = tls.dusky_tls_config_add_ca_der(config, certificate.ptr, certificate.len);
     }
+    tls_layer.applyAlpn(allocator, config, alpn) catch {
+        tls.dusky_tls_config_free(config);
+        return null;
+    };
     return config;
 }
 

@@ -43,6 +43,8 @@ typedef struct {
     mbedtls_ssl_config ssl;
     mbedtls_x509_crt ca;
     mbedtls_ssl_ticket_context ticket;
+    char **alpn_list;
+    size_t alpn_count;
 } DuskyTlsConfig;
 
 typedef struct {
@@ -179,10 +181,23 @@ DuskyTlsCertificate *dusky_tls_certificate_new(const unsigned char *cert_pem, si
     return certificate;
 }
 
+static void free_alpn_list(DuskyTlsConfig *config) {
+    if (config->alpn_list == NULL) {
+        return;
+    }
+    for (size_t i = 0; i < config->alpn_count; i++) {
+        free(config->alpn_list[i]);
+    }
+    free(config->alpn_list);
+    config->alpn_list = NULL;
+    config->alpn_count = 0;
+}
+
 void dusky_tls_config_free(DuskyTlsConfig *config) {
     mbedtls_ssl_config_free(&config->ssl);
     mbedtls_x509_crt_free(&config->ca);
     mbedtls_ssl_ticket_free(&config->ticket);
+    free_alpn_list(config);
     free(config);
 }
 
@@ -235,6 +250,43 @@ int dusky_tls_config_add_ca_pem(DuskyTlsConfig *config, const unsigned char *pem
 
 int dusky_tls_config_add_ca_der(DuskyTlsConfig *config, const unsigned char *der, size_t length) {
     return mbedtls_x509_crt_parse_der(&config->ca, der, length) == 0 ? DUSKY_TLS_DONE : DUSKY_TLS_INVALID;
+}
+
+int dusky_tls_config_set_alpn(DuskyTlsConfig *config, const unsigned char *const *protos, const size_t *lengths, size_t count) {
+    if (count == 0) {
+        return DUSKY_TLS_DONE;
+    }
+    for (size_t i = 0; i < count; i++) {
+        int is_invalid = lengths[i] == 0 || lengths[i] > 255 || memchr(protos[i], 0, lengths[i]) != NULL;
+        if (is_invalid) {
+            return DUSKY_TLS_INVALID;
+        }
+    }
+    char **list = calloc(count + 1, sizeof(char *));
+    if (list == NULL) {
+        return DUSKY_TLS_OUT_OF_MEMORY;
+    }
+    for (size_t i = 0; i < count; i++) {
+        list[i] = (char *)copy_with_terminator(protos[i], lengths[i]);
+        if (list[i] == NULL) {
+            for (size_t j = 0; j < i; j++) {
+                free(list[j]);
+            }
+            free(list);
+            return DUSKY_TLS_OUT_OF_MEMORY;
+        }
+    }
+    if (mbedtls_ssl_conf_alpn_protocols(&config->ssl, (const char **)list) != 0) {
+        for (size_t i = 0; i < count; i++) {
+            free(list[i]);
+        }
+        free(list);
+        return DUSKY_TLS_INVALID;
+    }
+    free_alpn_list(config);
+    config->alpn_list = list;
+    config->alpn_count = count;
+    return DUSKY_TLS_DONE;
 }
 
 static int send_to_output(void *context, const unsigned char *data, size_t length) {
@@ -471,4 +523,18 @@ int dusky_tls_close_notify(DuskyTlsSession *session) {
         return DUSKY_TLS_FAILED;
     }
     return mbedtls_ssl_close_notify(&session->ssl) == 0 ? DUSKY_TLS_DONE : DUSKY_TLS_FAILED;
+}
+
+const char *dusky_tls_get_alpn(const DuskyTlsSession *session, size_t *out_length) {
+    if (!session->is_set_up) {
+        *out_length = 0;
+        return NULL;
+    }
+    const char *protocol = mbedtls_ssl_get_alpn_protocol(&session->ssl);
+    if (protocol == NULL) {
+        *out_length = 0;
+        return NULL;
+    }
+    *out_length = strlen(protocol);
+    return protocol;
 }

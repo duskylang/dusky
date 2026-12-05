@@ -1836,6 +1836,10 @@ test "net: accept_tls upgrades an accepted plain connection (STARTTLS), early cl
     try runCaseRuntimeError("net-accept-tls-twice.dsk", error.TlsAlreadyStarted);
 }
 
+test "net: TLS ALPN negotiation on tls_listen, tls_connect, start_tls, accept_tls" {
+    try runCase("tls-alpn.dsk");
+}
+
 extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
 extern "c" fn unsetenv(name: [*:0]const u8) c_int;
 

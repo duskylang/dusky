@@ -46,6 +46,7 @@ pub const bindings = native.BindingMap.initComptime(.{
     .{ "stream_start_tls", Binding{ .native = &streamStartTls } },
     .{ "stream_accept_tls", Binding{ .native = &streamAcceptTls } },
     .{ "stream_is_tls", Binding{ .native = &streamIsTls } },
+    .{ "stream_alpn_protocol", Binding{ .native = &streamAlpnProtocol } },
     .{ "stream_handshake", Binding{ .native = &streamHandshake } },
 });
 
@@ -135,7 +136,19 @@ fn loadCertificate(vm: *VM, args: []v.Value) anyerror!NativeResult {
 fn listenerUseTls(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const listener = vm.event_loop.net.listenerAt(args[0].int64) orelse return fail(NetError.Other);
     const certificate = vm.event_loop.net.certificateAt(args[1].int64) orelse return fail(NetError.InvalidCertificate);
-    listener.setTlsCertificate(certificate);
+    const allocator = vm.event_loop.allocator;
+    const alpn = readAlpnArg(allocator, args[2]) catch |err| {
+        return fail(if (err == error.InvalidAlpn) NetError.HandshakeFailed else NetError.Other);
+    };
+    defer if (alpn.len > 0) allocator.free(alpn);
+    if (alpn.len == 0) {
+        listener.setTlsCertificate(certificate, null);
+        return ok(.{ .null = {} });
+    }
+    const server_config = tls_layer.ServerTlsConfig.create(allocator, certificate, alpn) catch |err| {
+        return fail(if (err == error.InvalidAlpn) NetError.HandshakeFailed else NetError.Other);
+    };
+    listener.setTlsCertificate(certificate, server_config);
     return ok(.{ .null = {} });
 }
 
@@ -167,29 +180,41 @@ fn startClientTls(vm: *VM, stream: *Stream, args: []v.Value, is_tunneled: bool) 
     if (host.len == 0) {
         return fail(NetError.HandshakeFailed);
     }
+    const allocator = vm.event_loop.allocator;
+    const alpn = readAlpnArg(allocator, args[5]) catch |err| {
+        return fail(if (err == error.InvalidAlpn) NetError.HandshakeFailed else NetError.Other);
+    };
+    defer if (alpn.len > 0) allocator.free(alpn);
     const should_verify = args[3].bool;
     const ca = native.optionalBytesArg(args, 2);
     const current = vm.running_task.?;
     const timeout_ms = timeoutArg(args[4].int64);
     const uses_system_roots = should_verify and ca == null;
     if (uses_system_roots) {
-        return startWithSystemRoots(vm, stream, current, args[0].int64, host, timeout_ms, is_tunneled);
+        return startWithSystemRoots(vm, stream, current, args[0].int64, host, alpn, timeout_ms, is_tunneled);
     }
-    const config = tls_layer.newClientConfig(should_verify, ca) catch |failure| {
-        return fail(if (failure == error.InvalidCertificate) NetError.InvalidCertificate else NetError.Other);
+    const config = tls_layer.newClientConfig(allocator, should_verify, ca, alpn) catch |failure| {
+        return fail(switch (failure) {
+            error.InvalidCertificate => NetError.InvalidCertificate,
+            error.InvalidAlpn => NetError.HandshakeFailed,
+            else => NetError.Other,
+        });
     };
     const wait = stream.startClientTls(current, config, true, host, timeout_ms, is_tunneled) catch return fail(NetError.Other);
     return handshakeResult(current, wait);
 }
 
-fn startWithSystemRoots(vm: *VM, stream: *Stream, current: *TaskState, stream_id: i64, host: []const u8, timeout_ms: ?u64, is_tunneled: bool) anyerror!NativeResult {
+fn startWithSystemRoots(vm: *VM, stream: *Stream, current: *TaskState, stream_id: i64, host: []const u8, alpn: []const []const u8, timeout_ms: ?u64, is_tunneled: bool) anyerror!NativeResult {
     const trust_store = &vm.event_loop.net.trust_store;
-    if (trust_store.config) |config| {
-        const wait = stream.startClientTls(current, config, false, host, timeout_ms, is_tunneled) catch return fail(NetError.Other);
+    const maybe_choice = trust_store.configFor(vm.event_loop.allocator, alpn) catch |err| {
+        return fail(if (err == error.InvalidAlpn) NetError.HandshakeFailed else NetError.Other);
+    };
+    if (maybe_choice) |choice| {
+        const wait = stream.startClientTls(current, choice.config, choice.owns_config, host, timeout_ms, is_tunneled) catch return fail(NetError.Other);
         return handshakeResult(current, wait);
     }
     stream.beginWaitingForTrustStore();
-    trust_store.parkStarter(&vm.event_loop, &vm.scheduler, current, stream_id, host, timeout_ms, is_tunneled) catch {
+    trust_store.parkStarter(&vm.event_loop, &vm.scheduler, current, stream_id, host, alpn, timeout_ms, is_tunneled) catch {
         stream.is_starting_tls = false;
         return fail(NetError.Other);
     };
@@ -206,8 +231,17 @@ fn streamAcceptTls(vm: *VM, args: []v.Value) anyerror!NativeResult {
         return fail(NetError.HandshakeFailed);
     }
     const certificate = vm.event_loop.net.certificateAt(args[1].int64) orelse return fail(NetError.InvalidCertificate);
+    const allocator = vm.event_loop.allocator;
+    const alpn = readAlpnArg(allocator, args[3]) catch |err| {
+        return fail(if (err == error.InvalidAlpn) NetError.HandshakeFailed else NetError.Other);
+    };
+    defer if (alpn.len > 0) allocator.free(alpn);
+    const server_config: ?*tls_layer.ServerTlsConfig = if (alpn.len == 0) null else (tls_layer.ServerTlsConfig.create(allocator, certificate, alpn) catch |err| {
+        return fail(if (err == error.InvalidAlpn) NetError.HandshakeFailed else NetError.Other);
+    });
+    defer if (server_config) |cfg| cfg.release(allocator);
     const current = vm.running_task.?;
-    const wait = stream.startServerTls(current, certificate, timeoutArg(args[2].int64)) catch return fail(NetError.Other);
+    const wait = stream.startServerTls(current, certificate, server_config, timeoutArg(args[2].int64)) catch return fail(NetError.Other);
     return handshakeResult(current, wait);
 }
 
@@ -235,4 +269,28 @@ fn handshakeResult(current: *TaskState, wait: HandshakeWait) NativeResult {
 fn streamIsTls(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const stream = vm.event_loop.streamAt(args[0].int64) orelse return ok(.{ .bool = false });
     return ok(.{ .bool = stream.isTls() });
+}
+
+fn streamAlpnProtocol(vm: *VM, args: []v.Value) anyerror!NativeResult {
+    const stream = vm.event_loop.streamAt(args[0].int64) orelse return ok(v.NULL_VALUE);
+    const protocol = stream.alpnProtocol() orelse return ok(v.NULL_VALUE);
+    return ok(try vm.allocBytesValue(protocol, .string));
+}
+
+fn readAlpnArg(allocator: std.mem.Allocator, value: v.Value) error{ InvalidAlpn, OutOfMemory }![]const []const u8 {
+    const array = v.HeapValue.getParentPtr(v.Array, value.heap_obj);
+    if (array.len == 0) {
+        return &.{};
+    }
+    const items = try allocator.alloc([]const u8, array.len);
+    errdefer allocator.free(items);
+    for (array.getDataPtr()[0..array.len], 0..) |item, i| {
+        const proto = v.HeapValue.getParentPtr(v.Bytes, item.heap_obj).slice();
+        const is_invalid = proto.len == 0 or proto.len > 255 or std.mem.indexOfScalar(u8, proto, 0) != null;
+        if (is_invalid) {
+            return error.InvalidAlpn;
+        }
+        items[i] = proto;
+    }
+    return items;
 }

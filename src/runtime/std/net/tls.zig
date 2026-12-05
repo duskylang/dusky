@@ -24,6 +24,7 @@ pub extern fn dusky_tls_client_config_new(should_verify: c_int) ?*Config;
 pub extern fn dusky_tls_server_config_new(certificate: *Certificate) ?*Config;
 pub extern fn dusky_tls_config_add_ca_pem(config: *Config, pem: [*]const u8, length: usize) Status;
 pub extern fn dusky_tls_config_add_ca_der(config: *Config, der: [*]const u8, length: usize) Status;
+pub extern fn dusky_tls_config_set_alpn(config: *Config, protos: [*]const [*]const u8, lengths: [*]const usize, count: usize) Status;
 pub extern fn dusky_tls_config_free(config: *Config) void;
 
 pub extern fn dusky_tls_session_new(config: *Config, host: ?[*]const u8, host_length: usize) ?*Session;
@@ -37,3 +38,4 @@ pub extern fn dusky_tls_handshake(session: *Session) Status;
 pub extern fn dusky_tls_read(session: *Session, buffer: [*]u8, capacity: usize) isize;
 pub extern fn dusky_tls_write(session: *Session, data: [*]const u8, length: usize) isize;
 pub extern fn dusky_tls_close_notify(session: *Session) Status;
+pub extern fn dusky_tls_get_alpn(session: *const Session, out_length: *usize) ?[*]const u8;

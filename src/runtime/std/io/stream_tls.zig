@@ -9,6 +9,7 @@ const IoError = stream_read.IoError;
 const tls = @import("../net/tls.zig");
 const TlsLayer = @import("../net/tls_layer.zig").TlsLayer;
 const ServerCertificate = @import("../net/tls_layer.zig").ServerCertificate;
+const ServerTlsConfig = @import("../net/tls_layer.zig").ServerTlsConfig;
 const HandshakeWaiter = @import("../net/tls_layer.zig").HandshakeWaiter;
 const netErrorFromHandshake = @import("../net/tls_layer.zig").netErrorFromHandshake;
 const NetError = @import("../net/tcp.zig").NetError;
@@ -38,15 +39,15 @@ pub fn startClientTls(stream: *Stream, task: *TaskState, config: *tls.Config, ow
     return awaitHandshake(stream, task, timeout_ms);
 }
 
-pub fn startServerTls(stream: *Stream, task: *TaskState, certificate: *ServerCertificate, timeout_ms: ?u64) !HandshakeWait {
-    const layer = try TlsLayer.createServer(stream.allocator, certificate);
+pub fn startServerTls(stream: *Stream, task: *TaskState, certificate: *ServerCertificate, server_config: ?*ServerTlsConfig, timeout_ms: ?u64) !HandshakeWait {
+    const layer = try TlsLayer.createServer(stream.allocator, certificate, server_config);
     stream.tls_layer = layer;
     feedBufferedIntoTls(stream, layer);
     return awaitHandshake(stream, task, timeout_ms);
 }
 
-pub fn useServerTls(stream: *Stream, certificate: *ServerCertificate) !void {
-    stream.tls_layer = try TlsLayer.createServer(stream.allocator, certificate);
+pub fn useServerTls(stream: *Stream, certificate: *ServerCertificate, server_config: ?*ServerTlsConfig) !void {
+    stream.tls_layer = try TlsLayer.createServer(stream.allocator, certificate, server_config);
 }
 
 pub fn awaitHandshake(stream: *Stream, task: *TaskState, timeout_ms: ?u64) !HandshakeWait {

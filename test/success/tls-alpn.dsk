@@ -1,0 +1,150 @@
+import "std/fs"
+import "std/net"
+
+func fixture(name: string) -> fs::FsError!string
+    return try fs::read("test/fixtures/tls/${name}")
+end
+
+func is_handshake_failed(e: net::NetError) -> bool
+    return when e
+        net::NetError.HandshakeFailed then true end
+        else then false end
+    end
+end
+
+func main() -> !void
+    let ca = try fixture("ca.pem")
+    let cert = try net::certificate(try fixture("server.pem"), try fixture("server.key"))
+
+    let plain_listener = try net::tcp_listen("127.0.0.1", 0)
+    let plain_server = spawn(func() -> !void
+        let conn = try plain_listener.accept()
+        assert(conn.alpn_protocol() == null, "s3 null")
+        conn.close()
+    end)
+    let plain_client = try net::tcp_connect("127.0.0.1", plain_listener.port())
+    assert(plain_client.alpn_protocol() == null)
+    plain_client.close()
+    try await(plain_server)
+    plain_listener.close()
+
+    let listener = try net::tls_listen("127.0.0.1", 0, cert, alpn = ["h2", "http/1.1"])
+    let port = listener.port()
+
+    let s1 = spawn(func() -> !void
+        let conn = try listener.accept()
+        try conn.handshake()
+        assert(conn.alpn_protocol() == "h2", "s1 h2")
+        try conn.write("ok\n")
+        conn.close()
+    end)
+    let c1 = try net::tls_connect("127.0.0.1", port, ca = ca, alpn = ["h2", "http/1.1"])
+    assert(c1.alpn_protocol() == "h2", "c1 h2")
+    assert((try c1.read_line()) == "ok", "c1 ok")
+    c1.close()
+    try await(s1)
+
+    let s2 = spawn(func() -> !void
+        let conn = try listener.accept()
+        try conn.handshake()
+        assert(conn.alpn_protocol() == "http/1.1", "s2 h1")
+        try conn.write("h1\n")
+        conn.close()
+    end)
+    let c2 = try net::tls_connect("127.0.0.1", port, ca = ca, alpn = ["http/1.1"])
+    assert(c2.alpn_protocol() == "http/1.1", "c2 h1")
+    assert((try c2.read_line()) == "h1", "c2 ok")
+    c2.close()
+    try await(s2)
+
+    let s3 = spawn(func() -> !void
+        let conn = try listener.accept()
+        try conn.handshake()
+        assert(conn.alpn_protocol() == null, "s3 null")
+        try conn.write("none\n")
+        conn.close()
+    end)
+    let c3 = try net::tls_connect("127.0.0.1", port, ca = ca)
+    assert(c3.alpn_protocol() == null, "c3 null")
+    assert((try c3.read_line()) == "none", "c3 ok")
+    c3.close()
+    try await(s3)
+
+    let s4 = spawn(func() -> !void
+        let conn = try listener.accept()
+        let mut failed = false
+        conn.handshake() catch e then
+            failed = is_handshake_failed(e)
+        end
+        assert(failed, "s4 failed")
+        conn.close()
+    end)
+    let c4_err = connect_alpn_error(port, ca, ["spdy/3"])
+    assert(c4_err != null, "c4 err")
+    if c4_err: e then
+        assert(is_handshake_failed(e), "c4 handshake")
+    end
+    try await(s4)
+
+    let listener_h1 = try net::tls_listen("127.0.0.1", 0, cert, alpn = ["http/1.1"])
+    let s5 = spawn(func() -> !void
+        let a = try listener.accept()
+        try a.handshake()
+        assert(a.alpn_protocol() == "h2", "s5 h2")
+        a.close()
+    end)
+    let s6 = spawn(func() -> !void
+        let b = try listener_h1.accept()
+        try b.handshake()
+        assert(b.alpn_protocol() == "http/1.1", "s6 h1")
+        b.close()
+    end)
+    let c5 = try net::tls_connect("127.0.0.1", port, ca = ca, alpn = ["h2", "http/1.1"])
+    let c6 = try net::tls_connect("127.0.0.1", listener_h1.port(), ca = ca, alpn = ["h2", "http/1.1"])
+    assert(c5.alpn_protocol() == "h2", "c5 h2")
+    assert(c6.alpn_protocol() == "http/1.1", "c6 h1")
+    c5.close()
+    c6.close()
+    try await(s5)
+    try await(s6)
+    listener_h1.close()
+    listener.close()
+
+    let starttls_listener = try net::tcp_listen("127.0.0.1", 0)
+    let s7 = spawn(func() -> !void
+        let conn = try starttls_listener.accept()
+        try conn.accept_tls(cert, alpn = ["proto-b"])
+        assert(conn.alpn_protocol() == "proto-b", "s7 proto-b")
+        try conn.write("upgraded\n")
+        conn.close()
+    end)
+    let c7 = try net::tcp_connect("127.0.0.1", starttls_listener.port())
+    try c7.start_tls("127.0.0.1", ca = ca, alpn = ["proto-a", "proto-b"])
+    assert(c7.alpn_protocol() == "proto-b", "c7 proto-b")
+    assert((try c7.read_line()) == "upgraded", "c7 ok")
+    c7.close()
+    try await(s7)
+    starttls_listener.close()
+
+    let invalid_err = listen_alpn_error(cert, [""])
+    assert(invalid_err != null, "invalid err")
+    if invalid_err: e then
+        assert(is_handshake_failed(e), "invalid handshake")
+    end
+end
+
+func connect_alpn_error(port: int, ca: string, alpn: []string) -> ?net::NetError
+    let conn = net::tls_connect("127.0.0.1", port, ca = ca, alpn = alpn) catch e then
+        return e
+    end
+    conn.close()
+    return null
+end
+
+func listen_alpn_error(cert: net::Certificate, alpn: []string) -> ?net::NetError
+    let l = net::tls_listen("127.0.0.1", 0, cert, alpn = alpn) catch e then
+        return e
+    end
+    l.close()
+    return null
+end

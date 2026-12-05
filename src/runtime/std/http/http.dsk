@@ -507,7 +507,7 @@ pub struct Request
 end
 
 extern func open_tcp_stream(host: string, port: int, timeout_ms: int) -> net::NetError!int
-extern func stream_start_tls(stream_id: int, host: string, ca: ?string, verify: bool, timeout_ms: int) -> net::NetError!void
+extern func stream_start_tls(stream_id: int, host: string, ca: ?string, verify: bool, timeout_ms: int, alpn: []string) -> net::NetError!void
 extern func stream_write(stream_id: int, text: string) -> io::IoError!void
 extern func stream_write_bytes(stream_id: int, data: buffer) -> io::IoError!void
 extern func stream_set_read_timeout(stream_id: int, timeout_ms: int) -> void
@@ -543,7 +543,7 @@ extern func server_is_closing(server_id: int) -> bool
 extern func is_method(text: string) -> bool
 extern func is_header_name(text: string) -> bool
 extern func is_header_value(text: string) -> bool
-extern func stream_start_tunneled_tls(stream_id: int, host: string, ca: ?string, verify: bool, timeout_ms: int) -> net::NetError!void
+extern func stream_start_tunneled_tls(stream_id: int, host: string, ca: ?string, verify: bool, timeout_ms: int, alpn: []string) -> net::NetError!void
 extern func base64(text: string) -> string
 extern func user_agent() -> string
 extern func encoded_url(text: string) -> string
@@ -982,7 +982,7 @@ func open_connection(target: url::Url, exchange: Exchange) -> HttpError!int
     if !is_tls then
         return stream_id
     end
-    stream_start_tls(stream_id, target.host, exchange.ca, exchange.verify, remaining_ms(exchange)) catch e then
+    stream_start_tls(stream_id, target.host, exchange.ca, exchange.verify, remaining_ms(exchange), []) catch e then
         stream_close(stream_id)
         return from_net(e)
     end
@@ -994,7 +994,7 @@ func open_through_proxy(target: url::Url, exchange: Exchange, proxy: Proxy) -> H
         return from_net(e)
     end
     if proxy.url.scheme == "https" then
-        stream_start_tls(stream_id, proxy.url.host, exchange.ca, exchange.verify, remaining_ms(exchange)) catch e then
+        stream_start_tls(stream_id, proxy.url.host, exchange.ca, exchange.verify, remaining_ms(exchange), []) catch e then
             stream_close(stream_id)
             return from_net(e)
         end
@@ -1006,7 +1006,7 @@ func open_through_proxy(target: url::Url, exchange: Exchange, proxy: Proxy) -> H
         stream_close(stream_id)
         return e
     end
-    stream_start_tunneled_tls(stream_id, target.host, exchange.ca, exchange.verify, remaining_ms(exchange)) catch e then
+    stream_start_tunneled_tls(stream_id, target.host, exchange.ca, exchange.verify, remaining_ms(exchange), []) catch e then
         stream_close(stream_id)
         return from_net(e)
     end

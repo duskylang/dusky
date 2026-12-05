@@ -9,6 +9,7 @@ const WakeResult = @import("../../tasks/scheduler.zig").WakeResult;
 const Stream = @import("../io/stream.zig").Stream;
 const IoError = @import("../io/stream.zig").IoError;
 const ServerCertificate = @import("tls_layer.zig").ServerCertificate;
+const ServerTlsConfig = @import("tls_layer.zig").ServerTlsConfig;
 
 const handle_alignment = std.mem.Alignment.@"16";
 const max_ip_length = 64;
@@ -357,6 +358,7 @@ pub const Listener = struct {
     failure: ?IoError = null,
     waiter: ?*TaskState = null,
     tls_certificate: ?*ServerCertificate = null,
+    tls_config: ?*ServerTlsConfig = null,
 
     pub const AcceptOutcome = union(enum) {
         connection: i64,
@@ -377,6 +379,9 @@ pub const Listener = struct {
     }
 
     pub fn destroy(self: *Self) void {
+        if (self.tls_config) |config| {
+            config.release(self.allocator);
+        }
         if (self.tls_certificate) |certificate| {
             certificate.release(self.allocator);
         }
@@ -386,7 +391,10 @@ pub const Listener = struct {
         self.allocator.destroy(self);
     }
 
-    pub fn setTlsCertificate(self: *Self, certificate: ?*ServerCertificate) void {
+    pub fn setTlsCertificate(self: *Self, certificate: ?*ServerCertificate, server_config: ?*ServerTlsConfig) void {
+        if (self.tls_config) |previous_config| {
+            previous_config.release(self.allocator);
+        }
         if (self.tls_certificate) |previous| {
             previous.release(self.allocator);
         }
@@ -394,6 +402,7 @@ pub const Listener = struct {
             next.retain();
         }
         self.tls_certificate = certificate;
+        self.tls_config = server_config;
     }
 
     pub fn bindAndListen(self: *Self, address: *const uv.SocketAddress, options: ListenOptions) ?NetError {
@@ -492,7 +501,7 @@ pub const Listener = struct {
         const stream = self.event_loop.streamAt(stream_id).?;
         stream.rememberPeer();
         const certificate = self.tls_certificate orelse return;
-        stream.useServerTls(certificate) catch {
+        stream.useServerTls(certificate, self.tls_config) catch {
             self.event_loop.closeStream(stream_id);
             return error.AcceptFailed;
         };

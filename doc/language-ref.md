@@ -73,7 +73,7 @@ let name = "Dusky"
 let count: int = 100
 ```
 
-A local variable with a type annotation can also be declared without an initial value and assigned later. The compiler checks that every path reaching a read has assigned it; an immutable `let` can be assigned once per path (and not inside a loop when declared outside it), while `let mut` can be reassigned freely afterward.
+A local variable with a type annotation can also be declared without an initial value and assigned later. The compiler checks that every path reaching a read has assigned it; a `let` without `mut` can be assigned once per path (and not inside a loop when declared outside it), while `let mut` can be reassigned freely afterward.
 
 ```nim
 let user: User
@@ -85,7 +85,7 @@ end
 io::println(user.name)
 ```
 
-Variables are immutable by default. Add `mut` to allow reassignment.
+Variables are read-only by default: a `let` name can't be reassigned or used to change its value. Add `mut` to allow both. `mut` marks where changes happen; it doesn't make other values unchangeable.
 
 ```nim
 let x = 10
@@ -122,7 +122,7 @@ io::println("$snapshot")   # [1, 2]
 
 Strings and primitives can't be changed in place, so sharing them never shows.
 
-A value read through a name that can't change it (a `let` variable, a parameter or capture without `mut`, `self` in a method without `mut self`, or a field or item reached through one of them) can't go into a mutable place: a `let mut` variable, an assignment to one or to its fields and items, or a `mut` argument (`append` and `insert` take the stored item as `mut`). Constructors, array literals and `if`, `when`, `orelse` and `catch` results count as the values they hold. Otherwise the value could change without any `mut` on its own name:
+A value read through a name that can't change it (a `let` variable, a parameter or capture without `mut`, `self` in a method without `mut self`, or a field or item reached through one of them) can't go into a mutable place: a `let mut` variable, an assignment to one or to its fields and items, or a `mut` argument (`append` and `insert` take the stored item as `mut`). Constructors, array literals and `if`, `when`, `orelse` and `catch` results count as the values they hold. This keeps a read-only name from being turned into a writable one directly:
 
 ```nim
 let frozen = [1, 2]
@@ -132,7 +132,7 @@ let view = Obj(items = frozen)          # fine: nothing changes through 'view'
 let mut owned = Obj(items = copy(frozen))   # fine
 ```
 
-New values (literals, constructors of new values, call results and `copy(x)`) can go anywhere. The other way around is fine too: a `let` can share a `let mut` value, and sees its changes.
+New values (literals, constructors of new values, call results and `copy(x)`) can go anywhere. The other way around is fine too: a `let` can share a `let mut` value, and sees its changes. This check covers that one direct step and isn't a guarantee: a call result counts as a new value, so a value passed through a function and returned (`let mut z = id(frozen)`) can end up in a mutable place.
 
 ### Constants and globals
 
@@ -924,7 +924,7 @@ for items: item do
 end
 ```
 
-Use `_` to ignore either capture, as in `for items: _, index do ... end`. Captures are immutable and visible only inside the loop body. They can shadow outer names, which become visible again after the loop. Assignments and mutations through a capture are errors. `for items: mut item do` makes the item capture mutable, so changes through it (fields, items, `append`) change the array's element. It needs a mutable source and items that are arrays, maps, buffers, structs or unions, and the capture can't be reassigned. To replace elements, or to change items of other types, use a mutable source array and its index.
+Use `_` to ignore either capture, as in `for items: _, index do ... end`. Captures are read-only and visible only inside the loop body. They can shadow outer names, which become visible again after the loop. Assignments and mutations through a capture are errors. `for items: mut item do` makes the item capture mutable, so changes through it (fields, items, `append`) change the array's element. It needs a mutable source and items that are arrays, maps, buffers, structs or unions, and the capture can't be reassigned. To replace elements, or to change items of other types, use a mutable source array and its index.
 
 The source can be any expression returning a non-nullable array, buffer or string. Unwrap nullable values first. Buffers and strings are traversed byte by byte: the item is a `byte` and the index its byte offset. The loop evaluates the source and its length once, retains that array, and reads each item when its iteration begins. Empty arrays run zero iterations. Appended items are not visited; changes to upcoming elements are visible. Reassigning the source variable does not change the array being traversed. Heap values retain their ordinary shared identity; iteration does not clone them.
 
@@ -1088,7 +1088,7 @@ A positional argument after a named one is a `PositionalAfterNamed` error (`dele
 
 ### Mutable parameters
 
-Parameters are immutable. Arrays, buffers, structs and unions can be taken as `mut` to change the caller's value through them: items, fields, `append`, and union payloads through `mut` captures. The argument must then be mutable: a `let mut` variable or a field or item of one (`grow(config.items)`), or a new value such as `[1, 2]`. Primitive, string and enum parameters can't be `mut`.
+Parameters are read-only. Arrays, buffers, structs and unions can be taken as `mut` to change the caller's value through them: items, fields, `append`, and union payloads through `mut` captures. The argument must then be mutable: a `let mut` variable or a field or item of one (`grow(config.items)`), or a new value such as `[1, 2]`. Primitive, string and enum parameters can't be `mut`.
 
 A generic `T` parameter can be `mut` too (`mut item: T`). The argument then has to be mutable only when `T` is filled with an array, buffer, struct or union; an `int`, string or enum goes through as is. A function that stores a `T` argument somewhere mutable, like `append`, needs it as `mut`, since the stored value could be changed through that place later:
 

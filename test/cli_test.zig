@@ -602,3 +602,143 @@ test "terminal CLI: raw input, size, resize events and the terminal restored at 
     try expectTerminalRun(&cli, program, "stay", 0);
     try expectTerminalRun(&cli, program, "crash", 1);
 }
+
+/// A `dusky --watch` process whose stdout and stderr go to files in the test
+/// folder, so the test can poll them with a deadline instead of blocking on a pipe.
+const Watcher = struct {
+    cli: *Cli,
+    child: std.process.Child,
+
+    fn start(cli: *Cli, program: []const u8, args: []const []const u8) !Watcher {
+        var argv: std.ArrayList([]const u8) = .empty;
+        try argv.appendSlice(cli.arena.allocator(), &.{ cli.dusky, "--watch", program });
+        try argv.appendSlice(cli.arena.allocator(), args);
+        const stdout = try cli.temporary.dir.createFile(testing.io, "watch.out", .{});
+        defer stdout.close(testing.io);
+        const stderr = try cli.temporary.dir.createFile(testing.io, "watch.err", .{});
+        defer stderr.close(testing.io);
+        const child = try std.process.spawn(testing.io, .{ .argv = argv.items, .stdin = .ignore, .stdout = .{ .file = stdout }, .stderr = .{ .file = stderr } });
+        return .{ .cli = cli, .child = child };
+    }
+
+    /// Waits until the stream ("watch.out" or "watch.err") contains `count` copies of `text`.
+    fn expectOutput(self: *Watcher, stream: []const u8, text: []const u8, count: usize) !void {
+        for (0..200) |_| {
+            const output = try self.cli.temporary.dir.readFileAlloc(testing.io, stream, self.cli.arena.allocator(), .unlimited);
+            if (std.mem.count(u8, output, text) >= count) return;
+            try testing.io.sleep(std.Io.Duration.fromMilliseconds(50), .awake);
+        }
+        const stdout = try self.cli.temporary.dir.readFileAlloc(testing.io, "watch.out", self.cli.arena.allocator(), .unlimited);
+        const stderr = try self.cli.temporary.dir.readFileAlloc(testing.io, "watch.err", self.cli.arena.allocator(), .unlimited);
+        std.debug.print("expected {d}x '{s}' in {s}\nstdout: {s}\nstderr: {s}\n", .{ count, text, stream, stdout, stderr });
+        return error.TestUnexpectedResult;
+    }
+
+    /// Stops the watcher with SIGTERM and checks it exited the way a shell expects (128 + 15).
+    fn stop(self: *Watcher) !void {
+        try std.posix.kill(self.child.id.?, .TERM);
+        const term = try self.child.wait(testing.io);
+        const has_exited = term == .exited and term.exited == 143;
+        if (!has_exited) {
+            std.debug.print("expected the watcher to exit with 143, got {any}\n", .{term});
+            return error.TestUnexpectedResult;
+        }
+    }
+
+    fn deinit(self: *Watcher) void {
+        self.child.kill(testing.io);
+    }
+};
+
+test "watch CLI: restarts the program when a source changes, passing its arguments each time" {
+    if (!is_posix) return error.SkipZigTest;
+    var cli: Cli = undefined;
+    try cli.init();
+    defer cli.deinit();
+    const program = try cli.write("main.dsk",
+        \\import "std/io"
+        \\import "std/os"
+        \\func main() -> !void
+        \\    io::println("first")
+        \\    io::println(try os::args())
+        \\end
+    );
+    var watcher = try Watcher.start(&cli, program, &.{ "a", "b" });
+    defer watcher.deinit();
+    try watcher.expectOutput("watch.out", "first\n[\"a\", \"b\"]\n", 1);
+    try watcher.expectOutput("watch.err", "[watch] exited with code 0, waiting for changes", 1);
+
+    _ = try cli.write("main.dsk",
+        \\import "std/io"
+        \\import "std/os"
+        \\func main() -> !void
+        \\    io::println("second run")
+        \\    io::println(try os::args())
+        \\end
+    );
+    try watcher.expectOutput("watch.out", "second run\n[\"a\", \"b\"]\n", 1);
+    try watcher.expectOutput("watch.err", "[watch] main.dsk changed, restarting", 1);
+
+    try cli.temporary.dir.createDirPath(testing.io, "lib");
+    _ = try cli.write("lib/extra.dsk", "func helper() -> int\n    return 1\nend\n");
+    try watcher.expectOutput("watch.out", "second run\n", 2);
+    try watcher.stop();
+}
+
+test "watch CLI: survives a compile error and runs the program again once it's fixed" {
+    if (!is_posix) return error.SkipZigTest;
+    var cli: Cli = undefined;
+    try cli.init();
+    defer cli.deinit();
+    const program = try cli.write("main.dsk",
+        \\import "std/io"
+        \\func main() -> !void
+        \\    io::println(
+    );
+    var watcher = try Watcher.start(&cli, program, &.{});
+    defer watcher.deinit();
+    try watcher.expectOutput("watch.err", "[watch] exited with code 1, waiting for changes", 1);
+
+    _ = try cli.write("main.dsk",
+        \\import "std/io"
+        \\func main() -> !void
+        \\    io::println("fixed")
+        \\end
+    );
+    try watcher.expectOutput("watch.out", "fixed\n", 1);
+    try watcher.stop();
+}
+
+test "watch CLI: stopping the watcher stops a program that is still running" {
+    if (!is_posix) return error.SkipZigTest;
+    var cli: Cli = undefined;
+    try cli.init();
+    defer cli.deinit();
+    const program = try cli.write("main.dsk",
+        \\import "std/io"
+        \\import "std/task"
+        \\import "std/time"
+        \\func main() -> !void
+        \\    io::println("running")
+        \\    task::sleep(time::seconds(60))
+        \\end
+    );
+    var watcher = try Watcher.start(&cli, program, &.{});
+    defer watcher.deinit();
+    try watcher.expectOutput("watch.out", "running\n", 1);
+    // The folder is unique to this test, so only the watcher and its program match.
+    const running = try std.process.run(cli.arena.allocator(), testing.io, .{ .argv = &.{ "pgrep", "-f", program } });
+    try testing.expectEqual(@as(usize, 2), std.mem.count(u8, running.stdout, "\n"));
+    try watcher.stop();
+    const stopped = try std.process.run(cli.arena.allocator(), testing.io, .{ .argv = &.{ "pgrep", "-f", program } });
+    try expectExit(stopped, 1);
+}
+
+test "watch CLI: --watch without a file prints the usage" {
+    var cli: Cli = undefined;
+    try cli.init();
+    defer cli.deinit();
+    const result = try std.process.run(cli.arena.allocator(), testing.io, .{ .argv = &.{ cli.dusky, "--watch" } });
+    try expectExit(result, 1);
+    try testing.expect(std.mem.indexOf(u8, result.stderr, "dusky --watch <file.dsk> [args...]") != null);
+}

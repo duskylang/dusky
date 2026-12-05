@@ -102,9 +102,16 @@ pub struct Headers
     end
 end
 
+pub enum Version
+    Http1_0
+    Http1_1
+    Http2
+end
+
 pub struct Response
     status: int
     reason: string
+    version: Version = Version.Http1_1
     headers: Headers
     body: buffer
     url: string
@@ -147,26 +154,40 @@ end
 pub struct ResponseStream
     status: int
     reason: string
+    version: Version = Version.Http1_1
     headers: Headers
     url: string
     ~stream_id: int
     ~pool_key: string
     ~max_body: int
     ~owner: resource
+    ~is_h2: bool = false
 
     pub func read_bytes(mut self: @, max: int) -> io::IoError!?buffer
+        if self.is_h2 then
+            return try h2_stream_body_bytes(self.stream_id, max, -1)
+        end
         return try stream_body_bytes(self.stream_id, max, -1)
     end
 
     pub func read_line(mut self: @, max: int = -1, timeout: ?time::Duration = null) -> io::IoError!?string
+        if self.is_h2 then
+            return try h2_stream_body_line(self.stream_id, self.read_limit(max), timeout_ms(timeout))
+        end
         return try stream_body_line(self.stream_id, self.read_limit(max), timeout_ms(timeout))
     end
 
     pub func read_all(mut self: @, max_bytes: int = -1, timeout: ?time::Duration = null) -> io::IoError!string
+        if self.is_h2 then
+            return try h2_stream_body_all(self.stream_id, self.read_limit(max_bytes), timeout_ms(timeout))
+        end
         return try stream_body_all(self.stream_id, self.read_limit(max_bytes), timeout_ms(timeout))
     end
 
     pub func read_all_bytes(mut self: @, max_bytes: int = -1, timeout: ?time::Duration = null) -> io::IoError!buffer
+        if self.is_h2 then
+            return try h2_stream_body_all_bytes(self.stream_id, self.read_limit(max_bytes), timeout_ms(timeout))
+        end
         return try stream_body_all_bytes(self.stream_id, self.read_limit(max_bytes), timeout_ms(timeout))
     end
 
@@ -175,6 +196,10 @@ pub struct ResponseStream
     end
 
     pub func set_read_timeout(self: @, timeout: ?time::Duration) -> void
+        if self.is_h2 then
+            h2_stream_set_read_timeout(self.stream_id, timeout_ms(timeout))
+            return
+        end
         stream_set_read_timeout(self.stream_id, timeout_ms(timeout))
     end
 
@@ -184,6 +209,11 @@ pub struct ResponseStream
         end
         let stream_id = self.stream_id
         self.stream_id = -1
+        if self.is_h2 then
+            h2_stream_close(stream_id)
+            release(self.owner)
+            return
+        end
         pool_put(self.pool_key, stream_id)
         release(self.owner)
     end
@@ -308,6 +338,7 @@ pub struct BodyWriter
     ~used: int
     ~compressor: compression::Compressor
     ~is_compressing: bool
+    ~is_h2: bool = false
 
     pub func write(mut self: @, text: string) -> io::IoError!void
         let size = str::len(text)
@@ -397,6 +428,10 @@ pub struct BodyWriter
         if buffer::len(data) == 0 then
             return
         end
+        if self.is_h2 then
+            try h2_stream_write_bytes(self.stream_id, data, false)
+            return
+        end
         if !self.is_chunked then
             try stream_write_bytes(self.stream_id, data)
             return
@@ -424,6 +459,7 @@ pub struct Request
     target: string
     path: string
     query: ?string
+    version: Version = Version.Http1_1
     headers: Headers
     remote_address: net::Address
     ~stream_id: int
@@ -580,7 +616,7 @@ extern func h2_stream_body_bytes(h2_stream_id: int, max: int, timeout_ms: int) -
 extern func h2_stream_body_line(h2_stream_id: int, max: int, timeout_ms: int) -> io::IoError!?string
 extern func h2_stream_body_all(h2_stream_id: int, max_bytes: int, timeout_ms: int) -> io::IoError!string
 extern func h2_stream_body_all_bytes(h2_stream_id: int, max_bytes: int, timeout_ms: int) -> io::IoError!buffer
-extern func h2_stream_decode_body(h2_stream_id: int, format: int) -> void
+extern func h2_stream_decode_body(h2_stream_id: int, format: compression::Format) -> void
 extern func h2_stream_set_read_timeout(h2_stream_id: int, timeout_ms: int) -> void
 extern func h2_stream_body_too_large(h2_stream_id: int) -> bool
 extern func h2_stream_close(h2_stream_id: int) -> void
@@ -623,6 +659,8 @@ struct Exchange
     reads_body: bool
     proxy: ?Proxy
     max_connections_per_host: int = -1
+    http2: bool = true
+    h2c: bool = false
 end
 
 struct Proxy
@@ -639,6 +677,7 @@ struct Opened
     response: Response
     stream_id: int
     pool_key: string
+    is_h2: bool = false
 end
 
 pub struct Client
@@ -651,23 +690,30 @@ pub struct Client
     verify: bool = true
     proxy: ?string = null
     max_connections_per_host: int = -1
+    http2: bool = true
+    h2c: bool = false
 
     pub func request(self: @, url: string, method: string = "GET", headers: map[string, string] = {}, body: ?Body = null, query: map[string, string] = {}, timeout: ?time::Duration = null, max_redirects: ?int = null, max_body: ?int = null, ca: ?string = null, verify: ?bool = null) -> HttpError!Response
         let redirects = max_redirects orelse self.max_redirects
-        let exchange = Exchange(method = method, headers = merged_headers(self.headers, headers), body = body, max_body = max_body orelse self.max_body, timeout_ms = timeout_ms(timeout orelse self.timeout), started_ns = time::monotonic_ns(), ca = ca orelse self.ca, verify = verify orelse self.verify, follows_redirects = redirects > 0, reads_body = true, proxy = try proxy_of(self.proxy), max_connections_per_host = self.max_connections_per_host)
+        let exchange = Exchange(method = method, headers = merged_headers(self.headers, headers), body = body, max_body = max_body orelse self.max_body, timeout_ms = timeout_ms(timeout orelse self.timeout), started_ns = time::monotonic_ns(), ca = ca orelse self.ca, verify = verify orelse self.verify, follows_redirects = redirects > 0, reads_body = true, proxy = try proxy_of(self.proxy), max_connections_per_host = self.max_connections_per_host, http2 = self.http2, h2c = self.h2c)
         let opened = try start(joined_url(self.base_url, url), query, exchange, redirects)
         return opened.response
     end
 
     pub func open(self: @, url: string, method: string = "GET", headers: map[string, string] = {}, body: ?Body = null, query: map[string, string] = {}, timeout: ?time::Duration = null, max_redirects: ?int = null, max_body: ?int = null, ca: ?string = null, verify: ?bool = null) -> HttpError!ResponseStream
         let redirects = max_redirects orelse self.max_redirects
-        let exchange = Exchange(method = method, headers = merged_headers(self.headers, headers), body = body, max_body = 0, timeout_ms = timeout_ms(timeout orelse self.timeout), started_ns = time::monotonic_ns(), ca = ca orelse self.ca, verify = verify orelse self.verify, follows_redirects = redirects > 0, reads_body = false, proxy = try proxy_of(self.proxy), max_connections_per_host = self.max_connections_per_host)
+        let exchange = Exchange(method = method, headers = merged_headers(self.headers, headers), body = body, max_body = 0, timeout_ms = timeout_ms(timeout orelse self.timeout), started_ns = time::monotonic_ns(), ca = ca orelse self.ca, verify = verify orelse self.verify, follows_redirects = redirects > 0, reads_body = false, proxy = try proxy_of(self.proxy), max_connections_per_host = self.max_connections_per_host, http2 = self.http2, h2c = self.h2c)
         let opened = try start(joined_url(self.base_url, url), query, exchange, redirects)
         let response = opened.response
         if body_format(response.status, response.headers, exchange): format then
-            stream_decode_body(opened.stream_id, format)
+            if opened.is_h2 then
+                h2_stream_decode_body(opened.stream_id, format)
+            else
+                stream_decode_body(opened.stream_id, format)
+            end
         end
-        return ResponseStream(status = response.status, reason = response.reason, headers = response.headers, url = response.url, stream_id = opened.stream_id, pool_key = opened.pool_key, max_body = max_body orelse self.max_body, owner = own(0, opened.stream_id))
+        let resource_kind = if opened.is_h2 then 9 else 0 end
+        return ResponseStream(status = response.status, reason = response.reason, version = response.version, headers = response.headers, url = response.url, stream_id = opened.stream_id, pool_key = opened.pool_key, max_body = max_body orelse self.max_body, owner = own(resource_kind, opened.stream_id), is_h2 = opened.is_h2)
     end
 end
 
@@ -813,7 +859,7 @@ end
 func with_authorization(exchange: Exchange, credentials: string) -> Exchange
     let mut headers = copy(exchange.headers)
     headers["Authorization"] = credentials
-    return Exchange(method = exchange.method, headers = headers, body = exchange.body, max_body = exchange.max_body, timeout_ms = exchange.timeout_ms, started_ns = exchange.started_ns, ca = exchange.ca, verify = exchange.verify, follows_redirects = exchange.follows_redirects, reads_body = exchange.reads_body, proxy = exchange.proxy, max_connections_per_host = exchange.max_connections_per_host)
+    return Exchange(method = exchange.method, headers = headers, body = exchange.body, max_body = exchange.max_body, timeout_ms = exchange.timeout_ms, started_ns = exchange.started_ns, ca = exchange.ca, verify = exchange.verify, follows_redirects = exchange.follows_redirects, reads_body = exchange.reads_body, proxy = exchange.proxy, max_connections_per_host = exchange.max_connections_per_host, http2 = exchange.http2, h2c = exchange.h2c)
 end
 
 func follow(target: url::Url, exchange: Exchange, redirects_left: int) -> HttpError!Opened
@@ -864,9 +910,9 @@ func redirected(exchange: Exchange, status: int, is_same_origin: bool) -> Exchan
     end
     let headers = without_headers(exchange.headers, dropped)
     if becomes_get then
-        return Exchange(method = "GET", headers = headers, body = null, max_body = exchange.max_body, timeout_ms = exchange.timeout_ms, started_ns = exchange.started_ns, ca = exchange.ca, verify = exchange.verify, follows_redirects = true, reads_body = exchange.reads_body, proxy = exchange.proxy, max_connections_per_host = exchange.max_connections_per_host)
+        return Exchange(method = "GET", headers = headers, body = null, max_body = exchange.max_body, timeout_ms = exchange.timeout_ms, started_ns = exchange.started_ns, ca = exchange.ca, verify = exchange.verify, follows_redirects = true, reads_body = exchange.reads_body, proxy = exchange.proxy, max_connections_per_host = exchange.max_connections_per_host, http2 = exchange.http2, h2c = exchange.h2c)
     end
-    return Exchange(method = exchange.method, headers = headers, body = exchange.body, max_body = exchange.max_body, timeout_ms = exchange.timeout_ms, started_ns = exchange.started_ns, ca = exchange.ca, verify = exchange.verify, follows_redirects = true, reads_body = exchange.reads_body, proxy = exchange.proxy, max_connections_per_host = exchange.max_connections_per_host)
+    return Exchange(method = exchange.method, headers = headers, body = exchange.body, max_body = exchange.max_body, timeout_ms = exchange.timeout_ms, started_ns = exchange.started_ns, ca = exchange.ca, verify = exchange.verify, follows_redirects = true, reads_body = exchange.reads_body, proxy = exchange.proxy, max_connections_per_host = exchange.max_connections_per_host, http2 = exchange.http2, h2c = exchange.h2c)
 end
 
 func without_headers(headers: map[string, string], dropped: []string) -> map[string, string]
@@ -916,23 +962,205 @@ end
 func send(target: url::Url, exchange: Exchange) -> HttpError!Opened
     let key = pool_key_of(target, exchange)
     let host = "${target.scheme}://${target.host}:${port_of(target)}"
+    let uses_h2c = target.scheme == "http" and exchange.h2c and proxy_for(target, exchange) == null
+    let wants_h2 = (target.scheme == "https" and exchange.http2) or uses_h2c
     for true do
-        try host_slot_take(host, exchange.max_connections_per_host, remaining_ms(exchange))
-        let reused = pool_take(key)
-        if reused >= 0 then
-            stream_hold_host_slot(reused, host)
-            let answered = try exchange_on_reused(reused, target, exchange, key)
-            if answered: opened then
-                return opened
+        if wants_h2 then
+            let pooled_h2 = h2_pool_take(key)
+            if pooled_h2 >= 0 then
+                let answered = try exchange_on_h2(pooled_h2, target, exchange, key, true)
+                if answered: opened then
+                    return opened
+                end
+                continue
             end
-            continue
+        end
+        try host_slot_take(host, exchange.max_connections_per_host, remaining_ms(exchange))
+        if !uses_h2c then
+            let reused = pool_take(key)
+            if reused >= 0 then
+                stream_hold_host_slot(reused, host)
+                let answered = try exchange_on_reused(reused, target, exchange, key)
+                if answered: opened then
+                    return opened
+                end
+                continue
+            end
         end
         let stream_id = open_connection(target, exchange) catch e then
             host_slot_release(host)
             return e
         end
         stream_hold_host_slot(stream_id, host)
+        let negotiated_h2 = (target.scheme == "https" and exchange.http2 and (stream_alpn_protocol(stream_id) orelse "") == "h2") or uses_h2c
+        if negotiated_h2 then
+            let session_id = h2_client_promote(stream_id, key) catch e then
+                stream_close(stream_id)
+                return e
+            end
+            let answered = try exchange_on_h2(session_id, target, exchange, key, false)
+            if answered: opened then
+                return opened
+            end
+            return HttpError.ConnectionReset
+        end
         return try exchange_on(stream_id, target, exchange, key)
+    end
+end
+
+func exchange_on_h2(session_id: int, target: url::Url, exchange: Exchange, key: string, can_retry_refused: bool) -> HttpError!?Opened
+    let mut names: []string = []
+    let mut values: []string = []
+    build_h2_request_headers(target, exchange, names, values)
+    let has_body = exchange.body != null
+    let h2_stream_id = h2_submit_request(session_id, names, values, has_body) catch e then
+        if can_retry_refused and !has_stream_body(exchange) then
+            return null
+        end
+        return e
+    end
+    if exchange.body: body then
+        send_h2_body(h2_stream_id, body) catch e then
+            let was_refused = h2_stream_was_refused(h2_stream_id)
+            h2_stream_close(h2_stream_id)
+            if can_retry_refused and was_refused and !has_stream_body(exchange) then
+                return null
+            end
+            return e
+        end
+    end
+    h2_await_response_head(h2_stream_id, remaining_ms(exchange)) catch e then
+        let was_refused = h2_stream_was_refused(h2_stream_id)
+        h2_stream_close(h2_stream_id)
+        if can_retry_refused and was_refused and !has_stream_body(exchange) then
+            return null
+        end
+        return e
+    end
+    let status = h2_response_status(h2_stream_id)
+    let headers = h2_headers_of(h2_stream_headers(h2_stream_id))
+    if is_followed(status, headers, exchange) then
+        h2_stream_close(h2_stream_id)
+        let response = Response(status = status, reason = "", version = Version.Http2, headers = headers, body = buffer::from_string(""), url = target.to_string())
+        return Opened(response = response, stream_id = -1, pool_key = key, is_h2 = true)
+    end
+    if exchange.reads_body then
+        let skips_body = exchange.method == "HEAD" or status < 200 or status == 204 or status == 304
+        let body = if skips_body then buffer::from_string("") else h2_stream_read_whole_body(h2_stream_id, exchange.max_body, remaining_ms(exchange)) catch e then
+            h2_stream_close(h2_stream_id)
+            return e
+        end end
+        h2_stream_release(h2_stream_id)
+        let format = if skips_body then null else body_format(status, headers, exchange) end
+        let plain = if format: encoding then try decoded(body, encoding, exchange.max_body) else body end
+        let response = Response(status = status, reason = "", version = Version.Http2, headers = headers, body = plain, url = target.to_string())
+        return Opened(response = response, stream_id = -1, pool_key = key, is_h2 = true)
+    end
+    let response = Response(status = status, reason = "", version = Version.Http2, headers = headers, body = buffer::from_string(""), url = target.to_string())
+    return Opened(response = response, stream_id = h2_stream_id, pool_key = key, is_h2 = true)
+end
+
+func build_h2_request_headers(target: url::Url, exchange: Exchange, mut names: []string, mut values: []string) -> void
+    let mut authority = host_header(target)
+    for exchange.headers: value, name do
+        if str::lower(name) == "host" then
+            authority = value
+            break
+        end
+    end
+    let raw_path = if target.query: query then "${target.path}?$query" else target.path end
+    let path = if raw_path == "" then "/" else raw_path end
+    append(names, ":method")
+    append(values, exchange.method)
+    append(names, ":scheme")
+    append(values, target.scheme)
+    append(names, ":authority")
+    append(values, authority)
+    append(names, ":path")
+    append(values, path)
+    let mut given: map[string, bool] = {}
+    for exchange.headers: value, name do
+        let lowered = str::lower(name)
+        if is_h2_forbidden_header(lowered) then
+            continue
+        end
+        if lowered == "te" and str::lower(str::trim(value)) != "trailers" then
+            continue
+        end
+        if lowered == "content-length" or lowered == "host" or lowered == "proxy-authorization" then
+            continue
+        end
+        given[lowered] = true
+        append(names, lowered)
+        append(values, value)
+    end
+    if !map::has(given, "user-agent") then
+        append(names, "user-agent")
+        append(values, user_agent())
+    end
+    if asks_for_encoding(exchange) then
+        append(names, "accept-encoding")
+        append(values, "gzip, deflate")
+    end
+    let length = body_length(exchange)
+    if length >= 0 then
+        append(names, "content-length")
+        append(values, "$length")
+    end
+end
+
+func is_h2_forbidden_header(lowered: string) -> bool
+    return lowered == "connection" or lowered == "keep-alive" or lowered == "proxy-connection" or lowered == "transfer-encoding" or lowered == "upgrade"
+end
+
+func h2_headers_of(parts: []string) -> Headers
+    let mut items: []Header = []
+    let mut lowered: []string = []
+    let mut index = 0
+    for index + 1 < len(parts) do
+        let name = parts[index]
+        append(items, Header(name = name, value = parts[index + 1]))
+        append(lowered, str::lower(name))
+        index = index + 2
+    end
+    return Headers(items = items, lowered = lowered)
+end
+
+func send_h2_body(h2_stream_id: int, body: Body) -> HttpError!void
+    when body
+        text: text then
+            h2_stream_write(h2_stream_id, text, true) catch e then
+                return from_io(e)
+            end
+        end
+        bytes: data then
+            h2_stream_write_bytes(h2_stream_id, data, true) catch e then
+                return from_io(e)
+            end
+        end
+        stream: streamed then
+            try send_h2_body_stream(h2_stream_id, streamed.write, streamed.length)
+        end
+    end
+end
+
+func send_h2_body_stream(h2_stream_id: int, write: func(mut BodyWriter) -> io::IoError!void, length: int) -> HttpError!void
+    let mut pending = buffer::new(BODY_WRITER_SIZE) catch e then
+        return HttpError.Other
+    end
+    let mut compressor = compression::Compressor(compression::Format.Gzip)
+    let mut writer = BodyWriter(stream_id = h2_stream_id, server_id = -1, is_chunked = false, is_discarding = false, remaining = length, pending = pending, used = 0, compressor = compressor, is_compressing = false, is_h2 = true)
+    write(writer) catch e then
+        return from_io(e)
+    end
+    writer.finish_body() catch e then
+        return from_io(e)
+    end
+    if length >= 0 and writer.remaining != 0 then
+        return HttpError.Other
+    end
+    h2_stream_write(h2_stream_id, "", true) catch e then
+        return from_io(e)
     end
 end
 
@@ -1010,7 +1238,8 @@ func open_connection(target: url::Url, exchange: Exchange) -> HttpError!int
     if !is_tls then
         return stream_id
     end
-    stream_start_tls(stream_id, target.host, exchange.ca, exchange.verify, remaining_ms(exchange), []) catch e then
+    let alpn = if exchange.http2 then ["h2", "http/1.1"] else ["http/1.1"] end
+    stream_start_tls(stream_id, target.host, exchange.ca, exchange.verify, remaining_ms(exchange), alpn) catch e then
         stream_close(stream_id)
         return from_net(e)
     end
@@ -1022,7 +1251,7 @@ func open_through_proxy(target: url::Url, exchange: Exchange, proxy: Proxy) -> H
         return from_net(e)
     end
     if proxy.url.scheme == "https" then
-        stream_start_tls(stream_id, proxy.url.host, exchange.ca, exchange.verify, remaining_ms(exchange), []) catch e then
+        stream_start_tls(stream_id, proxy.url.host, exchange.ca, exchange.verify, remaining_ms(exchange), ["http/1.1"]) catch e then
             stream_close(stream_id)
             return from_net(e)
         end
@@ -1034,7 +1263,8 @@ func open_through_proxy(target: url::Url, exchange: Exchange, proxy: Proxy) -> H
         stream_close(stream_id)
         return e
     end
-    stream_start_tunneled_tls(stream_id, target.host, exchange.ca, exchange.verify, remaining_ms(exchange), []) catch e then
+    let alpn = if exchange.http2 then ["h2", "http/1.1"] else ["http/1.1"] end
+    stream_start_tunneled_tls(stream_id, target.host, exchange.ca, exchange.verify, remaining_ms(exchange), alpn) catch e then
         stream_close(stream_id)
         return from_net(e)
     end
@@ -1094,9 +1324,18 @@ func receive(stream_id: int, target: url::Url, exchange: Exchange) -> HttpError!
         let body = if skips_body then buffer::from_string("") else try stream_read_whole_body(stream_id, exchange.max_body, remaining_ms(exchange)) end
         let format = if skips_body then null else body_format(status, headers, exchange) end
         let plain = if format: encoding then try decoded(body, encoding, exchange.max_body) else body end
-        return Response(status = status, reason = parts[1], headers = headers, body = plain, url = target.to_string())
+        let response_version = if is_http_1_0_head(received) then Version.Http1_0 else Version.Http1_1 end
+        return Response(status = status, reason = parts[1], version = response_version, headers = headers, body = plain, url = target.to_string())
     end
     return HttpError.ConnectionReset
+end
+
+func is_http_1_0_head(received: buffer) -> bool
+    if buffer::len(received) < 8 then
+        return false
+    end
+    let prefix = str::from_bytes(buffer::slice(received, 0, 8) catch return false) catch return false
+    return prefix == "HTTP/1.0"
 end
 
 func should_send_body(stream_id: int, exchange: Exchange) -> HttpError!bool

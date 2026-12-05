@@ -110,6 +110,7 @@ pub struct Response
     url: string
     ~stream: ?func(mut BodyWriter) -> io::IoError!void = null
     ~stream_length: int = -1
+    ~upgrade: ?func(net::TcpConn) -> void = null
 
     pub func text(self: @) -> HttpError!string
         return str::from_bytes(self.body) catch e then
@@ -528,6 +529,7 @@ extern func pool_put(key: string, stream_id: int) -> void
 extern func conn_stream_id(conn: net::TcpConn) -> int
 extern func stream_wait_data(stream_id: int, timeout_ms: int) -> io::IoError!?buffer
 extern func stream_read_request_head(stream_id: int, timeout_ms: int) -> HttpError!?buffer
+extern func stream_detach_http(stream_id: int) -> void
 extern func stream_drain_request_body(stream_id: int, cap: int, timeout_ms: int) -> HttpError!buffer
 extern func parse_request_head(head: buffer) -> HttpError![]string
 extern func http_date() -> string
@@ -1352,6 +1354,10 @@ pub func stream(write: func(mut BodyWriter) -> io::IoError!void, content_type: s
     return response
 end
 
+pub func upgrade(headers: Headers, on_upgrade: func(net::TcpConn) -> void) -> Response
+    return Response(status = 101, reason = "Switching Protocols", headers = headers, body = buffer::from_string(""), url = "", upgrade = on_upgrade)
+end
+
 pub func file(path: string, content_type: string, status: int = 200) -> fs::FsError!Response
     let opened = try open_descriptor(path, fs::Mode.Read, 438, true)
     let size = opened[1]
@@ -1562,15 +1568,15 @@ func serve_request[E: error](server: Server, conn: net::TcpConn, stream_id: int,
         let response = handler(request) catch e then
             let body_failure = request_body_failure(stream_id)
             if body_failure == BODY_TOO_LARGE then
-                return finish(server, request, status(413), report)
+                return finish(server, conn, request, status(413), report)
             end
             if body_failure == BODY_INVALID then
-                return finish(server, request, status(400), report)
+                return finish(server, conn, request, status(400), report)
             end
             report(request, @(handler = e))
-            return finish(server, request, status(500), report)
+            return finish(server, conn, request, status(500), report)
         end
-        return finish(server, request, response, report)
+        return finish(server, conn, request, response, report)
     end
     return false
 end
@@ -1643,7 +1649,21 @@ func request_of(head: buffer, conn: net::TcpConn, stream_id: int, server: Server
     return Request(method = parts[0], target = target, path = path, query = query, headers = headers, remote_address = conn.remote_address(), stream_id = stream_id, keeps_alive = parts[3] == "1", max_body = server.max_body, expects_continue = expects_continue)
 end
 
-func finish[E: error](server: Server, request: Request, response: Response, report: func(Request, Failure[E]) -> void) -> bool
+func finish[E: error](server: Server, conn: net::TcpConn, request: Request, response: Response, report: func(Request, Failure[E]) -> void) -> bool
+    if response.upgrade: on_upgrade then
+        let checked = checked_response(request, response, report)
+        if checked.upgrade == null then
+            return write_response(server, request, checked, report, false) and false
+        end
+        if !write_upgrade_response(request, checked) then
+            return false
+        end
+        stream_detach_http(request.stream_id)
+        stream_set_read_timeout(request.stream_id, -1)
+        stream_set_write_timeout(request.stream_id, -1)
+        on_upgrade(conn)
+        return false
+    end
     let body_state = request_body_state(request.stream_id, request.expects_continue)
     let is_body_done = body_state == BODY_COMPLETE or (body_state == BODY_UNREAD and drain_request(server, request))
     if !is_body_done then
@@ -1652,6 +1672,19 @@ func finish[E: error](server: Server, request: Request, response: Response, repo
     let wants_close = has_connection_token(response.headers, "close")
     let keeps_alive = request.keeps_alive and !wants_close and !server_is_closing(server.server_id)
     return write_response(server, request, checked_response(request, response, report), report, keeps_alive) and keeps_alive
+end
+
+func write_upgrade_response(request: Request, response: Response) -> bool
+    let reason = if response.reason == "" then "Switching Protocols" else response.reason end
+    let mut lines: []string = ["HTTP/1.1 101 $reason"]
+    for response.headers.items: header do
+        append(lines, "${header.name}: ${header.value}")
+    end
+    let head = "${str::join(lines, "\r\n")}\r\n\r\n"
+    stream_write(request.stream_id, head) catch e then
+        return false
+    end
+    return true
 end
 
 func has_connection_token(headers: Headers, token: string) -> bool
@@ -1673,7 +1706,8 @@ func drain_request(server: Server, request: Request) -> bool
 end
 
 func checked_response[E: error](request: Request, response: Response, report: func(Request, Failure[E]) -> void) -> Response
-    let is_valid_status = response.status >= 200 and response.status <= 599
+    let is_valid_upgrade = response.upgrade != null and response.status == 101
+    let is_valid_status = is_valid_upgrade or (response.status >= 200 and response.status <= 599)
     if !is_valid_status then
         report(request, @(invalid_response = "invalid response status '${response.status}'"))
         return status(500)

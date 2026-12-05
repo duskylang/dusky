@@ -116,7 +116,7 @@ pub fn readStream(vm: *VM, stream_id: i64, mode: ReadMode, timeout_ms: i64) anye
                 stream.consume(outcome.consumed);
                 return fail(failure);
             },
-            .http_failure => return fail(IoError.Other),
+            .http_failure, .ws_failure => return fail(IoError.Other),
         }
     }
     const is_stdin = vm.event_loop.console.stdin_stream_id == stream_id;

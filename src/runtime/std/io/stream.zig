@@ -11,6 +11,8 @@ const TlsLayer = @import("../net/tls_layer.zig").TlsLayer;
 const ServerCertificate = @import("../net/tls_layer.zig").ServerCertificate;
 const HttpReader = @import("../http/http_reader.zig").HttpReader;
 const MessageKind = @import("../http/http_reader.zig").MessageKind;
+const WsReader = @import("../ws/ws_reader.zig").WsReader;
+const WsConfig = @import("../ws/ws_reader.zig").WsConfig;
 const stream_read = @import("stream_read.zig");
 const stream_tls = @import("stream_tls.zig");
 const stream_file = @import("stream_file.zig");
@@ -75,6 +77,7 @@ pub const Stream = struct {
     is_reuse_forbidden: bool = false,
     host_key: ?[]u8 = null,
     http_reader: ?*HttpReader = null,
+    ws_reader: ?*WsReader = null,
     id: i64 = 0,
     owns_file: bool = false,
     has_uv_file_ownership: bool = false,
@@ -153,6 +156,9 @@ pub const Stream = struct {
             self.allocator.free(key);
         }
         if (self.http_reader) |reader| {
+            reader.destroy();
+        }
+        if (self.ws_reader) |reader| {
             reader.destroy();
         }
         if (self.pool_key) |key| {
@@ -279,6 +285,7 @@ pub const Stream = struct {
             .http_head => stream_http.headOutcome(self),
             .http_body => |read| stream_http.bodyOutcome(self, read),
             .http_whole_body => |cap| stream_http.wholeBodyOutcome(self, cap),
+            .ws_message => if (self.ws_reader) |reader| reader.messageOutcome(self) else stream_read.wsFailure(.Closed),
         };
     }
 
@@ -377,6 +384,7 @@ pub const Stream = struct {
             .end => .{ .value = v.NULL_VALUE, .kind = .null },
             .failure => |failure| waiter.mode.wakeFailure(failure),
             .http_failure => |failure| stream_read.httpFailureResult(failure),
+            .ws_failure => |failure| stream_read.wsFailureResult(failure),
         };
         self.consume(outcome.consumed);
         self.waiter = null;
@@ -416,6 +424,15 @@ pub const Stream = struct {
         }
         const layer = self.tls_layer orelse return self.sendBytes(task, data);
         return stream_tls.write(self, layer, task, data);
+    }
+
+    pub fn writeFireAndForget(self: *Self, data: []const u8) void {
+        if (data.len == 0 or self.is_closed or self.handle_memory.len == 0) return;
+        if (self.tls_layer) |layer| {
+            stream_tls.writeFireAndForget(self, layer, data);
+            return;
+        }
+        _ = self.sendBytes(null, data) catch {};
     }
 
     pub fn sendBytes(self: *Self, task: ?*TaskState, data: []const u8) !WriteOutcome {
@@ -486,6 +503,18 @@ pub const Stream = struct {
 
     pub fn startHttpMessage(self: *Self, kind: MessageKind) !void {
         return stream_http.startHttpMessage(self, kind);
+    }
+
+    pub fn detachHttp(self: *Self) void {
+        stream_http.detachHttp(self);
+    }
+
+    pub fn attachWs(self: *Self, config: WsConfig) !void {
+        if (self.ws_reader) |reader| {
+            reader.destroy();
+            self.ws_reader = null;
+        }
+        self.ws_reader = try WsReader.create(self.allocator, config);
     }
 
     pub fn isReusable(self: *const Self) bool {

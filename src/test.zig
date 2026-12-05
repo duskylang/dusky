@@ -246,6 +246,10 @@ test "toml: decode, encode, syntax and errors" {
     try runCase("toml-errors.dsk");
 }
 
+test "ws: client and server over ws and wss (framing, protocols, origins, ping/pong, close, compression, limits, concurrency)" {
+    try runCase("ws.dsk");
+}
+
 test "process: captured output, arguments, environment, directory and termination" {
     try runProcessCase("process-run.dsk");
 }
@@ -5742,6 +5746,7 @@ test "builtins: each native error enum matches its error set, names and order" {
     try expectErrorEnumsMatchSets(stdSource("crypto"), @import("runtime/std/crypto/crypto_bindings.zig").error_sets);
     try expectErrorEnumsMatchSets(stdSource("fmt"), @import("runtime/std/fmt/fmt_bindings.zig").error_sets);
     try expectErrorEnumsMatchSets(stdSource("uuid"), @import("runtime/std/uuid/uuid_bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(stdSource("ws"), @import("runtime/std/ws/ws_bindings.zig").error_sets);
 }
 
 fn stdSource(path: []const u8) []const u8 {

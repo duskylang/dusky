@@ -1,0 +1,580 @@
+import "std/array": len
+import "std/buffer"
+import "std/encoding"
+import "std/fs"
+import "std/http"
+import "std/io"
+import "std/net"
+import "std/str"
+import "std/task"
+import "std/time"
+import "std/ws"
+
+func fixture(name: string) -> !string
+    return try fs::read("test/fixtures/tls/$name")
+end
+
+func repeat_text(piece: string, times: int) -> string
+    let mut out = ""
+    let mut i = 0
+    for i < times do
+        out = "$out$piece"
+        i = i + 1
+    end
+    return out
+end
+
+func test_basic_echo_and_protocols() -> !void
+    let server = try http::listen("127.0.0.1", 0, stop_on_signal = false)
+    let port = server.port()
+    let mut saw_client_header = ""
+    let mut server_close_code: ?int = null
+    let mut server_close_reason = ""
+
+    let serving = spawn(func() -> void
+        server.serve(func(req: http::Request) -> http::Response
+            if req.path == "/ws" then
+                saw_client_header = req.headers.get("x-client-token") orelse ""
+                return ws::upgrade(
+                    req,
+                    func(conn: ws::Conn) -> void
+                        for true do
+                            let msg = conn.recv() catch e then
+                                if e == ws::WsError.Closed then
+                                    server_close_code = conn.close_code()
+                                    server_close_reason = conn.close_reason()
+                                end
+                                break
+                            end
+                            when msg
+                                text: t then
+                                    conn.send_text("echo:$t") catch break
+                                end
+                                binary: b then
+                                    conn.send_bytes(b) catch break
+                                end
+                            end
+                        end
+                    end,
+                    protocols = ["json", "chat"],
+                    headers = {"X-Server-Tag": "dusky-ws"},
+                    compression = ws::Compression.Disabled
+                )
+            end
+            return http::status(404)
+        end)
+    end)
+
+    let conn = try ws::connect(
+        "ws://127.0.0.1:$port/ws",
+        headers = {"X-Client-Token": "secret-42"},
+        protocols = ["chat", "other"],
+        compression = ws::Compression.Disabled
+    )
+    assert(conn.protocol() == "chat")
+    assert(!conn.is_compressed())
+    assert((conn.headers().get("x-server-tag") orelse "") == "dusky-ws")
+    assert(saw_client_header == "secret-42")
+
+    try conn.send_text("hello")
+    let r1 = try conn.recv()
+    when r1
+        text: t then assert(t == "echo:hello") end
+        binary: _ then assert(false) end
+    end
+
+    try conn.send_text("")
+    let r_empty = try conn.recv()
+    when r_empty
+        text: t then assert(t == "echo:") end
+        binary: _ then assert(false) end
+    end
+
+    let mut raw = buffer::new(256) catch return
+    let mut i = 0
+    for i < 256 do
+        raw[i] = to_byte(i) catch return
+        i = i + 1
+    end
+    try conn.send_bytes(raw)
+    let r2 = try conn.recv()
+    when r2
+        text: _ then assert(false) end
+        binary: b then
+            assert(buffer::len(b) == 256)
+            assert(b[0] == 0)
+            assert(b[255] == 255)
+        end
+    end
+
+    let big = repeat_text("abcdefghij", 10000)
+    try conn.send_text(big)
+    let r3 = try conn.recv()
+    when r3
+        text: t then assert(t == "echo:$big") end
+        binary: _ then assert(false) end
+    end
+
+    try conn.ping(buffer::from_string("hi"))
+    try conn.send_text("after-ping")
+    let r4 = try conn.recv()
+    when r4
+        text: t then assert(t == "echo:after-ping") end
+        binary: _ then assert(false) end
+    end
+
+    try conn.close(1001, "going away")
+    task::sleep(time::milliseconds(20))
+    assert(server_close_code == 1001)
+    assert(server_close_reason == "going away")
+
+    server.close()
+    await(serving)
+end
+
+func test_origins_and_rejection() -> !void
+    let server = try http::listen("127.0.0.1", 0, stop_on_signal = false)
+    let port = server.port()
+
+    let serving = spawn(func() -> void
+        server.serve(func(req: http::Request) -> http::Response
+            if req.path == "/restricted" then
+                return ws::upgrade(
+                    req,
+                    func(conn: ws::Conn) -> void
+                        conn.send_text("welcome") catch return
+                        conn.close(1000, "done") catch return
+                    end,
+                    origins = ["https://app.example"]
+                )
+            end
+            return http::status(404)
+        end)
+    end)
+
+    let bad = ws::connect("ws://127.0.0.1:$port/restricted", headers = {"Origin": "https://evil.example"}) catch e then
+        assert(e == ws::WsError.UpgradeRejected)
+        let ok_conn = try ws::connect("ws://127.0.0.1:$port/restricted", headers = {"Origin": "https://app.example"})
+        let msg = try ok_conn.recv()
+        when msg
+            text: t then assert(t == "welcome") end
+            binary: _ then assert(false) end
+        end
+        let closed = ok_conn.recv() catch ce then
+            assert(ce == ws::WsError.Closed)
+            assert(ok_conn.close_code() == 1000)
+            assert(ok_conn.close_reason() == "done")
+            ok_conn.close_now()
+            server.close()
+            await(serving)
+            return
+        end
+        assert(false)
+        return
+    end
+    bad.close_now()
+    assert(false)
+end
+
+func test_concurrent_read_write() -> !void
+    let server = try http::listen("127.0.0.1", 0, stop_on_signal = false)
+    let port = server.port()
+
+    let serving = spawn(func() -> void
+        server.serve(func(req: http::Request) -> http::Response
+            return ws::upgrade(req, func(conn: ws::Conn) -> void
+                for true do
+                    let msg = conn.recv() catch break
+                    when msg
+                        text: t then conn.send_text(t) catch break end
+                        binary: b then conn.send_bytes(b) catch break end
+                    end
+                end
+            end)
+        end)
+    end)
+
+    let conn = try ws::connect("ws://127.0.0.1:$port/")
+    let mut received = 0
+    let reader = spawn(func() -> void
+        for received < 20 do
+            let msg = conn.recv() catch break
+            when msg
+                text: _ then received = received + 1 end
+                binary: _ then assert(false) end
+            end
+        end
+    end)
+
+    let w1 = spawn(func() -> void
+        let mut i = 0
+        for i < 10 do
+            conn.send_text("a-$i") catch break
+            i = i + 1
+        end
+    end)
+    let w2 = spawn(func() -> void
+        let mut i = 0
+        for i < 10 do
+            conn.send_text("b-$i") catch break
+            i = i + 1
+        end
+    end)
+
+    await(w1)
+    await(w2)
+    await(reader)
+    assert(received == 20)
+    conn.close() catch e then end
+    server.close()
+    await(serving)
+end
+
+func test_compression_modes() -> !void
+    let server = try http::listen("127.0.0.1", 0, stop_on_signal = false)
+    let port = server.port()
+
+    let serving = spawn(func() -> void
+        server.serve(func(req: http::Request) -> http::Response
+            let mode = when req.path
+                "/no-takeover" then ws::Compression.NoContextTakeover end
+                "/takeover" then ws::Compression.ContextTakeover end
+                else then ws::Compression.Disabled end
+            end
+            return ws::upgrade(
+                req,
+                func(conn: ws::Conn) -> void
+                    for true do
+                        let msg = conn.recv() catch break
+                        when msg
+                            text: t then conn.send_text(t) catch break end
+                            binary: b then conn.send_bytes(b) catch break end
+                        end
+                    end
+                end,
+                compression = mode
+            )
+        end)
+    end)
+
+    let payload = repeat_text("The quick brown fox jumps over the lazy dog. ", 100)
+
+    let c1 = try ws::connect("ws://127.0.0.1:$port/no-takeover", compression = ws::Compression.NoContextTakeover)
+    assert(c1.is_compressed())
+    try c1.send_text(payload)
+    let m1 = try c1.recv()
+    when m1
+        text: t then assert(t == payload) end
+        binary: _ then assert(false) end
+    end
+    try c1.send_text("tiny")
+    let m1b = try c1.recv()
+    when m1b
+        text: t then assert(t == "tiny") end
+        binary: _ then assert(false) end
+    end
+    c1.close() catch e then end
+
+    let c2 = try ws::connect("ws://127.0.0.1:$port/takeover", compression = ws::Compression.ContextTakeover)
+    assert(c2.is_compressed())
+    let mut k = 0
+    for k < 5 do
+        let p = "$k:$payload"
+        try c2.send_text(p)
+        let m2 = try c2.recv()
+        when m2
+            text: t then assert(t == p) end
+            binary: _ then assert(false) end
+        end
+        k = k + 1
+    end
+    c2.close() catch e then end
+
+    let c3 = try ws::connect("ws://127.0.0.1:$port/plain", compression = ws::Compression.NoContextTakeover)
+    assert(!c3.is_compressed())
+    try c3.send_text(payload)
+    let m3 = try c3.recv()
+    when m3
+        text: t then assert(t == payload) end
+        binary: _ then assert(false) end
+    end
+    c3.close() catch e then end
+
+    server.close()
+    await(serving)
+end
+
+func test_max_message_size_and_timeout() -> !void
+    let server = try http::listen("127.0.0.1", 0, stop_on_signal = false)
+    let port = server.port()
+
+    let serving = spawn(func() -> void
+        server.serve(func(req: http::Request) -> http::Response
+            if req.path == "/big" then
+                return ws::upgrade(req, func(conn: ws::Conn) -> void
+                    let huge = repeat_text("A", 4096)
+                    conn.send_text(huge) catch return
+                    conn.recv() catch return
+                end)
+            end
+            return ws::upgrade(req, func(conn: ws::Conn) -> void
+                task::sleep(time::milliseconds(200))
+                conn.close() catch return
+            end)
+        end)
+    end)
+
+    let c1 = try ws::connect("ws://127.0.0.1:$port/big", max_message_size = 1024)
+    let mut hit_too_large = false
+    c1.recv() catch e then
+        hit_too_large = e == ws::WsError.MessageTooLarge
+    end
+    assert(hit_too_large)
+    c1.close_now()
+
+    let c2 = try ws::connect("ws://127.0.0.1:$port/slow")
+    let mut hit_timeout = false
+    c2.recv(timeout = time::milliseconds(30)) catch e then
+        hit_timeout = e == ws::WsError.TimedOut
+    end
+    assert(hit_timeout)
+    c2.close_now()
+
+    server.close()
+    await(serving)
+end
+
+func test_fragmentation_and_interleaved_ping() -> !void
+    let server = try http::listen("127.0.0.1", 0, stop_on_signal = false)
+    let port = server.port()
+
+    let serving = spawn(func() -> void
+        server.serve(func(req: http::Request) -> http::Response
+            return ws::upgrade(
+                req,
+                func(conn: ws::Conn) -> void
+                    let msg = conn.recv() catch return
+                    when msg
+                        text: t then conn.send_text("got:$t") catch return end
+                        binary: _ then end
+                    end
+                    conn.close(1000, "ok") catch return
+                end,
+                compression = ws::Compression.Disabled
+            )
+        end)
+    end)
+
+    let raw = try net::tcp_connect("127.0.0.1", port)
+    try raw.write("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+    for true do
+        let line = try raw.read_line()
+        if line == null or line == "" then
+            break
+        end
+    end
+
+    let mut frames = buffer::new(26) catch return
+    frames[0] = try to_byte(0x01)
+    frames[1] = try to_byte(0x83)
+    frames[2] = try to_byte(0)
+    frames[3] = try to_byte(0)
+    frames[4] = try to_byte(0)
+    frames[5] = try to_byte(0)
+    frames[6] = 'h'
+    frames[7] = 'e'
+    frames[8] = 'l'
+
+    frames[9] = try to_byte(0x89)
+    frames[10] = try to_byte(0x82)
+    frames[11] = try to_byte(0)
+    frames[12] = try to_byte(0)
+    frames[13] = try to_byte(0)
+    frames[14] = try to_byte(0)
+    frames[15] = 'o'
+    frames[16] = 'k'
+
+    frames[17] = try to_byte(0x80)
+    frames[18] = try to_byte(0x82)
+    frames[19] = try to_byte(0)
+    frames[20] = try to_byte(0)
+    frames[21] = try to_byte(0)
+    frames[22] = try to_byte(0)
+    frames[23] = 'l'
+    frames[24] = 'o'
+    let packet = buffer::slice(frames, 0, 25) catch return
+    try raw.write_bytes(packet)
+
+    let pong = (try raw.read_exact(4)) orelse return
+    assert(pong[0] == 0x8A)
+    assert(pong[1] == 2)
+    assert(pong[2] == 'o')
+    assert(pong[3] == 'k')
+
+    let reply = (try raw.read_exact(11)) orelse return
+    assert(reply[0] == 0x81)
+    assert(reply[1] == 9)
+    let text = try str::from_bytes(try buffer::slice(reply, 2, 11))
+    assert(text == "got:hello")
+
+    raw.close()
+    server.close()
+    await(serving)
+end
+
+func test_wss_tls() -> !void
+    let cert = try net::certificate(try fixture("server.pem"), try fixture("server.key"))
+    let ca = try fixture("ca.pem")
+    let server = try http::listen("127.0.0.1", 0, cert = cert, stop_on_signal = false)
+    let port = server.port()
+
+    let serving = spawn(func() -> void
+        server.serve(func(req: http::Request) -> http::Response
+            return ws::upgrade(req, func(conn: ws::Conn) -> void
+                let msg = conn.recv() catch return
+                when msg
+                    text: t then conn.send_text("tls:$t") catch return end
+                    binary: _ then end
+                end
+                conn.close(1000, "tls-bye") catch return
+            end)
+        end)
+    end)
+
+    let mut rejected = false
+    ws::connect("wss://127.0.0.1:$port/") catch e then
+        rejected = e == ws::WsError.UntrustedCertificate
+    end
+    assert(rejected)
+
+    let conn = try ws::connect("wss://127.0.0.1:$port/", ca = ca)
+    try conn.send_text("secure")
+    let msg = try conn.recv()
+    when msg
+        text: t then assert(t == "tls:secure") end
+        binary: _ then assert(false) end
+    end
+    let mut was_closed = false
+    conn.recv() catch e then
+        was_closed = e == ws::WsError.Closed
+    end
+    assert(was_closed)
+    assert(conn.close_code() == 1000)
+    assert(conn.close_reason() == "tls-bye")
+    conn.close_now()
+
+    server.close()
+    await(serving)
+end
+
+func test_protocol_violations() -> !void
+    let server = try http::listen("127.0.0.1", 0, stop_on_signal = false)
+    let port = server.port()
+
+    let serving = spawn(func() -> void
+        server.serve(func(req: http::Request) -> http::Response
+            return ws::upgrade(
+                req,
+                func(conn: ws::Conn) -> void
+                    conn.recv() catch return
+                end,
+                compression = ws::Compression.Disabled
+            )
+        end)
+    end)
+
+    let raw1 = try net::tcp_connect("127.0.0.1", port)
+    try raw1.write("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+    for true do
+        let line = try raw1.read_line()
+        if line == null or line == "" then
+            break
+        end
+    end
+    let mut unmasked = buffer::new(4) catch return
+    unmasked[0] = try to_byte(0x81)
+    unmasked[1] = try to_byte(0x02)
+    unmasked[2] = 'h'
+    unmasked[3] = 'i'
+    try raw1.write_bytes(unmasked)
+    let close1 = (try raw1.read_exact(4)) orelse return
+    assert(close1[0] == 0x88)
+    assert(close1[1] == 2)
+    assert(close1[2] == 0x03)
+    assert(close1[3] == 0xEA)
+    raw1.close()
+
+    let raw2 = try net::tcp_connect("127.0.0.1", port)
+    try raw2.write("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+    for true do
+        let line = try raw2.read_line()
+        if line == null or line == "" then
+            break
+        end
+    end
+    let mut bad_utf8 = buffer::new(8) catch return
+    bad_utf8[0] = try to_byte(0x81)
+    bad_utf8[1] = try to_byte(0x82)
+    bad_utf8[2] = try to_byte(0)
+    bad_utf8[3] = try to_byte(0)
+    bad_utf8[4] = try to_byte(0)
+    bad_utf8[5] = try to_byte(0)
+    bad_utf8[6] = try to_byte(0xFF)
+    bad_utf8[7] = try to_byte(0xFE)
+    try raw2.write_bytes(bad_utf8)
+    let close2 = (try raw2.read_exact(4)) orelse return
+    assert(close2[0] == 0x88)
+    assert(close2[1] == 2)
+    assert(close2[2] == 0x03)
+    assert(close2[3] == 0xEF)
+    raw2.close()
+
+    server.close()
+    await(serving)
+end
+
+func test_http_upgrade_pipelined() -> !void
+    let server = try http::listen("127.0.0.1", 0, stop_on_signal = false)
+    let port = server.port()
+
+    let serving = spawn(func() -> void
+        server.serve(func(req: http::Request) -> http::Response
+            let mut h = http::status(200).headers
+            h.set("Upgrade", "echo")
+            h.set("Connection", "Upgrade")
+            return http::upgrade(h, func(conn: net::TcpConn) -> void
+                let data = (conn.read_exact(5) catch return) orelse return
+                conn.write_bytes(data) catch return
+            end)
+        end)
+    end)
+
+    let raw = try net::tcp_connect("127.0.0.1", port)
+    try raw.write("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: echo\r\nConnection: Upgrade\r\n\r\nHELLO")
+    let status_line = (try raw.read_line()) orelse ""
+    assert(str::starts_with(status_line, "HTTP/1.1 101"))
+    for true do
+        let line = try raw.read_line()
+        if line == null or line == "" then
+            break
+        end
+    end
+    let echoed = (try raw.read_exact(5)) orelse return
+    assert((try str::from_bytes(echoed)) == "HELLO")
+    raw.close()
+
+    server.close()
+    await(serving)
+end
+
+func main() -> !void
+    try test_basic_echo_and_protocols()
+    try test_origins_and_rejection()
+    try test_concurrent_read_write()
+    try test_compression_modes()
+    try test_max_message_size_and_timeout()
+    try test_fragmentation_and_interleaved_ping()
+    try test_protocol_violations()
+    try test_http_upgrade_pipelined()
+    try test_wss_tls()
+end

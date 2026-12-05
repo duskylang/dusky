@@ -5,6 +5,8 @@ const WakeResult = @import("../../tasks/scheduler.zig").WakeResult;
 const NetError = @import("../net/tcp.zig").NetError;
 const HttpError = @import("../http/http.zig").HttpError;
 const httpErrorFromIo = @import("../http/http_reader.zig").httpErrorFromIo;
+const WsError = @import("../ws/ws.zig").WsError;
+const wsErrorFromIo = @import("../ws/ws.zig").wsErrorFromIo;
 
 const min_decoded_bytes = 64 * 1024;
 
@@ -33,11 +35,12 @@ pub const ReadMode = union(enum) {
     http_head,
     http_body: BodyRead,
     http_whole_body: usize,
+    ws_message,
 
     pub fn valueKind(self: ReadMode) v.ValueType {
         return switch (self) {
             .line, .all_text => .string,
-            .bytes, .exact, .all_bytes, .any_data, .http_head, .http_whole_body => .buffer,
+            .bytes, .exact, .all_bytes, .any_data, .http_head, .http_whole_body, .ws_message => .buffer,
             .http_body => |read| switch (read) {
                 .line, .all_text => .string,
                 .bytes, .all_bytes => .buffer,
@@ -48,6 +51,7 @@ pub const ReadMode = union(enum) {
     pub fn wakeFailure(self: ReadMode, failure: IoError) WakeResult {
         return switch (self) {
             .http_head, .http_whole_body => httpFailureResult(httpErrorFromIo(failure)),
+            .ws_message => wsFailureResult(wsErrorFromIo(failure)),
             else => failureResult(failure),
         };
     }
@@ -74,6 +78,7 @@ pub const ReadOutcome = struct {
         end,
         failure: IoError,
         http_failure: HttpError,
+        ws_failure: WsError,
     },
     consumed: usize = 0,
 };
@@ -175,6 +180,10 @@ pub fn httpFailure(failure: HttpError) ReadOutcome {
     return .{ .result = .{ .http_failure = failure } };
 }
 
+pub fn wsFailure(failure: WsError) ReadOutcome {
+    return .{ .result = .{ .ws_failure = failure } };
+}
+
 const io_errors_by_name = std.StaticStringMap(IoError).initComptime(.{
     .{ "EPIPE", .BrokenPipe },
     .{ "ECONNRESET", .ConnectionReset },
@@ -198,6 +207,10 @@ pub fn netFailureResult(failure: NetError) WakeResult {
 }
 
 pub fn httpFailureResult(failure: HttpError) WakeResult {
+    return .{ .value = .{ .int64 = @intFromEnum(failure) }, .kind = .int64, .has_failed = true, .error_is_relative = true };
+}
+
+pub fn wsFailureResult(failure: WsError) WakeResult {
     return .{ .value = .{ .int64 = @intFromEnum(failure) }, .kind = .int64, .has_failed = true, .error_is_relative = true };
 }
 

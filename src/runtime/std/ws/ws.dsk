@@ -1,0 +1,669 @@
+import "std/array": append, len
+import "std/buffer"
+import "std/crypto"
+import "std/encoding"
+import "std/http"
+import "std/io"
+import "std/net"
+import "std/random"
+import "std/str"
+import "std/time"
+import "std/url"
+
+pub error WsError
+    InvalidUrl
+    UnsupportedScheme
+    InvalidHandshake
+    UpgradeRejected
+    HostNotFound
+    ConnectionRefused
+    NetworkUnreachable
+    TimedOut
+    HandshakeFailed
+    UntrustedCertificate
+    ExpiredCertificate
+    WrongHostCertificate
+    InvalidCertificate
+    ConnectionReset
+    ProtocolError
+    InvalidUtf8
+    MessageTooLarge
+    Closed
+    Busy
+    Other
+end
+
+pub enum Compression
+    Disabled
+    NoContextTakeover
+    ContextTakeover
+end
+
+pub union Message
+    text: string
+    binary: buffer
+end
+
+pub struct Conn
+    ~conn: net::TcpConn
+    ~stream_id: int
+    ~negotiated_protocol: string
+    ~handshake_headers: http::Headers
+    ~peer_address: net::Address
+    ~compressed: bool
+
+    pub func recv(self: @, timeout: ?time::Duration = null) -> WsError!Message
+        let payload = try ws_read_message(self.stream_id, timeout_ms(timeout))
+        if ws_last_is_text(self.stream_id) then
+            let text = str::from_bytes(payload) catch return WsError.InvalidUtf8
+            return @(text = text)
+        end
+        return @(binary = payload)
+    end
+
+    pub func send_text(self: @, text: string) -> WsError!void
+        ws_send_text(self.stream_id, text) catch e then
+            return from_io(e)
+        end
+    end
+
+    pub func send_bytes(self: @, data: buffer) -> WsError!void
+        ws_send_bytes(self.stream_id, data) catch e then
+            return from_io(e)
+        end
+    end
+
+    pub func ping(self: @, data: ?buffer = null) -> WsError!void
+        let payload = data orelse buffer::from_string("")
+        if buffer::len(payload) > MAX_CONTROL_PAYLOAD then
+            return WsError.ProtocolError
+        end
+        ws_send_ping(self.stream_id, payload) catch e then
+            return from_io(e)
+        end
+    end
+
+    pub func pong(self: @, data: ?buffer = null) -> WsError!void
+        let payload = data orelse buffer::from_string("")
+        if buffer::len(payload) > MAX_CONTROL_PAYLOAD then
+            return WsError.ProtocolError
+        end
+        ws_send_pong(self.stream_id, payload) catch e then
+            return from_io(e)
+        end
+    end
+
+    pub func close(self: @, code: int = 1000, reason: string = "") -> WsError!void
+        if !ws_is_valid_close_code(code) then
+            return WsError.ProtocolError
+        end
+        if str::len(reason) > MAX_CONTROL_PAYLOAD - 2 then
+            return WsError.ProtocolError
+        end
+        ws_send_close(self.stream_id, code, reason) catch e then
+            self.conn.close()
+            return from_io(e)
+        end
+        self.conn.close()
+    end
+
+    pub func close_now(self: @) -> void
+        self.conn.close()
+    end
+
+    pub func protocol(self: @) -> string
+        return self.negotiated_protocol
+    end
+
+    pub func headers(self: @) -> http::Headers
+        return self.handshake_headers
+    end
+
+    pub func remote_address(self: @) -> net::Address
+        return self.peer_address
+    end
+
+    pub func is_compressed(self: @) -> bool
+        return self.compressed
+    end
+
+    pub func close_code(self: @) -> ?int
+        let code = ws_close_code(self.stream_id)
+        if code < 0 then
+            return null
+        end
+        return code
+    end
+
+    pub func close_reason(self: @) -> string
+        return ws_close_reason(self.stream_id)
+    end
+
+    pub func set_read_timeout(self: @, timeout: ?time::Duration) -> void
+        stream_set_read_timeout(self.stream_id, timeout_ms(timeout))
+    end
+
+    pub func set_write_timeout(self: @, timeout: ?time::Duration) -> void
+        stream_set_write_timeout(self.stream_id, timeout_ms(timeout))
+    end
+
+    pub func set_max_message_size(self: @, max: int) -> void
+        ws_set_max_message_size(self.stream_id, max)
+    end
+end
+
+struct DeflateOffer
+    is_enabled: bool = false
+    client_no_context_takeover: bool = false
+    server_no_context_takeover: bool = false
+    client_max_window_bits: int = 15
+    server_max_window_bits: int = 15
+    has_client_window_bits: bool = false
+    has_server_window_bits: bool = false
+end
+
+extern func conn_stream_id(conn: net::TcpConn) -> int
+extern func stream_read_head(stream_id: int, is_head_request: bool, timeout_ms: int) -> http::HttpError!?buffer
+extern func parse_head(head: buffer, is_head_request: bool) -> http::HttpError![]string
+extern func stream_detach_http(stream_id: int) -> void
+extern func is_header_name(text: string) -> bool
+extern func is_header_value(text: string) -> bool
+extern func stream_write(stream_id: int, text: string) -> io::IoError!void
+extern func stream_set_read_timeout(stream_id: int, timeout_ms: int) -> void
+extern func stream_set_write_timeout(stream_id: int, timeout_ms: int) -> void
+extern func stream_close(stream_id: int) -> void
+extern func ws_attach(stream_id: int, is_client: bool, max_message_size: int, is_deflate_enabled: bool, peer_no_context_takeover: bool, own_no_context_takeover: bool, peer_max_window_bits: int, own_max_window_bits: int) -> WsError!void
+extern func ws_read_message(stream_id: int, timeout_ms: int) -> WsError!buffer
+extern func ws_last_is_text(stream_id: int) -> bool
+extern func ws_send_text(stream_id: int, text: string) -> io::IoError!void
+extern func ws_send_bytes(stream_id: int, data: buffer) -> io::IoError!void
+extern func ws_send_ping(stream_id: int, data: buffer) -> io::IoError!void
+extern func ws_send_pong(stream_id: int, data: buffer) -> io::IoError!void
+extern func ws_send_close(stream_id: int, code: int, reason: string) -> io::IoError!void
+extern func ws_close_code(stream_id: int) -> int
+extern func ws_close_reason(stream_id: int) -> string
+extern func ws_set_max_message_size(stream_id: int, max: int) -> void
+extern func ws_is_valid_close_code(code: int) -> bool
+
+let WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+let MAX_CONTROL_PAYLOAD = 125
+
+pub func connect(target: string, headers: ?map[string, string] = null, protocols: ?[]string = null, timeout: ?time::Duration = time::seconds(30), ca: ?string = null, verify: bool = true, max_message_size: int = 1048576, compression: Compression = Compression.NoContextTakeover) -> WsError!Conn
+    let parsed = url::parse(target) catch return WsError.InvalidUrl
+    let scheme = str::lower(parsed.scheme)
+    if scheme != "ws" and scheme != "wss" then
+        return WsError.UnsupportedScheme
+    end
+    if parsed.host == "" then
+        return WsError.InvalidUrl
+    end
+    let is_tls = scheme == "wss"
+    let port = parsed.port orelse (if is_tls then 443 else 80 end)
+    let started_ns = time::monotonic_ns()
+    let total_timeout_ms = timeout_ms(timeout)
+
+    let key_bytes = random::secure_bytes(16) catch return WsError.Other
+    let key = encoding::to_base64(key_bytes)
+    let expected_accept = compute_accept(key)
+
+    let request_text = try build_client_request(parsed, port, is_tls, key, headers, protocols, compression)
+    let conn = try open_connection(parsed.host, port, is_tls, ca, verify, timeout)
+    let stream_id = conn_stream_id(conn)
+
+    let write_wait = remaining_ms(started_ns, total_timeout_ms)
+    if total_timeout_ms >= 0 and write_wait == 0 then
+        conn.close()
+        return WsError.TimedOut
+    end
+    stream_set_write_timeout(stream_id, write_wait)
+    stream_write(stream_id, request_text) catch e then
+        conn.close()
+        return from_io(e)
+    end
+    stream_set_write_timeout(stream_id, -1)
+
+    let read_wait = remaining_ms(started_ns, total_timeout_ms)
+    if total_timeout_ms >= 0 and read_wait == 0 then
+        conn.close()
+        return WsError.TimedOut
+    end
+    let head = stream_read_head(stream_id, false, read_wait) catch e then
+        conn.close()
+        return from_http(e)
+    end
+    if head == null then
+        conn.close()
+        return WsError.ConnectionReset
+    end
+    let received = head orelse return WsError.ConnectionReset
+    let parts = parse_head(received, false) catch e then
+        conn.close()
+        return from_http(e)
+    end
+    stream_detach_http(stream_id)
+
+    let status = str::to_int(parts[0]) catch 0
+    if status != 101 then
+        conn.close()
+        return WsError.UpgradeRejected
+    end
+    let resp_headers = headers_from_parts(parts, 2)
+    if !has_header_token(resp_headers, "upgrade", "websocket") or !has_header_token(resp_headers, "connection", "upgrade") then
+        conn.close()
+        return WsError.InvalidHandshake
+    end
+    let accept_value = str::trim(resp_headers.get("sec-websocket-accept") orelse "")
+    if accept_value != expected_accept then
+        conn.close()
+        return WsError.InvalidHandshake
+    end
+
+    let chosen_protocol = validate_client_protocol(resp_headers, protocols) catch e then
+        conn.close()
+        return e
+    end
+    let deflate = parse_client_deflate_response(resp_headers, compression) catch e then
+        conn.close()
+        return e
+    end
+
+    ws_attach(stream_id, true, max_message_size, deflate.is_enabled, deflate.server_no_context_takeover, deflate.client_no_context_takeover, deflate.server_max_window_bits, deflate.client_max_window_bits) catch e then
+        conn.close()
+        return e
+    end
+
+    return Conn(conn = conn, stream_id = stream_id, negotiated_protocol = chosen_protocol, handshake_headers = resp_headers, peer_address = conn.remote_address(), compressed = deflate.is_enabled)
+end
+
+pub func upgrade(request: http::Request, on_open: func(Conn) -> void, protocols: ?[]string = null, origins: ?[]string = null, headers: ?map[string, string] = null, max_message_size: int = 1048576, compression: Compression = Compression.NoContextTakeover) -> http::Response
+    if request.method != "GET" then
+        return http::status(405)
+    end
+    let is_upgrade = has_header_token(request.headers, "upgrade", "websocket") and has_header_token(request.headers, "connection", "upgrade")
+    if !is_upgrade then
+        return http::status(400)
+    end
+    let version = str::trim(request.headers.get("sec-websocket-version") orelse "")
+    if version != "13" then
+        let mut bad_version = http::status(426)
+        bad_version.headers.set("Sec-WebSocket-Version", "13")
+        return bad_version
+    end
+    let key = str::trim(request.headers.get("sec-websocket-key") orelse "")
+    if !is_valid_ws_key(key) then
+        return http::status(400)
+    end
+    if origins: allowed then
+        let origin = str::trim(request.headers.get("origin") orelse "")
+        if !matches_origin(origin, allowed) then
+            return http::status(403)
+        end
+    end
+
+    let chosen_protocol = select_server_protocol(request.headers, protocols)
+    let deflate = negotiate_server_deflate(request.headers, compression)
+
+    let mut resp_headers = empty_headers()
+    resp_headers.set("Upgrade", "websocket")
+    resp_headers.set("Connection", "Upgrade")
+    resp_headers.set("Sec-WebSocket-Accept", compute_accept(key))
+    if chosen_protocol != "" then
+        resp_headers.set("Sec-WebSocket-Protocol", chosen_protocol)
+    end
+    if deflate.is_enabled then
+        resp_headers.set("Sec-WebSocket-Extensions", format_server_deflate_header(deflate))
+    end
+    if headers: extra then
+        for extra: value, name do
+            let lowered = str::lower(name)
+            let is_reserved = lowered == "upgrade" or lowered == "connection" or lowered == "sec-websocket-accept" or lowered == "sec-websocket-protocol" or lowered == "sec-websocket-extensions"
+            if is_reserved then
+                continue
+            end
+            if !is_header_name(name) or !is_header_value(value) then
+                return http::status(500)
+            end
+            resp_headers.add(name, value)
+        end
+    end
+
+    let captured_headers = resp_headers
+    return http::upgrade(resp_headers, func(conn: net::TcpConn) -> void
+        let stream_id = conn_stream_id(conn)
+        ws_attach(stream_id, false, max_message_size, deflate.is_enabled, deflate.client_no_context_takeover, deflate.server_no_context_takeover, deflate.client_max_window_bits, deflate.server_max_window_bits) catch e then
+            conn.close()
+            return
+        end
+        let ws_conn = Conn(conn = conn, stream_id = stream_id, negotiated_protocol = chosen_protocol, handshake_headers = captured_headers, peer_address = conn.remote_address(), compressed = deflate.is_enabled)
+        on_open(ws_conn)
+        ws_conn.close_now()
+    end)
+end
+
+func open_connection(host: string, port: int, is_tls: bool, ca: ?string, verify: bool, timeout: ?time::Duration) -> WsError!net::TcpConn
+    if is_tls then
+        return net::tls_connect(host, port, timeout = timeout, ca = ca, verify = verify) catch e then
+            return from_net(e)
+        end
+    end
+    return net::tcp_connect(host, port, timeout = timeout) catch e then
+        return from_net(e)
+    end
+end
+
+func build_client_request(parsed: url::Url, port: int, is_tls: bool, key: string, headers: ?map[string, string], protocols: ?[]string, compression: Compression) -> WsError!string
+    let path = if parsed.path == "" then "/" else parsed.path end
+    let target = if parsed.query: q then "$path?$q" else path end
+    let formatted_host = if str::contains(parsed.host, ":") then "[${parsed.host}]" else parsed.host end
+    let is_default_port = (is_tls and port == 443) or (!is_tls and port == 80)
+    let host_header = if is_default_port then formatted_host else "$formatted_host:$port" end
+
+    let mut lines: []string = [
+        "GET $target HTTP/1.1",
+        "Host: $host_header",
+        "Upgrade: websocket",
+        "Connection: Upgrade",
+        "Sec-WebSocket-Key: $key",
+        "Sec-WebSocket-Version: 13"
+    ]
+    if protocols: list then
+        if len(list) > 0 then
+            append(lines, "Sec-WebSocket-Protocol: ${str::join(list, ", ")}")
+        end
+    end
+    if compression == Compression.NoContextTakeover then
+        append(lines, "Sec-WebSocket-Extensions: permessage-deflate; client_no_context_takeover; server_no_context_takeover")
+    elif compression == Compression.ContextTakeover then
+        append(lines, "Sec-WebSocket-Extensions: permessage-deflate; client_max_window_bits")
+    end
+    if headers: extra then
+        for extra: value, name do
+            if !is_header_name(name) or !is_header_value(value) then
+                return WsError.InvalidHandshake
+            end
+            let lowered = str::lower(name)
+            let is_reserved = lowered == "host" or lowered == "upgrade" or lowered == "connection" or lowered == "sec-websocket-key" or lowered == "sec-websocket-version" or lowered == "sec-websocket-protocol" or lowered == "sec-websocket-extensions"
+            if is_reserved then
+                continue
+            end
+            append(lines, "$name: $value")
+        end
+    end
+    return "${str::join(lines, "\r\n")}\r\n\r\n"
+end
+
+func compute_accept(key: string) -> string
+    let digest = crypto::hash("$key$WS_GUID", crypto::Hash.Sha1)
+    return encoding::to_base64(digest)
+end
+
+func is_valid_ws_key(key: string) -> bool
+    if str::len(key) != 24 then
+        return false
+    end
+    let decoded = encoding::from_base64(key) catch return false
+    return buffer::len(decoded) == 16
+end
+
+func has_header_token(headers: http::Headers, name: string, wanted: string) -> bool
+    for headers.get_all(name): value do
+        for str::split(value, ","): entry do
+            if str::lower(str::trim(entry)) == wanted then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+func matches_origin(origin: string, allowed: []string) -> bool
+    if origin == "" then
+        return false
+    end
+    let lowered = str::lower(origin)
+    for allowed: candidate do
+        if candidate == "*" or str::lower(candidate) == lowered then
+            return true
+        end
+    end
+    return false
+end
+
+func validate_client_protocol(headers: http::Headers, offered: ?[]string) -> WsError!string
+    let chosen = str::trim(headers.get("sec-websocket-protocol") orelse "")
+    if chosen == "" then
+        return ""
+    end
+    if offered: list then
+        for list: candidate do
+            if candidate == chosen then
+                return chosen
+            end
+        end
+    end
+    return WsError.InvalidHandshake
+end
+
+func select_server_protocol(headers: http::Headers, supported: ?[]string) -> string
+    let list = supported orelse return ""
+    if len(list) == 0 then
+        return ""
+    end
+    for headers.get_all("sec-websocket-protocol"): header_value do
+        for str::split(header_value, ","): raw do
+            let candidate = str::trim(raw)
+            for list: allowed do
+                if candidate == allowed then
+                    return candidate
+                end
+            end
+        end
+    end
+    return ""
+end
+
+func parse_client_deflate_response(headers: http::Headers, requested: Compression) -> WsError!DeflateOffer
+    let raw_values = headers.get_all("sec-websocket-extensions")
+    if len(raw_values) == 0 then
+        return DeflateOffer()
+    end
+    if requested == Compression.Disabled then
+        return WsError.InvalidHandshake
+    end
+    let joined = str::join(raw_values, ",")
+    let trimmed = str::trim(joined)
+    if trimmed == "" then
+        return DeflateOffer()
+    end
+    let elements = str::split(trimmed, ",")
+    if len(elements) != 1 then
+        return WsError.InvalidHandshake
+    end
+    let offer = parse_deflate_element(elements[0], true) orelse return WsError.InvalidHandshake
+    return offer
+end
+
+func negotiate_server_deflate(headers: http::Headers, mode: Compression) -> DeflateOffer
+    if mode == Compression.Disabled then
+        return DeflateOffer()
+    end
+    for headers.get_all("sec-websocket-extensions"): header_value do
+        for str::split(header_value, ","): element do
+            if parse_deflate_element(element, false): offer then
+                let mut negotiated = copy(offer)
+                if mode == Compression.NoContextTakeover then
+                    negotiated.client_no_context_takeover = true
+                    negotiated.server_no_context_takeover = true
+                end
+                return negotiated
+            end
+        end
+    end
+    return DeflateOffer()
+end
+
+func parse_deflate_element(raw: string, is_response: bool) -> ?DeflateOffer
+    let parts = str::split(raw, ";")
+    if len(parts) == 0 then
+        return null
+    end
+    if str::lower(str::trim(parts[0])) != "permessage-deflate" then
+        return null
+    end
+    let mut offer = DeflateOffer(is_enabled = true)
+    let mut i = 1
+    for i < len(parts) do
+        let param = str::trim(parts[i])
+        i = i + 1
+        if param == "" then
+            continue
+        end
+        let eq = str::find(param, "=") orelse -1
+        let name = if eq >= 0 then str::lower(str::trim(str::slice(param, 0, eq) catch "")) else str::lower(param) end
+        let has_val = eq >= 0
+        let val = if has_val then unquote(str::trim(str::slice(param, eq + 1, str::len(param)) catch "")) else "" end
+
+        if name == "client_no_context_takeover" then
+            if has_val or offer.client_no_context_takeover then
+                return null
+            end
+            offer.client_no_context_takeover = true
+        elif name == "server_no_context_takeover" then
+            if has_val or offer.server_no_context_takeover then
+                return null
+            end
+            offer.server_no_context_takeover = true
+        elif name == "client_max_window_bits" then
+            if offer.has_client_window_bits then
+                return null
+            end
+            offer.has_client_window_bits = true
+            if has_val then
+                let bits = parse_window_bits(val) orelse return null
+                offer.client_max_window_bits = bits
+            elif is_response then
+                return null
+            end
+        elif name == "server_max_window_bits" then
+            if !has_val or offer.has_server_window_bits then
+                return null
+            end
+            let bits = parse_window_bits(val) orelse return null
+            offer.has_server_window_bits = true
+            offer.server_max_window_bits = bits
+        else
+            return null
+        end
+    end
+    return offer
+end
+
+func format_server_deflate_header(offer: DeflateOffer) -> string
+    let mut parts: []string = ["permessage-deflate"]
+    if offer.client_no_context_takeover then
+        append(parts, "client_no_context_takeover")
+    end
+    if offer.server_no_context_takeover then
+        append(parts, "server_no_context_takeover")
+    end
+    if offer.has_client_window_bits and offer.client_max_window_bits < 15 then
+        append(parts, "client_max_window_bits=${offer.client_max_window_bits}")
+    end
+    if offer.has_server_window_bits and offer.server_max_window_bits < 15 then
+        append(parts, "server_max_window_bits=${offer.server_max_window_bits}")
+    end
+    return str::join(parts, "; ")
+end
+
+func parse_window_bits(text: string) -> ?int
+    let bits = str::to_int(text) catch return null
+    if bits < 8 or bits > 15 then
+        return null
+    end
+    return bits
+end
+
+func unquote(text: string) -> string
+    let n = str::len(text)
+    if n >= 2 and str::starts_with(text, "\"") and str::ends_with(text, "\"") then
+        return str::slice(text, 1, n - 1) catch text
+    end
+    return text
+end
+
+func empty_headers() -> http::Headers
+    let r = http::status(200)
+    return r.headers
+end
+
+func headers_from_parts(parts: []string, first: int) -> http::Headers
+    let mut headers = empty_headers()
+    let mut i = first
+    for i + 1 < len(parts) do
+        headers.add(parts[i], parts[i + 1])
+        i = i + 2
+    end
+    return headers
+end
+
+func timeout_ms(duration: ?time::Duration) -> int
+    if duration: d then
+        let ns = d.nanoseconds()
+        if ns <= 0 then
+            return 0
+        end
+        let mut ms = ns // 1000000
+        if ns % 1000000 > 0 then
+            ms = ms + 1
+        end
+        return ms
+    end
+    return -1
+end
+
+func remaining_ms(started_ns: int, limit_ms: int) -> int
+    if limit_ms < 0 then
+        return -1
+    end
+    let elapsed_ms = (time::monotonic_ns() - started_ns) // 1000000
+    let left = limit_ms - elapsed_ms
+    return if left < 0 then 0 else left end
+end
+
+func from_net(failure: net::NetError) -> WsError
+    return when failure
+        net::NetError.HostNotFound then WsError.HostNotFound end
+        net::NetError.ConnectionRefused then WsError.ConnectionRefused end
+        net::NetError.NetworkUnreachable then WsError.NetworkUnreachable end
+        net::NetError.TimedOut then WsError.TimedOut end
+        net::NetError.HandshakeFailed then WsError.HandshakeFailed end
+        net::NetError.UntrustedCertificate then WsError.UntrustedCertificate end
+        net::NetError.ExpiredCertificate then WsError.ExpiredCertificate end
+        net::NetError.WrongHostCertificate then WsError.WrongHostCertificate end
+        net::NetError.InvalidCertificate then WsError.InvalidCertificate end
+        else then WsError.Other end
+    end
+end
+
+func from_io(failure: io::IoError) -> WsError
+    return when failure
+        io::IoError.Closed then WsError.Closed end
+        io::IoError.Busy then WsError.Busy end
+        io::IoError.BrokenPipe, io::IoError.ConnectionReset, io::IoError.UnexpectedEnd then WsError.ConnectionReset end
+        io::IoError.InvalidUtf8 then WsError.InvalidUtf8 end
+        io::IoError.TimedOut then WsError.TimedOut end
+        io::IoError.HandshakeFailed then WsError.HandshakeFailed end
+        io::IoError.TooLarge, io::IoError.LineTooLong then WsError.MessageTooLarge end
+        else then WsError.Other end
+    end
+end
+
+func from_http(failure: http::HttpError) -> WsError
+    return when failure
+        http::HttpError.TimedOut then WsError.TimedOut end
+        http::HttpError.ConnectionReset then WsError.ConnectionReset end
+        http::HttpError.Closed then WsError.Closed end
+        http::HttpError.InvalidResponse, http::HttpError.HeadersTooLarge then WsError.InvalidHandshake end
+        else then WsError.Other end
+    end
+end

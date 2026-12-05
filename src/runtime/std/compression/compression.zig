@@ -19,7 +19,9 @@ pub const max_level = 9;
 pub const CompressionError = enum { InvalidData, TooLarge, InvalidLevel, Finished, Other };
 
 pub extern fn dusky_zip_compressor_new(format: Format, level: c_int) ?*Zip;
+pub extern fn dusky_zip_compressor_new_bits(window_bits: c_int, level: c_int) ?*Zip;
 pub extern fn dusky_zip_decompressor_new(format: Format) ?*Zip;
+pub extern fn dusky_zip_decompressor_new_bits(window_bits: c_int) ?*Zip;
 pub extern fn dusky_zip_free(zip: ?*Zip) void;
 pub extern fn dusky_zip_bound(zip: *Zip, length: usize) usize;
 pub extern fn dusky_zip_restart(zip: *Zip) Status;

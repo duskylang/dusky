@@ -19,6 +19,12 @@ pub fn startHttpMessage(stream: *Stream, kind: MessageKind) !void {
     stream.http_reader = try HttpReader.create(stream.allocator, kind);
 }
 
+pub fn detachHttp(stream: *Stream) void {
+    const reader = stream.http_reader orelse return;
+    reader.destroy();
+    stream.http_reader = null;
+}
+
 pub fn isReusable(stream: *const Stream) bool {
     const reader = stream.http_reader orelse return false;
     const is_idle = stream.waiter == null and !stream.is_closed and !stream.has_ended and stream.failure == null and stream.bufferedBytes().len == 0;

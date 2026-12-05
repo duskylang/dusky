@@ -62,12 +62,37 @@ DuskyZip *dusky_zip_compressor_new(int format, int level) {
     return zip;
 }
 
+DuskyZip *dusky_zip_compressor_new_bits(int window_bits, int level) {
+    DuskyZip *zip = calloc(1, sizeof(DuskyZip));
+    if (zip == NULL) {
+        return NULL;
+    }
+    if (zng_deflateInit2(&zip->stream, level, Z_DEFLATED, window_bits, 8, Z_DEFAULT_STRATEGY) != Z_OK) {
+        free(zip);
+        return NULL;
+    }
+    zip->is_compressor = 1;
+    return zip;
+}
+
 DuskyZip *dusky_zip_decompressor_new(int format) {
     DuskyZip *zip = calloc(1, sizeof(DuskyZip));
     if (zip == NULL) {
         return NULL;
     }
     if (zng_inflateInit2(&zip->stream, window_bits_of(format)) != Z_OK) {
+        free(zip);
+        return NULL;
+    }
+    return zip;
+}
+
+DuskyZip *dusky_zip_decompressor_new_bits(int window_bits) {
+    DuskyZip *zip = calloc(1, sizeof(DuskyZip));
+    if (zip == NULL) {
+        return NULL;
+    }
+    if (zng_inflateInit2(&zip->stream, window_bits) != Z_OK) {
         free(zip);
         return NULL;
     }

@@ -101,6 +101,12 @@ pub fn write(stream: *Stream, layer: *TlsLayer, task: *TaskState, data: []const 
     return sendCipherOutput(stream, task);
 }
 
+pub fn writeFireAndForget(stream: *Stream, layer: *TlsLayer, data: []const u8) void {
+    if (layer.handshake != .done or data.len == 0) return;
+    if (tls.dusky_tls_write(layer.session, data.ptr, data.len) < 0) return;
+    _ = sendCipherOutput(stream, null) catch {};
+}
+
 pub fn close(stream: *Stream) void {
     if (stream.tls_layer) |layer| {
         closeLayer(stream, layer);

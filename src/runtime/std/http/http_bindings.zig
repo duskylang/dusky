@@ -55,6 +55,7 @@ pub const bindings = native.BindingMap.initComptime(.{
     .{ "conn_stream_id", Binding{ .native = &connStreamId } },
     .{ "stream_wait_data", Binding{ .native = &streamWaitData } },
     .{ "stream_read_request_head", Binding{ .native = &streamReadRequestHead } },
+    .{ "stream_detach_http", Binding{ .native = &streamDetachHttp } },
     .{ "stream_drain_request_body", Binding{ .native = &streamDrainRequestBody } },
     .{ "parse_request_head", Binding{ .native = &parseRequestHead } },
     .{ "http_date", Binding{ .native = &httpDate } },
@@ -75,7 +76,7 @@ pub const bindings = native.BindingMap.initComptime(.{
     .{ "invalid_compression_level", Binding{ .native = &invalidCompressionLevel } },
 });
 
-fn streamReadHead(vm: *VM, args: []v.Value) anyerror!NativeResult {
+pub fn streamReadHead(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const stream = vm.event_loop.streamAt(args[0].int64) orelse return fail(HttpError.Closed);
     if (stream.isBusy()) {
         return fail(HttpError.Other);
@@ -84,7 +85,7 @@ fn streamReadHead(vm: *VM, args: []v.Value) anyerror!NativeResult {
     return readHttp(vm, args[0].int64, .http_head, args[2].int64);
 }
 
-fn connStreamId(_: *VM, args: []v.Value) anyerror!NativeResult {
+pub fn connStreamId(_: *VM, args: []v.Value) anyerror!NativeResult {
     const conn = v.HeapValue.getParentPtr(v.Struct, args[0].heap_obj);
     return ok(conn.get(0));
 }
@@ -100,6 +101,13 @@ fn streamReadRequestHead(vm: *VM, args: []v.Value) anyerror!NativeResult {
     }
     stream.startHttpMessage(.request) catch return fail(HttpError.Other);
     return readHttp(vm, args[0].int64, .http_head, args[1].int64);
+}
+
+pub fn streamDetachHttp(vm: *VM, args: []v.Value) anyerror!NativeResult {
+    if (vm.event_loop.streamAt(args[0].int64)) |stream| {
+        stream.detachHttp();
+    }
+    return ok(v.NULL_VALUE);
 }
 
 fn streamDrainRequestBody(vm: *VM, args: []v.Value) anyerror!NativeResult {
@@ -188,6 +196,7 @@ fn readHttp(vm: *VM, stream_id: i64, mode: ReadMode, timeout_ms: i64) anyerror!N
                 return fail(httpErrorFromIo(failure));
             },
             .http_failure => |failure| return fail(failure),
+            .ws_failure => return fail(HttpError.Other),
         }
     }
     const current = vm.running_task.?;
@@ -249,7 +258,7 @@ fn poolPut(vm: *VM, args: []v.Value) anyerror!NativeResult {
     return ok(.{ .null = {} });
 }
 
-fn parseHead(vm: *VM, args: []v.Value) anyerror!NativeResult {
+pub fn parseHead(vm: *VM, args: []v.Value) anyerror!NativeResult {
     var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
@@ -353,11 +362,11 @@ fn isMethod(_: *VM, args: []v.Value) anyerror!NativeResult {
     return ok(.{ .bool = http.isValidMethod(bytesArg(args, 0)) });
 }
 
-fn isHeaderName(_: *VM, args: []v.Value) anyerror!NativeResult {
+pub fn isHeaderName(_: *VM, args: []v.Value) anyerror!NativeResult {
     return ok(.{ .bool = http.isValidHeaderName(bytesArg(args, 0)) });
 }
 
-fn isHeaderValue(_: *VM, args: []v.Value) anyerror!NativeResult {
+pub fn isHeaderValue(_: *VM, args: []v.Value) anyerror!NativeResult {
     return ok(.{ .bool = http.isValidHeaderValue(bytesArg(args, 0)) });
 }
 

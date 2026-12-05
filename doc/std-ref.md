@@ -2391,6 +2391,70 @@ end
 | `Closed` | The connection was already closed. |
 | `Other` | Any other SQLite error (check `Diagnostic.message`). |
 
+## std/ws
+
+`import "std/ws"` provides a WebSocket client (`ws://` and `wss://`) and server upgrades on top of `std/http`, implementing RFC 6455 framing and RFC 7692 `permessage-deflate` compression.
+
+### Client
+
+```nim
+import "std/ws"
+
+let conn = try ws::connect("wss://example.com/ws", protocols = ["chat"])
+try conn.send_text("hello")
+let msg = try conn.recv()
+when msg
+    text: t then io::println(t) end
+    binary: b then io::println("binary: ${buffer::len(b)} bytes") end
+end
+try conn.close(1000, "bye")
+```
+
+- `ws::connect(target, headers = null, protocols = null, timeout = time::seconds(30), ca = null, verify = true, max_message_size = 1048576, compression = Compression.NoContextTakeover) -> WsError!Conn` opens a `ws://` or `wss://` connection, performs the HTTP/1.1 upgrade handshake, validates `Sec-WebSocket-Accept`, subprotocol and extension responses, and returns a `ws::Conn`.
+
+### Server upgrade
+
+Inside an `http::Server` handler, return `ws::upgrade(...)` to accept a WebSocket connection:
+
+```nim
+import "std/http"
+import "std/ws"
+
+server.serve(func(req: http::Request) -> http::Response
+    if req.path == "/ws" then
+        return ws::upgrade(req, func(conn: ws::Conn) -> void
+            for true do
+                let msg = conn.recv() catch break
+                when msg
+                    text: t then conn.send_text(t) catch break end
+                    binary: b then conn.send_bytes(b) catch break end
+                end
+            end
+        end)
+    end
+    return http::status(404)
+end)
+```
+
+- `ws::upgrade(request, on_open, protocols = null, origins = null, headers = null, max_message_size = 1048576, compression = Compression.NoContextTakeover) -> http::Response` validates the upgrade request (returning `405`, `400`, `426`, or `403` when invalid or rejected by `origins`), negotiates subprotocols and `permessage-deflate`, writes `101 Switching Protocols`, and runs `on_open(conn)` inside the connection task. When `origins` is `null`, any `Origin` is accepted; when a list is provided, the request's `Origin` header must match an entry (case-insensitive, or `"*"`).
+- `http::upgrade(headers, on_upgrade)` in `std/http` is the underlying `101 Switching Protocols` response builder that hands the detached `net::TcpConn` (with any pipelined bytes preserved) to `on_upgrade`.
+
+### Connection methods and types
+
+- `Message`: union with `text: string` and `binary: buffer`.
+- `Compression`: `Disabled`, `NoContextTakeover` (default, resets deflate context per message), `ContextTakeover`.
+- `conn.recv(timeout = null) -> WsError!Message`: reads the next complete message (reassembling fragments, inflating compressed messages, validating UTF-8 on text frames, and automatically replying `Pong` to incoming `Ping` frames). Fails with `WsError.Closed` when the peer sends a `Close` frame (echoing a `Close` reply automatically), or `WsError.ConnectionReset` on an abrupt disconnect.
+- `conn.send_text(text) -> WsError!void` / `conn.send_bytes(data) -> WsError!void`: sends a text or binary message (compressing messages of 512 bytes or more when `permessage-deflate` was negotiated). Multiple tasks may send concurrently on the same connection while one task reads.
+- `conn.ping(data = null)` / `conn.pong(data = null)`: sends a Ping or Pong control frame (payload up to 125 bytes).
+- `conn.close(code = 1000, reason = "") -> WsError!void`: sends a Close frame (validating the status code and 123-byte reason limit) and closes the connection.
+- `conn.close_now() -> void`: closes the underlying TCP connection immediately without sending a Close frame.
+- `conn.protocol() -> string`, `conn.headers() -> http::Headers`, `conn.remote_address() -> net::Address`, `conn.is_compressed() -> bool`, `conn.close_code() -> ?int`, `conn.close_reason() -> string`.
+- `conn.set_read_timeout(timeout)`, `conn.set_write_timeout(timeout)`, `conn.set_max_message_size(max)`.
+
+### Errors
+
+`WsError`: `InvalidUrl`, `UnsupportedScheme`, `InvalidHandshake`, `UpgradeRejected`, `HostNotFound`, `ConnectionRefused`, `NetworkUnreachable`, `TimedOut`, `HandshakeFailed`, `UntrustedCertificate`, `ExpiredCertificate`, `WrongHostCertificate`, `InvalidCertificate`, `ConnectionReset`, `ProtocolError`, `InvalidUtf8`, `MessageTooLarge`, `Closed`, `Busy`, `Other`.
+
 ## Shared error sets
 
 Functions that can fail return an error union, handled with `try` or `catch` like any failing call. Error sets from the standard library are written with their module (`str::StringError.OutOfRange`) unless they're imported by name. Each module's section lists its own error set; these are the small ones shared by the collection modules:
@@ -2412,6 +2476,6 @@ These are known gaps in v0.18. Most are planned in the [roadmap](roadmap.md).
 - **Strings**: Positions are byte offsets; only `str::char_count` and `str::char_at` count characters (`char_at` scans from the start), and case changes cover ASCII and Latin-1 letters only. There's no case-insensitive comparison: compare `str::lower(a) == str::lower(b)`.
 - **Building strings in a loop**: `s = str::concat(s, x)` copies the whole string every time. To build a long string, collect the pieces in an array and call `str::join` once.
 - **Network**: TCP and TLS only: no UDP, no half-closing a connection and no socket options other than `reuse_port` on listeners. Only one task at a time can wait in `accept` on a listener. TLS has no client certificates, no choosing a server certificate by host name, and no revocation checks.
-- **HTTP**: HTTP/1.1 only: no HTTP/2 and no WebSocket. The client uses only `http://` and `https://` proxies (no SOCKS, and `HTTP_PROXY` and similar variables aren't read on their own), doesn't store cookies between requests, has no client certificates, and decompresses only gzip and deflate (not `br` or `zstd`). The server has no router (handlers match `req.path` themselves) and compresses only with gzip.
+- **HTTP**: HTTP/1.1 only (no HTTP/2). The client uses only `http://` and `https://` proxies (no SOCKS, and `HTTP_PROXY` and similar variables aren't read on their own), doesn't store cookies between requests, has no client certificates, and decompresses only gzip and deflate (not `br` or `zstd`). The server has no router (handlers match `req.path` themselves) and compresses only with gzip.
 - **Serialization**: map keys must be strings, and schemas have no flattening of nested structs and no unions written without their variant name. Values written through `std/serialization` are read field by field into the type, never into a general tree of values.
 - **SQLite**: `buffer` parameters and `BLOB` columns are not supported yet, and queries load their rows (up to `max_bytes`) rather than streaming a cursor.

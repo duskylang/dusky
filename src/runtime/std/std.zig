@@ -34,6 +34,7 @@ pub const modules = [_]Module{
     .{ .path = "uuid", .source = @embedFile("uuid/uuid.dsk"), .bindings = &@import("uuid/uuid_bindings.zig").bindings },
     .{ .path = "fmt", .source = @embedFile("fmt/fmt.dsk"), .bindings = &@import("fmt/fmt_bindings.zig").bindings },
     .{ .path = "toml", .source = @embedFile("toml/toml.dsk"), .bindings = &@import("toml/toml_bindings.zig").bindings },
+    .{ .path = "ws", .source = @embedFile("ws/ws.dsk"), .bindings = &@import("ws/ws_bindings.zig").bindings },
 };
 
 pub fn find(path: []const u8) ?*const Module {

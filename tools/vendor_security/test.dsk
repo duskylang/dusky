@@ -16,6 +16,7 @@ func main() -> !void
     let manifest = try fs::read("build.zig.zon")
     let pins = try read_pins(manifest)
     assert(map::has(pins, "mbedtls"))
+    assert(pins["pcre2"]?.version == "10.49")
     let mut is_rejected = false
     read_pins(str::replace(manifest, ".libuv =", ".unclassified =")) catch err then
         is_rejected = true

@@ -21,6 +21,42 @@ fn runCaseOutput(src_file: []const u8, expected: []const u8) !void {
     try testing.expectEqualStrings(expected, output.written());
 }
 
+test "pcre2: the vendored library compiles and matches in UTF mode with limits" {
+    const pcre2 = @import("runtime/std/regex/pcre2_api.zig");
+    var error_code: c_int = 0;
+    var error_offset: usize = 0;
+    const pattern = "(?<word>\\w+)-(é+)";
+    const code = pcre2.pcre2_compile_8(pattern, pattern.len, pcre2.utf, &error_code, &error_offset, null) orelse return error.CompileFailed;
+    defer pcre2.pcre2_code_free_8(code);
+
+    var capture_count: u32 = 0;
+    try testing.expectEqual(@as(c_int, 0), pcre2.pcre2_pattern_info_8(code, pcre2.info_capturecount, &capture_count));
+    try testing.expectEqual(@as(u32, 2), capture_count);
+
+    const data = pcre2.pcre2_match_data_create_8(capture_count + 1, null) orelse return error.OutOfMemory;
+    defer pcre2.pcre2_match_data_free_8(data);
+    const subject = "say abc-éé!";
+    try testing.expectEqual(@as(c_int, 3), pcre2.pcre2_match_8(code, subject, subject.len, 0, 0, data, null));
+    const ovector = pcre2.pcre2_get_ovector_pointer_8(data);
+    try testing.expectEqualSlices(usize, &.{ 4, 12, 4, 7, 8, 12 }, ovector[0..6]);
+
+    const bad = "a(b";
+    try testing.expect(pcre2.pcre2_compile_8(bad, bad.len, pcre2.utf, &error_code, &error_offset, null) == null);
+    var message: [128]u8 = undefined;
+    const message_len = pcre2.pcre2_get_error_message_8(error_code, &message, message.len);
+    try testing.expect(message_len > 0);
+    try testing.expectEqualStrings("missing closing parenthesis", message[0..@intCast(message_len)]);
+
+    const slow = pcre2.pcre2_compile_8("(a+)+$", 6, pcre2.utf, &error_code, &error_offset, null) orelse return error.CompileFailed;
+    defer pcre2.pcre2_code_free_8(slow);
+    const context = pcre2.pcre2_match_context_create_8(null) orelse return error.OutOfMemory;
+    defer pcre2.pcre2_match_context_free_8(context);
+    _ = pcre2.pcre2_set_match_limit_8(context, 100_000);
+    const slow_subject = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab";
+    try testing.expectEqual(pcre2.error_matchlimit, pcre2.pcre2_match_8(slow, slow_subject, slow_subject.len, 0, 0, data, context));
+    try testing.expect(pcre2.isUtf8Error(pcre2.pcre2_match_8(code, "\xff", 1, 0, 0, data, null)));
+}
+
 test "vendor security: dependency pins, advisory ranges and issue lifecycle" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();

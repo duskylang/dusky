@@ -28,6 +28,10 @@
             .url = "https://github.com/duskylang/sqlite/archive/refs/tags/v3.54.1-dusk.tar.gz",
             .hash = "sqlite-3.54.1-9go_m6acnQBOTbOcTPMO8aNTC0aI4qBbVEIuAtcHb47C",
         },
+        .pcre2 = .{
+            .url = "https://github.com/duskylang/pcre2/archive/refs/tags/v10.49-dusk.tar.gz",
+            .hash = "pcre2-10.49.0-RRMmYPr5XgD8QhjZkmHiiQcUeBaufe6w_zf4iPwAcA4K",
+        },
     },
     .paths = .{
         "build.zig",

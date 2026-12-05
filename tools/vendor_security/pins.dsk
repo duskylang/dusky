@@ -20,7 +20,8 @@ pub func read_pins(manifest: string) -> !map[string, Library]
         Library("mbedtls", "Mbed-TLS/mbedtls", "mbedtls-", ["trustedfirmware:mbed_tls", "arm:mbed_tls"]),
         Library("llhttp", "nodejs/llhttp", "v", ["llhttp:llhttp"]),
         Library("zlib_ng", "zlib-ng/zlib-ng", "", ["zlib-ng:zlib-ng"]),
-        Library("sqlite", "sqlite/sqlite", "version-", ["sqlite:sqlite"])
+        Library("sqlite", "sqlite/sqlite", "version-", ["sqlite:sqlite"]),
+        Library("pcre2", "PCRE2Project/pcre2", "pcre2-", ["pcre:pcre2"])
     ]
     let mut pins: map[string, Library] = {}
     let section = str::split(manifest, ".dependencies = .{", 2)

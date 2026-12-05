@@ -10,7 +10,8 @@ pub fn build(b: *std.Build) void {
     const timezone_data = b.dependency("timezone_data", .{}).module("timezone_data");
     const zlib_ng = b.dependency("zlib_ng", .{ .target = target, .optimize = optimize }).artifact("z-ng");
     const sqlite = b.dependency("sqlite", .{ .target = target, .optimize = optimize }).artifact("sqlite");
-    const libraries: RuntimeLibraries = .{ .libuv = libuv, .mbedtls = mbedtls, .llhttp = llhttp, .zlib_ng = zlib_ng, .sqlite = sqlite };
+    const pcre2 = b.dependency("pcre2", .{ .target = target, .optimize = optimize, .linkage = std.builtin.LinkMode.static }).artifact("pcre2-8");
+    const libraries: RuntimeLibraries = .{ .libuv = libuv, .mbedtls = mbedtls, .llhttp = llhttp, .zlib_ng = zlib_ng, .sqlite = sqlite, .pcre2 = pcre2 };
 
     const exe = b.addExecutable(.{
         .name = "dusky",
@@ -97,6 +98,7 @@ const RuntimeLibraries = struct {
     llhttp: *std.Build.Step.Compile,
     zlib_ng: *std.Build.Step.Compile,
     sqlite: *std.Build.Step.Compile,
+    pcre2: *std.Build.Step.Compile,
 };
 
 fn linkRuntimeLibraries(b: *std.Build, module: *std.Build.Module, libraries: RuntimeLibraries) void {
@@ -105,6 +107,7 @@ fn linkRuntimeLibraries(b: *std.Build, module: *std.Build.Module, libraries: Run
     module.linkLibrary(libraries.llhttp);
     module.linkLibrary(libraries.zlib_ng);
     module.linkLibrary(libraries.sqlite);
+    module.linkLibrary(libraries.pcre2);
     const flags = &[_][]const u8{ "-std=c99", "-fno-strict-aliasing" };
     module.addCSourceFile(.{ .file = b.path("src/runtime/std/net/tls_glue.c"), .flags = flags });
     module.addCSourceFile(.{ .file = b.path("src/runtime/std/crypto/crypto_glue.c"), .flags = flags });

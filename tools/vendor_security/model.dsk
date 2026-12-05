@@ -34,7 +34,8 @@ end
 pub func is_version(value: string) -> bool
     let parts = str::split(value, ".")
 
-    if array::len(parts) < 3 or array::len(parts) > 4 then
+    # Two parts too: PCRE2 releases are `10.49`.
+    if array::len(parts) < 2 or array::len(parts) > 4 then
         return false
     end
 

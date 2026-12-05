@@ -4,7 +4,7 @@
 
 ### Features
 
-- Watch mode: `dusky --watch <file.dsk> [args...]` runs the program and runs it again whenever a `.dsk` file under the entry file's folder is added, removed or changed (hidden folders and `zig-out` are skipped). A program that's still running is stopped first (`SIGTERM`, then `SIGKILL` after a second), compile errors and failed runs leave the watcher waiting for the next change, and stopping the watcher stops the program too. POSIX only for now
+- Watch mode: `dusky --watch <file.dsk> [args...]` runs the program and runs it again whenever a `.dsk` file under the entry file's folder is added, removed or changed (hidden folders and `zig-out` are skipped). A program that's still running is stopped first (`SIGTERM`, then `SIGKILL` after a second), compile errors and failed runs leave the watcher waiting for the next change, and stopping the watcher stops the program too. Windows is not supported yet
 
 ## v0.18 - Toji
 

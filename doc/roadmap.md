@@ -65,4 +65,5 @@
 - Fuzz testing
 - Channels between tasks, cancelling a task, timeouts
 - Bitwise operators (`&`, `|`, `^`, `~`, `<<`, `>>`)
+- Watch mode on Windows (non-blocking child exit checks, stopping and Ctrl-C handling through Win32 instead of `waitpid`, signals and `sigaction`)
 

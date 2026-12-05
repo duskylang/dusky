@@ -586,9 +586,15 @@ pub const BytesView = extern struct {
     const Self = @This();
 
     obj: HeapValue,
+    /// Same offset as `Bytes.len`, so the VM reads a string or buffer length
+    /// (and bounds-checks an index) without checking whether it is a view.
+    len: usize,
     parent: Value,
     offset: usize,
-    len: usize,
+
+    comptime {
+        std.debug.assert(@offsetOf(Self, "len") == @offsetOf(Bytes, "len"));
+    }
 
     pub fn init(allocator: std.mem.Allocator, parent: *HeapValue, offset: usize, len: usize) !*Self {
         std.debug.assert(parent.kind == .string or parent.kind == .buffer);
@@ -641,6 +647,21 @@ pub inline fn bytesOf(obj: *HeapValue) []const u8 {
 pub inline fn mutableBytesOf(obj: *HeapValue) []u8 {
     if (obj.kind == .bytes_view) return HeapValue.getParentPtr(BytesView, obj).mutableSlice();
     return HeapValue.getParentPtr(Bytes, obj).mutableSlice();
+}
+
+/// Length of a string or buffer value, view or not, without branching:
+/// `BytesView.len` shares its offset with `Bytes.len`.
+pub inline fn bytesLen(obj: *HeapValue) usize {
+    return HeapValue.getParentPtr(Bytes, obj).len;
+}
+
+/// Start of the bytes of a string or buffer value, view or not.
+pub inline fn bytesData(obj: *HeapValue) [*]u8 {
+    if (obj.kind == .bytes_view) {
+        const view = HeapValue.getParentPtr(BytesView, obj);
+        return view.parentBytes().getDataPtr() + view.offset;
+    }
+    return HeapValue.getParentPtr(Bytes, obj).getDataPtr();
 }
 
 /// Whether the object behaves as a string (`.string`) or a buffer (`.buffer`).

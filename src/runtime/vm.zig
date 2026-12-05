@@ -337,9 +337,7 @@ pub const VM = struct {
                 },
 
                 .BYTES_LEN => {
-                    const obj = stack[stack_base + inst.b].heap_obj;
-                    const len = if (obj.kind == .bytes_view) v.HeapValue.getParentPtr(v.BytesView, obj).len else v.HeapValue.getParentPtr(v.Bytes, obj).len;
-                    stack[stack_base + inst.a] = .{ .int64 = @intCast(len) };
+                    stack[stack_base + inst.a] = .{ .int64 = @intCast(v.bytesLen(stack[stack_base + inst.b].heap_obj)) };
                 },
 
                 .STR_EQ => {
@@ -356,32 +354,24 @@ pub const VM = struct {
 
                 .BYTES_GET => {
                     const obj = stack[stack_base + inst.b].heap_obj;
-                    if (obj.kind == .bytes_view) {
-                        stack[stack_base + inst.a] = try viewGet(obj, stack[stack_base + inst.c].int64);
-                        continue;
-                    }
-                    const bytes = v.HeapValue.getParentPtr(v.Bytes, obj);
+                    const len = v.bytesLen(obj);
                     const index = stack[stack_base + inst.c].int64;
-                    const is_out_of_bounds = index < 0 or index >= bytes.len;
+                    const is_out_of_bounds = index < 0 or index >= len;
                     if (is_out_of_bounds) {
-                        return RuntimeErrorReporter.indexOutOfBounds(index, bytes.len);
+                        return RuntimeErrorReporter.indexOutOfBounds(index, len);
                     }
-                    stack[stack_base + inst.a] = .{ .int64 = bytes.getDataPtr()[@intCast(index)] };
+                    stack[stack_base + inst.a] = .{ .int64 = v.bytesData(obj)[@intCast(index)] };
                 },
 
                 .BYTES_SET => {
                     const obj = stack[stack_base + inst.a].heap_obj;
-                    if (obj.kind == .bytes_view) {
-                        try viewSet(obj, stack[stack_base + inst.b].int64, stack[stack_base + inst.c].int64);
-                        continue;
-                    }
-                    const bytes = v.HeapValue.getParentPtr(v.Bytes, obj);
+                    const len = v.bytesLen(obj);
                     const index = stack[stack_base + inst.b].int64;
-                    const is_out_of_bounds = index < 0 or index >= bytes.len;
+                    const is_out_of_bounds = index < 0 or index >= len;
                     if (is_out_of_bounds) {
-                        return RuntimeErrorReporter.indexOutOfBounds(index, bytes.len);
+                        return RuntimeErrorReporter.indexOutOfBounds(index, len);
                     }
-                    bytes.getDataPtr()[@intCast(index)] = @intCast(stack[stack_base + inst.c].int64);
+                    v.bytesData(obj)[@intCast(index)] = @intCast(stack[stack_base + inst.c].int64);
                 },
 
                 .DEEP_COPY => {
@@ -1016,22 +1006,6 @@ pub const VM = struct {
         const is_either_null = left_bits == 0 or right_bits == 0;
         if (is_either_null) return false;
         return std.mem.eql(u8, v.bytesOf(left.heap_obj), v.bytesOf(right.heap_obj));
-    }
-
-    noinline fn viewGet(obj: *v.HeapValue, index: i64) !v.Value {
-        const bytes = v.HeapValue.getParentPtr(v.BytesView, obj).slice();
-        if (index < 0 or index >= bytes.len) {
-            return RuntimeErrorReporter.indexOutOfBounds(index, bytes.len);
-        }
-        return .{ .int64 = bytes[@intCast(index)] };
-    }
-
-    noinline fn viewSet(obj: *v.HeapValue, index: i64, value: i64) !void {
-        const bytes = v.HeapValue.getParentPtr(v.BytesView, obj).mutableSlice();
-        if (index < 0 or index >= bytes.len) {
-            return RuntimeErrorReporter.indexOutOfBounds(index, bytes.len);
-        }
-        bytes[@intCast(index)] = @intCast(value);
     }
 
     fn areArraysEqual(left: v.Value, right: v.Value) bool {

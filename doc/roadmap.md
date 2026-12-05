@@ -28,7 +28,7 @@
 - [x] Module-level globals (`[pub] let [mut] name[: Type] = value`) and mutable/runtime static variables on `struct`, `enum`, and `union` (with private-unless-`pub` static fields, shared generic static slots, and strict no-calls initializers)
 
 ## Version 0.19 - Kageyama
-- Zero-copy views over byte ranges in strings and buffers (`str::view` and `buffer::view`)
+- [x] Zero-copy slices (`str::slice` / `buffer::slice` return views over the original bytes; `copy()` detaches)
 - Bytecode file generation + caching (Each compilation step)
 - std::dusky (compiler front-end expose read-only apis)
 - Code Formatter

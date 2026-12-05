@@ -114,7 +114,7 @@ How Dusky types map to values (`valueTypeFromTypeId` in `codegen.zig`):
 | `float` | `float64` |
 | `bool` | `bool` |
 | `void`, `null` | `0` |
-| `string`, `buffer` | pointer to `Bytes` |
+| `string`, `buffer` | pointer to `Bytes`, or to `BytesView` for a slice |
 | `[]T` | pointer to `Array` |
 | `map[K, V]` | pointer to `Map` |
 | struct | pointer to `Struct` |
@@ -140,7 +140,7 @@ Every heap object starts with the same header:
 
 ```zig
 HeapValue = extern struct {
-    kind: HeapValueType,         // array, struct, string, buffer, union, null_box, closure, cell, task, map, map_storage, resource
+    kind: HeapValueType,         // array, struct, string, buffer, union, null_box, closure, cell, task, map, map_storage, resource, bytes_view
     gc_forward: ?*HeapValue,     // set during a GC: where this object was copied
 }
 ```
@@ -150,6 +150,7 @@ The header is 16 bytes. Each object type embeds it as its `obj` field, and code 
 | Object | Fields after the header | Data after the struct | Size |
 |---|---|---|---|
 | `Bytes` (string, buffer) | `len` | `len` bytes | 24 + len |
+| `BytesView` (slice of a string or buffer) | `len`, `parent`, `offset` | none | 40 |
 | `Array` | `kind`, `relocated`, `len`, `capacity` | `capacity` values | 48 + 8 × capacity |
 | `Struct` | `descriptor_id`, `field_count`, `identity` | `field_count` values | 24 + 8 × fields |
 | `Union` | `descriptor_id`, `active_tag` | one value (the payload) | 32 |
@@ -164,6 +165,11 @@ The header is 16 bytes. Each object type embeds it as its `obj` field, and code 
 Notes:
 
 - **Strings and buffers** share `Bytes` and differ only in `kind`. Strings are immutable. Buffers are changed in place with `BYTES_SET`.
+- **Slices** (`str::slice`, `buffer::slice`) are `BytesView` objects: `len` bytes of `parent`, starting at `offset`. `parent` is always a real `Bytes` (a slice of a slice points at the root, so resolving is one hop), and whether the view acts as a string or a buffer follows `parent.kind`. The static types stay `string` and `buffer`, so the compiler doesn't know about views; the runtime resolves them:
+  - Code reads bytes through `v.bytesOf(obj)` / `v.mutableBytesOf(obj)` (including `bytesArg` for natives), never by casting to `Bytes`. `v.plainBytes(obj)` is the cast for objects that can't be views (the string pool), and asserts it in safe builds.
+  - The GC moves parents, so a view never stores a byte pointer: it's computed from `parent` on each access, and must be recomputed after anything that can collect.
+  - `BytesView.len` sits at the same offset as `Bytes.len` (a comptime assert keeps it there), so `BYTES_LEN` and the bounds checks in `BYTES_GET`/`BYTES_SET` read the length without checking the kind. Only the data pointer (`v.bytesData`) branches on `bytes_view`.
+  - `str::slice` copies results shorter than `min_string_view_len` (32 bytes), and returns the string itself for the whole range. `buffer::slice` always makes a view, because writes through it must reach the parent. Both allocate with `VM.allocBytesView`.
 - **Arrays** start with a capacity of at least 8 (`ARRAY_INIT` takes `max(len, 8)`, capped at 255 as an operand), and grow by 1.5× (`calcNewCapacity`). Growing allocates a new array and leaves `Array.relocated` pointing to it in the old one (section 6.2).
 - **Maps** are two objects: a fixed `Map` header that values point to, and a `MapStorage` it owns (section 6.8).
 - **Unions** always hold one payload slot. `active_tag == NO_TAG` (`0xFFFF`) means no variant has been set.
@@ -583,7 +589,7 @@ A register's type is changed only *after* the heap map of the instruction that w
 1. Skip `0`, pointers into the string pool, and static closures.
 2. Follow `Array.relocated` to the newest copy of an array.
 3. If the object already has `gc_forward` set, point the slot at the copy.
-4. Otherwise clone the object into the new arena, set `gc_forward` on the old object, point the slot at the clone, and push the clone onto `gc_queue` unless it is a string, buffer, null box or resource (those hold no pointers).
+4. Otherwise clone the object into the new arena, set `gc_forward` on the old object, point the slot at the clone, and push the clone onto `gc_queue` unless it is a string, buffer, null box or resource (those hold no pointers). A `BytesView` is queued: its `parent` is a pointer.
 
 Then the GC empties `gc_queue`, which is used as a stack, so objects are visited depth first. For each object it copies the fields that hold pointers:
 
@@ -598,6 +604,7 @@ Then the GC empties `gc_queue`, which is used as a stack, so objects are visited
 | `Task` | sets `is_reachable` on its `TaskState`; when the task is done and succeeded with a heap value, its `result` |
 | `Resource` | nothing (it's a leaf, like strings) |
 | `Map` | its `storage` |
+| `BytesView` | its `parent` (a string-pool parent is skipped by step 1 and never moves) |
 | `MapStorage` | keys when `key_type` is a heap kind, values when `value_type` is, for the `len` used entries (removed ones hold `0`) |
 
 Clones are byte copies with `gc_forward` cleared (and `relocated`, for arrays).
@@ -613,6 +620,7 @@ Then `Scheduler.freeUnreachableTasks` frees every done task that no `Task` handl
 - **Identity.** A map from original to copy ensures shared objects stay shared once, and cycles end.
 - **Order.** A worklist processes objects in the same order as GC tracing.
 - **What is shared instead of cloned.** Strings, null boxes, closures, cells, tasks and resources are treated as immutable or shared by design, so copies point to the same object. Map keys are shared too: the copy clones the `Map` and its `MapStorage` and deep-copies only the values, so a struct key still finds its entry. Struct copies get `identity = 0`.
+- **Slices are detached.** A `BytesView` is never shared or cloned as a view: `detachView` replaces it with a new `Bytes` of the parent's kind holding only the viewed bytes, so the copy doesn't share writes with the parent or keep it alive. This includes views used as map keys (the one case where a key is replaced; equal bytes hash the same). For a root view, the initial GC check uses the size of the detached bytes.
 - **GC check.** `maybeCollectGarbage` runs once, at the start, for the size of the root object. The copies after that are allocated without checks, because the objects still waiting in the worklist aren't GC roots, so a collection in the middle would lose them.
 
 ## 11. Tasks

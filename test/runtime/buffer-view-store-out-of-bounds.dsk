@@ -1,0 +1,8 @@
+import "std/buffer"
+
+func main() -> !void
+    let data = try buffer::new(16)
+    let mut view = try buffer::slice(data, 4, 8)
+    # Writing past the view must not reach the parent's next bytes.
+    view[4] = 1
+end

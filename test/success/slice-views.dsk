@@ -1,0 +1,105 @@
+import "std/array"
+import "std/buffer"
+import "std/json"
+import "std/str"
+
+struct Holder
+    name: string
+    data: buffer
+end
+
+func main() -> !void
+    let text = "the quick brown fox jumps over the lazy dog, again and again and again"
+
+    # Long string slices are views, short ones are copies; both read the same.
+    let long = try str::slice(text, 4, 60)
+    assert(long == "quick brown fox jumps over the lazy dog, again and again")
+    assert(str::len(long) == 56)
+    let short = try str::slice(text, 4, 9)
+    assert(short == "quick")
+    assert((try str::slice(text, 0, str::len(text))) == text)
+    assert((try str::slice(text, 10, 10)) == "")
+
+    # Slices of slices resolve against the original text.
+    let inner = try str::slice(long, 6, 50)
+    assert(inner == "brown fox jumps over the lazy dog, again and")
+    let innermost = try str::slice(inner, 10, 44)
+    assert(innermost == "jumps over the lazy dog, again and")
+    assert((try str::slice(innermost, 0, 5)) == "jumps")
+
+    # Views work everywhere a string does.
+    assert("[$innermost]" == "[jumps over the lazy dog, again and]")
+    assert(str::find(innermost, "lazy") == 15)
+    assert(str::starts_with(long, "quick brown"))
+    let words = str::split(innermost, " ")
+    assert(array::len(words) == 7 and words[6] == "and")
+    assert((try json::encode([innermost])) == "[\"jumps over the lazy dog, again and\"]")
+    let mut sorted = [long, inner, innermost]
+    array::sort(sorted)
+    assert(sorted[0] == inner and sorted[1] == innermost and sorted[2] == long)
+    assert(array::contains(sorted, "jumps over the lazy dog, again and"))
+    let mut count = 0
+    for innermost: b, i do
+        if b == ' ' then
+            count = count + 1
+        end
+    end
+    assert(count == 6)
+
+    # Map keys: a view and a plain string with the same bytes are the same key.
+    let mut by_name: map[string, int] = {}
+    by_name[innermost] = 1
+    assert(by_name["jumps over the lazy dog, again and"] == 1)
+    by_name["brown fox jumps over the lazy dog, again and"] = 2
+    assert(by_name[inner] == 2)
+
+    # Buffer slices share bytes with their parent, both ways.
+    let mut data = buffer::from_string("0123456789abcdefghij")
+    let mut view = try buffer::slice(data, 4, 14)
+    assert(buffer::len(view) == 10)
+    view[0] = 'A'
+    assert(data[4] == 'A')
+    data[5] = 'B'
+    assert(view[1] == 'B')
+    assert((try buffer::put(view, 2, "xy")) == 4)
+    assert((try str::from_bytes(data)) == "0123ABxy89abcdefghij")
+    try buffer::fill(view, '.', 8, 10)
+    assert((try str::from_bytes(data)) == "0123ABxy89ab..efghij")
+    assert((try buffer::write_u32(view, 4, 1684234849, buffer::Order.Little)) == 8)
+    assert((try str::from_bytes(view)) == "ABxyabcd..")
+    assert((try buffer::read_u32(data, 8, buffer::Order.Little)) == 1684234849)
+    let maybe_view: ?buffer = view
+    assert(maybe_view?[9] == '.')
+
+    # A slice of a slice still writes into the original buffer.
+    let mut nested = try buffer::slice(view, 2, 4)
+    nested[0] = 'X'
+    assert(data[6] == 'X' and view[2] == 'X')
+    assert((try str::from_bytes(nested)) == "Xy")
+    assert((try str::from_bytes(try buffer::slice(data, 0, 4))) == "0123")
+
+    # copy() gives an independent buffer holding only the range.
+    let mut detached = copy(try buffer::slice(data, 0, 4))
+    detached[0] = 'Z'
+    assert(data[0] == '0')
+    assert(buffer::len(detached) == 4)
+    let detached_text = copy(innermost)
+    assert(detached_text == innermost)
+
+    # copy() detaches views stored inside structs, arrays and maps.
+    let holder = Holder(name = inner, data = view)
+    let mut holder_copy = copy(holder)
+    holder_copy.data[0] = '#'
+    assert(view[0] == 'A' and holder_copy.data[0] == '#')
+    assert(holder_copy.name == inner)
+    let mut views = [view, nested]
+    let mut views_copy = copy(views)
+    views_copy[1][0] = '?'
+    assert(nested[0] == 'X')
+    let keyed = {innermost: 3}
+    let keyed_copy = copy(keyed)
+    assert(keyed_copy["jumps over the lazy dog, again and"] == 3)
+
+    # Bounds are the view's, not the parent's.
+    assert(buffer::len(try buffer::slice(view, 10, 10)) == 0)
+end

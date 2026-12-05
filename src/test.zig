@@ -3393,6 +3393,13 @@ test "buffer binary numbers, search, fill, copy and parse_int" {
     try runCase("buffer-binary.dsk");
 }
 
+test "slices are zero-copy views" {
+    try runCase("slice-views.dsk");
+    try runCaseOutput("slice-views-gc.dsk", "1160000\n");
+    try runCaseRuntimeError("buffer-view-index-out-of-bounds.dsk", error.IndexOutOfBounds);
+    try runCaseRuntimeError("buffer-view-store-out-of-bounds.dsk", error.IndexOutOfBounds);
+}
+
 test "buffer GC" {
     try runCaseOutput("buffer-gc.dsk", "388894\n");
 }

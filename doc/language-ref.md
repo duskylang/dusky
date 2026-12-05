@@ -303,6 +303,20 @@ end
 - Only spaces can be written on the opening `"""` line after the quotes, and on the closing line before them.
 - Escapes and interpolation work as in double-quoted strings. `"` and `""` need no escape; write `\"""` for three quotes.
 
+### Raw strings
+
+A raw string, `r"..."`, holds its text exactly as written: a backslash is a backslash, and `$`, `{` and `#` are plain text. It's handy for text full of backslashes, like regular expressions and Windows paths:
+
+```nim
+let number = r"\d+\.\d+"         # same as "\\d+\\.\\d+"
+let path = r"C:\new\table"       # same as "C:\\new\\table"
+let template = r"Hello, $name"   # no interpolation: the text is "Hello, $name"
+```
+
+- The `r` goes right before the quote, with no space. On its own, `r` is still an ordinary name (`let r = 3`).
+- A raw string has no escapes and no interpolation, and it's the same `string` as any other.
+- It ends at the next `"`, on the same line: it can't hold a `"` or a line break, and one left open is a compile error. Use a double-quoted string for those (`"say \"hi\""`).
+
 ### String interpolation
 
 Use `$name` to insert a variable or `${expression}` to insert an expression:

@@ -1,0 +1,32 @@
+import "std/str"
+
+func main() -> void
+    let name = "x"
+
+    # No escapes: a backslash is a backslash.
+    assert(r"\d+\.\d+" == "\\d+\\.\\d+")
+    assert(str::len(r"\n") == 2)
+    assert(r"C:\new\table" == "C:\\new\\table")
+    assert(r"\u{41}" != "A")
+
+    # No interpolation: '$' and braces are text.
+    assert(r"$name" == "\$name")
+    assert(r"${name}" == "\${name}")
+    assert(r"{}" == "{}")
+
+    # Comment markers and single quotes are text too.
+    assert(r"#= not a comment =# # nor this" == "#= not a comment =# # nor this")
+    assert(r"it's" == "it's")
+
+    # Empty, UTF-8, and next to other expressions.
+    assert(r"" == "")
+    assert(r"Olá 🌙" == "Olá 🌙")
+    assert("${r"\d"}!" == "\\d!")
+    let parts = [r"a\b", "c"]
+    assert(parts[0] == "a\\b")
+
+    # 'r' on its own is still a name.
+    let r = 3
+    assert(r == 3)
+    assert("${r}" == "3")
+end

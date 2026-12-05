@@ -1,0 +1,4 @@
+func main() -> void
+    let a = r"abc
+    let b = 1
+end

@@ -3121,6 +3121,45 @@ test "string escapes decode into UTF-8 literals" {
     }
 }
 
+test "raw strings keep their text as written" {
+    const cases = [_]struct { source: []const u8, expected: []const u8 }{
+        .{ .source = "r\"\"", .expected = "" },
+        .{ .source = "r\"\\d+\\.\\d+\"", .expected = "\\d+\\.\\d+" },
+        .{ .source = "r\"\\n\\u{41}\"", .expected = "\\n\\u{41}" },
+        .{ .source = "r\"$name ${name}\"", .expected = "$name ${name}" },
+        .{ .source = "r\"#= text =# # more\"", .expected = "#= text =# # more" },
+        .{ .source = "r\"Olá 🌙\"", .expected = "Olá 🌙" },
+    };
+    for (cases) |case| {
+        var arena = std.heap.ArenaAllocator.init(testing.allocator);
+        defer arena.deinit();
+        const source = try std.fmt.allocPrint(arena.allocator(), "let text = {s}", .{case.source});
+        var lexer = Lexer.init(arena.allocator(), source);
+        const tokens = try lexer.list();
+        try testing.expectEqual(@import("compiler/lexer.zig").Tag.raw_string_literal, tokens.items[3].tag);
+        try testing.expectEqualStrings(case.expected, tokens.items[3].value(source));
+        var parser = @import("compiler/parser.zig").Parser.init(arena.allocator(), source, tokens.items);
+        const root = try parser.parse();
+        try testing.expectEqualStrings(case.expected, root.statements.items[0].data.let.value.?.data.string_literal);
+    }
+}
+
+test "raw strings end on their line" {
+    const sources = [_][]const u8{ "r\"abc", "r\"abc\n\"", "r\"" };
+    for (sources) |src| {
+        var arena = std.heap.ArenaAllocator.init(testing.allocator);
+        defer arena.deinit();
+        var lexer = Lexer.init(arena.allocator(), src);
+        try testing.expectError(error.LexerError, lexer.list());
+    }
+}
+
+test "raw strings" {
+    try runCase("raw-strings.dsk");
+    try runCaseError("parser/raw-string-unterminated.dsk", error.LexerError);
+    try runCaseError("parser/raw-string-unterminated-eof.dsk", error.LexerError);
+}
+
 test "multiline strings strip the closing indentation" {
     const cases = [_]struct { source: []const u8, expected: []const u8 }{
         .{ .source = "\"\"\"\n\"\"\"", .expected = "" },

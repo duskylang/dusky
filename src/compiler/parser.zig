@@ -1412,6 +1412,7 @@ pub const Parser = struct {
             .int_literal,
             .float_literal,
             .string_literal,
+            .raw_string_literal,
             .multiline_string_literal,
             .byte_literal,
             .true_literal,
@@ -1837,6 +1838,9 @@ pub const Parser = struct {
             },
             .string_literal => {
                 return self.parseStringLiteral(tk);
+            },
+            .raw_string_literal => {
+                return ast.ExpNode.init(self.allocator, .{ .data = .{ .string_literal = tk.value(self.src) }, .loc = tk.loc });
             },
             .multiline_string_literal => {
                 return self.parseMultilineStringLiteral(tk);

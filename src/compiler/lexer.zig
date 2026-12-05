@@ -187,6 +187,7 @@ pub const Lexer = struct {
                     return self.readComplexSymbol('>', Tag.pipe, Tag.bar);
                 },
                 'a'...'z', 'A'...'Z', '_' => {
+                    if (self.peekCurrent() == 'r' and self.peekNext() == '"') return self.readRawStringLiteral();
                     return self.readWord();
                 },
                 '0'...'9' => {
@@ -358,6 +359,27 @@ pub const Lexer = struct {
         }
 
         self.err_reporter.log("Unterminated string literal: expected closing quote (use \"\"\" for multiline strings)", .{ .start = start, .end = start });
+        return error.LexerError;
+    }
+
+    // `r"..."`: the text as written, with no escapes and no interpolation, on one line.
+    fn readRawStringLiteral(self: *Self) LexerError!Token {
+        const start = self.cur_index;
+        self.cur_index += 2;
+        while (self.cur_index < self.end_index) {
+            if (self.peekCurrent() == '"') {
+                const token = Token.init(Tag.raw_string_literal, start, self.cur_index);
+                if (!std.unicode.utf8ValidateSlice(token.value(self.src))) {
+                    self.err_reporter.log("String literal must contain valid UTF-8", token.loc);
+                    return error.LexerError;
+                }
+                return token;
+            }
+            if (self.peekCurrent() == '\n') break;
+            self.walk();
+        }
+
+        self.err_reporter.log("Unterminated raw string: it ends at the next '\"' on the same line, so it can't hold a quote or a line break (use a normal string, writing a quote as '\\\"')", .{ .start = start, .end = start + 1 });
         return error.LexerError;
     }
 
@@ -544,6 +566,9 @@ pub const Token = struct {
         if (self.tag == Tag.string_literal) {
             return src[self.loc.start + 1 .. self.loc.end];
         }
+        if (self.tag == Tag.raw_string_literal) {
+            return src[self.loc.start + 2 .. self.loc.end];
+        }
 
         return src[self.loc.start .. self.loc.end + 1];
     }
@@ -597,6 +622,7 @@ pub const Tag = enum {
     import_kw,
     as_kw,
     string_literal,
+    raw_string_literal,
     multiline_string_literal,
     byte_literal,
     int_literal,

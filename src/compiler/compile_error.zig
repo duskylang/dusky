@@ -4,6 +4,29 @@ const allocPrint = std.fmt.allocPrint;
 const Token = @import("lexer.zig").Token;
 pub const Loc = @import("lexer.zig").Loc;
 
+/// Why a visibility marker ('pub' or '~') is refused where it was written.
+pub const MarkerRefusal = enum {
+    declaration,
+    local_variable,
+    instance_field,
+    variant,
+    schema,
+    nested_declaration,
+    trait_method,
+
+    fn message(self: MarkerRefusal) []const u8 {
+        return switch (self) {
+            .declaration => "declarations are private unless marked 'pub', and '~' only marks a struct's instance fields",
+            .local_variable => "local variables already exist only inside their function",
+            .instance_field => "a struct's instance fields are public unless marked '~'",
+            .variant => "variants are as visible as their type",
+            .schema => "a schema section is as visible as its type",
+            .nested_declaration => "only declarations at the top of a file and members of a type can be 'pub'",
+            .trait_method => "a trait's methods are part of the trait, which is as visible as its own declaration",
+        };
+    }
+};
+
 pub const CompileErrorReporter = struct {
     const Self = @This();
 
@@ -117,13 +140,13 @@ pub const CompileErrorReporter = struct {
         return CompileError.ParserError;
     }
 
-    pub fn fileOnlyNotAllowed(self: *Self, reason: []const u8, loc: Loc) CompileError {
-        self.log(try allocPrint(self.allocator, "'~' can't be used here: {s}", .{reason}), loc);
+    pub fn fileOnlyNotAllowed(self: *Self, reason: MarkerRefusal, loc: Loc) CompileError {
+        self.log(try allocPrint(self.allocator, "'~' can't be used here: {s}", .{reason.message()}), loc);
         return CompileError.ParserError;
     }
 
-    pub fn pubNotAllowed(self: *Self, reason: []const u8, loc: Loc) CompileError {
-        self.log(try allocPrint(self.allocator, "'pub' can't be used here: {s}", .{reason}), loc);
+    pub fn pubNotAllowed(self: *Self, reason: MarkerRefusal, loc: Loc) CompileError {
+        self.log(try allocPrint(self.allocator, "'pub' can't be used here: {s}", .{reason.message()}), loc);
         return CompileError.ParserError;
     }
 

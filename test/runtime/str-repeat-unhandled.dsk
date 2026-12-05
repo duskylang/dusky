@@ -1,5 +1,5 @@
-import "std/string"
+import "std/str"
 
 func main() -> !void
-    let x = try string::repeat("a", -1)
+    let x = try str::repeat("a", -1)
 end

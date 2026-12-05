@@ -1,7 +1,7 @@
-import "std/string"
+import "std/str"
 
 func parse(s: string) -> ConversionError!int
-    return try string::to_int(s)
+    return try str::to_int(s)
 end
 func one(s: string) -> int
     return 1
@@ -10,5 +10,5 @@ func both[E: error](f: func(string) -> E!int, g: func(string) -> E!int) -> E!int
     return try f("1")
 end
 func main() -> !void
-    let x = try both(parse, one)
+    let x = both[none](one, parse)
 end

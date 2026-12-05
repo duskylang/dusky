@@ -1,5 +1,5 @@
 import "std/net"
-import "std/string"
+import "std/str"
 import "std/task"
 import "std/time"
 
@@ -31,7 +31,7 @@ func main() -> !void
         let line = try conn.read_line(timeout = time::seconds(5))
         conn.close()
         if line: text then
-            sum = sum + try string::to_int(text)
+            sum = sum + try str::to_int(text)
         end
         accepted = accepted + 1
     end

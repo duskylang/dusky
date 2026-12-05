@@ -1,0 +1,13 @@
+import "std/compression"
+
+trait Startable
+    func start(mut self: @) -> compression::CompressionError!void
+end
+
+func begin[T: Startable](mut item: T) -> void
+end
+
+func main() -> void
+    let mut compressor = compression::Compressor(format = compression::Format.Gzip)
+    begin(compressor)
+end

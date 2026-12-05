@@ -1,6 +1,6 @@
 .{
     .name = .dusky,
-    .version = "0.17.0",
+    .version = "0.18.0-devel",
     .fingerprint = 0xf16dbc37e1e0dc5,
     .minimum_zig_version = "0.16.0",
     .dependencies = .{
@@ -13,8 +13,8 @@
             .hash = "libuv-1.53.0-QDiZxwLiGwA6a2ix6PbZDYBFPIkzrogxPaagys6M1KV9",
         },
         .mbedtls = .{
-            .url = "https://github.com/duskylang/mbedtls/archive/refs/tags/v4.1.1-dusk.tar.gz",
-            .hash = "mbedtls-4.1.1-RluRKQiIbQDfocMXv4cMObkWlweVIMs3s98Ko-iC0JwE",
+            .url = "https://github.com/duskylang/mbedtls/archive/refs/tags/v4.1.2-dusk.tar.gz",
+            .hash = "mbedtls-4.1.2-RluRKfizbgDCTCkLOjQtCrRyBmoJhU_qqkLqnoTWlSaY",
         },
         .llhttp = .{
             .url = "https://github.com/duskylang/llhttp/archive/refs/tags/v9.4.3-dusk.tar.gz",

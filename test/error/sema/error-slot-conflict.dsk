@@ -1,8 +1,8 @@
 import "std/array": ArrayError
-import "std/string"
+import "std/str"
 
 func parse(s: string) -> ConversionError!int
-    return try string::to_int(s)
+    return try str::to_int(s)
 end
 func pop_last(xs: []int) -> ArrayError!int
     return 1

@@ -8,17 +8,17 @@ struct MemoryWriter
     parts: []buffer
     flushes: int = 0
 
-    func write(mut self: @, text: string) -> io::IoError!void
+    pub func write(mut self: @, text: string) -> io::IoError!void
         let mut part = buffer::from_string(text)
         array::append(self.parts, part)
     end
 
-    func write_bytes(mut self: @, data: buffer) -> io::IoError!void
+    pub func write_bytes(mut self: @, data: buffer) -> io::IoError!void
         let mut part = copy(data)
         array::append(self.parts, part)
     end
 
-    func flush(mut self: @) -> io::IoError!void
+    pub func flush(mut self: @) -> io::IoError!void
         self.flushes = self.flushes + 1
     end
 end
@@ -28,7 +28,7 @@ struct MemoryReader
     at: int = 0
     step: int = 7
 
-    func read_bytes(mut self: @, max: int) -> io::IoError!?buffer
+    pub func read_bytes(mut self: @, max: int) -> io::IoError!?buffer
         if self.at == buffer::len(self.data) then
             return null
         end

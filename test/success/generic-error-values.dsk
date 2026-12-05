@@ -1,5 +1,5 @@
 import "std/array": len
-import "std/string"
+import "std/str"
 
 func id[T](x: T) -> T
     return x
@@ -8,7 +8,7 @@ struct Box[T]
     item: T
 end
 func main() -> void
-    string::to_int("x") catch e then
+    str::to_int("x") catch e then
         let same = id(e)
         let b = Box(item = e)
         let xs = [e]

@@ -23,6 +23,7 @@ pub const bindings = native.BindingMap.initComptime(.{
     .{ "add_timestamp_duration", Binding{ .native = &addTimestampDuration } },
     .{ "subtract_timestamp_duration", Binding{ .native = &subtractTimestampDuration } },
     .{ "timestamp_difference_nanoseconds", Binding{ .native = &timestampDifferenceNanoseconds } },
+    .{ "duration_text", Binding{ .native = &durationText } },
     .{ "load_timezone_id", Binding{ .native = &loadTimezoneId } },
     .{ "timezone_name", Binding{ .native = &timezoneName } },
     .{ "timezone_offset_seconds", Binding{ .native = &timezoneOffsetSeconds } },
@@ -279,6 +280,54 @@ fn subtractTimestampDuration(_: *VM, args: []v.Value) anyerror!NativeResult {
 fn timestampDifferenceNanoseconds(_: *VM, args: []v.Value) anyerror!NativeResult {
     const difference = @as(i128, args[0].int64) - args[1].int64;
     return checkedIntegerResult(difference * 1000000);
+}
+
+fn durationText(vm: *VM, args: []v.Value) anyerror!NativeResult {
+    vm.scratch.clearRetainingCapacity();
+    try writeDuration(&vm.scratch.writer, args[0].int64);
+    return native.ok(try vm.stringFromScratch());
+}
+
+fn writeDuration(w: *std.Io.Writer, nanoseconds: i64) !void {
+    if (nanoseconds == 0) {
+        return w.writeAll("0s");
+    }
+    if (nanoseconds < 0) {
+        try w.writeByte('-');
+    }
+    const total: u64 = @abs(nanoseconds);
+    if (total < std.time.ns_per_us) {
+        return w.print("{d}ns", .{total});
+    }
+    if (total < std.time.ns_per_ms) {
+        return writeWithFraction(w, total, std.time.ns_per_us, "us");
+    }
+    if (total < std.time.ns_per_s) {
+        return writeWithFraction(w, total, std.time.ns_per_ms, "ms");
+    }
+    const hours = total / std.time.ns_per_hour;
+    const minutes = total / std.time.ns_per_min % 60;
+    if (hours > 0) {
+        try w.print("{d}h", .{hours});
+    }
+    if (hours > 0 or minutes > 0) {
+        try w.print("{d}m", .{minutes});
+    }
+    try writeWithFraction(w, total % std.time.ns_per_min, std.time.ns_per_s, "s");
+}
+
+fn writeWithFraction(w: *std.Io.Writer, value: u64, unit: u64, suffix: []const u8) !void {
+    try w.print("{d}", .{value / unit});
+    var fraction = value % unit;
+    if (fraction != 0) {
+        var digits = std.math.log10_int(unit);
+        while (fraction % 10 == 0) {
+            fraction /= 10;
+            digits -= 1;
+        }
+        try w.print(".{[value]d:0>[width]}", .{ .value = fraction, .width = digits });
+    }
+    try w.writeAll(suffix);
 }
 
 fn loadTimezoneId(vm: *VM, args: []v.Value) anyerror!NativeResult {

@@ -1,6 +1,6 @@
 import "std/os"
 import "std/array"
-import "std/string"
+import "std/str"
 
 func main() -> !void
     let platform = os::platform()
@@ -12,7 +12,7 @@ func main() -> !void
         assert(e == os::OsError.InvalidArgument)
     end
     let path = try os::cwd()
-    assert(string::len(path) > 0)
+    assert(str::len(path) > 0)
     try os::set_exit_code(255)
     os::set_exit_code(-1) catch e then
         assert(e == os::OsError.InvalidArgument)

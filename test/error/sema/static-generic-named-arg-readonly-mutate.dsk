@@ -1,0 +1,12 @@
+struct Point
+    x: int
+end
+
+struct Box[T]
+    let items = [1, 2]
+    value: T
+end
+
+func main() -> void
+    Box[Point].items[0] = 99
+end

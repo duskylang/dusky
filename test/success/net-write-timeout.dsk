@@ -2,12 +2,12 @@ import "std/buffer"
 import "std/http"
 import "std/io"
 import "std/net"
-import "std/string"
+import "std/str"
 import "std/task"
 import "std/time"
 
 func fill_until_failure(conn: net::TcpConn) -> io::IoError!void
-    let piece = string::repeat("x", 65536) catch ""
+    let piece = str::repeat("x", 65536) catch ""
     for true do
         try conn.write(piece)
     end
@@ -38,7 +38,7 @@ func check_http_stream() -> !void
     let running = spawn(func() -> void
         server.serve(func(req: http::Request) -> !http::Response
             return http::stream(func(mut writer: http::BodyWriter) -> io::IoError!void
-                let piece = string::repeat("y", 65536) catch ""
+                let piece = str::repeat("y", 65536) catch ""
                 for true do
                     writer.write(piece) catch e then
                         stream_failure = e
@@ -67,7 +67,7 @@ func check_slow_reader() -> !void
     let running = spawn(func() -> void
         server.serve(func(req: http::Request) -> !http::Response
             return http::stream(func(mut writer: http::BodyWriter) -> io::IoError!void
-                let piece = string::repeat("z", 65536) catch ""
+                let piece = str::repeat("z", 65536) catch ""
                 let mut sent = 0
                 for sent < total do
                     try writer.write(piece)

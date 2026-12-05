@@ -11,6 +11,7 @@ const fail = native.fail;
 pub const bindings = native.BindingMap.initComptime(.{
     .{ "min", Binding{ .native = &arrayMin } },
     .{ "max", Binding{ .native = &arrayMax } },
+    .{ "sum", Binding{ .native = &arraySum } },
     .{ "abs", Binding{ .native = &intAbs } },
     .{ "f_abs", Binding{ .native = &floatAbs } },
     .{ "clamp", Binding{ .native = &intClamp } },
@@ -82,6 +83,32 @@ fn arrayExtremum(args: []v.Value, comptime operation: enum { min, max }) !Native
 
 fn arrayMax(_: *VM, args: []v.Value) anyerror!NativeResult {
     return arrayExtremum(args, .max);
+}
+
+fn arraySum(_: *VM, args: []v.Value) anyerror!NativeResult {
+    const array = v.HeapValue.getParentPtr(v.Array, args[0].heap_obj).newestCopy();
+    const items = array.getDataPtr()[0..array.len];
+    switch (array.kind) {
+        .int64 => {
+            var total: i64 = 0;
+            for (items) |item| {
+                const result = @addWithOverflow(total, item.int64);
+                if (result[1] != 0) {
+                    return RuntimeErrorReporter.integerOverflow("+", total, item.int64);
+                }
+                total = result[0];
+            }
+            return ok(.{ .int64 = total });
+        },
+        .float64 => {
+            var total: f64 = 0;
+            for (items) |item| {
+                total += item.float64;
+            }
+            return ok(.{ .float64 = total });
+        },
+        else => @panic("arraySum: array element type isn't numeric"),
+    }
 }
 
 fn intAbs(_: *VM, args: []v.Value) anyerror!NativeResult {

@@ -1,13 +1,13 @@
-error RemoteError
+pub error RemoteError
     Lost
     Timeout
 end
 
-error ~HiddenError
+error HiddenError
     Secret
 end
 
-func fail_remote(timeout: bool) -> RemoteError!int
+pub func fail_remote(timeout: bool) -> RemoteError!int
     if timeout then
         return RemoteError.Timeout
     end

@@ -1,6 +1,6 @@
-import "std/string"
+import "std/str"
 import "std/io"
 
 func main() -> void
-    io::println("${string::from_bytes("x")}")
+    io::println("${str::from_bytes("x")}")
 end

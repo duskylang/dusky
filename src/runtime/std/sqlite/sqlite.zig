@@ -193,6 +193,15 @@ fn hasMoreStatements(database: *api.Database, sql: []const u8, tail: ?[*]const u
     return true;
 }
 
+pub fn cellSize(statement: *api.Statement, column: c_int) usize {
+    const column_type = api.sqlite3_column_type(statement, column);
+    const payload_len: usize = switch (column_type) {
+        api.text_type, api.blob_type => @intCast(api.sqlite3_column_bytes(statement, column)),
+        else => 0,
+    };
+    return @sizeOf(ResultSet.Cell) + payload_len;
+}
+
 pub fn copyCell(statement: *api.Statement, column: c_int, result: *ResultSet) !ResultSet.Cell {
     const column_type = api.sqlite3_column_type(statement, column);
     return switch (column_type) {

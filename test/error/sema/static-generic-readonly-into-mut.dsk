@@ -1,0 +1,9 @@
+struct Box[T]
+    let items = [1, 2]
+    value: T
+end
+
+func main() -> void
+    let mut alias = Box[int].items
+    let _ = alias
+end

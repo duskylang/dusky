@@ -1,0 +1,74 @@
+import "std/array"
+import "std/os"
+import "@/model": AuditError
+import "@/client": GITHUB, request, github_pages, report
+import "@/pins": load_libraries
+import "@/releases": scan
+import "@/issues": Issue, IssueComment, Change, plan_changes, is_audit_issue
+
+func main() -> !void
+    let args = try os::args()
+    let is_dry_run = array::contains(args, "--dry-run")
+
+    let has_valid_arguments = array::len(args) == 0 or (array::len(args) == 1 and is_dry_run)
+
+    if !has_valid_arguments then
+        return AuditError.InvalidArguments
+    end
+
+    audit(is_dry_run) catch err then
+        try report("Vendor audit incomplete. See the failed step for details.")
+        return err
+    end
+end
+
+func audit(is_dry_run: bool) -> !void
+    let mut libraries = try load_libraries()
+    let mbedtls_version = libraries["mbedtls"]?.version orelse ""
+    try report("timezone_data is a data bundle excluded from this library audit.")
+
+    for libraries: mut library do
+        try report("Checking ${library.repo} ${library.version}")
+        try scan(library)
+    end
+
+    let repo = (try os::env("GITHUB_REPOSITORY")) orelse "duskylang/dusky"
+    let url = "${GITHUB}$repo/issues"
+    let issues = try load_open_issues(url)
+    let mut changes: []Change = []
+
+    for libraries: library do
+        try plan_changes(library, mbedtls_version, issues, changes)
+    end
+
+    try apply_changes(url, changes, is_dry_run)
+end
+
+func load_open_issues(url: string) -> ![]Issue
+    let mut issues = try github_pages[Issue](url, "&state=open")
+
+    for issues: mut issue do
+        if !is_audit_issue(issue) then
+            continue
+        end
+
+        issue.history = try github_pages[IssueComment]("$url/${issue.number}/comments", "")
+    end
+
+    return issues
+end
+
+func apply_changes(url: string, changes: []Change, is_dry_run: bool) -> !void
+    for changes: change do
+        let target = "$url${change.path}"
+
+        if is_dry_run then
+            try report("Dry run: would ${change.method} $target — ${change.summary}")
+            try report("Preview: ${change.payload}")
+            continue
+        end
+
+        try request(target, change.method, change.payload)
+        try report("${change.method} $target — ${change.summary}")
+    end
+end

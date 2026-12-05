@@ -1,5 +1,5 @@
 import "std/buffer"
-import "std/string"
+import "std/str"
 
 func write_error(mut data: buffer, at: int, value: int) -> ?buffer::BufferError
     let next = buffer::write_u16(data, at, value, buffer::Order.Big) catch e then
@@ -117,20 +117,20 @@ end
 func check_fill_and_copy() -> !void
     let mut data = buffer::from_string("abcdef")
     try buffer::copy_within(data, 2, 0, 4)
-    assert((try string::from_bytes(data)) == "cdefef")
+    assert((try str::from_bytes(data)) == "cdefef")
     data = buffer::from_string("abcdef")
     try buffer::copy_within(data, 0, 2, 4)
-    assert((try string::from_bytes(data)) == "ababcd")
+    assert((try str::from_bytes(data)) == "ababcd")
     try buffer::copy_within(data, 1, 1, 0)
     try buffer::copy_within(data, 6, 6, 0)
     assert(range_error(data, 3, 0, 4) == buffer::BufferError.OutOfRange)
     assert(range_error(data, 0, 3, 4) == buffer::BufferError.OutOfRange)
     assert(range_error(data, -1, 0, 1) == buffer::BufferError.OutOfRange)
     assert(range_error(data, 0, 0, -1) == buffer::BufferError.OutOfRange)
-    assert((try string::from_bytes(data)) == "ababcd")
+    assert((try str::from_bytes(data)) == "ababcd")
 
     try buffer::fill(data, '-', 1, 3)
-    assert((try string::from_bytes(data)) == "a--bcd")
+    assert((try str::from_bytes(data)) == "a--bcd")
     try buffer::fill(data, 0, 0, 6)
     assert(data[0] == 0 and data[5] == 0)
     try buffer::fill(data, 'x', 6, 6)

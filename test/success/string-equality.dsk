@@ -1,4 +1,4 @@
-import "std/string"
+import "std/str"
 import "std/buffer"
 import "std/io"
 
@@ -17,7 +17,7 @@ func main() -> void
     assert("" != "a")
     assert("" == "${""}")
     assert("olá 🌙" == "ol\u{E1} \u{1F319}")
-    assert((string::from_bytes(buffer::from_string("copy")) catch "") == "copy")
+    assert((str::from_bytes(buffer::from_string("copy")) catch "") == "copy")
     let mut matches = 0
     for 1..20000: i do
         let text = "item $i"

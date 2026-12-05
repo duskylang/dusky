@@ -1,5 +1,5 @@
 import "std/array": len, append
-import "std/string"
+import "std/str"
 
 func first[T](xs: []T) -> T
     return xs[0]
@@ -52,7 +52,7 @@ func describe[T](x: T) -> string
 end
 
 func parse_first[T](xs: []T, text: string) -> !int
-    let n = try string::to_int(text)
+    let n = try str::to_int(text)
     return n + len(xs)
 end
 

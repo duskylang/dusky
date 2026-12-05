@@ -1,5 +1,5 @@
 import "std/array": append, len
-import "std/string"
+import "std/str"
 
 error StepError
     First
@@ -66,13 +66,13 @@ func when_nullable_gc(value: ?int) -> int
         null then
             let mut acc = ""
             for 1..200: i do
-                acc = string::concat(acc, "x")
+                acc = str::concat(acc, "x")
             end
-            return string::len(acc)
+            return str::len(acc)
         end
         else then
             let text = "allocated in default"
-            return string::len(text)
+            return str::len(text)
         end
     end
 end

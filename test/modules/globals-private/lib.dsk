@@ -1,0 +1,3 @@
+pub struct Registry
+    let hidden = 1
+end

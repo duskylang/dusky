@@ -1,0 +1,109 @@
+import "std/enum": name as variant_name
+
+enum Color
+    Red
+    Green
+    Blue
+end
+
+enum HttpStatus
+    Ok = 200
+    NotFound = 404
+    ServerError = 500
+end
+
+enum Level
+    Low = 1
+    Minimal = 1
+    High = 2
+end
+
+enum Lonely
+    Only
+end
+
+enum Hidden
+    First
+    Second
+end
+
+func color_or_red(value: int) -> Color
+    return enum::from_int[Color](value) catch Color.Red
+end
+
+func status_failure(text: string) -> ?ConversionError
+    let status = enum::from_name[HttpStatus](text) catch e then
+        return e
+    end
+    return null
+end
+
+func describe[T: Color | HttpStatus](value: T) -> string
+    return "${enum::name(value)}=${enum::to_int(value)}"
+end
+
+func round_trip[T](value: T) -> !T
+    let again = try enum::from_int[T](enum::to_int(value))
+    return try enum::from_name[T](enum::name(again))
+end
+
+func check_numbered_in_order() -> !void
+    assert(enum::to_int(Color.Red) == 0)
+    assert(enum::to_int(Color.Blue) == 2)
+    assert(enum::name(Color.Green) == "Green")
+    assert(try enum::from_int[Color](1) == Color.Green)
+    assert(try enum::from_name[Color]("Blue") == Color.Blue)
+    assert(color_or_red(-1) == Color.Red)
+    assert(color_or_red(3) == Color.Red)
+    assert(color_or_red(2) == Color.Blue)
+    assert(try enum::from_int[Lonely](0) == Lonely.Only)
+    assert((enum::from_int[Lonely](1) catch Lonely.Only) == Lonely.Only)
+end
+
+func check_explicit_values() -> !void
+    assert(enum::to_int(HttpStatus.NotFound) == 404)
+    assert(enum::name(HttpStatus.ServerError) == "ServerError")
+    assert(try enum::from_int[HttpStatus](200) == HttpStatus.Ok)
+    assert(try enum::from_int[HttpStatus](500) == HttpStatus.ServerError)
+    let missing = enum::from_int[HttpStatus](201) catch e then
+        assert(e == ConversionError.Invalid)
+        return
+    end
+    assert(false)
+end
+
+func check_shared_values() -> !void
+    assert(enum::name(Level.Minimal) == "Low")
+    assert(try enum::from_int[Level](1) == Level.Minimal)
+    assert(try enum::from_name[Level]("Minimal") == Level.Low)
+    assert(try enum::from_name[Level]("Low") == Level.Low)
+end
+
+func check_names() -> !void
+    assert(status_failure("Ok") == null)
+    assert(status_failure("ok") == ConversionError.Invalid)
+    assert(status_failure(" Ok") == ConversionError.Invalid)
+    assert(status_failure("") == ConversionError.Invalid)
+    assert(status_failure("200") == ConversionError.Invalid)
+    assert(variant_name(Color.Red) == "Red")
+    assert(enum::name(Hidden.Second) == "Second")
+    assert(try enum::from_int[Hidden](0) == Hidden.First)
+end
+
+func check_generics() -> !void
+    assert(describe(Color.Blue) == "Blue=2")
+    assert(describe(HttpStatus.Ok) == "Ok=200")
+    assert(try round_trip(HttpStatus.NotFound) == HttpStatus.NotFound)
+    assert(try round_trip(Level.Minimal) == Level.Low)
+    let names = [enum::name(Color.Red), enum::name(Color.Green), enum::name(Color.Blue)]
+    assert(names[2] == "Blue")
+end
+
+func main() -> !void
+    enum::name(Color.Red)
+    try check_numbered_in_order()
+    try check_explicit_values()
+    try check_shared_values()
+    try check_names()
+    try check_generics()
+end

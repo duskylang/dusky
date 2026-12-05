@@ -1,7 +1,7 @@
-import "std/string"
+import "std/str"
 
 struct Config
-    port: int = try string::to_int("bad")
+    port: int = try str::to_int("bad")
 end
 
 func main() -> !void

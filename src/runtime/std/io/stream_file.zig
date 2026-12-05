@@ -204,7 +204,15 @@ pub fn writeOutputNow(stream: *Stream) void {
 }
 
 pub fn closeFileNow(allocator: std.mem.Allocator, loop: *uv.Loop, file: c_int) void {
-    const request_memory = allocator.alignedAlloc(u8, handle_alignment, uv.uv_req_size(.fs)) catch return;
+    const size = uv.uv_req_size(.fs);
+    var stack_memory: [1024]u8 align(16) = undefined;
+    if (size <= stack_memory.len) {
+        const request: *uv.Request = @ptrCast(&stack_memory);
+        _ = uv.uv_fs_close(loop, request, file, null);
+        uv.uv_fs_req_cleanup(request);
+        return;
+    }
+    const request_memory = allocator.alignedAlloc(u8, handle_alignment, size) catch return;
     defer allocator.free(request_memory);
     const request: *uv.Request = @ptrCast(request_memory.ptr);
     _ = uv.uv_fs_close(loop, request, file, null);

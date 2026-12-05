@@ -1,0 +1,96 @@
+import "std/array"
+import "std/str"
+
+pub error AuditError
+    InvalidManifest
+    InvalidResponse
+    InvalidVersion
+    RequestFailed
+    InvalidArguments
+end
+
+pub struct Library
+    name: string
+    repo: string
+    prefix: string
+    products: []string
+    version: string = ""
+    affected: map[string, Finding] = {}
+    evidence_cache: map[string, map[string, Evidence]] = {}
+end
+
+pub struct Finding
+    fixed: string = ""
+    summary: string = ""
+    verification: string = ""
+end
+
+pub struct Evidence
+    releases: []string = []
+    commits: []string = []
+    summary: string = ""
+end
+
+pub func is_version(value: string) -> bool
+    let parts = str::split(value, ".")
+
+    if array::len(parts) < 3 or array::len(parts) > 4 then
+        return false
+    end
+
+    for parts: part do
+        if !has_digits(part) then
+            return false
+        end
+
+        str::to_int(part) catch _ then
+            return false
+        end
+    end
+
+    return true
+end
+
+func has_digits(text: string) -> bool
+    for text: digit do
+        if digit < 48 or digit > 57 then
+            return false
+        end
+    end
+
+    return text != ""
+end
+
+pub func is_earlier_version(left: string, right: string) -> bool
+    let left_parts = str::split(left, ".")
+    let right_parts = str::split(right, ".")
+
+    for 0..4: i do
+        let left_number = version_component(left_parts, i)
+        let right_number = version_component(right_parts, i)
+
+        if left_number != right_number then
+            return left_number < right_number
+        end
+    end
+
+    return false
+end
+
+func version_component(parts: []string, index: int) -> int
+    if index >= array::len(parts) then
+        return 0
+    end
+
+    return str::to_int(parts[index]) catch 0
+end
+
+pub func is_cve(text: string) -> bool
+    let parts = str::split(text, "-")
+
+    if array::len(parts) != 3 or parts[0] != "CVE" then
+        return false
+    end
+
+    return str::len(parts[1]) == 4 and str::len(parts[2]) >= 4 and has_digits(parts[1]) and has_digits(parts[2])
+end

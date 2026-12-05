@@ -1,0 +1,5 @@
+import "@/counter"
+
+func main() -> void
+    let step = counter::Counter.step_size
+end

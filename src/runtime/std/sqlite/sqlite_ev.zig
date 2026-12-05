@@ -57,6 +57,7 @@ pub const Databases = struct {
         for (self.connections.entries.items) |entry| {
             const connection = entry orelse continue;
             const operation = connection.running_operation orelse continue;
+            if (operation.kind == .close) continue;
             operation.is_interrupted.store(true, .release);
             operation.stopTimer();
             if (connection.database) |database| {

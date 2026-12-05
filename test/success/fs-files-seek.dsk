@@ -1,6 +1,6 @@
 import "std/fs"
 import "std/io"
-import "std/string"
+import "std/str"
 import "std/buffer"
 
 func seek_error(file: fs::File, offset: int, from: fs::SeekFrom = fs::SeekFrom.Start) -> ?io::IoError
@@ -12,7 +12,7 @@ end
 
 func text_of(data: ?buffer) -> string
     if data: found then
-        return string::from_bytes(found) catch ""
+        return str::from_bytes(found) catch ""
     end
     return ""
 end

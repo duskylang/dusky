@@ -107,7 +107,7 @@ pub const TaggedUnion = struct {
 pub const Variant = struct {
     name: []const u8,
     aliases: []const []const u8,
-    plan: u32,
+    plan: ?u32,
     tag: u16,
     proxy: ?ProxySite = null,
 

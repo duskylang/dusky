@@ -1,49 +1,59 @@
 import "std/array": len, append
 
-let ~STEP = 1
+let STEP = 1
+pub let LIMIT = 10
 
-struct Counter
+pub schema Api(case = "snake")
+end
+
+schema Internal(case = "kebab")
+end
+
+pub struct Counter
+    pub let start = 0
+    let step_size = 1
+
     count: int = 0
     ~history: []int = []
 
-    func increment(mut self: @) -> void
+    pub func increment(mut self: @) -> void
         self.remember()
         self.count = self.count + STEP
     end
 
-    func ~remember(mut self: @) -> void
+    func remember(mut self: @) -> void
         append(self.history, self.count)
     end
 
-    func remembered(self: @) -> int
+    pub func remembered(self: @) -> int
         return len(self.history)
     end
 end
 
-struct Secret
+pub struct Secret
     ~key: int
 end
 
-struct Hidden
+pub struct Hidden
     value: int
 
-    func ~area(self: @) -> float
+    func area(self: @) -> float
         return 1.0
     end
 end
 
-func ~helper() -> int
+func helper() -> int
     return 41
 end
 
-func answer() -> int
+pub func answer() -> int
     return helper() + STEP
 end
 
-func make_secret(key: int) -> Secret
+pub func make_secret(key: int) -> Secret
     return Secret(key = key)
 end
 
-func secret_key(s: Secret) -> int
+pub func secret_key(s: Secret) -> int
     return s.key
 end

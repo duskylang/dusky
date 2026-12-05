@@ -1,5 +1,5 @@
 import "std/array"
-import "std/string"
+import "std/str"
 
 struct Player
     score: int
@@ -48,7 +48,7 @@ func main() -> !void
     array::sort_by(players, func(a, b)
         comparisons = comparisons + 1
         let text = "$comparisons ${a.name} ${b.name}"
-        assert(string::len(text) > 0)
+        assert(str::len(text) > 0)
         return a.score < b.score
     end)
     assert(players[0].name == "a" and players[2].name == "c")
@@ -58,7 +58,7 @@ func main() -> !void
     end
     array::sort_by(many, func(a, b)
         let text = "${a.name}:${b.name}"
-        assert(string::len(text) > 0)
+        assert(str::len(text) > 0)
         return a.score < b.score
     end)
     for 1..1999: i do

@@ -1,5 +1,5 @@
-import "std/string"
+import "std/str"
 
 func main() -> !void
-    let n = try string::to_int("x")
+    let n = try str::to_int("x")
 end

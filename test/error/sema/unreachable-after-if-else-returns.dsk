@@ -1,0 +1,11 @@
+func sign(n: int) -> int
+    if n > 0 then
+        return 1
+    else
+        return -1
+    end
+    return 0
+end
+
+func main() -> void
+end

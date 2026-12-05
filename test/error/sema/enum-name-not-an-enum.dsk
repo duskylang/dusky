@@ -1,0 +1,5 @@
+import "std/enum"
+
+func main() -> void
+    let text = enum::name(42)
+end

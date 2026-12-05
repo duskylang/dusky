@@ -180,6 +180,7 @@ pub const WakePayload = union(enum) {
     none,
     ints: []i64,
     bytes: []u8,
+    secret_bytes: []u8,
     names: [][]u8,
 
     pub fn free(self: WakePayload, allocator: std.mem.Allocator) void {
@@ -187,6 +188,10 @@ pub const WakePayload = union(enum) {
             .none => {},
             .ints => |ints| allocator.free(ints),
             .bytes => |bytes| allocator.free(bytes),
+            .secret_bytes => |bytes| {
+                std.crypto.secureZero(u8, bytes);
+                allocator.free(bytes);
+            },
             .names => |names| {
                 for (names) |name| {
                     allocator.free(name);

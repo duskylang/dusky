@@ -1,5 +1,5 @@
 import "std/array": len, append
-import "std/string"
+import "std/str"
 import "std/buffer"
 import "std/io"
 
@@ -11,7 +11,7 @@ func main() -> !void
         data[0] = try to_byte(i % 256)
         data[63] = 7
         let copy = buffer::from_string("payload number $i")
-        assert(string::len(try string::from_bytes(copy)) == buffer::len(copy))
+        assert(str::len(try str::from_bytes(copy)) == buffer::len(copy))
         total = total + buffer::len(copy)
         if i % 1000 == 0 then
             append(kept, data)

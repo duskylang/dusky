@@ -1,0 +1,8 @@
+func f(x: ?int) -> int
+    let n = x orelse return "none"
+    return n
+end
+
+func main() -> void
+    f(1)
+end

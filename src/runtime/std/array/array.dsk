@@ -1,24 +1,24 @@
-error ArrayError
+pub error ArrayError
     Empty
     OutOfRange
 end
 
-extern func len[T](array: []T) -> int
-extern func append[T](mut array: []T, mut value: T) -> []T
-extern func pop[T](mut array: []T) -> ArrayError!T
-extern func insert[T](mut array: []T, index: int, mut value: T) -> ArrayError![]T
-extern func remove[T](mut array: []T, index: int) -> ArrayError!T
-extern func sort[T: int | float | byte | string](mut array: []T) -> []T
-extern func extend[T](mut array: []T, items: []T) -> []T
-extern func clear[T](mut array: []T) -> []T
-extern func index_of[T: int | float | byte | bool | string](array: []T, value: T) -> ?int
-extern func contains[T: int | float | byte | bool | string](array: []T, value: T) -> bool
+pub extern func len[T](array: []T) -> int
+pub extern func append[T](mut array: []T, mut value: T) -> []T
+pub extern func pop[T](mut array: []T) -> ArrayError!T
+pub extern func insert[T](mut array: []T, index: int, mut value: T) -> ArrayError![]T
+pub extern func remove[T](mut array: []T, index: int) -> ArrayError!T
+pub extern func sort[T: int | float | byte | string](mut array: []T) -> []T
+pub extern func extend[T](mut array: []T, items: []T) -> []T
+pub extern func clear[T](mut array: []T) -> []T
+pub extern func index_of[T](array: []T, value: T) -> ?int
+pub extern func contains[T](array: []T, value: T) -> bool
 
-func pop_or_null[T](mut arr: []T) -> ?T
+pub func pop_or_null[T](mut arr: []T) -> ?T
     return pop(arr) catch null
 end
 
-func reverse[T](mut array: []T) -> []T
+pub func reverse[T](mut array: []T) -> []T
     let mut low = 0
     let mut high = len(array) - 1
     for low < high do
@@ -31,7 +31,7 @@ func reverse[T](mut array: []T) -> []T
     return array
 end
 
-func slice[T](array: []T, start: int, stop: int) -> ArrayError![]T
+pub func slice[T](array: []T, start: int, stop: int) -> ArrayError![]T
     if start < 0 or start > stop or stop > len(array) then return ArrayError.OutOfRange end
     let mut out: []T = []
     let mut i = start
@@ -42,7 +42,7 @@ func slice[T](array: []T, start: int, stop: int) -> ArrayError![]T
     return out
 end
 
-func sort_by[T](mut array: []T, is_before: func(T, T) -> bool) -> []T
+pub func sort_by[T](mut array: []T, is_before: func(T, T) -> bool) -> []T
     let count = len(array)
     let mut start = count // 2
     for start > 0 do
@@ -60,7 +60,7 @@ func sort_by[T](mut array: []T, is_before: func(T, T) -> bool) -> []T
     return array
 end
 
-func ~move_largest_to_root[T](mut array: []T, start: int, stop: int, is_before: func(T, T) -> bool) -> void
+func move_largest_to_root[T](mut array: []T, start: int, stop: int, is_before: func(T, T) -> bool) -> void
     let mut root = start
     for root < stop // 2 do
         let mut child = root * 2 + 1
@@ -78,7 +78,7 @@ func ~move_largest_to_root[T](mut array: []T, start: int, stop: int, is_before: 
     end
 end
 
-func map[T, U, E: error](array: []T, transform: func(T) -> E!U) -> E![]U
+pub func map[T, U, E: error](array: []T, transform: func(T) -> E!U) -> E![]U
     let mut result: []U = []
     for array: item do
         append(result, try transform(item))
@@ -86,7 +86,7 @@ func map[T, U, E: error](array: []T, transform: func(T) -> E!U) -> E![]U
     return result
 end
 
-func filter[T, E: error](array: []T, is_kept: func(T) -> E!bool) -> E![]T
+pub func filter[T, E: error](array: []T, is_kept: func(T) -> E!bool) -> E![]T
     let mut result: []T = []
     for array: item do
         if try is_kept(item) then

@@ -1,6 +1,6 @@
-import "std/string"
+import "std/str"
 import "std/buffer"
 
 func main() -> !void
-    let s = string::from_bytes(try buffer::new(1))
+    let s = str::from_bytes(try buffer::new(1))
 end

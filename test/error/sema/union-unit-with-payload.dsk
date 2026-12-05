@@ -1,0 +1,8 @@
+union Token
+    eof
+    number: int
+end
+
+func main() -> void
+    let t = Token(eof = 1)
+end

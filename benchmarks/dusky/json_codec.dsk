@@ -1,7 +1,7 @@
 import "std/array"
 import "std/io"
 import "std/json"
-import "std/string"
+import "std/str"
 
 struct Profile
     city: string
@@ -24,16 +24,16 @@ func main() -> !void
     for 0..255: i do
         array::append(rows, record_text)
     end
-    let text = "[${string::join(rows, ",")}]"
+    let text = "[${str::join(rows, ",")}]"
 
     let mut total = 0
     for 0..999: i do
         let records = try json::decode[[]Record](text)
         for records: record do
-            total = total + record.id + string::len(record.name) + array::len(record.tags) + (record.counts["likes"] orelse 0)
+            total = total + record.id + str::len(record.name) + array::len(record.tags) + (record.counts["likes"] orelse 0)
         end
         let encoded = try json::encode(records)
-        total = total + string::len(encoded)
+        total = total + str::len(encoded)
     end
     io::println("$total")
 end

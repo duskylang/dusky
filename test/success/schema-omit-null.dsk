@@ -1,0 +1,37 @@
+import "std/json"
+import "std/serialization"
+
+schema Api(case = "snake", omit_null = true)
+end
+
+schema Plain
+end
+
+schema Off(omit_null = false)
+end
+
+struct Profile
+    displayName: string
+    nickName: ?string = null
+    age: ?int = null
+    tags: ?[]string = null
+
+    schema Api
+        age: "years"
+    end
+end
+
+func main() -> !void
+    let empty = Profile(displayName = "Ana")
+    assert((try json::encode[Profile, Api](empty)) == "{\"display_name\":\"Ana\"}")
+    assert((try json::encode[Profile, Plain](empty)) == "{\"displayName\":\"Ana\",\"nickName\":null,\"age\":null,\"tags\":null}")
+    assert((try json::encode[Profile, Off](empty)) == "{\"displayName\":\"Ana\",\"nickName\":null,\"age\":null,\"tags\":null}")
+
+    let full = Profile(displayName = "Ana", nickName = "an", age = 30, tags = ["a"])
+    assert((try json::encode[Profile, Api](full)) == "{\"display_name\":\"Ana\",\"nick_name\":\"an\",\"years\":30,\"tags\":[\"a\"]}")
+
+    let decoded = try json::decode[Profile, Api]("{\"display_name\":\"Bo\",\"years\":4}")
+    assert(decoded.displayName == "Bo")
+    assert(decoded.nickName == null)
+    assert(decoded.age == 4)
+end

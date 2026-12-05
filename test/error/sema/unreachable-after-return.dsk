@@ -1,0 +1,7 @@
+func value() -> int
+    return 1
+    let x = 2
+end
+
+func main() -> void
+end

@@ -1,4 +1,4 @@
-import "std/string"
+import "std/str"
 
 func classify(command: string) -> int
     when command
@@ -36,9 +36,9 @@ func main() -> void
     assert(classify("Stop") == 0)
     assert(classify("starting") == 0)
 
-    let built = string::concat("st", "op")
+    let built = str::concat("st", "op")
     assert(classify(built) == 2)
-    let pieces = string::split("run,stop,olá", ",")
+    let pieces = str::split("run,stop,olá", ",")
     assert(classify(pieces[0]) == 1)
     assert(classify(pieces[1]) == 2)
     let size = when word

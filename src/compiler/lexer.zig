@@ -36,6 +36,7 @@ pub const Lexer = struct {
         .{ "false", Tag.false_literal },
         .{ "func", Tag.func_kw },
         .{ "extern", Tag.extern_kw },
+        .{ "pub", Tag.pub_kw },
         .{ "return", Tag.return_kw },
         .{ "defer", Tag.defer_kw },
         .{ "errdefer", Tag.errdefer_kw },
@@ -80,7 +81,7 @@ pub const Lexer = struct {
             }
         }
         const keyword_tag = keywords.get(name) orelse return true;
-        return keyword_tag == .string_kw or keyword_tag == .buffer_kw;
+        return keyword_tag == .string_kw or keyword_tag == .buffer_kw or keyword_tag == .enum_kw;
     }
 
     pub fn list(self: *Self) err.CompileError!std.ArrayList(Token) {
@@ -239,24 +240,97 @@ pub const Lexer = struct {
         return error.LexerError;
     }
 
-    fn readNumberLiteral(self: *Self) Token {
+    fn readNumberLiteral(self: *Self) LexerError!Token {
         const start = self.cur_index;
-        var next_char = self.peekNext();
-        var is_float = false;
-
-        while (std.ascii.isDigit(next_char) or next_char == '.') {
-            if (next_char == '.') {
-                const is_range_start = self.cur_index + 2 < self.end_index and self.src[self.cur_index + 2] == '.';
-                if (is_range_start) break;
-                is_float = true;
-            }
-
+        const base = self.numberBase();
+        if (base != 10) {
             self.walk();
-            next_char = self.peekNext();
+            if (!isDigitOfBase(self.peekNext(), base)) {
+                try self.expectNumberLiteralEnd(start, base);
+                return self.invalidNumberLiteral(start, try std.fmt.allocPrint(self.allocator, "expected {s} after '{s}'", .{ digitName(base), self.src[start .. start + 2] }));
+            }
+            self.walk();
         }
 
+        try self.readMoreDigits(start, base);
+        var is_float = false;
+        const is_fraction_start = base == 10 and self.peekNext() == '.' and self.peekAt(2) != '.';
+        if (is_fraction_start) {
+            self.walk();
+            is_float = true;
+            if (std.ascii.isDigit(self.peekNext())) {
+                self.walk();
+                try self.readMoreDigits(start, base);
+            }
+        }
+
+        const is_exponent_start = base == 10 and (self.peekNext() == 'e' or self.peekNext() == 'E');
+        if (is_exponent_start) {
+            self.walk();
+            is_float = true;
+            if (self.peekNext() == '+' or self.peekNext() == '-') {
+                self.walk();
+            }
+            if (!std.ascii.isDigit(self.peekNext())) {
+                try self.expectNumberLiteralEnd(start, base);
+                return self.invalidNumberLiteral(start, "expected digits after the exponent");
+            }
+            self.walk();
+            try self.readMoreDigits(start, base);
+        }
+
+        try self.expectNumberLiteralEnd(start, base);
         const token_type = if (is_float) Tag.float_literal else Tag.int_literal;
         return Token.init(token_type, start, self.cur_index);
+    }
+
+    fn numberBase(self: *Self) u8 {
+        if (self.peekCurrent() != '0') return 10;
+        return switch (self.peekNext()) {
+            'x' => 16,
+            'o' => 8,
+            'b' => 2,
+            else => 10,
+        };
+    }
+
+    fn readMoreDigits(self: *Self, start: usize, base: u8) LexerError!void {
+        while (true) {
+            const next_char = self.peekNext();
+            if (isDigitOfBase(next_char, base)) {
+                self.walk();
+                continue;
+            }
+            if (next_char != '_') return;
+            self.walk();
+            if (!isDigitOfBase(self.peekNext(), base)) {
+                return self.invalidNumberLiteral(start, "'_' must sit between two digits");
+            }
+        }
+    }
+
+    fn expectNumberLiteralEnd(self: *Self, start: usize, base: u8) LexerError!void {
+        const next_char = self.peekNext();
+        const is_attached = std.ascii.isAlphanumeric(next_char) or next_char == '_';
+        if (!is_attached) return;
+        self.walk();
+        if (next_char == '_') {
+            return self.invalidNumberLiteral(start, "'_' must sit between two digits");
+        }
+        const is_uppercase_prefix = self.cur_index == start + 1 and self.src[start] == '0' and (next_char == 'X' or next_char == 'O' or next_char == 'B');
+        if (is_uppercase_prefix) {
+            return self.invalidNumberLiteral(start, "number prefixes are lowercase ('0x', '0o', '0b')");
+        }
+        const is_wrong_digit = base < 10 and std.ascii.isDigit(next_char);
+        if (is_wrong_digit) {
+            return self.invalidNumberLiteral(start, try std.fmt.allocPrint(self.allocator, "'{c}' isn't {s}", .{ next_char, digitName(base) }));
+        }
+        return self.invalidNumberLiteral(start, try std.fmt.allocPrint(self.allocator, "unexpected '{c}' after a number", .{next_char}));
+    }
+
+    fn invalidNumberLiteral(self: *Self, start: usize, reason: []const u8) LexerError {
+        self.err_reporter.log(try std.fmt.allocPrint(self.allocator, "Invalid number literal '{s}': {s}", .{ self.src[start .. self.cur_index + 1], reason }), .{ .start = start, .end = self.cur_index });
+        return error.LexerError;
     }
 
     fn readStringLiteral(self: *Self) LexerError!Token {
@@ -439,6 +513,24 @@ pub const Lexer = struct {
     }
 };
 
+fn isDigitOfBase(char: u8, base: u8) bool {
+    return switch (base) {
+        2 => char == '0' or char == '1',
+        8 => char >= '0' and char <= '7',
+        10 => std.ascii.isDigit(char),
+        else => std.ascii.isHex(char),
+    };
+}
+
+fn digitName(base: u8) []const u8 {
+    return switch (base) {
+        2 => "a binary digit",
+        8 => "an octal digit",
+        10 => "a digit",
+        else => "a hex digit",
+    };
+}
+
 pub const Token = struct {
     const Self = @This();
     tag: Tag,
@@ -481,6 +573,7 @@ pub const Tag = enum {
     error_kw,
     trait_kw,
     schema_kw,
+    pub_kw,
     if_kw,
     else_kw,
     elif_kw,

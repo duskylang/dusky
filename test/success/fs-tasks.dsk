@@ -1,10 +1,10 @@
 import "std/fs"
-import "std/string"
+import "std/str"
 import "std/task"
 import "std/time"
 
 func parse(text: string) -> ConversionError!int
-    return try string::to_int(text)
+    return try str::to_int(text)
 end
 
 func main() -> void

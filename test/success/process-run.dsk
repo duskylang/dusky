@@ -2,7 +2,7 @@ import "std/process"
 import "std/os"
 import "std/path"
 import "std/buffer"
-import "std/string"
+import "std/str"
 
 func main() -> !void
     let parameters = try os::args()

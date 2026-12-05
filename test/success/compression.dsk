@@ -1,6 +1,6 @@
 import "std/compression"
 import "std/buffer"
-import "std/string"
+import "std/str"
 import "std/fs"
 import "std/array"
 
@@ -104,13 +104,13 @@ func main() -> !void
 
     let mut kept: []buffer = []
     for 0..299: round do
-        let line = buffer::from_string("round ${round}: ${try string::repeat("dusk ", round % 50)}")
+        let line = buffer::from_string("round ${round}: ${try str::repeat("dusk ", round % 50)}")
         let mut packed = try compression::compress(line, formats[round % 3], round % 10)
-        let filler = try string::repeat("x", 2000)
+        let filler = try str::repeat("x", 2000)
         let plain = try compression::decompress(packed, formats[round % 3])
         assert(same_bytes(plain, line))
         array::append(kept, packed)
     end
-    let last_line = buffer::from_string("round 299: ${try string::repeat("dusk ", 299 % 50)}")
+    let last_line = buffer::from_string("round 299: ${try str::repeat("dusk ", 299 % 50)}")
     assert(same_bytes(try compression::decompress(kept[299], formats[299 % 3]), last_line))
 end

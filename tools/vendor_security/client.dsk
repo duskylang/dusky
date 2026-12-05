@@ -1,0 +1,107 @@
+import "std/array"
+import "std/fs"
+import "std/http"
+import "std/io"
+import "std/json"
+import "std/os"
+import "std/str"
+import "std/task"
+import "std/time"
+import "@/model": AuditError, Library
+
+pub let GITHUB = "https://api.github.com/repos/"
+
+pub let OSV = "https://api.osv.dev/v1/query"
+
+pub let NVD = "https://services.nvd.nist.gov/rest/json/cves/2.0"
+
+pub func request(url: string, method: string = "GET", payload: string = "") -> !string
+    let mut headers = {"User-Agent": "dusky-vendor-security"}
+
+    if str::starts_with(url, GITHUB) then
+        if (try os::env("GITHUB_TOKEN")): token then
+            headers["Authorization"] = "Bearer $token"
+        end
+    end
+
+    let mut body: ?http::Body = null
+
+    if payload != "" then
+        headers["Content-Type"] = "application/json"
+        body = http::Body(text = payload)
+    end
+
+    let is_safe_to_retry = method == "GET" or url == OSV
+
+    for 0..3: attempt do
+        if str::starts_with(url, NVD) then
+            task::sleep(time::milliseconds(6100))
+        end
+
+        if attempt > 0 then
+            task::sleep(time::seconds(attempt))
+        end
+
+        let can_retry = is_safe_to_retry and attempt < 2
+        let response = http::request(url, method = method, headers = headers, body = body, timeout = time::seconds(30), max_redirects = 0) catch err then
+            if can_retry then
+                continue
+            end
+
+            io::eprintln("$method $url failed: $err")
+            return err
+        end
+
+        if response.status >= 200 and response.status < 300 then
+            return try response.text()
+        end
+
+        let is_transient_status = array::contains([429, 500, 502, 503, 504], response.status)
+        let should_retry = can_retry and is_transient_status
+
+        if !should_retry then
+            try report("$method $url returned HTTP ${response.status}")
+            return AuditError.RequestFailed
+        end
+    end
+
+    return AuditError.RequestFailed
+end
+
+pub func github_pages[T](url: string, query: string) -> ![]T
+    let mut result: []T = []
+    let mut page = 1
+
+    for true do
+        let items = try json::decode[[]T](try request("$url?per_page=100&page=$page$query"))
+
+        for items: item do
+            array::append(result, copy(item))
+        end
+
+        if array::len(items) < 100 then
+            break
+        end
+
+        page = page + 1
+    end
+
+    return result
+end
+
+pub func contains_fix(library: Library, version: string, fix: string) -> !bool
+    let result = try json::decode[Comparison](try request("${GITHUB}${library.repo}/compare/$fix...${library.prefix}$version?per_page=1"))
+    return result.status == "ahead" or result.status == "identical"
+end
+
+struct Comparison
+    status: string
+end
+
+pub func report(message: string) -> !void
+    io::println(message)
+
+    if (try os::env("GITHUB_STEP_SUMMARY")): path then
+        try fs::append(path, "- $message\n")
+    end
+end

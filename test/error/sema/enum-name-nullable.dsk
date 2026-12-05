@@ -1,0 +1,10 @@
+import "std/enum"
+
+enum Color
+    Red
+end
+
+func main() -> void
+    let maybe: ?Color = Color.Red
+    let text = enum::name(maybe)
+end

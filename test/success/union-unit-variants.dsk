@@ -1,0 +1,301 @@
+import "std/array"
+import "std/json"
+import "std/serialization"
+
+schema Wire
+end
+
+union Token
+    eof
+    newline
+    plus
+    minus
+    number: int
+    ident: string
+
+    schema Wire
+        eof: "end-of-file", "EOF"
+    end
+
+    func is_operator(self: @) -> bool
+        return when self
+            plus, minus then true end
+            else then false end
+        end
+    end
+end
+
+union Switch
+    off
+    on
+end
+
+union Maybe[T]
+    none
+    some: T
+
+    func is_none(self: @) -> bool
+        return self.none
+    end
+
+    func unwrap_or(self: @, fallback: T) -> T
+        return when self
+            none then fallback end
+            some: value then value end
+        end
+    end
+end
+
+struct Stream
+    current: Token
+    items: []Token
+end
+
+func make_eof() -> Token
+    return @(eof)
+end
+
+func describe(tok: Token) -> string
+    return when tok
+        eof then "eof" end
+        newline then "nl" end
+        plus, minus then "op" end
+        number: n then "num:$n" end
+        ident: s then "id:$s" end
+    end
+end
+
+func describe_nullable(tok: ?Token) -> string
+    return when tok
+        null then "null" end
+        eof then "eof" end
+        newline, plus, minus then "punct" end
+        number: n then "num:$n" end
+        ident: s then "id:$s" end
+    end
+end
+
+struct MiniWriter
+    out: []string
+
+    pub func write_int(mut self: @, value: int) -> serialization::SerializationError!void
+        array::append(self.out, "$value")
+    end
+
+    pub func write_float(mut self: @, value: float) -> serialization::SerializationError!void
+        array::append(self.out, "$value")
+    end
+
+    pub func write_bool(mut self: @, value: bool) -> serialization::SerializationError!void
+        array::append(self.out, "$value")
+    end
+
+    pub func write_string(mut self: @, value: string) -> serialization::SerializationError!void
+        array::append(self.out, value)
+    end
+
+    pub func begin_union(mut self: @, variants: int, index: int) -> serialization::SerializationError!void
+        let name = serialization::variant_name(variants, index)
+        if serialization::variant_has_payload(variants, index) then
+            array::append(self.out, "P:$name")
+        else
+            array::append(self.out, "U:$name")
+        end
+    end
+
+    pub func end_union(mut self: @) -> serialization::SerializationError!void
+        array::append(self.out, "END")
+    end
+end
+
+struct MiniReader
+    tokens: []string
+    pos: int = 0
+
+    pub func next_token(mut self: @) -> serialization::SerializationError!string
+        if self.pos >= array::len(self.tokens) then
+            return serialization::SerializationError.InvalidInput
+        end
+        let text = self.tokens[self.pos]
+        self.pos = self.pos + 1
+        return text
+    end
+
+    pub func read_int(mut self: @) -> serialization::SerializationError!int
+        let text = try self.next_token()
+        if text == "42" then
+            return 42
+        end
+        return serialization::SerializationError.InvalidInput
+    end
+
+    pub func read_float(mut self: @) -> serialization::SerializationError!float
+        return 0.0
+    end
+
+    pub func read_bool(mut self: @) -> serialization::SerializationError!bool
+        return false
+    end
+
+    pub func read_string(mut self: @) -> serialization::SerializationError!string
+        return try self.next_token()
+    end
+
+    pub func begin_union(mut self: @, variants: int) -> serialization::SerializationError!int
+        let text = try self.next_token()
+        let index = serialization::find_variant(variants, text)
+        if index < 0 then
+            return serialization::SerializationError.UnknownVariant
+        end
+        return index
+    end
+
+    pub func end_union(mut self: @) -> serialization::SerializationError!void
+    end
+end
+
+func decode_token_error(text: string) -> ?json::JsonError
+    let _ = json::decode[Token](text) catch err then
+        return err
+    end
+    return null
+end
+
+func decode_stream_error(text: string, mut diag: json::Diagnostic) -> ?json::JsonError
+    let _ = json::decode[Stream](text, diag) catch err then
+        return err
+    end
+    return null
+end
+
+func main() -> !void
+    let t_eof = Token(eof)
+    let t_nl: Token = @(newline)
+    let t_plus = Token(plus)
+    let t_minus = Token(minus)
+    let t_num = Token(number = 42)
+    let t_id = Token(ident = "abc")
+
+    assert(t_eof.eof)
+    assert(!t_eof.newline)
+    assert(t_eof.number == null)
+    assert(t_nl.newline)
+    assert(!t_nl.eof)
+    assert(t_num.number == 42)
+    assert(!t_num.eof)
+    assert(t_plus.is_operator())
+    assert(t_minus.is_operator())
+    assert(!t_eof.is_operator())
+    assert(make_eof().eof)
+
+    let mut cur: Token = @(eof)
+    assert(cur.eof)
+    cur = @(number = 7)
+    assert(!cur.eof)
+    assert(cur.number == 7)
+    cur = @(plus)
+    assert(cur.plus)
+
+    let maybe_null: ?Token = null
+    let maybe_eof: ?Token = Token(eof)
+    let maybe_num: ?Token = Token(number = 9)
+    assert(maybe_null?.eof == null)
+    assert(maybe_eof?.eof == true)
+    assert(maybe_num?.eof == false)
+    assert(maybe_eof?.number == null)
+    assert(maybe_num?.number == 9)
+
+    assert(describe(t_eof) == "eof")
+    assert(describe(t_nl) == "nl")
+    assert(describe(t_plus) == "op")
+    assert(describe(t_minus) == "op")
+    assert(describe(t_num) == "num:42")
+    assert(describe(t_id) == "id:abc")
+
+    assert(describe_nullable(maybe_null) == "null")
+    assert(describe_nullable(maybe_eof) == "eof")
+    assert(describe_nullable(t_plus) == "punct")
+    assert(describe_nullable(maybe_num) == "num:9")
+
+    let s_off = Switch(off)
+    let s_on: Switch = @(on)
+    assert(s_off.off)
+    assert(!s_off.on)
+    assert(s_on.on)
+    assert((when s_off off then 0 end on then 1 end end) == 0)
+
+    let m_explicit = Maybe[int](none)
+    let m_inferred: Maybe[int] = Maybe(none)
+    let m_anon: Maybe[int] = @(none)
+    let m_some = Maybe(some = 10)
+    assert(m_explicit.is_none())
+    assert(m_inferred.none)
+    assert(m_anon.none)
+    assert(!m_some.none)
+    assert(m_explicit.unwrap_or(99) == 99)
+    assert(m_some.unwrap_or(99) == 10)
+
+    let copied = copy(t_eof)
+    assert(copied.eof)
+    assert(!copied.plus)
+
+    let mut i = 0
+    for i < 200 do
+        let tmp: Token = @(eof)
+        assert(tmp.eof)
+        i = i + 1
+    end
+
+    assert(try json::encode(t_eof) == "\"eof\"")
+    assert(try json::encode(t_num) == "{\"number\":42}")
+    let decoded_eof = try json::decode[Token]("\"eof\"")
+    assert(decoded_eof.eof)
+    let decoded_num = try json::decode[Token]("{\"number\":42}")
+    assert(decoded_num.number == 42)
+
+    assert(try json::encode[Token, Wire](t_eof) == "\"end-of-file\"")
+    let from_alias = try json::decode[Token, Wire]("\"EOF\"")
+    assert(from_alias.eof)
+
+    let stream = Stream(current = @(eof), items = [@(eof), @(plus), @(number = 5)])
+    let encoded_stream = try json::encode(stream)
+    assert(encoded_stream == "{\"current\":\"eof\",\"items\":[\"eof\",\"plus\",{\"number\":5}]}")
+    let decoded_stream = try json::decode[Stream](encoded_stream)
+    assert(decoded_stream.current.eof)
+    assert(array::len(decoded_stream.items) == 3)
+    assert(decoded_stream.items[0].eof)
+    assert(decoded_stream.items[1].plus)
+    assert(decoded_stream.items[2].number == 5)
+
+    assert(decode_token_error("{\"eof\":null}") == json::JsonError.InvalidUnion)
+    assert(decode_token_error("\"number\"") == json::JsonError.InvalidUnion)
+    assert(decode_token_error("\"nope\"") == json::JsonError.UnknownVariant)
+
+    let mut diag = json::Diagnostic()
+    assert(decode_stream_error("{\"current\":\"eof\",\"items\":[\"eof\",{\"number\":\"bad\"}]}", diag) == json::JsonError.TypeMismatch)
+    assert(diag.path == "items[1].number")
+
+    let plan = serialization::plan_of[Token]()
+    assert(serialization::variant_count(plan) == 6)
+    assert(!serialization::variant_has_payload(plan, 0))
+    assert(!serialization::variant_has_payload(plan, 1))
+    assert(serialization::variant_has_payload(plan, 4))
+    assert(serialization::variant_has_payload(plan, 5))
+    assert(!serialization::variant_has_payload(plan, 99))
+
+    let mut writer = MiniWriter(out = [])
+    try serialization::encode[Token, MiniWriter](t_eof, writer)
+    try serialization::encode[Token, MiniWriter](t_num, writer)
+    assert(array::len(writer.out) == 5)
+    assert(writer.out[0] == "U:eof")
+    assert(writer.out[1] == "END")
+    assert(writer.out[2] == "P:number")
+    assert(writer.out[3] == "42")
+    assert(writer.out[4] == "END")
+
+    let mut reader = MiniReader(tokens = ["eof", "number", "42"])
+    let custom_eof = try serialization::decode[Token, MiniReader](reader)
+    let custom_num = try serialization::decode[Token, MiniReader](reader)
+    assert(custom_eof.eof)
+    assert(custom_num.number == 42)
+end

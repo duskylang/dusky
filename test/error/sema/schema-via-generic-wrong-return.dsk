@@ -1,0 +1,21 @@
+import "std/json"
+
+struct Set[T]
+    ~items: []T
+end
+
+func set_to_array[T](s: Set[T]) -> []T
+    return s.items
+end
+
+func bad_from[T](items: []T) -> []T
+    return items
+end
+
+schema Api
+    Set: via(set_to_array, bad_from)
+end
+
+func main() -> !void
+    let _ = try json::encode[Set[int], Api](Set[int](items = [1]))
+end

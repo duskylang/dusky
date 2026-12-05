@@ -1,0 +1,4 @@
+func main() -> void
+    let x: ?int = null
+    let n = x orelse break
+end

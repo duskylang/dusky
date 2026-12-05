@@ -486,6 +486,23 @@ const Decoder = struct {
     }
 
     fn readUnion(self: *Decoder, shape: serialization_plan.TaggedUnion, depth: usize) !usize {
+        if (self.lexer.peekKind() == .string) {
+            const name = try self.readStringText();
+            const variant = for (shape.variants) |candidate| {
+                if (candidate.isNamed(name)) {
+                    break candidate;
+                }
+            } else return error.UnknownVariant;
+            if (variant.plan != null) {
+                return error.InvalidUnion;
+            }
+            const size = v.Union.calc_size();
+            try self.vm.maybeCollectGarbage(size);
+            const object = try v.Union.init(self.vm.getCurrentHeapAllocator(), shape.descriptor);
+            self.vm.increaseHeapAllocationCount(size);
+            object.set(variant.tag, v.NULL_VALUE);
+            return self.vm.heap.protectValue(.{ .heap_obj = &object.obj }, .@"union");
+        }
         try self.enterContainer(.object, depth);
         var is_first = true;
         const raw_key = try self.lexer.nextKey(&is_first) orelse return error.InvalidUnion;
@@ -497,13 +514,14 @@ const Decoder = struct {
                 break candidate;
             }
         } else return error.UnknownVariant;
+        const payload_plan = variant.plan orelse return error.InvalidUnion;
         const union_base = self.vm.heap.temporary_roots.items.len;
         const result = try self.vm.heap.protectValue(v.NULL_VALUE, .@"union");
         var proxy_site_value: ?ProxySiteValue = null;
         const item = if (variant.proxy) |proxy_site| blk: {
             proxy_site_value = try self.decodeProxySite(proxy_site, depth + 1);
-            break :blk try self.vm.heap.protectValue(v.NULL_VALUE, self.vm.program.serialization_plans[variant.plan].kind);
-        } else try self.decodeValue(variant.plan, depth + 1);
+            break :blk try self.vm.heap.protectValue(v.NULL_VALUE, self.vm.program.serialization_plans[payload_plan].kind);
+        } else try self.decodeValue(payload_plan, depth + 1);
         if (try self.lexer.nextKey(&is_first)) |second| {
             if (std.mem.eql(u8, second, key)) {
                 return error.DuplicateKey;
@@ -740,6 +758,10 @@ const Decoder = struct {
                 }
             },
             .tagged_union => |shape| {
+                if (self.lexer.peekKind() == .string) {
+                    try self.skipJsonTokens();
+                    return;
+                }
                 self.lexer.pos += 1;
                 var is_first = true;
                 const key = try self.lexer.nextKey(&is_first) orelse return;
@@ -749,8 +771,10 @@ const Decoder = struct {
                     if (!variant.isNamed(key)) continue;
                     if (variant.proxy) |proxy_site| {
                         try self.findPathInProxySite(proxy_site, target_offset);
+                    } else if (variant.plan) |payload_plan| {
+                        try self.findPathInValue(payload_plan, target_offset);
                     } else {
-                        try self.findPathInValue(variant.plan, target_offset);
+                        try self.skipJsonTokens();
                     }
                     break;
                 }

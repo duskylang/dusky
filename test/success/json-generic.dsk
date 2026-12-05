@@ -1,0 +1,109 @@
+import "std/json"
+
+schema Api(case = "snake")
+end
+
+struct ApiResponse[T]
+    ok: bool
+    payloadData: T
+end
+
+struct Box[T]
+    inner: T
+end
+
+union Outcome[T]
+    value: T
+    message: string
+end
+
+struct Node[T]
+    value: T
+    next: ?Node[T] = null
+end
+
+struct User
+    firstName: string
+end
+
+struct Client[T]
+    func decode_direct(self: @, text: string) -> json::JsonError!T
+        return try json::decode[T](text)
+    end
+
+    func decode_wrapped(self: @, text: string) -> json::JsonError!ApiResponse[T]
+        return try json::decode[ApiResponse[T]](text)
+    end
+end
+
+func parse_direct[T](text: string) -> json::JsonError!T
+    return try json::decode[T](text)
+end
+
+func parse_inferred[T](text: string) -> json::JsonError!T
+    return try json::decode(text)
+end
+
+func parse_wrapped[T](text: string) -> json::JsonError!ApiResponse[T]
+    return try json::decode[ApiResponse[T]](text)
+end
+
+func parse_wrapped_schema[T, S: schema](text: string) -> json::JsonError!ApiResponse[T]
+    return try json::decode[ApiResponse[T], S](text)
+end
+
+func parse_nested[T](text: string) -> json::JsonError!ApiResponse[Box[T]]
+    return try json::decode[ApiResponse[Box[T]]](text)
+end
+
+func parse_union[T](text: string) -> json::JsonError!Outcome[T]
+    return try json::decode[Outcome[T]](text)
+end
+
+func parse_node[T](text: string) -> json::JsonError!Node[T]
+    return try json::decode[Node[T]](text)
+end
+
+func encode_wrapped[T](item: T) -> json::JsonError!string
+    return try json::encode(@(item = item))
+end
+
+func main() -> !void
+    let u1 = try parse_direct[User]("{\"firstName\":\"alice\"}")
+    assert(u1.firstName == "alice")
+
+    let u2 = try parse_inferred[User]("{\"firstName\":\"bob\"}")
+    assert(u2.firstName == "bob")
+
+    let r1 = try parse_wrapped[User]("{\"ok\":true,\"payloadData\":{\"firstName\":\"carol\"}}")
+    assert(r1.ok and r1.payloadData.firstName == "carol")
+
+    let r2 = try parse_wrapped_schema[User, Api]("{\"ok\":true,\"payload_data\":{\"first_name\":\"dave\"}}")
+    assert(r2.ok and r2.payloadData.firstName == "dave")
+
+    let r3 = try parse_nested[User]("{\"ok\":true,\"payloadData\":{\"inner\":{\"firstName\":\"eve\"}}}")
+    assert(r3.payloadData.inner.firstName == "eve")
+
+    let o1 = try parse_union[User]("{\"value\":{\"firstName\":\"frank\"}}")
+    when o1
+        value: u then assert(u.firstName == "frank") end
+        message: _ then assert(false) end
+    end
+
+    let n1 = try parse_node[int]("{\"value\":1,\"next\":{\"value\":2}}")
+    assert(n1.value == 1)
+    if n1.next: next then
+        assert(next.value == 2)
+    else
+        assert(false)
+    end
+
+    let client = Client[User]()
+    let c1 = try client.decode_direct("{\"firstName\":\"grace\"}")
+    assert(c1.firstName == "grace")
+    let c2 = try client.decode_wrapped("{\"ok\":true,\"payloadData\":{\"firstName\":\"heidi\"}}")
+    assert(c2.payloadData.firstName == "heidi")
+
+    let encoded = try encode_wrapped(User(firstName = "ivan"))
+    assert(encoded == "{\"item\":{\"firstName\":\"ivan\"}}")
+end

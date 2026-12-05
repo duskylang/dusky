@@ -23,6 +23,9 @@
 #define DUSKY_TLS_FIRST_QUEUE_CAPACITY 4096
 #define DUSKY_TLS_MAX_IDLE_RETRIES 8
 #define DUSKY_TLS_TICKET_LIFETIME_SECONDS 86400
+#define DUSKY_TLS_RECORD_HEADER_LENGTH 5
+#define DUSKY_TLS_HANDSHAKE_RECORD 22
+#define DUSKY_TLS_MAX_RECORD_LENGTH (16384 + 2048)
 
 typedef struct {
     unsigned char *bytes;
@@ -43,9 +46,18 @@ typedef struct {
 } DuskyTlsConfig;
 
 typedef struct {
+    unsigned char header[DUSKY_TLS_RECORD_HEADER_LENGTH];
+    size_t header_filled;
+    size_t body_remaining;
+} RecordFraming;
+
+typedef struct {
     mbedtls_ssl_context ssl;
+    DuskyTlsConfig *config;
+    int is_set_up;
     ByteQueue input;
     ByteQueue output;
+    RecordFraming framing;
 } DuskyTlsSession;
 
 static int byte_queue_append(ByteQueue *queue, const unsigned char *data, size_t length) {
@@ -256,35 +268,75 @@ void dusky_tls_session_free(DuskyTlsSession *session) {
     free(session);
 }
 
+static int set_up_session(DuskyTlsSession *session) {
+    if (mbedtls_ssl_setup(&session->ssl, &session->config->ssl) != 0) {
+        return DUSKY_TLS_OUT_OF_MEMORY;
+    }
+    mbedtls_ssl_set_bio(&session->ssl, session, send_to_output, receive_from_input, NULL);
+    session->is_set_up = 1;
+    return DUSKY_TLS_DONE;
+}
+
 DuskyTlsSession *dusky_tls_session_new(DuskyTlsConfig *config, const char *host, size_t host_length) {
     DuskyTlsSession *session = calloc(1, sizeof *session);
     if (session == NULL) {
         return NULL;
     }
     mbedtls_ssl_init(&session->ssl);
-    if (mbedtls_ssl_setup(&session->ssl, &config->ssl) != 0) {
+    session->config = config;
+    if (host == NULL) {
+        return session;
+    }
+    if (host_length == 0 || memchr(host, 0, host_length) != NULL) {
         dusky_tls_session_free(session);
         return NULL;
     }
-    if (host != NULL) {
-        if (memchr(host, 0, host_length) != NULL) {
-            dusky_tls_session_free(session);
-            return NULL;
-        }
-        char *host_name = (char *)copy_with_terminator((const unsigned char *)host, host_length);
-        int status = host_name == NULL ? -1 : mbedtls_ssl_set_hostname(&session->ssl, host_name);
-        free(host_name);
-        if (status != 0) {
-            dusky_tls_session_free(session);
-            return NULL;
-        }
+    if (set_up_session(session) != DUSKY_TLS_DONE) {
+        dusky_tls_session_free(session);
+        return NULL;
     }
-    mbedtls_ssl_set_bio(&session->ssl, session, send_to_output, receive_from_input, NULL);
+    char *host_name = (char *)copy_with_terminator((const unsigned char *)host, host_length);
+    int status = host_name == NULL ? -1 : mbedtls_ssl_set_hostname(&session->ssl, host_name);
+    free(host_name);
+    if (status != 0) {
+        dusky_tls_session_free(session);
+        return NULL;
+    }
     return session;
 }
 
+static void track_record_framing(RecordFraming *framing, const unsigned char *data, size_t length) {
+    size_t index = 0;
+    while (index < length) {
+        if (framing->body_remaining > 0) {
+            size_t available = length - index;
+            size_t taken = available < framing->body_remaining ? available : framing->body_remaining;
+            framing->body_remaining -= taken;
+            index += taken;
+            continue;
+        }
+        framing->header[framing->header_filled] = data[index];
+        framing->header_filled += 1;
+        index += 1;
+        if (framing->header_filled < DUSKY_TLS_RECORD_HEADER_LENGTH) {
+            continue;
+        }
+        framing->body_remaining = ((size_t)framing->header[3] << 8) | framing->header[4];
+        framing->header_filled = 0;
+    }
+}
+
 int dusky_tls_feed(DuskyTlsSession *session, const unsigned char *data, size_t length) {
-    return byte_queue_append(&session->input, data, length);
+    int status = byte_queue_append(&session->input, data, length);
+    if (status != DUSKY_TLS_DONE) {
+        return status;
+    }
+    track_record_framing(&session->framing, data, length);
+    return DUSKY_TLS_DONE;
+}
+
+int dusky_tls_has_partial_record(const DuskyTlsSession *session) {
+    return session->framing.header_filled > 0 || session->framing.body_remaining > 0;
 }
 
 size_t dusky_tls_output_length(const DuskyTlsSession *session) {
@@ -330,7 +382,29 @@ static int verify_failure(const DuskyTlsSession *session) {
     return DUSKY_TLS_UNTRUSTED;
 }
 
+static int has_enough_input_to_start(const DuskyTlsSession *session) {
+    size_t available = byte_queue_available(&session->input);
+    if (available < DUSKY_TLS_RECORD_HEADER_LENGTH) {
+        return 0;
+    }
+    const unsigned char *header = session->input.bytes + session->input.offset;
+    size_t record_length = ((size_t)header[3] << 8) | header[4];
+    int is_invalid_first_record = header[0] != DUSKY_TLS_HANDSHAKE_RECORD || record_length > DUSKY_TLS_MAX_RECORD_LENGTH;
+    if (is_invalid_first_record) {
+        return 1;
+    }
+    return available >= DUSKY_TLS_RECORD_HEADER_LENGTH + record_length;
+}
+
 int dusky_tls_handshake(DuskyTlsSession *session) {
+    if (!session->is_set_up) {
+        if (!has_enough_input_to_start(session)) {
+            return DUSKY_TLS_WANT_MORE;
+        }
+        if (set_up_session(session) != DUSKY_TLS_DONE) {
+            return DUSKY_TLS_OUT_OF_MEMORY;
+        }
+    }
     int idle_retries = 0;
     int status;
     size_t input_before;
@@ -351,6 +425,9 @@ int dusky_tls_handshake(DuskyTlsSession *session) {
 }
 
 ptrdiff_t dusky_tls_read(DuskyTlsSession *session, unsigned char *buffer, size_t capacity) {
+    if (!session->is_set_up) {
+        return 0;
+    }
     int idle_retries = 0;
     for (;;) {
         size_t input_before = byte_queue_available(&session->input);
@@ -375,6 +452,9 @@ ptrdiff_t dusky_tls_read(DuskyTlsSession *session, unsigned char *buffer, size_t
 }
 
 ptrdiff_t dusky_tls_write(DuskyTlsSession *session, const unsigned char *data, size_t length) {
+    if (!session->is_set_up) {
+        return DUSKY_TLS_FAILED;
+    }
     size_t written = 0;
     while (written < length) {
         int status = mbedtls_ssl_write(&session->ssl, data + written, length - written);
@@ -387,5 +467,8 @@ ptrdiff_t dusky_tls_write(DuskyTlsSession *session, const unsigned char *data, s
 }
 
 int dusky_tls_close_notify(DuskyTlsSession *session) {
+    if (!session->is_set_up) {
+        return DUSKY_TLS_FAILED;
+    }
     return mbedtls_ssl_close_notify(&session->ssl) == 0 ? DUSKY_TLS_DONE : DUSKY_TLS_FAILED;
 }

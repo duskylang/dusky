@@ -1,0 +1,69 @@
+error AppError
+    failed
+end
+
+struct Route
+    handler: func(int) -> AppError!string
+end
+
+func register(h: func(int) -> AppError!string, x: int) -> AppError!string
+    return try h(x)
+end
+
+func run_void(h: func(int) -> AppError!void, x: int) -> AppError!void
+    try h(x)
+end
+
+func ok_handler(x: int) -> none!string
+    return "ok:${x}"
+end
+
+func plain_handler(x: int) -> string
+    return "plain:${x}"
+end
+
+func void_handler(x: int) -> void
+    assert(x == 9)
+end
+
+func main() -> void
+    let r1 = register(ok_handler, 1) catch "err"
+    assert(r1 == "ok:1")
+
+    let r2 = register(plain_handler, 2) catch "err"
+    assert(r2 == "plain:2")
+
+    let stored: func(int) -> AppError!string = ok_handler
+    assert((stored(3) catch "err") == "ok:3")
+
+    let route = Route(handler = plain_handler)
+    assert((route.handler(4) catch "err") == "plain:4")
+
+    let maybe: ?func(int) -> AppError!string = ok_handler
+    if maybe: h then
+        assert((h(5) catch "err") == "ok:5")
+    else
+        assert(false)
+    end
+
+    let list: []func(int) -> AppError!string = [ok_handler, plain_handler]
+    assert((list[0](6) catch "err") == "ok:6")
+    assert((list[1](7) catch "err") == "plain:7")
+
+    let prefix = "cap:"
+    let cl = func(x: int) -> none!string
+        return "${prefix}${x}"
+    end
+    let r3 = register(cl, 8) catch "err"
+    assert(r3 == "cap:8")
+
+    let r4 = register(func(x: int) -> string
+        return "${prefix}${x}"
+    end, 10) catch "err"
+    assert(r4 == "cap:10")
+
+    run_void(void_handler, 9) catch e then
+        let _ = e
+        assert(false)
+    end
+end

@@ -35,9 +35,14 @@ pub const HttpConnections = struct {
         const loop = try event_loop.ensureLoopStarted();
         const allocator = event_loop.allocator;
         const waiter = try allocator.create(SlotWaiter);
-        errdefer allocator.destroy(waiter);
+        var is_closing_timer = false;
+        errdefer if (!is_closing_timer) {
+            allocator.destroy(waiter);
+        };
         const owned_key = try allocator.dupe(u8, key);
-        errdefer allocator.free(owned_key);
+        errdefer if (!is_closing_timer) {
+            allocator.free(owned_key);
+        };
         waiter.* = .{ .event_loop = event_loop, .scheduler = scheduler, .task = task, .key = owned_key };
         try self.host_slots.addWaiter(allocator, key, waiter);
         const ms = timeout_ms orelse return;
@@ -53,7 +58,12 @@ pub const HttpConnections = struct {
         }
         uv.uv_handle_set_data(waiter.timer(), &waiter.owner);
         uv.uv_update_time(loop);
-        _ = uv.uv_timer_start(waiter.timer(), onSlotTimeout, ms, 0);
+        if (uv.uv_timer_start(waiter.timer(), onSlotTimeout, ms, 0) != 0) {
+            self.host_slots.removeWaiter(allocator, key, waiter);
+            is_closing_timer = true;
+            uv.uv_close(waiter.timer(), HandleOwner.onClosed);
+            return error.TimerFailed;
+        }
         event_loop.pending_operations += 1;
     }
 

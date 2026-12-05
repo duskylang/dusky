@@ -1,0 +1,150 @@
+import "std/array"
+import "std/buffer"
+import "std/crypto"
+import "std/encoding"
+import "std/str"
+
+func hkdf_failure(length: int, algorithm: crypto::Hash = crypto::Hash.Sha256) -> ?crypto::CryptoError
+    let key = crypto::hkdf("secret", length, algorithm) catch e then
+        return e
+    end
+    return null
+end
+
+func pbkdf2_failure(iterations: int, length: int) -> ?crypto::CryptoError
+    let key = crypto::pbkdf2("password", "salt", iterations, length) catch e then
+        return e
+    end
+    return null
+end
+
+func scrypt_failure(length: int, n: int, r: int, p: int) -> ?crypto::CryptoError
+    let key = crypto::scrypt("password", "salt", length, n, r, p) catch e then
+        return e
+    end
+    return null
+end
+
+func hex_of(text: string) -> !buffer
+    return try encoding::from_hex(text)
+end
+
+func check_hkdf() -> !void
+    let ikm = try hex_of("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b")
+    let salt = try hex_of("000102030405060708090a0b0c")
+    let info = try hex_of("f0f1f2f3f4f5f6f7f8f9")
+    let okm = try crypto::hkdf(ikm, 42, salt = salt, info = info)
+    assert(encoding::to_hex(okm) == "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865")
+
+    let no_salt = try crypto::hkdf(ikm, 42)
+    assert(encoding::to_hex(no_salt) == "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8")
+    assert(buffer::equal(try crypto::hkdf(ikm, 42, salt = "", info = ""), no_salt))
+
+    let sha1_ikm = try hex_of("0b0b0b0b0b0b0b0b0b0b0b")
+    let sha1 = try crypto::hkdf(sha1_ikm, 42, crypto::Hash.Sha1, salt, info)
+    assert(encoding::to_hex(sha1) == "085a01ea1b10f36933068b56efa5ad81a4f14b822f5b091568a9cdd4f155fda2c22e422478d305f3f896")
+
+    let sha384 = try crypto::hkdf("secret", 48, crypto::Hash.Sha384, "s", "session")
+    assert(encoding::to_hex(sha384) == "a1cf4f96a024b600bbe7a105e45ac1a75df4691ac028b7d771c8ac9caeafe9c153993d6cf67487f0fc379295927d2386")
+    let sha512 = try crypto::hkdf(buffer::from_string("secret"), 100, crypto::Hash.Sha512, buffer::from_string("s"), "session")
+    assert(encoding::to_hex(sha512) == "d8f4e118ee2ecc422e2d06d70e897b848cbdbe5fdb2ee05f0eb07a05ad556cb5082cfc3a328549528639de91121ac33e4df2d8f35d989c6d4cb1a562941d9b7467ff07025d1457f6fcc1380b824f3b865cc91a9fa7073d057385d78ee742dc00fecd565d")
+
+    let longest = try crypto::hkdf("x", 255 * 32)
+    assert(buffer::len(longest) == 8160)
+    assert(encoding::to_hex(try buffer::slice(longest, 8152, 8160)) == "8c8ea05f96cfe1ec")
+    assert(buffer::len(try crypto::hkdf("x", 1)) == 1)
+
+    let session = try crypto::hkdf("master", 32, info = "session")
+    let cookies = try crypto::hkdf("master", 32, info = "cookies")
+    assert(!buffer::equal(session, cookies))
+
+    assert(hkdf_failure(0) == crypto::CryptoError.InvalidOptions)
+    assert(hkdf_failure(-1) == crypto::CryptoError.InvalidOptions)
+    assert(hkdf_failure(255 * 32 + 1) == crypto::CryptoError.InvalidOptions)
+    assert(hkdf_failure(255 * 64, crypto::Hash.Sha512) == null)
+    assert(hkdf_failure(255 * 64 + 1, crypto::Hash.Sha512) == crypto::CryptoError.InvalidOptions)
+    assert(hkdf_failure(255 * 20 + 1, crypto::Hash.Sha1) == crypto::CryptoError.InvalidOptions)
+    assert(hkdf_failure(16, crypto::Hash.Md5) == crypto::CryptoError.InvalidOptions)
+end
+
+func check_pbkdf2() -> !void
+    let one = try crypto::pbkdf2("password", "salt", 1, 20, crypto::Hash.Sha1)
+    assert(encoding::to_hex(one) == "0c60c80f961f0e71f3a9b524af6012062fe037a6")
+    let two = try crypto::pbkdf2("password", "salt", 2, 20, crypto::Hash.Sha1)
+    assert(encoding::to_hex(two) == "ea6c014dc72d6f8ccd1ed92ace1d41f0d8de8957")
+    let many = try crypto::pbkdf2("password", "salt", 4096, 20, crypto::Hash.Sha1)
+    assert(encoding::to_hex(many) == "4b007901b765489abead49d926f721d065a429c1")
+    let long = try crypto::pbkdf2("passwordPASSWORDpassword", "saltSALTsaltSALTsaltSALTsaltSALTsalt", 4096, 25, crypto::Hash.Sha1)
+    assert(encoding::to_hex(long) == "3d2eec4fe41c849b80c8d83662c0e44a8b291a964cf2f07038")
+    let password = try hex_of("7061737300776f7264")
+    let salt = try hex_of("7361006c74")
+    let zeros = try crypto::pbkdf2(password, salt, 4096, 16, crypto::Hash.Sha1)
+    assert(encoding::to_hex(zeros) == "56fa6aa75548099dcc37d7f03425e0c3")
+
+    let sha256 = try crypto::pbkdf2("password", buffer::from_string("salt"), 1, 32)
+    assert(encoding::to_hex(sha256) == "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b")
+    let sha512 = try crypto::pbkdf2("password", "salt", 2, 64, crypto::Hash.Sha512)
+    assert(encoding::to_hex(sha512) == "e1d9c16aa681708a45f5c7c4e215ceb66e011a2e9f0040713f18aefdb866d53cf76cab2868a39b9f7840edce4fef5a82be67335c77a6068e04112754f27ccf4e")
+    let md5 = try crypto::pbkdf2("password", "salt", 3, 20, crypto::Hash.Md5)
+    assert(encoding::to_hex(md5) == "f6acd4bda3e4d3d831a5f61da9ca9d5c3877566e")
+
+    assert(pbkdf2_failure(0, 32) == crypto::CryptoError.InvalidOptions)
+    assert(pbkdf2_failure(-5, 32) == crypto::CryptoError.InvalidOptions)
+    assert(pbkdf2_failure(4294967296, 32) == crypto::CryptoError.InvalidOptions)
+    assert(pbkdf2_failure(1, 0) == crypto::CryptoError.InvalidOptions)
+    assert(pbkdf2_failure(1, -1) == crypto::CryptoError.InvalidOptions)
+    assert(pbkdf2_failure(1, 64 * 1024 * 1024 + 1) == crypto::CryptoError.InvalidOptions)
+    assert(pbkdf2_failure(1, 4294967296) == crypto::CryptoError.InvalidOptions)
+end
+
+func check_scrypt() -> !void
+    let empty = try crypto::scrypt("", "", 64, n = 16, r = 1, p = 1)
+    assert(encoding::to_hex(empty) == "77d6576238657b203b19ca42c18a0497f16b4844e3074ae8dfdffa3fede21442fcd0069ded0948f8326a753a0fc81f17e8d3e0fb2e0d3628cf35e20c38d18906")
+    let nacl = try crypto::scrypt("password", "NaCl", 64, n = 1024, r = 8, p = 16)
+    assert(encoding::to_hex(nacl) == "fdbabe1c9d3472007856e7190d01e9fe7c6ad7cbc8237830e77376634b3731622eaf30d92e22a3886ff109279d9830dac727afb94a83ee6d8360cbdfa2cc0640")
+    let defaults = try crypto::scrypt(buffer::from_string("pleaseletmein"), "SodiumChloride", 64)
+    assert(encoding::to_hex(defaults) == "7023bdcb3afd7348461c06cd81fd38ebfda8fbba904f8e3ea9b543f6545da1f2d5432955613f0fcf62d49705242a9af9e61e85dc0d651e40dfcf017b45575887")
+
+    assert(scrypt_failure(32, 1000, 8, 1) == crypto::CryptoError.InvalidOptions)
+    assert(scrypt_failure(32, 1, 8, 1) == crypto::CryptoError.InvalidOptions)
+    assert(scrypt_failure(32, 0, 8, 1) == crypto::CryptoError.InvalidOptions)
+    assert(scrypt_failure(32, -16, 8, 1) == crypto::CryptoError.InvalidOptions)
+    assert(scrypt_failure(32, 16, 0, 1) == crypto::CryptoError.InvalidOptions)
+    assert(scrypt_failure(32, 16, 1, 0) == crypto::CryptoError.InvalidOptions)
+    assert(scrypt_failure(32, 16, 1073741824, 1) == crypto::CryptoError.InvalidOptions)
+    assert(scrypt_failure(32, 16, 65536, 65536) == crypto::CryptoError.InvalidOptions)
+    assert(scrypt_failure(0, 16, 1, 1) == crypto::CryptoError.InvalidOptions)
+    assert(scrypt_failure(64 * 1024 * 1024 + 1, 16, 1, 1) == crypto::CryptoError.InvalidOptions)
+    assert(scrypt_failure(4294967296, 16, 1, 1) == crypto::CryptoError.InvalidOptions)
+    assert(scrypt_failure(32, 16, 1, 1) == null)
+end
+
+func check_parallel_jobs() -> !void
+    let mut tasks: []Task[buffer, crypto::CryptoError] = []
+    let mut i = 0
+    for i < 16 do
+        let salt = "salt${i}"
+        array::append(tasks, spawn(func() -> crypto::CryptoError!buffer
+            return try crypto::pbkdf2("password", salt, 100, 32)
+        end))
+        array::append(tasks, spawn(func() -> crypto::CryptoError!buffer
+            return try crypto::scrypt("password", salt, 32, n = 64, r = 2, p = 1)
+        end))
+        i = i + 1
+    end
+    let mut keys: []buffer = []
+    for tasks: task do
+        array::append(keys, try await(task))
+    end
+    assert(array::len(keys) == 32)
+    assert(buffer::equal(keys[0], try crypto::pbkdf2("password", "salt0", 100, 32)))
+    assert(buffer::equal(keys[31], try crypto::scrypt("password", "salt15", 32, n = 64, r = 2, p = 1)))
+    assert(!buffer::equal(keys[0], keys[2]))
+end
+
+func main() -> !void
+    try check_hkdf()
+    try check_pbkdf2()
+    try check_scrypt()
+    try check_parallel_jobs()
+end

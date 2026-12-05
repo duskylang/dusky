@@ -1,8 +1,8 @@
-struct ~Key
+struct Key
     id: int
 end
 
-struct Door
+pub struct Door
     keys: []Key
 end
 

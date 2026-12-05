@@ -1,10 +1,10 @@
-import "std/string"
+import "std/str"
 import "std/io"
 
 func main() -> void
     let mut text = ""
     for 0..199999: i do
-        text = string::concat(text, "ab")
+        text = str::concat(text, "ab")
     end
-    io::println("${string::len(text)}")
+    io::println("${str::len(text)}")
 end

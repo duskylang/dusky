@@ -1,0 +1,8 @@
+struct Store
+    let mut count = 0
+end
+
+let initial = Store.count
+
+func main() -> void
+end

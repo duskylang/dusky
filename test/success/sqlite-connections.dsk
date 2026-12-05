@@ -1,6 +1,6 @@
 import "std/array": append, len
 import "std/sqlite"
-import "std/string"
+import "std/str"
 
 func insert_named(db: sqlite::Database, name: string) -> sqlite::SqliteError!int
     let changes = try db.execute("insert into items (name) values ('$name')")
@@ -37,13 +37,13 @@ func main() -> !void
         has_failed = true
     end
     assert(has_failed)
-    assert(string::contains(diagnostic.message, "no such table"))
+    assert(str::contains(diagnostic.message, "no such table"))
     assert(diagnostic.offset == null)
 
     db.execute("select * frm items", diagnostic = diagnostic) catch e then
         assert(e == sqlite::SqliteError.InvalidSql)
     end
-    assert(string::contains(diagnostic.message, "syntax error"))
+    assert(str::contains(diagnostic.message, "syntax error"))
     assert(diagnostic.offset == 9)
     db.execute("select 1; selec 2", diagnostic = diagnostic) catch e then
         assert(e == sqlite::SqliteError.InvalidSql)
@@ -56,7 +56,7 @@ func main() -> !void
         has_failed = true
     end
     assert(has_failed)
-    assert(string::contains(diagnostic.message, "UNIQUE"))
+    assert(str::contains(diagnostic.message, "UNIQUE"))
     assert(diagnostic.offset == null)
 
     has_failed = false

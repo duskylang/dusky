@@ -2,7 +2,7 @@ import "std/buffer"
 import "std/fs"
 import "std/io"
 import "std/net"
-import "std/string"
+import "std/str"
 import "std/task"
 import "std/time"
 
@@ -44,7 +44,7 @@ func main() -> !void
     raw_path[0] = 97
     raw_path[1] = 0
     raw_path[2] = 98
-    let bad_path = try string::from_bytes(raw_path)
+    let bad_path = try str::from_bytes(raw_path)
     assert(!fs::exists(bad_path))
     let nul_read = fs::read(bad_path) catch "rejected"
     assert(nul_read == "rejected")

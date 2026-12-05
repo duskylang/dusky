@@ -10,7 +10,6 @@ const tls = @import("../net/tls.zig");
 const TlsLayer = @import("../net/tls_layer.zig").TlsLayer;
 const ServerCertificate = @import("../net/tls_layer.zig").ServerCertificate;
 const HandshakeWaiter = @import("../net/tls_layer.zig").HandshakeWaiter;
-const cipher_chunk_size = @import("../net/tls_layer.zig").cipher_chunk_size;
 const netErrorFromHandshake = @import("../net/tls_layer.zig").netErrorFromHandshake;
 const NetError = @import("../net/tcp.zig").NetError;
 
@@ -124,14 +123,17 @@ pub fn handshakeTimerHandle(stream: *Stream) *uv.Handle {
     return @ptrCast(stream.handshake_timer_memory.ptr);
 }
 
-pub fn receiveTlsRead(stream: *Stream, layer: *TlsLayer, read_count: isize) void {
+pub fn receiveTlsRead(stream: *Stream, layer: *TlsLayer, bytes: [*]const u8, read_count: isize) void {
     if (read_count > 0) {
-        receiveCiphertext(stream, layer, layer.cipher_scratch[0..@intCast(read_count)]);
+        receiveCiphertext(stream, layer, bytes[0..@intCast(read_count)]);
         return;
     }
     if (read_count == 0) return;
     const status: c_int = @intCast(read_count);
-    if (stream_read.isErrorNamed(status, "EOF")) {
+    const is_end = stream_read.isErrorNamed(status, "EOF");
+    if (is_end and hasPartialRecord(stream, layer)) {
+        stream.failure = .UnexpectedEnd;
+    } else if (is_end) {
         stream.has_ended = true;
     } else {
         stream.failure = stream_read.ioErrorFromStatus(status);
@@ -144,13 +146,19 @@ pub fn receiveTlsRead(stream: *Stream, layer: *TlsLayer, read_count: isize) void
     stream.applyBackpressure();
 }
 
-pub fn receiveTunnelRead(stream: *Stream, tunnel: *TlsLayer, read_count: isize) void {
+fn hasPartialRecord(stream: *Stream, layer: *TlsLayer) bool {
+    if (tls.dusky_tls_has_partial_record(layer.session) != 0) return true;
+    const tunnel = stream.tunnel_layer orelse return false;
+    return tls.dusky_tls_has_partial_record(tunnel.session) != 0;
+}
+
+pub fn receiveTunnelRead(stream: *Stream, tunnel: *TlsLayer, bytes: [*]const u8, read_count: isize) void {
     const layer = stream.tls_layer orelse return;
     if (read_count <= 0) {
-        receiveTlsRead(stream, layer, read_count);
+        receiveTlsRead(stream, layer, bytes, read_count);
         return;
     }
-    if (tls.dusky_tls_feed(tunnel.session, &tunnel.cipher_scratch, @intCast(read_count)) != .done) {
+    if (tls.dusky_tls_feed(tunnel.session, bytes, @intCast(read_count)) != .done) {
         failTlsRead(stream, layer, .Other);
         return;
     }
@@ -263,13 +271,21 @@ fn handshakeWakeResult(stream: *Stream, waiter: HandshakeWaiter, outcome: TlsLay
 }
 
 fn forwardTunnelPlaintext(stream: *Stream, tunnel: *TlsLayer, layer: *TlsLayer) void {
+    const cipher_buffer = stream.event_loop.net.cipherReadBuffer(stream.event_loop.allocator) orelse {
+        failTlsRead(stream, layer, .Other);
+        return;
+    };
     while (true) {
-        const count = tls.dusky_tls_read(tunnel.session, &layer.cipher_scratch, cipher_chunk_size);
+        const count = tls.dusky_tls_read(tunnel.session, cipher_buffer.ptr, cipher_buffer.len);
         if (count > 0) {
-            receiveCiphertext(stream, layer, layer.cipher_scratch[0..@intCast(count)]);
+            receiveCiphertext(stream, layer, cipher_buffer[0..@intCast(count)]);
             continue;
         }
         if (count == @intFromEnum(tls.Status.end)) {
+            if (tls.dusky_tls_has_partial_record(layer.session) != 0) {
+                failTlsRead(stream, layer, .UnexpectedEnd);
+                return;
+            }
             stream.has_ended = true;
             if (layer.handshake == .running) {
                 finishHandshake(stream, .failed);

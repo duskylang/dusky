@@ -1,22 +1,22 @@
-import "std/string"
+import "std/str"
 import "std/io"
 
 let name = "olá"
 
 func main() -> void
-    assert(string::len(name) == 4)
-    assert(string::char_count(name) == 3)
-    assert(string::len("") == 0)
-    assert(string::char_count("") == 0)
-    assert(string::len("🌙") == 4)
-    assert(string::char_count("🌙") == 1)
-    assert(string::char_count("a🌙é\n") == 4)
-    assert(string::len("x${name}y") == 6)
-    assert((name |> string::char_count()) == 3)
+    assert(str::len(name) == 4)
+    assert(str::char_count(name) == 3)
+    assert(str::len("") == 0)
+    assert(str::char_count("") == 0)
+    assert(str::len("🌙") == 4)
+    assert(str::char_count("🌙") == 1)
+    assert(str::char_count("a🌙é\n") == 4)
+    assert(str::len("x${name}y") == 6)
+    assert((name |> str::char_count()) == 3)
     let maybe: ?string = "abc"
     if maybe: text then
-        assert(string::len(text) == 3)
+        assert(str::len(text) == 3)
     end
-    io::println("${string::len(name)}")
-    io::println("${string::char_count(name)}")
+    io::println("${str::len(name)}")
+    io::println("${str::char_count(name)}")
 end

@@ -1,5 +1,5 @@
 import "std/fs"
-import "std/string"
+import "std/str"
 import "std/buffer"
 
 func error_name(e: fs::FsError) -> string
@@ -23,8 +23,8 @@ func main() -> !void
 
     let unicode = try fs::read("test/fixtures/fs/unicode.txt")
     assert(unicode == "olá 🌙\n")
-    assert(string::len(unicode) == 10)
-    assert(string::char_count(unicode) == 6)
+    assert(str::len(unicode) == 10)
+    assert(str::char_count(unicode) == 6)
 
     assert(try fs::read("test/fixtures/fs/empty.txt") == "")
 
@@ -40,7 +40,7 @@ func main() -> !void
 
     let mut hello = try fs::read_bytes("test/fixtures/fs/hello.txt")
     hello[0] = 'j'
-    assert(try string::from_bytes(hello) == "jello")
+    assert(try str::from_bytes(hello) == "jello")
     assert(try fs::read("test/fixtures/fs/hello.txt") == "hello")
 
     let empty = try fs::read_bytes("test/fixtures/fs/empty.txt")

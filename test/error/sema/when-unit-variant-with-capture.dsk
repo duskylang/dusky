@@ -1,0 +1,12 @@
+union Token
+    eof
+    number: int
+end
+
+func main() -> void
+    let t = Token(eof)
+    when t
+        eof: x then end
+        number: n then end
+    end
+end

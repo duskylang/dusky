@@ -1,6 +1,6 @@
 import "std/array": append, len
 import "std/sqlite"
-import "std/string"
+import "std/str"
 
 schema Db end
 
@@ -45,7 +45,7 @@ func expect_message(db: sqlite::Database, sql: string, expected: sqlite::SqliteE
         has_failed = true
     end
     assert(has_failed)
-    assert(string::contains(diagnostic.message, needle))
+    assert(str::contains(diagnostic.message, needle))
 end
 
 func count_users(db: sqlite::Database) -> sqlite::SqliteError!int

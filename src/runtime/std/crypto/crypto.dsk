@@ -1,0 +1,172 @@
+pub error CryptoError
+    InvalidHash
+    InvalidOptions
+    PasswordTooLong
+    Busy
+    InvalidKey
+    InvalidNonce
+    KeyMismatch
+    AuthenticationFailed
+    EntropyUnavailable
+end
+
+pub enum Hash
+    Md5
+    Sha1
+    Sha256
+    Sha384
+    Sha512
+end
+
+pub enum Password
+    Argon2id
+    Bcrypt
+end
+
+pub enum Aead
+    Aes256Gcm
+    ChaCha20Poly1305
+end
+
+pub enum KeyAlgorithm
+    Ed25519
+    P256
+    P384
+    Rsa2048
+    Rsa3072
+    Rsa4096
+end
+
+pub enum Curve
+    P256
+    P384
+end
+
+pub enum SignatureAlgorithm
+    Ed25519
+    EcdsaP256Sha256
+    EcdsaP384Sha384
+    RsaPkcs1Sha256
+    RsaPkcs1Sha384
+    RsaPkcs1Sha512
+    RsaPssSha256
+    RsaPssSha384
+    RsaPssSha512
+end
+
+pub extern func hash[T: string | buffer](data: T, algorithm: Hash) -> buffer
+pub extern func hmac[T: string | buffer, K: string | buffer](data: T, key: K, algorithm: Hash) -> buffer
+pub extern func equal[A: string | buffer, B: string | buffer](a: A, b: B) -> bool
+pub extern func encrypt[T: string | buffer, K: string | buffer, N: string | buffer, A: string | buffer](plaintext: T, key: K, nonce: N, algorithm: Aead = Aead.Aes256Gcm, aad: ?A = null) -> CryptoError!buffer
+pub extern func decrypt[K: string | buffer, N: string | buffer, A: string | buffer](ciphertext: buffer, key: K, nonce: N, algorithm: Aead = Aead.Aes256Gcm, aad: ?A = null) -> CryptoError!buffer
+pub extern func hkdf[I: string | buffer, S: string | buffer, F: string | buffer](ikm: I, length: int, algorithm: Hash = Hash.Sha256, salt: ?S = null, info: ?F = null) -> CryptoError!buffer
+pub extern func pbkdf2[P: string | buffer, S: string | buffer](password: P, salt: S, iterations: int, length: int, algorithm: Hash = Hash.Sha256) -> CryptoError!buffer
+pub extern func scrypt[P: string | buffer, S: string | buffer](password: P, salt: S, length: int, n: int = 16384, r: int = 8, p: int = 1) -> CryptoError!buffer
+pub extern func hash_password[T: string | buffer](password: T, algorithm: Password = Password.Argon2id, memory_cost: int = 19456, time_cost: int = 2, cost: int = 10) -> CryptoError!string
+pub extern func verify_password[T: string | buffer](password: T, hash: string) -> CryptoError!bool
+
+pub struct Hasher
+    ~algorithm: Hash
+    ~is_hmac: bool
+    ~state: buffer
+
+    pub func update[T: string | buffer](mut self: @, data: T) -> void
+        hasher_update(self.algorithm, self.is_hmac, self.state, data)
+    end
+
+    pub func digest(self: @) -> buffer
+        return hasher_digest(self.algorithm, self.is_hmac, self.state)
+    end
+end
+
+pub func hasher(algorithm: Hash) -> Hasher
+    return Hasher(algorithm = algorithm, is_hmac = false, state = hasher_state(algorithm))
+end
+
+pub func hmac_hasher[K: string | buffer](key: K, algorithm: Hash) -> Hasher
+    return Hasher(algorithm = algorithm, is_hmac = true, state = hmac_state(key, algorithm))
+end
+
+pub struct PublicKey
+    ~key_id: int
+    ~owner: resource
+
+    pub func to_pem(self: @) -> string
+        return key_to_pem(self.key_id)
+    end
+end
+
+pub struct PrivateKey
+    ~key_id: int
+    ~owner: resource
+
+    pub func to_pem(self: @) -> string
+        return key_to_pem(self.key_id)
+    end
+
+    pub func public_key(self: @) -> PublicKey
+        return public_key_handle(public_key_of(self.key_id))
+    end
+end
+
+pub struct KeyPair
+    public: PublicKey
+    private: PrivateKey
+end
+
+pub func generate_key_pair(algorithm: KeyAlgorithm) -> CryptoError!KeyPair
+    let private_key = private_key_handle(try new_private_key(algorithm))
+    return KeyPair(public = private_key.public_key(), private = private_key)
+end
+
+pub func import_public_key_pem[T: string | buffer](pem: T) -> CryptoError!PublicKey
+    return public_key_handle(try parse_public_key_pem(pem))
+end
+
+pub func import_private_key_pem[T: string | buffer](pem: T) -> CryptoError!PrivateKey
+    return private_key_handle(try parse_private_key_pem(pem))
+end
+
+pub func public_key_from_ed25519(bytes: buffer) -> CryptoError!PublicKey
+    return public_key_handle(try ed25519_public_key(bytes))
+end
+
+pub func public_key_from_ec(curve: Curve, x: buffer, y: buffer) -> CryptoError!PublicKey
+    return public_key_handle(try ec_public_key(curve, x, y))
+end
+
+pub func public_key_from_rsa(modulus: buffer, exponent: buffer) -> CryptoError!PublicKey
+    return public_key_handle(try rsa_public_key(modulus, exponent))
+end
+
+pub func sign[T: string | buffer](data: T, key: PrivateKey, algorithm: SignatureAlgorithm) -> CryptoError!buffer
+    return try sign_with_key(key.key_id, data, algorithm)
+end
+
+pub func verify[T: string | buffer](data: T, signature: buffer, key: PublicKey, algorithm: SignatureAlgorithm) -> CryptoError!bool
+    return try verify_with_key(key.key_id, data, signature, algorithm)
+end
+
+func public_key_handle(key_id: int) -> PublicKey
+    return PublicKey(key_id = key_id, owner = own(8, key_id))
+end
+
+func private_key_handle(key_id: int) -> PrivateKey
+    return PrivateKey(key_id = key_id, owner = own(8, key_id))
+end
+
+extern func own(kind: int, id: int) -> resource
+extern func new_private_key(algorithm: KeyAlgorithm) -> CryptoError!int
+extern func public_key_of(key_id: int) -> int
+extern func parse_public_key_pem[T: string | buffer](pem: T) -> CryptoError!int
+extern func parse_private_key_pem[T: string | buffer](pem: T) -> CryptoError!int
+extern func ed25519_public_key(bytes: buffer) -> CryptoError!int
+extern func ec_public_key(curve: Curve, x: buffer, y: buffer) -> CryptoError!int
+extern func rsa_public_key(modulus: buffer, exponent: buffer) -> CryptoError!int
+extern func key_to_pem(key_id: int) -> string
+extern func sign_with_key[T: string | buffer](key_id: int, data: T, algorithm: SignatureAlgorithm) -> CryptoError!buffer
+extern func verify_with_key[T: string | buffer](key_id: int, data: T, signature: buffer, algorithm: SignatureAlgorithm) -> CryptoError!bool
+extern func hasher_state(algorithm: Hash) -> buffer
+extern func hmac_state[K: string | buffer](key: K, algorithm: Hash) -> buffer
+extern func hasher_update[T: string | buffer](algorithm: Hash, is_hmac: bool, mut state: buffer, data: T) -> void
+extern func hasher_digest(algorithm: Hash, is_hmac: bool, state: buffer) -> buffer

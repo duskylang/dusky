@@ -1,0 +1,6 @@
+import "std/crypto"
+
+func main() -> !void
+    let pair = try crypto::generate_key_pair(crypto::KeyAlgorithm.Ed25519)
+    let key_id = pair.public.key_id
+end

@@ -29,6 +29,7 @@ pub extern fn dusky_tls_config_free(config: *Config) void;
 pub extern fn dusky_tls_session_new(config: *Config, host: ?[*]const u8, host_length: usize) ?*Session;
 pub extern fn dusky_tls_session_free(session: *Session) void;
 pub extern fn dusky_tls_feed(session: *Session, data: [*]const u8, length: usize) Status;
+pub extern fn dusky_tls_has_partial_record(session: *const Session) c_int;
 pub extern fn dusky_tls_output_length(session: *const Session) usize;
 pub extern fn dusky_tls_output_bytes(session: *const Session) [*]const u8;
 pub extern fn dusky_tls_consume_output(session: *Session, count: usize) void;

@@ -14,7 +14,7 @@ pub const CompileErrorReporter = struct {
     copy_context: ?CopyContext = null,
     file_path: ?[]const u8 = null,
     imported_modules: []const []const u8 = &.{},
-    hidden_names: ?*const std.StringHashMapUnmanaged(void) = null,
+    hidden_names: ?*const std.StringHashMapUnmanaged(HiddenName) = null,
 
     const LINE_MAX_CHAR_COUNT = 256;
     const padding = " " ** LINE_MAX_CHAR_COUNT;
@@ -64,9 +64,9 @@ pub const CompileErrorReporter = struct {
     fn checkModuleImported(self: *Self, name: []const u8, loc: Loc) CompileError!void {
         const separator = std.mem.indexOf(u8, name, "::") orelse return;
         const module = name[0..separator];
-        const is_hidden = if (self.hidden_names) |hidden| hidden.contains(name) else false;
-        if (is_hidden) {
-            return self.notVisible(name, loc);
+        const hidden_name = if (self.hidden_names) |hidden| hidden.get(name) else null;
+        if (hidden_name) |hidden| {
+            return self.notVisible(name, hidden.std_module, loc);
         }
         for (self.imported_modules) |imported| {
             if (std.mem.eql(u8, imported, module)) return;
@@ -85,8 +85,13 @@ pub const CompileErrorReporter = struct {
         return CompileError.ParserError;
     }
 
+    pub fn memberOutOfOrder(self: *Self, member: []const u8, later_member: []const u8, loc: Loc) CompileError {
+        self.log(try allocPrint(self.allocator, "Members are out of order: {s} must come before {s} (order: static fields, then fields or variants, then schema sections, then methods)", .{ member, later_member }), loc);
+        return CompileError.ParserError;
+    }
+
     pub fn stdNeedsModule(self: *Self, loc: Loc) CompileError {
-        self.log("'std' is the standard library, not a module: import one of its modules, like \"std/string\"", loc);
+        self.log("'std' is the standard library, not a module: import one of its modules, like \"std/str\"", loc);
         return CompileError.ParserError;
     }
 
@@ -114,6 +119,11 @@ pub const CompileErrorReporter = struct {
 
     pub fn fileOnlyNotAllowed(self: *Self, reason: []const u8, loc: Loc) CompileError {
         self.log(try allocPrint(self.allocator, "'~' can't be used here: {s}", .{reason}), loc);
+        return CompileError.ParserError;
+    }
+
+    pub fn pubNotAllowed(self: *Self, reason: []const u8, loc: Loc) CompileError {
+        self.log(try allocPrint(self.allocator, "'pub' can't be used here: {s}", .{reason}), loc);
         return CompileError.ParserError;
     }
 
@@ -170,7 +180,7 @@ pub const CompileErrorReporter = struct {
     }
 
     pub fn stringIndexing(self: *Self, loc: Loc) CompileError {
-        self.log("Strings can't be indexed: use string::byte_at(s, i) or string::char_at(s, i) from std/string", loc);
+        self.log("Strings can't be indexed: use str::byte_at(s, i) or str::char_at(s, i) from std/str", loc);
         return error.InvalidIndexing;
     }
 
@@ -290,7 +300,7 @@ pub const CompileErrorReporter = struct {
     pub fn notDefined(self: *Self, identifier: []const u8, loc: Loc) CompileError {
         try self.checkModuleImported(identifier, loc);
         if (std.mem.eql(u8, identifier, "echo")) {
-            self.log("Cannot find name 'echo': printing moved to std/io, use io::println(\"${value}\") after `import \"std/io\"`", loc);
+            self.log("Cannot find name 'echo': printing moved to std/io, use io::println(value) after `import \"std/io\"`", loc);
             return error.NotDefined;
         }
         self.log(try allocPrint(self.allocator, "Cannot find name '{s}'", .{identifier}), loc);
@@ -464,6 +474,11 @@ pub const CompileErrorReporter = struct {
         return error.WhenNotExhaustive;
     }
 
+    pub fn unreachableCode(self: *Self, loc: Loc) CompileError {
+        self.log("Unreachable code: the statement before it always leaves the block (return, break, continue or a loop that never ends)", loc);
+        return error.UnreachableCode;
+    }
+
     pub fn whenUselessElse(self: *Self, loc: Loc) CompileError {
         self.log("else is never reached: every case is already handled", loc);
         return error.WhenUselessElse;
@@ -499,6 +514,11 @@ pub const CompileErrorReporter = struct {
     pub fn cantCompareFunctions(self: *Self, op: []const u8, loc: Loc) CompileError {
         self.log(try allocPrint(self.allocator, "'{s}' can't compare functions", .{op}), loc);
         return error.CantCompare;
+    }
+
+    pub fn notAnEnum(self: *Self, function: []const u8, type_name: []const u8, loc: Loc) CompileError {
+        self.log(try allocPrint(self.allocator, "enum::{s} takes an enum, found '{s}'", .{ function, type_name }), loc);
+        return error.NotAnEnum;
     }
 
     pub fn unawaitedTaskCanFail(self: *Self, loc: Loc) CompileError {
@@ -587,6 +607,42 @@ pub const CompileErrorReporter = struct {
         return error.TopLevelLetNotConstant;
     }
 
+    pub fn globalInitNotAllowed(self: *Self, reason: []const u8, loc: Loc) CompileError {
+        self.log(
+            try allocPrint(
+                self.allocator,
+                "Invalid global or static variable initializer: {s}",
+                .{reason},
+            ),
+            loc,
+        );
+        return error.GlobalInitNotAllowed;
+    }
+
+    pub fn tooManyGlobals(self: *Self, max: usize, loc: Loc) CompileError {
+        self.log(
+            try allocPrint(
+                self.allocator,
+                "Too many global and static variables: at most {d} are allowed",
+                .{max},
+            ),
+            loc,
+        );
+        return error.TooManyGlobals;
+    }
+
+    pub fn staticFieldUsesSlot(self: *Self, name: []const u8, loc: Loc) CompileError {
+        self.log(
+            try allocPrint(
+                self.allocator,
+                "Static field '{s}' cannot use a generic type slot: static fields are shared across all instantiations",
+                .{name},
+            ),
+            loc,
+        );
+        return error.StaticFieldUsesSlot;
+    }
+
     pub fn statementOutsideMain(self: *Self, loc: Loc) CompileError {
         self.log(try allocPrint(self.allocator, "Statements must be inside a function: the top level only holds declarations and constants. Move this into 'main'", .{}), loc);
         return error.StatementOutsideMain;
@@ -632,9 +688,9 @@ pub const CompileErrorReporter = struct {
         return error.TypeDoesntFitSlot;
     }
 
-    pub fn typeListNotPrimitive(self: *Self, type_name: []const u8, loc: Loc) CompileError {
-        self.log(try allocPrint(self.allocator, "Type lists only hold int, float, byte, string and bool, found '{s}'", .{type_name}), loc);
-        return error.TypeListNotPrimitive;
+    pub fn invalidTypeListMember(self: *Self, type_name: []const u8, loc: Loc) CompileError {
+        self.log(try allocPrint(self.allocator, "Type lists can't hold '{s}'", .{type_name}), loc);
+        return error.InvalidTypeListMember;
     }
 
     pub fn traitRefersToItself(self: *Self, identifier: []const u8, loc: Loc) CompileError {
@@ -697,23 +753,27 @@ pub const CompileErrorReporter = struct {
         return error.TraitUsedAsType;
     }
 
-    pub fn notVisible(self: *Self, name: []const u8, loc: Loc) CompileError {
-        self.log(try allocPrint(self.allocator, "'{s}' is file-only: it's declared with '~' and can only be used in its own file", .{name}), loc);
+    pub fn notVisible(self: *Self, name: []const u8, std_module: ?[]const u8, loc: Loc) CompileError {
+        if (std_module) |module| {
+            self.log(try allocPrint(self.allocator, "'{s}' is private to {s}: it can't be used outside that module", .{ name, module }), loc);
+            return error.NotVisible;
+        }
+        self.log(try allocPrint(self.allocator, "'{s}' is private to its file: mark it 'pub' to use it from other files", .{name}), loc);
         return error.NotVisible;
     }
 
     pub fn memberNotVisible(self: *Self, member: []const u8, type_name: []const u8, loc: Loc) CompileError {
-        self.log(try allocPrint(self.allocator, "'{s}' is a file-only member of '{s}': it can only be used in the file that declares '{s}'", .{ member, type_name, type_name }), loc);
+        self.log(try allocPrint(self.allocator, "'{s}' is a private member of '{s}': it can only be used in the file that declares '{s}'", .{ member, type_name, type_name }), loc);
         return error.NotVisible;
     }
 
     pub fn cantBuildOutsideModule(self: *Self, type_name: []const u8, field: []const u8, loc: Loc) CompileError {
-        self.log(try allocPrint(self.allocator, "Can't build '{s}' outside its file: its file-only field '{s}' has no default value", .{ type_name, field }), loc);
+        self.log(try allocPrint(self.allocator, "Can't build '{s}' outside its file: its private field '{s}' has no default value", .{ type_name, field }), loc);
         return error.CantBuildOutsideModule;
     }
 
     pub fn privateTypeInPublicSignature(self: *Self, type_name: []const u8, declaration: []const u8, loc: Loc) CompileError {
-        self.log(try allocPrint(self.allocator, "'{s}' is file-only, so the public '{s}' can't use it: mark '{s}' with '~' too, or remove the '~' from '{s}'", .{ type_name, declaration, declaration, type_name }), loc);
+        self.log(try allocPrint(self.allocator, "'{s}' is private, so the public '{s}' can't use it: mark '{s}' with 'pub' too, or make '{s}' private", .{ type_name, declaration, type_name, declaration }), loc);
         return error.PrivateTypeInPublicSignature;
     }
 
@@ -780,6 +840,11 @@ pub const CompileErrorReporter = struct {
     pub fn builtinAsValue(self: *Self, identifier: []const u8, loc: Loc) CompileError {
         self.log(try allocPrint(self.allocator, "Builtin '{s}' can't be used as a value: call it from a function and use that function instead", .{identifier}), loc);
         return error.BuiltinAsValue;
+    }
+
+    pub fn inferredErrorsAsValue(self: *Self, identifier: []const u8, payload: []const u8, loc: Loc) CompileError {
+        self.log(try allocPrint(self.allocator, "'{s}' infers its errors ('-> !{s}'), so it can't be used as a value: name its error set ('-> SomeError!{s}')", .{ identifier, payload, payload }), loc);
+        return error.InferredErrorsAsValue;
     }
 
     pub fn namedArgumentsOnValue(self: *Self, loc: Loc) CompileError {
@@ -1067,6 +1132,11 @@ pub const CompileErrorReporter = struct {
         return error.TooManyStrings;
     }
 
+    pub fn tooManyFormatTypes(self: *Self) error{TooManyFormatTypes} {
+        self.logAt("the program interpolates more than 65536 different types", null);
+        return error.TooManyFormatTypes;
+    }
+
     fn logAt(self: *Self, message: []const u8, loc: ?Loc) void {
         if (loc) |known| return self.log(message, known);
         if (builtin.is_test) return;
@@ -1188,6 +1258,10 @@ pub const CopyContext = struct {
     call_src: []const u8,
 };
 
+pub const HiddenName = struct {
+    std_module: ?[]const u8,
+};
+
 pub const CompileError = error{
     OutOfMemory,
     UnableToFindLoc,
@@ -1225,6 +1299,7 @@ pub const CompileError = error{
     TooManyUnionVariants,
     WhenNotExhaustive,
     WhenUselessElse,
+    UnreachableCode,
     WhenDuplicateCase,
     WhenInvalidCase,
     CantCompare,
@@ -1241,6 +1316,9 @@ pub const CompileError = error{
     ErrorNotInSet,
     PayloadSharesErrors,
     TopLevelLetNotConstant,
+    GlobalInitNotAllowed,
+    TooManyGlobals,
+    StaticFieldUsesSlot,
     StatementOutsideMain,
     MissingMain,
     DeclarationInsideFunction,
@@ -1260,7 +1338,8 @@ pub const CompileError = error{
     ModuleNotImported,
     SlotResultDiffers,
     TypeDoesntFitSlot,
-    TypeListNotPrimitive,
+    NotAnEnum,
+    InvalidTypeListMember,
     TraitRefersToItself,
     TraitUsedAsType,
     DoesntFitTrait,
@@ -1274,6 +1353,7 @@ pub const CompileError = error{
     SlotHasNoMethod,
     GenericNeedsCall,
     BuiltinAsValue,
+    InferredErrorsAsValue,
     MethodAsValue,
     LambdaParamCantHaveDefault,
     TooManyCaptures,

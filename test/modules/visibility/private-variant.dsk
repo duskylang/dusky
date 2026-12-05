@@ -1,8 +1,8 @@
-struct ~Key
+struct Key
     id: int
 end
 
-union Item
+pub union Item
     key: Key
     coin: int
 end

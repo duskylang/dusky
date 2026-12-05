@@ -1,23 +1,23 @@
-struct User
+pub struct User
     name: string
 end
 
-struct Box[T]
+pub struct Box[T]
     value: T
 end
 
-error Fault
+pub error Fault
     Bad
 end
 
-func keep[T](value: T) -> T
+pub func keep[T](value: T) -> T
     return value
 end
 
-func decode[T](text: string) -> Fault!T
+pub func decode[T](text: string) -> Fault!T
     return Fault.Bad
 end
 
-func empty[T]() -> Fault![]T
+pub func empty[T]() -> Fault![]T
     return []
 end

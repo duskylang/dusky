@@ -107,6 +107,7 @@ fn linkRuntimeLibraries(b: *std.Build, module: *std.Build.Module, libraries: Run
     module.linkLibrary(libraries.sqlite);
     const flags = &[_][]const u8{ "-std=c99", "-fno-strict-aliasing" };
     module.addCSourceFile(.{ .file = b.path("src/runtime/std/net/tls_glue.c"), .flags = flags });
+    module.addCSourceFile(.{ .file = b.path("src/runtime/std/crypto/crypto_glue.c"), .flags = flags });
     module.addCSourceFile(.{ .file = b.path("src/runtime/std/http/http_glue.c"), .flags = flags });
     module.addCSourceFile(.{ .file = b.path("src/runtime/std/time/timezone_glue.c"), .flags = flags });
     if (module.resolved_target.?.result.os.tag == .windows) {

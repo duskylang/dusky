@@ -1,0 +1,4 @@
+let mut x: int
+
+func main() -> void
+end

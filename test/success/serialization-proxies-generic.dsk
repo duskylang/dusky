@@ -1,0 +1,101 @@
+import "std/json"
+import "std/array"
+
+error IdError
+    NonPositive
+end
+
+struct Set[T]
+    ~items: []T
+end
+
+func set_to_array[T](s: Set[T]) -> []T
+    return s.items
+end
+
+func set_from_array[T](items: []T) -> Set[T]
+    return Set[T](items = items)
+end
+
+struct Id[T]
+    ~raw: int
+end
+
+func id_to_int[T](id: Id[T]) -> int
+    return id.raw
+end
+
+func id_from_int[T](n: int) -> IdError!Id[T]
+    if n <= 0 then
+        return IdError.NonPositive
+    end
+    return Id[T](raw = n)
+end
+
+struct Secret[T]
+    ~inner: T
+end
+
+func reveal[T](s: Secret[T]) -> T
+    return s.inner
+end
+
+func conceal[T](value: T) -> Secret[T]
+    return Secret[T](inner = value)
+end
+
+struct User
+    id: Id[User]
+    name: string
+end
+
+struct Team
+    tags: Set[string]
+    scores: Set[int]
+    members: Set[User]
+    member_ids: Set[Id[User]]
+    token: Secret[string]
+
+    schema Api
+        token: via(reveal, conceal)
+    end
+end
+
+schema Api
+    Set: via(set_to_array, set_from_array)
+    Id: via(id_to_int, id_from_int)
+end
+
+func decode_set[T, S: schema](text: string) -> json::JsonError!Set[T]
+    return try json::decode[Set[T], S](text)
+end
+
+func main() -> !void
+    let team = Team(
+        tags = Set[string](items = ["a", "b"]),
+        scores = Set[int](items = [10, 20]),
+        members = Set[User](items = [User(id = Id[User](raw = 1), name = "alice")]),
+        member_ids = Set[Id[User]](items = [Id[User](raw = 1), Id[User](raw = 2)]),
+        token = Secret[string](inner = "xyz")
+    )
+    let encoded = try json::encode[Team, Api](team)
+    assert(encoded == "{\"tags\":[\"a\",\"b\"],\"scores\":[10,20],\"members\":[{\"id\":1,\"name\":\"alice\"}],\"member_ids\":[1,2],\"token\":\"xyz\"}")
+
+    let decoded = try json::decode[Team, Api](encoded)
+    assert(array::len(decoded.tags.items) == 2 and decoded.tags.items[0] == "a")
+    assert(array::len(decoded.scores.items) == 2 and decoded.scores.items[1] == 20)
+    assert(array::len(decoded.members.items) == 1 and decoded.members.items[0].id.raw == 1 and decoded.members.items[0].name == "alice")
+    assert(array::len(decoded.member_ids.items) == 2 and decoded.member_ids.items[1].raw == 2)
+    assert(decoded.token.inner == "xyz")
+
+    let via_generic = try decode_set[int, Api]("[3,4,5]")
+    assert(array::len(via_generic.items) == 3 and via_generic.items[2] == 5)
+
+    let mut diag = json::Diagnostic()
+    let _ = json::decode[Team, Api]("{\"tags\":[],\"scores\":[],\"members\":[{\"id\":0,\"name\":\"bad\"}],\"member_ids\":[],\"token\":\"x\"}", diagnostic = diag) catch e then
+        assert(e == json::JsonError.InvalidValue)
+        assert(diag.path == "members[0].id")
+        return
+    end
+    assert(false)
+end

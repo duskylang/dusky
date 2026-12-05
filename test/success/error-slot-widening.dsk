@@ -1,0 +1,88 @@
+error ReadError
+    Missing
+end
+
+error ParseError
+    Invalid
+end
+
+error LoadError = ReadError | ParseError
+
+struct Pair[E: error]
+    first: func() -> E!int
+    second: func() -> E!int
+end
+
+func fallback() -> int
+    return 10
+end
+
+func parse_ok() -> ParseError!int
+    return 20
+end
+
+func parse_fail() -> ParseError!int
+    return ParseError.Invalid
+end
+
+func load_ok() -> LoadError!int
+    return 30
+end
+
+func load_fail() -> LoadError!int
+    return ReadError.Missing
+end
+
+func run_both[E: error](first: func() -> E!int, second: func() -> E!int) -> E!int
+    let a = try first()
+    let b = try second()
+    return a + b
+end
+
+func main() -> void
+    assert((run_both(parse_ok, fallback) catch -1) == 30)
+    assert((run_both(fallback, parse_ok) catch -1) == 30)
+    assert((run_both(fallback, parse_fail) catch -1) == -1)
+
+    assert((run_both(load_ok, parse_ok) catch -1) == 50)
+    assert((run_both(parse_ok, load_ok) catch -1) == 50)
+    assert((run_both(parse_ok, load_fail) catch -1) == -1)
+
+    let from_lambdas_a = run_both(
+        func() -> int
+            return 1
+        end,
+        func() -> ParseError!int
+            return ParseError.Invalid
+        end
+    ) catch -1
+    assert(from_lambdas_a == -1)
+
+    let from_lambdas_b = run_both(
+        func() -> ParseError!int
+            return ParseError.Invalid
+        end,
+        func() -> int
+            return 1
+        end
+    ) catch -1
+    assert(from_lambdas_b == -1)
+
+    let from_inferred_lambda = run_both(
+        func() -> int
+            return 1
+        end,
+        func() -> !int
+            return ParseError.Invalid
+        end
+    ) catch -1
+    assert(from_inferred_lambda == -1)
+
+    let pair_a = Pair(first = fallback, second = parse_ok)
+    assert((pair_a.first() catch -1) == 10)
+    assert((pair_a.second() catch -1) == 20)
+
+    let pair_b = Pair(first = parse_ok, second = load_ok)
+    assert((pair_b.first() catch -1) == 20)
+    assert((pair_b.second() catch -1) == 30)
+end

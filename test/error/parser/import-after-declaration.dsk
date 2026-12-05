@@ -1,5 +1,5 @@
 func helper() -> void
 end
-import "std/string"
+import "std/str"
 func main() -> void
 end

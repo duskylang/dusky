@@ -1,0 +1,271 @@
+import "std/buffer"
+import "std/crypto"
+import "std/encoding"
+import "std/fs"
+import "std/str"
+
+func fixture(name: string) -> !buffer
+    return try fs::read_bytes("test/fixtures/crypto/${name}")
+end
+
+func public_pem_failure(pem: buffer) -> ?crypto::CryptoError
+    let key = crypto::import_public_key_pem(pem) catch e then
+        return e
+    end
+    return null
+end
+
+func private_pem_failure(pem: buffer) -> ?crypto::CryptoError
+    let key = crypto::import_private_key_pem(pem) catch e then
+        return e
+    end
+    return null
+end
+
+func sign_failure(key: crypto::PrivateKey, algorithm: crypto::SignatureAlgorithm) -> ?crypto::CryptoError
+    let signature = crypto::sign("data", key, algorithm) catch e then
+        return e
+    end
+    return null
+end
+
+func verify_failure(key: crypto::PublicKey, algorithm: crypto::SignatureAlgorithm) -> ?crypto::CryptoError
+    let is_valid = crypto::verify("data", buffer::from_string("signature"), key, algorithm) catch e then
+        return e
+    end
+    return null
+end
+
+func ed25519_failure(bytes: buffer) -> ?crypto::CryptoError
+    let key = crypto::public_key_from_ed25519(bytes) catch e then
+        return e
+    end
+    return null
+end
+
+func ec_failure(curve: crypto::Curve, x: buffer, y: buffer) -> ?crypto::CryptoError
+    let key = crypto::public_key_from_ec(curve, x, y) catch e then
+        return e
+    end
+    return null
+end
+
+func rsa_failure(modulus: buffer, exponent: buffer) -> ?crypto::CryptoError
+    let key = crypto::public_key_from_rsa(modulus, exponent) catch e then
+        return e
+    end
+    return null
+end
+
+func ed25519_private_pem(seed_hex: string) -> !string
+    let der = try encoding::from_hex("302e020100300506032b657004220420${seed_hex}")
+    return "-----BEGIN PRIVATE KEY-----\n${encoding::to_base64(der)}\n-----END PRIVATE KEY-----\n"
+end
+
+func check_rfc8032_vector(seed_hex: string, public_hex: string, message_hex: string, signature_hex: string) -> !void
+    let pem = try ed25519_private_pem(seed_hex)
+    let private_key = try crypto::import_private_key_pem(pem)
+    assert(private_key.to_pem() == pem)
+    let public_key = try crypto::public_key_from_ed25519(try encoding::from_hex(public_hex))
+    assert(private_key.public_key().to_pem() == public_key.to_pem())
+    let message = try encoding::from_hex(message_hex)
+    let signature = try crypto::sign(message, private_key, crypto::SignatureAlgorithm.Ed25519)
+    assert(encoding::to_hex(signature) == signature_hex)
+    assert(try crypto::verify(message, signature, public_key, crypto::SignatureAlgorithm.Ed25519))
+    assert(!try crypto::verify("other", signature, public_key, crypto::SignatureAlgorithm.Ed25519))
+end
+
+func check_rfc8032_vectors() -> !void
+    try check_rfc8032_vector("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60", "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", "", "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b")
+    try check_rfc8032_vector("4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb", "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c", "72", "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00")
+end
+
+func check_openssl_signatures() -> !void
+    let message = try fixture("message.txt")
+    let tampered = buffer::from_string("signed by opensslX")
+
+    let rsa_public = try crypto::import_public_key_pem(try fixture("rsa-2048-public.pem"))
+    let rsa_pkcs1 = try fixture("rsa-pkcs1-sha256.sig")
+    let rsa_pss = try fixture("rsa-pss-sha512.sig")
+    assert(try crypto::verify(message, rsa_pkcs1, rsa_public, crypto::SignatureAlgorithm.RsaPkcs1Sha256))
+    assert(!try crypto::verify(message, rsa_pkcs1, rsa_public, crypto::SignatureAlgorithm.RsaPkcs1Sha384))
+    assert(!try crypto::verify(message, rsa_pkcs1, rsa_public, crypto::SignatureAlgorithm.RsaPssSha256))
+    assert(!try crypto::verify(tampered, rsa_pkcs1, rsa_public, crypto::SignatureAlgorithm.RsaPkcs1Sha256))
+    assert(try crypto::verify(message, rsa_pss, rsa_public, crypto::SignatureAlgorithm.RsaPssSha512))
+    assert(!try crypto::verify(message, rsa_pss, rsa_public, crypto::SignatureAlgorithm.RsaPkcs1Sha512))
+
+    let rsa_public_pkcs1 = try crypto::import_public_key_pem(try fixture("rsa-2048-public-pkcs1.pem"))
+    assert(try crypto::verify(message, rsa_pkcs1, rsa_public_pkcs1, crypto::SignatureAlgorithm.RsaPkcs1Sha256))
+    assert(rsa_public_pkcs1.to_pem() == rsa_public.to_pem())
+    let rsa_from_jwk = try crypto::public_key_from_rsa(try fixture("rsa-2048-modulus.bin"), try fixture("rsa-2048-exponent.bin"))
+    assert(try crypto::verify(message, rsa_pss, rsa_from_jwk, crypto::SignatureAlgorithm.RsaPssSha512))
+    assert(rsa_from_jwk.to_pem() == rsa_public.to_pem())
+    assert(str::starts_with(rsa_public.to_pem(), "-----BEGIN PUBLIC KEY-----\n"))
+    assert(buffer::equal(buffer::from_string(rsa_public.to_pem()), try fixture("rsa-2048-public.pem")))
+
+    let rsa_private = try crypto::import_private_key_pem(try fixture("rsa-2048-private.pem"))
+    let rsa_private_pkcs1 = try crypto::import_private_key_pem(try fixture("rsa-2048-private-pkcs1.pem"))
+    assert(buffer::equal(try crypto::sign(message, rsa_private, crypto::SignatureAlgorithm.RsaPkcs1Sha256), rsa_pkcs1))
+    assert(buffer::equal(try crypto::sign(message, rsa_private_pkcs1, crypto::SignatureAlgorithm.RsaPkcs1Sha256), rsa_pkcs1))
+    assert(buffer::equal(buffer::from_string(rsa_private.to_pem()), try fixture("rsa-2048-private.pem")))
+    assert(rsa_private_pkcs1.to_pem() == rsa_private.to_pem())
+    assert(rsa_private.public_key().to_pem() == rsa_public.to_pem())
+    let own_pss = try crypto::sign(message, rsa_private, crypto::SignatureAlgorithm.RsaPssSha512)
+    assert(try crypto::verify(message, own_pss, rsa_public, crypto::SignatureAlgorithm.RsaPssSha512))
+
+    let ed25519_public = try crypto::import_public_key_pem(try fixture("ed25519-public.pem"))
+    let ed25519_signature = try fixture("ed25519.sig")
+    assert(try crypto::verify(message, ed25519_signature, ed25519_public, crypto::SignatureAlgorithm.Ed25519))
+    assert(!try crypto::verify(tampered, ed25519_signature, ed25519_public, crypto::SignatureAlgorithm.Ed25519))
+    let ed25519_from_jwk = try crypto::public_key_from_ed25519(try fixture("ed25519-public.bin"))
+    assert(try crypto::verify(message, ed25519_signature, ed25519_from_jwk, crypto::SignatureAlgorithm.Ed25519))
+    let ed25519_private = try crypto::import_private_key_pem(try fixture("ed25519-private.pem"))
+    assert(buffer::equal(try crypto::sign(message, ed25519_private, crypto::SignatureAlgorithm.Ed25519), ed25519_signature))
+    assert(buffer::equal(buffer::from_string(ed25519_private.to_pem()), try fixture("ed25519-private.pem")))
+    assert(buffer::equal(buffer::from_string(ed25519_public.to_pem()), try fixture("ed25519-public.pem")))
+
+    let p256_public = try crypto::import_public_key_pem(try fixture("p256-public.pem"))
+    let p256_signature = try fixture("p256-sha256.sig")
+    assert(try crypto::verify(message, p256_signature, p256_public, crypto::SignatureAlgorithm.EcdsaP256Sha256))
+    assert(!try crypto::verify(tampered, p256_signature, p256_public, crypto::SignatureAlgorithm.EcdsaP256Sha256))
+    let p256_from_jwk = try crypto::public_key_from_ec(crypto::Curve.P256, try fixture("p256-x.bin"), try fixture("p256-y.bin"))
+    assert(try crypto::verify(message, p256_signature, p256_from_jwk, crypto::SignatureAlgorithm.EcdsaP256Sha256))
+    assert(buffer::equal(buffer::from_string(p256_public.to_pem()), try fixture("p256-public.pem")))
+    let p256_private = try crypto::import_private_key_pem(try fixture("p256-private-sec1.pem"))
+    assert(p256_private.public_key().to_pem() == p256_public.to_pem())
+    let p256_own = try crypto::sign(message, p256_private, crypto::SignatureAlgorithm.EcdsaP256Sha256)
+    assert(buffer::len(p256_own) == 64)
+    assert(try crypto::verify(message, p256_own, p256_from_jwk, crypto::SignatureAlgorithm.EcdsaP256Sha256))
+
+    let p384_public = try crypto::import_public_key_pem(try fixture("p384-public.pem"))
+    let p384_signature = try fixture("p384-sha384.sig")
+    assert(try crypto::verify(message, p384_signature, p384_public, crypto::SignatureAlgorithm.EcdsaP384Sha384))
+    assert(!try crypto::verify(tampered, p384_signature, p384_public, crypto::SignatureAlgorithm.EcdsaP384Sha384))
+    let p384_private = try crypto::import_private_key_pem(try fixture("p384-private.pem"))
+    assert(buffer::equal(buffer::from_string(p384_private.to_pem()), try fixture("p384-private.pem")))
+    assert(p384_private.public_key().to_pem() == p384_public.to_pem())
+end
+
+func check_round_trip(algorithm: crypto::KeyAlgorithm, signature_algorithm: crypto::SignatureAlgorithm) -> !void
+    let pair = try crypto::generate_key_pair(algorithm)
+    let signature = try crypto::sign("hello", pair.private, signature_algorithm)
+    assert(try crypto::verify("hello", signature, pair.public, signature_algorithm))
+    assert(!try crypto::verify("hellp", signature, pair.public, signature_algorithm))
+    assert(pair.private.public_key().to_pem() == pair.public.to_pem())
+
+    let private_again = try crypto::import_private_key_pem(pair.private.to_pem())
+    assert(private_again.to_pem() == pair.private.to_pem())
+    let public_again = try crypto::import_public_key_pem(pair.public.to_pem())
+    assert(public_again.to_pem() == pair.public.to_pem())
+    let resigned = try crypto::sign(buffer::from_string("hello"), private_again, signature_algorithm)
+    assert(try crypto::verify("hello", resigned, public_again, signature_algorithm))
+    assert(try crypto::verify("hello", resigned, pair.public, signature_algorithm))
+end
+
+func check_round_trips() -> !void
+    try check_round_trip(crypto::KeyAlgorithm.Ed25519, crypto::SignatureAlgorithm.Ed25519)
+    try check_round_trip(crypto::KeyAlgorithm.P256, crypto::SignatureAlgorithm.EcdsaP256Sha256)
+    try check_round_trip(crypto::KeyAlgorithm.P384, crypto::SignatureAlgorithm.EcdsaP384Sha384)
+
+    let rsa = try crypto::generate_key_pair(crypto::KeyAlgorithm.Rsa2048)
+    assert(str::starts_with(rsa.private.to_pem(), "-----BEGIN PRIVATE KEY-----\n"))
+    let algorithms = [crypto::SignatureAlgorithm.RsaPkcs1Sha256, crypto::SignatureAlgorithm.RsaPkcs1Sha384, crypto::SignatureAlgorithm.RsaPkcs1Sha512, crypto::SignatureAlgorithm.RsaPssSha256, crypto::SignatureAlgorithm.RsaPssSha384, crypto::SignatureAlgorithm.RsaPssSha512]
+    for algorithms: algorithm do
+        let signature = try crypto::sign("hello", rsa.private, algorithm)
+        assert(buffer::len(signature) == 256)
+        assert(try crypto::verify("hello", signature, rsa.public, algorithm))
+        assert(!try crypto::verify("hellp", signature, rsa.public, algorithm))
+    end
+    let pss_first = try crypto::sign("hello", rsa.private, crypto::SignatureAlgorithm.RsaPssSha256)
+    let pss_second = try crypto::sign("hello", rsa.private, crypto::SignatureAlgorithm.RsaPssSha256)
+    assert(!buffer::equal(pss_first, pss_second))
+    let pkcs1_first = try crypto::sign("hello", rsa.private, crypto::SignatureAlgorithm.RsaPkcs1Sha256)
+    let pkcs1_second = try crypto::sign("hello", rsa.private, crypto::SignatureAlgorithm.RsaPkcs1Sha256)
+    assert(buffer::equal(pkcs1_first, pkcs1_second))
+end
+
+func check_key_mismatch() -> !void
+    let ed25519 = try crypto::generate_key_pair(crypto::KeyAlgorithm.Ed25519)
+    let p256 = try crypto::generate_key_pair(crypto::KeyAlgorithm.P256)
+    let p384 = try crypto::generate_key_pair(crypto::KeyAlgorithm.P384)
+    let rsa = try crypto::import_private_key_pem(try fixture("rsa-2048-private.pem"))
+    let rsa_public = rsa.public_key()
+    let mismatch = crypto::CryptoError.KeyMismatch
+
+    assert(sign_failure(ed25519.private, crypto::SignatureAlgorithm.EcdsaP256Sha256) == mismatch)
+    assert(sign_failure(ed25519.private, crypto::SignatureAlgorithm.RsaPssSha256) == mismatch)
+    assert(sign_failure(p256.private, crypto::SignatureAlgorithm.EcdsaP384Sha384) == mismatch)
+    assert(sign_failure(p256.private, crypto::SignatureAlgorithm.Ed25519) == mismatch)
+    assert(sign_failure(p384.private, crypto::SignatureAlgorithm.EcdsaP256Sha256) == mismatch)
+    assert(sign_failure(rsa, crypto::SignatureAlgorithm.Ed25519) == mismatch)
+    assert(sign_failure(rsa, crypto::SignatureAlgorithm.EcdsaP256Sha256) == mismatch)
+    assert(sign_failure(p256.private, crypto::SignatureAlgorithm.RsaPkcs1Sha256) == mismatch)
+
+    assert(verify_failure(ed25519.public, crypto::SignatureAlgorithm.EcdsaP256Sha256) == mismatch)
+    assert(verify_failure(p256.public, crypto::SignatureAlgorithm.EcdsaP384Sha384) == mismatch)
+    assert(verify_failure(p384.public, crypto::SignatureAlgorithm.RsaPssSha384) == mismatch)
+    assert(verify_failure(rsa_public, crypto::SignatureAlgorithm.Ed25519) == mismatch)
+    assert(verify_failure(ed25519.public, crypto::SignatureAlgorithm.Ed25519) == null)
+    assert(verify_failure(rsa_public, crypto::SignatureAlgorithm.RsaPkcs1Sha256) == null)
+
+    assert(!try crypto::verify("data", try buffer::new(0), ed25519.public, crypto::SignatureAlgorithm.Ed25519))
+    assert(!try crypto::verify("data", try buffer::new(10), p256.public, crypto::SignatureAlgorithm.EcdsaP256Sha256))
+    assert(!try crypto::verify("data", try buffer::new(96), p384.public, crypto::SignatureAlgorithm.EcdsaP384Sha384))
+    assert(!try crypto::verify("data", try buffer::new(255), rsa_public, crypto::SignatureAlgorithm.RsaPkcs1Sha256))
+    let mut ones = try buffer::new(256)
+    for 0..255: i do
+        ones[i] = 255
+    end
+    assert(!try crypto::verify("data", ones, rsa_public, crypto::SignatureAlgorithm.RsaPkcs1Sha256))
+    assert(!try crypto::verify("data", ones, rsa_public, crypto::SignatureAlgorithm.RsaPssSha256))
+end
+
+func check_invalid_keys() -> !void
+    let invalid = crypto::CryptoError.InvalidKey
+    assert(public_pem_failure(buffer::from_string("not a key")) == invalid)
+    assert(public_pem_failure(buffer::from_string("-----BEGIN PUBLIC KEY-----\n@@@@\n-----END PUBLIC KEY-----\n")) == invalid)
+    assert(public_pem_failure(buffer::from_string("-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PRIVATE KEY-----\n")) == invalid)
+    assert(public_pem_failure(try fixture("ed25519-private.pem")) == invalid)
+    assert(private_pem_failure(try fixture("ed25519-public.pem")) == invalid)
+    assert(private_pem_failure(try fixture("rsa-1024-private.pem")) == invalid)
+    assert(private_pem_failure(try fixture("secp256k1-private.pem")) == invalid)
+    assert(private_pem_failure(try fixture("rsa-2048-encrypted.pem")) == invalid)
+
+    let p256_x = try fixture("p256-x.bin")
+    let p256_y = try fixture("p256-y.bin")
+    assert(ed25519_failure(try buffer::new(31)) == invalid)
+    assert(ed25519_failure(try encoding::from_hex("0100000000000000000000000000000000000000000000000000000000000000")) == invalid)
+    assert(ed25519_failure(try encoding::from_hex("0000000000000000000000000000000000000000000000000000000000000000")) == invalid)
+    assert(ed25519_failure(try encoding::from_hex("0200000000000000000000000000000000000000000000000000000000000000")) == invalid)
+    assert(ec_failure(crypto::Curve.P384, p256_x, p256_y) == invalid)
+    assert(ec_failure(crypto::Curve.P256, p256_x, try buffer::slice(p256_y, 0, 31)) == invalid)
+    assert(ec_failure(crypto::Curve.P256, p256_x, p256_x) == invalid)
+    assert(ec_failure(crypto::Curve.P256, try buffer::new(32), try buffer::new(32)) == invalid)
+    assert(ec_failure(crypto::Curve.P384, try buffer::new(48), try buffer::new(48)) == invalid)
+
+    let modulus = try fixture("rsa-2048-modulus.bin")
+    let exponent = try fixture("rsa-2048-exponent.bin")
+    assert(rsa_failure(try buffer::slice(modulus, 0, 128), exponent) == invalid)
+    assert(rsa_failure(modulus, try buffer::new(3)) == invalid)
+    assert(rsa_failure(try buffer::new(0), exponent) == invalid)
+    let mut padded = try buffer::new(260)
+    try buffer::put_bytes(padded, 4, modulus)
+    let padded_key = try crypto::public_key_from_rsa(padded, exponent)
+    assert(padded_key.to_pem() == (try crypto::public_key_from_rsa(modulus, exponent)).to_pem())
+end
+
+func check_owners_are_shared() -> !void
+    let pair = try crypto::generate_key_pair(crypto::KeyAlgorithm.Ed25519)
+    let shared = copy(pair)
+    let signature = try crypto::sign("shared", shared.private, crypto::SignatureAlgorithm.Ed25519)
+    assert(try crypto::verify("shared", signature, pair.public, crypto::SignatureAlgorithm.Ed25519))
+end
+
+func main() -> !void
+    try check_rfc8032_vectors()
+    try check_openssl_signatures()
+    try check_round_trips()
+    try check_key_mismatch()
+    try check_invalid_keys()
+    try check_owners_are_shared()
+end

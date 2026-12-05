@@ -1,0 +1,35 @@
+name: Vendor security updates
+
+on:
+  schedule:
+    - cron: '19 0,12 * * *'
+      timezone: America/Sao_Paulo
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Preview issue changes
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: vendor-security
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+          persist-credentials: false
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
+      - name: Audit vendor pins
+        run: zig build run -Doptimize=ReleaseFast -- tools/vendor_security/main.dsk ${{ inputs.dry_run && '--dry-run' || '' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

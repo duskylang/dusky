@@ -240,6 +240,12 @@ test "serialization: reference formats written in Dusky (JSON-like, record notat
     try runCaseError("sema/serialization-missing-capability.dsk", error.FormatLacksMethod);
 }
 
+test "toml: decode, encode, syntax and errors" {
+    try runCase("toml.dsk");
+    try runCase("toml-syntax.dsk");
+    try runCase("toml-errors.dsk");
+}
+
 test "process: captured output, arguments, environment, directory and termination" {
     try runProcessCase("process-run.dsk");
 }

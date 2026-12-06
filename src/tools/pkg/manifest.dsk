@@ -16,6 +16,7 @@ pub struct PackageMeta
     version: string = "0.1.0"
     dusky: ?string = null
     entry: ?string = null
+    root: ?string = null
 end
 
 pub struct DepSpec
@@ -85,6 +86,9 @@ pub func write_manifest(dir: string, doc: ManifestDoc) -> ManifestError!void
     end
     if doc.package.entry: entry_file then
         array::append(lines, "entry = ${quote(entry_file)}")
+    end
+    if doc.package.root: root_dir then
+        array::append(lines, "root = ${quote(root_dir)}")
     end
 
     if map::len(doc.exports) > 0 then

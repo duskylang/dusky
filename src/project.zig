@@ -109,6 +109,7 @@ pub const Package = struct {
     id: []const u8,
     name: []const u8,
     root_dir: []const u8,
+    source_root: []const u8,
     exports: std.StringHashMapUnmanaged([]const u8),
     has_exports: bool,
     deps: std.StringHashMapUnmanaged(usize),
@@ -119,6 +120,7 @@ pub const Manifest = struct {
     version: []const u8,
     dusky: ?[]const u8,
     entry: ?[]const u8,
+    root: ?[]const u8,
     exports: std.StringHashMapUnmanaged([]const u8),
     has_exports: bool,
     dependencies: std.StringHashMapUnmanaged(DependencySpec),
@@ -195,10 +197,12 @@ const GraphBuilder = struct {
         }
 
         const index = self.packages.items.len;
+        const source_root = try normalizeRelativeDir(self.allocator, manifest.root);
         try self.packages.append(self.allocator, .{
             .id = id,
             .name = manifest.name,
             .root_dir = canonical_dir,
+            .source_root = source_root,
             .exports = manifest.exports,
             .has_exports = manifest.has_exports,
             .deps = .empty,
@@ -271,10 +275,12 @@ const GraphBuilder = struct {
         const manifest = try Manifest.loadFromDir(self.allocator, self.io, pkg_dir);
 
         const index = self.packages.items.len;
+        const source_root = try normalizeRelativeDir(self.allocator, manifest.root);
         try self.packages.append(self.allocator, .{
             .id = locked.id,
             .name = manifest.name,
             .root_dir = pkg_dir,
+            .source_root = source_root,
             .exports = manifest.exports,
             .has_exports = manifest.has_exports,
             .deps = .empty,
@@ -317,6 +323,13 @@ fn parseManifest(allocator: std.mem.Allocator, manifest_path: []const u8, conten
     const version = try optionalStringField(package_table, "version", manifest_path, "[package]") orelse "0.0.0";
     const dusky_min = try optionalStringField(package_table, "dusky", manifest_path, "[package]");
     const entry = try optionalStringField(package_table, "entry", manifest_path, "[package]");
+    const source_root = try optionalStringField(package_table, "root", manifest_path, "[package]");
+
+    if (source_root) |rel_root| {
+        if (!isSafeRelativePath(rel_root)) {
+            return reportProjectError(error.InvalidManifest, "'{s}': [package].root has invalid path '{s}'", .{ manifest_path, rel_root });
+        }
+    }
 
     if (dusky_min) |min_version| {
         try checkMinimumDuskyVersion(name, min_version, manifest_path);
@@ -363,6 +376,7 @@ fn parseManifest(allocator: std.mem.Allocator, manifest_path: []const u8, conten
         .version = version,
         .dusky = dusky_min,
         .entry = entry,
+        .root = source_root,
         .exports = exports,
         .has_exports = has_exports,
         .dependencies = dependencies,
@@ -535,6 +549,20 @@ fn isVersionLess(a: VersionTriple, b: VersionTriple) bool {
     if (a.major != b.major) return a.major < b.major;
     if (a.minor != b.minor) return a.minor < b.minor;
     return a.patch < b.patch;
+}
+
+fn normalizeRelativeDir(allocator: std.mem.Allocator, raw: ?[]const u8) ![]const u8 {
+    const path = raw orelse return "";
+    var out: std.ArrayList(u8) = .empty;
+    var it = std.mem.splitAny(u8, path, "/\\");
+    while (it.next()) |segment| {
+        if (segment.len == 0 or std.mem.eql(u8, segment, ".")) continue;
+        if (out.items.len > 0) {
+            try out.append(allocator, '/');
+        }
+        try out.appendSlice(allocator, segment);
+    }
+    return out.toOwnedSlice(allocator);
 }
 
 fn isSafeRelativePath(path: []const u8) bool {

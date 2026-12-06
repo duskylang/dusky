@@ -84,6 +84,7 @@ func cmd_init(args: []string) -> bool
             name = pkg_name,
             version = "0.1.0",
             entry = entry,
+            root = "src",
         ),
         exports = exports,
     )

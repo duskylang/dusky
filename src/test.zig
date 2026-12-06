@@ -6555,3 +6555,93 @@ test "packages: export, dependency isolation, and minimum dusky version errors" 
     );
     try testing.expectError(error.IncompatibleDuskyVersion, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, "future", "main.dsk" })));
 }
+
+test "packages: [package].root customizes @/ resolution and preserves export type identity" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const cwd = try std.process.currentPathAlloc(testing.io, alloc);
+    const base = try std.fs.path.resolve(alloc, &.{ cwd, ".zig-cache", "tmp", &tmp.sub_path });
+
+    try writeTmpFile(tmp.dir, "mylib/dusky.toml",
+        \\[package]
+        \\name = "mylib"
+        \\version = "0.1.0"
+        \\root = "./src/"
+        \\
+        \\[exports]
+        \\"." = "src/lib.dsk"
+        \\"types" = "src/types.dsk"
+    );
+    try writeTmpFile(tmp.dir, "mylib/src/types.dsk",
+        \\pub struct Badge
+        \\    code: int
+        \\end
+    );
+    try writeTmpFile(tmp.dir, "mylib/src/lib.dsk",
+        \\import "@/types"
+        \\pub func make_badge(code: int) -> types::Badge
+        \\    return types::Badge(code = code)
+        \\end
+    );
+
+    try writeTmpFile(tmp.dir, "app/dusky.toml",
+        \\[package]
+        \\name = "app"
+        \\version = "0.1.0"
+        \\entry = "src/main.dsk"
+        \\root = "src"
+        \\
+        \\[dependencies]
+        \\mylib = { path = "../mylib" }
+    );
+    try writeTmpFile(tmp.dir, "app/src/util/math.dsk",
+        \\pub func double(x: int) -> int
+        \\    return x * 2
+        \\end
+    );
+    try writeTmpFile(tmp.dir, "app/src/main.dsk",
+        \\import "@/util/math"
+        \\import "mylib"
+        \\import "mylib/types"
+        \\func accept(b: types::Badge) -> int
+        \\    return b.code
+        \\end
+        \\func main() -> void
+        \\    let badge = mylib::make_badge(math::double(21))
+        \\    assert(accept(badge) == 42)
+        \\end
+    );
+
+    const entry_file = try std.fs.path.join(alloc, &.{ base, "app", "src", "main.dsk" });
+    var dusky = Dusky{ .allocator = alloc, .io = testing.io };
+    try dusky.runFile(entry_file);
+    try testing.expectEqual(@as(u8, 0), dusky.exit_code);
+
+    try writeTmpFile(tmp.dir, "bad_parent/dusky.toml",
+        \\[package]
+        \\name = "bad_parent"
+        \\version = "0.1.0"
+        \\root = "../outside"
+    );
+    try writeTmpFile(tmp.dir, "bad_parent/main.dsk",
+        \\func main() -> void
+        \\end
+    );
+    try testing.expectError(error.InvalidManifest, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, "bad_parent", "main.dsk" })));
+
+    try writeTmpFile(tmp.dir, "bad_empty/dusky.toml",
+        \\[package]
+        \\name = "bad_empty"
+        \\version = "0.1.0"
+        \\root = ""
+    );
+    try writeTmpFile(tmp.dir, "bad_empty/main.dsk",
+        \\func main() -> void
+        \\end
+    );
+    try testing.expectError(error.InvalidManifest, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, "bad_empty", "main.dsk" })));
+}

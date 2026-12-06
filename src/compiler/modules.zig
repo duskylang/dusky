@@ -126,8 +126,15 @@ pub const ModuleLoader = struct {
         const is_dependency = package_index != null and package_index.? > 0;
         const rel_file = try std.fmt.allocPrint(self.allocator, "{s}.dsk", .{import.path});
         const normalized_rel = normalizeRelativeFile(rel_file);
+        const rel_from_pkg = if (package_index) |idx| blk: {
+            const source_root = self.packages[idx].source_root;
+            if (source_root.len > 0) {
+                break :blk try std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ source_root, normalized_rel });
+            }
+            break :blk normalized_rel;
+        } else normalized_rel;
         const path = if (is_dependency)
-            try std.fmt.allocPrint(self.allocator, "pkg:{s}/{s}", .{ self.packages[package_index.?].id, normalized_rel })
+            try std.fmt.allocPrint(self.allocator, "pkg:{s}/{s}", .{ self.packages[package_index.?].id, rel_from_pkg })
         else
             try std.fmt.allocPrint(self.allocator, "@/{s}", .{import.path});
 
@@ -142,7 +149,7 @@ pub const ModuleLoader = struct {
             return self.loadModule(path, embedded_src, rel_file, null, package_index);
         }
         const base_dir = if (package_index) |idx| self.packages[idx].root_dir else self.project_root;
-        const file_path = try std.fs.path.join(self.allocator, &.{ base_dir, normalized_rel });
+        const file_path = try std.fs.path.join(self.allocator, &.{ base_dir, rel_from_pkg });
         const src = try self.readProjectFile(path, file_path, import.path_loc, reporter);
         return self.loadModule(path, src, file_path, null, package_index);
     }

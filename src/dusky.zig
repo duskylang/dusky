@@ -69,9 +69,13 @@ pub const Dusky = struct {
                     proj = try project.Project.load(scratch, self.io, root_dir, self.environment);
                 }
             }
-            entry.project_root = proj.root_dir;
+            const source_root_dir = if (proj.packages[0].source_root.len > 0)
+                try std.fs.path.join(scratch, &.{ proj.root_dir, proj.packages[0].source_root })
+            else
+                proj.root_dir;
+            entry.project_root = source_root_dir;
             entry.packages = proj.packages;
-            entry.module_path = try entryModulePath(scratch, self.io, root_dir, file_path);
+            entry.module_path = try entryModulePath(scratch, self.io, source_root_dir, file_path);
         }
         return self.compileEntry(input_file_content, entry);
     }

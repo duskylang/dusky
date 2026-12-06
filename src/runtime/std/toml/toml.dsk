@@ -8,7 +8,6 @@ import "std/fmt"
 import "std/json"
 
 let INT64_MAX = 9223372036854775807
-let INT64_MIN = -9223372036854775807 - 1
 
 pub error TomlError
     InvalidToml

@@ -91,10 +91,7 @@ pub const Dusky = struct {
         const allocator = compilation_pipeline_arena.allocator();
 
         const prelude_ast = try parse(allocator, prelude_src);
-        var module_loader = if (entry.packages.len > 0)
-            modules.ModuleLoader.initWithPackages(allocator, self.io, entry.packages)
-        else
-            modules.ModuleLoader.init(allocator, self.io, entry.project_root);
+        var module_loader = modules.ModuleLoader.init(allocator, self.io, entry.project_root, entry.packages);
         module_loader.embedded_files = entry.embedded_files;
         const loaded_modules = try module_loader.load(entry.module_path, src);
 

@@ -21,15 +21,11 @@ pub const ModuleLoader = struct {
     loaded_paths: std.StringHashMapUnmanaged(usize) = .empty,
     loading_paths: std.ArrayList([]const u8) = .empty,
 
-    pub fn init(allocator: std.mem.Allocator, io: std.Io, project_root: []const u8) Self {
-        return .{ .allocator = allocator, .io = io, .project_root = project_root };
-    }
-
-    pub fn initWithPackages(allocator: std.mem.Allocator, io: std.Io, packages: []const project.Package) Self {
+    pub fn init(allocator: std.mem.Allocator, io: std.Io, project_root: []const u8, packages: []const project.Package) Self {
         return .{
             .allocator = allocator,
             .io = io,
-            .project_root = packages[0].root_dir,
+            .project_root = project_root,
             .packages = packages,
         };
     }

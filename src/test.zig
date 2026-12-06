@@ -5306,7 +5306,7 @@ test "modules: the loader parses each module once, dependencies first" {
     defer arena.deinit();
     const allocator = arena.allocator();
     const src = try std.Io.Dir.cwd().readFileAlloc(testing.io, "test/modules/shared-dependency/main.dsk", allocator, .unlimited);
-    var loader = ModuleLoader.init(allocator, testing.io, "test/modules/shared-dependency");
+    var loader = ModuleLoader.init(allocator, testing.io, "test/modules/shared-dependency", &.{});
     const loaded = try loader.load("main", src);
     try testing.expectEqual(@as(usize, 3), loaded.len);
     try testing.expectEqualStrings("@/physics", loaded[0].path);

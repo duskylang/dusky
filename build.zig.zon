@@ -28,6 +28,14 @@
             .url = "https://github.com/duskylang/sqlite/archive/refs/tags/v3.54.1-dusk.tar.gz",
             .hash = "sqlite-3.54.1-9go_m6acnQBOTbOcTPMO8aNTC0aI4qBbVEIuAtcHb47C",
         },
+        .toml = .{
+            .url = "git+https://github.com/sam701/zig-toml?ref=zig-0.16#8685923e32e8b8a795eb2715684236975a70faed",
+            .hash = "toml-0.3.0-bV14BRmKAQAWR0FT0KUKFwVJTImaFhWjSe6HfSMtNZOH",
+        },
+        .cli = .{
+            .url = "git+https://github.com/sam701/zig-cli?ref=zig-0.16#e2ed7f1f43a19fd43a562b63e33a4a0176062823",
+            .hash = "cli-0.11.0-2eKe_8gIAQD1Xxsk67xHDYjmkCfixah_N6PZLHibH4Lv",
+        },
     },
     .paths = .{
         "build.zig",

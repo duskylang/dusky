@@ -10,6 +10,8 @@ pub fn build(b: *std.Build) void {
     const timezone_data = b.dependency("timezone_data", .{}).module("timezone_data");
     const zlib_ng = b.dependency("zlib_ng", .{ .target = target, .optimize = optimize }).artifact("z-ng");
     const sqlite = b.dependency("sqlite", .{ .target = target, .optimize = optimize }).artifact("sqlite");
+    const toml_mod = b.dependency("toml", .{ .target = target, .optimize = optimize }).module("toml");
+    const cli_mod = b.dependency("cli", .{ .target = target, .optimize = optimize }).module("cli");
     const libraries: RuntimeLibraries = .{ .libuv = libuv, .mbedtls = mbedtls, .llhttp = llhttp, .zlib_ng = zlib_ng, .sqlite = sqlite };
 
     const exe = b.addExecutable(.{
@@ -23,6 +25,8 @@ pub fn build(b: *std.Build) void {
     });
     linkRuntimeLibraries(b, exe.root_module, libraries);
     exe.root_module.addImport("timezone_data", timezone_data);
+    exe.root_module.addImport("toml", toml_mod);
+    exe.root_module.addImport("cli", cli_mod);
 
     exe.root_module.addAnonymousImport("build_zon", .{
         .root_source_file = b.path("build.zig.zon"),
@@ -50,6 +54,8 @@ pub fn build(b: *std.Build) void {
     });
     linkRuntimeLibraries(b, tests.root_module, libraries);
     tests.root_module.addImport("timezone_data", timezone_data);
+    tests.root_module.addImport("toml", toml_mod);
+    tests.root_module.addImport("cli", cli_mod);
     tests.root_module.addAnonymousImport("build_zon", .{
         .root_source_file = b.path("build.zig.zon"),
     });

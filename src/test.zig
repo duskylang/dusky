@@ -5320,7 +5320,7 @@ test "modules: the loader parses each module once, dependencies first" {
 test "modules: loading errors" {
     try runModuleCaseError("missing-module.dsk", error.ModuleNotFound);
     try runModuleCaseError("missing-in-dependency/main.dsk", error.ModuleNotFound);
-    try runModuleCaseError("library-import.dsk", error.LibrariesNotSupported);
+    try runModuleCaseError("library-import.dsk", error.UnknownLibrary);
     try runModuleCaseError("unknown-std-module.dsk", error.UnknownStdModule);
     try runModuleCaseError("cycle-two/main.dsk", error.ImportCycle);
     try runModuleCaseError("cycle-three/main.dsk", error.ImportCycle);
@@ -6355,4 +6355,203 @@ test "generics: already-bound error slot accepts subset errors during method inf
 test "func-type: non-failing and none!T functions coerce to E!T function types" {
     try runCase("func-type-nonfailing-coercion.dsk");
     try runCaseError("sema/func-type-failing-to-nonfailing.dsk", error.InvalidType);
+}
+
+fn writeTmpFile(dir: std.Io.Dir, sub_path: []const u8, content: []const u8) !void {
+    if (std.fs.path.dirname(sub_path)) |parent| {
+        try dir.createDirPath(testing.io, parent);
+    }
+    try dir.writeFile(testing.io, .{ .sub_path = sub_path, .data = content });
+}
+
+test "packages: dusky.toml root discovery, explicit exports, path deps, and diamond type identity" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const cwd = try std.process.currentPathAlloc(testing.io, alloc);
+    const base = try std.fs.path.resolve(alloc, &.{ cwd, ".zig-cache", "tmp", &tmp.sub_path });
+
+    try writeTmpFile(tmp.dir, "shared/dusky.toml",
+        \\[package]
+        \\name = "shared"
+        \\version = "0.1.0"
+        \\
+        \\[exports]
+        \\"." = "src/lib.dsk"
+    );
+    try writeTmpFile(tmp.dir, "shared/src/lib.dsk",
+        \\pub struct Token
+        \\    value: int
+        \\end
+        \\pub func make(n: int) -> Token
+        \\    return Token(value = n)
+        \\end
+    );
+
+    try writeTmpFile(tmp.dir, "liba/dusky.toml",
+        \\[package]
+        \\name = "liba"
+        \\version = "0.1.0"
+        \\
+        \\[exports]
+        \\"." = "src/lib.dsk"
+        \\"extra" = "src/extra.dsk"
+        \\
+        \\[dependencies]
+        \\shared = { path = "../shared" }
+    );
+    try writeTmpFile(tmp.dir, "liba/src/internal.dsk",
+        \\pub func offset() -> int
+        \\    return 10
+        \\end
+    );
+    try writeTmpFile(tmp.dir, "liba/src/lib.dsk",
+        \\import "@/src/internal"
+        \\import "shared"
+        \\pub func produce(n: int) -> shared::Token
+        \\    return shared::make(n + internal::offset())
+        \\end
+    );
+    try writeTmpFile(tmp.dir, "liba/src/extra.dsk",
+        \\pub func bonus() -> int
+        \\    return 5
+        \\end
+    );
+
+    try writeTmpFile(tmp.dir, "libb/dusky.toml",
+        \\[package]
+        \\name = "libb"
+        \\version = "0.1.0"
+        \\
+        \\[exports]
+        \\"." = "src/lib.dsk"
+        \\
+        \\[dependencies]
+        \\shared = { path = "../shared" }
+    );
+    try writeTmpFile(tmp.dir, "libb/src/lib.dsk",
+        \\import "shared"
+        \\pub func unwrap(tok: shared::Token) -> int
+        \\    return tok.value
+        \\end
+    );
+
+    try writeTmpFile(tmp.dir, "app/dusky.toml",
+        \\[package]
+        \\name = "app"
+        \\version = "0.1.0"
+        \\dusky = "0.19.0"
+        \\entry = "src/main.dsk"
+        \\
+        \\[dependencies]
+        \\a = { path = "../liba" }
+        \\b = { path = "../libb" }
+    );
+    try writeTmpFile(tmp.dir, "app/src/helper.dsk",
+        \\pub func seed() -> int
+        \\    return 27
+        \\end
+    );
+    try writeTmpFile(tmp.dir, "app/src/main.dsk",
+        \\import "@/src/helper"
+        \\import "a"
+        \\import "a/extra"
+        \\import "b"
+        \\func main() -> void
+        \\    let tok = a::produce(helper::seed())
+        \\    let total = b::unwrap(tok) + extra::bonus()
+        \\    assert(total == 42)
+        \\end
+    );
+
+    const entry_file = try std.fs.path.join(alloc, &.{ base, "app", "src", "main.dsk" });
+    var dusky = Dusky{ .allocator = alloc, .io = testing.io };
+    try dusky.runFile(entry_file);
+    try testing.expectEqual(@as(u8, 0), dusky.exit_code);
+}
+
+test "packages: export, dependency isolation, and minimum dusky version errors" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const cwd = try std.process.currentPathAlloc(testing.io, alloc);
+    const base = try std.fs.path.resolve(alloc, &.{ cwd, ".zig-cache", "tmp", &tmp.sub_path });
+
+    try writeTmpFile(tmp.dir, "noexp/dusky.toml",
+        \\[package]
+        \\name = "noexp"
+        \\version = "0.1.0"
+    );
+    try writeTmpFile(tmp.dir, "noexp/src/lib.dsk",
+        \\pub func x() -> int
+        \\    return 1
+        \\end
+    );
+
+    try writeTmpFile(tmp.dir, "withexp/dusky.toml",
+        \\[package]
+        \\name = "withexp"
+        \\version = "0.1.0"
+        \\
+        \\[exports]
+        \\"." = "src/lib.dsk"
+    );
+    try writeTmpFile(tmp.dir, "withexp/src/lib.dsk",
+        \\pub func x() -> int
+        \\    return 1
+        \\end
+    );
+    try writeTmpFile(tmp.dir, "withexp/src/secret.dsk",
+        \\pub func y() -> int
+        \\    return 2
+        \\end
+    );
+
+    try writeTmpFile(tmp.dir, "app/dusky.toml",
+        \\[package]
+        \\name = "app"
+        \\version = "0.1.0"
+        \\
+        \\[dependencies]
+        \\noexp = { path = "../noexp" }
+        \\withexp = { path = "../withexp" }
+    );
+    try writeTmpFile(tmp.dir, "app/src/undeclared.dsk",
+        \\import "missing"
+        \\func main() -> void
+        \\end
+    );
+    try writeTmpFile(tmp.dir, "app/src/no_exports.dsk",
+        \\import "noexp"
+        \\func main() -> void
+        \\end
+    );
+    try writeTmpFile(tmp.dir, "app/src/private_sub.dsk",
+        \\import "withexp/secret"
+        \\func main() -> void
+        \\end
+    );
+
+    var dusky = Dusky{ .allocator = alloc, .io = testing.io };
+    try testing.expectError(error.UnknownLibrary, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, "app", "src", "undeclared.dsk" })));
+    try testing.expectError(error.LibraryHasNoExports, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, "app", "src", "no_exports.dsk" })));
+    try testing.expectError(error.LibraryExportNotFound, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, "app", "src", "private_sub.dsk" })));
+
+    try writeTmpFile(tmp.dir, "future/dusky.toml",
+        \\[package]
+        \\name = "future"
+        \\version = "0.1.0"
+        \\dusky = "99.0.0"
+    );
+    try writeTmpFile(tmp.dir, "future/main.dsk",
+        \\func main() -> void
+        \\end
+    );
+    try testing.expectError(error.IncompatibleDuskyVersion, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, "future", "main.dsk" })));
 }

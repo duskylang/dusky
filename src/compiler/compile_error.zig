@@ -59,9 +59,23 @@ pub const CompileErrorReporter = struct {
         return CompileError.ParserError;
     }
 
-    pub fn librariesNotSupported(self: *Self, path: []const u8, loc: Loc) CompileError {
-        self.log(try allocPrint(self.allocator, "Can't import '{s}': libraries aren't supported yet", .{path}), loc);
-        return error.LibrariesNotSupported;
+    pub fn unknownLibrary(self: *Self, name: []const u8, has_manifest: bool, loc: Loc) CompileError {
+        const message = if (has_manifest)
+            try allocPrint(self.allocator, "Library '{s}' isn't declared in [dependencies] of dusky.toml", .{name})
+        else
+            try allocPrint(self.allocator, "Can't import library '{s}': no dusky.toml found for this project", .{name});
+        self.log(message, loc);
+        return error.UnknownLibrary;
+    }
+
+    pub fn libraryHasNoExports(self: *Self, name: []const u8, loc: Loc) CompileError {
+        self.log(try allocPrint(self.allocator, "Library '{s}' doesn't declare [exports] in its dusky.toml", .{name}), loc);
+        return error.LibraryHasNoExports;
+    }
+
+    pub fn libraryExportNotFound(self: *Self, name: []const u8, subpath: []const u8, loc: Loc) CompileError {
+        self.log(try allocPrint(self.allocator, "Library '{s}' doesn't export '{s}'", .{ name, subpath }), loc);
+        return error.LibraryExportNotFound;
     }
 
     pub fn unknownStdModule(self: *Self, path: []const u8, loc: Loc) CompileError {
@@ -1363,7 +1377,9 @@ pub const CompileError = error{
     NotVisible,
     CantBuildOutsideModule,
     PrivateTypeInPublicSignature,
-    LibrariesNotSupported,
+    UnknownLibrary,
+    LibraryHasNoExports,
+    LibraryExportNotFound,
     UnknownStdModule,
     ModuleNotFound,
     CantReadModule,

@@ -9,6 +9,7 @@ const pkg_tool = @import("pkg_tool.zig");
 
 const build_zon = @import("build_zon");
 const CliErrorReporter = @import("cli_error.zig").CliErrorReporter;
+const watch = @import("watch.zig");
 const CompileErrorReporter = @import("compiler/compile_error.zig").CompileErrorReporter;
 const RuntimeErrorReporter = @import("runtime/runtime_error.zig").RuntimeErrorReporter;
 
@@ -24,6 +25,8 @@ var cli_state = struct {
     init_name: ?[]const u8 = null,
 
     run_file: ?[]const u8 = null,
+    run_is_watch: bool = false,
+    argv0: [:0]const u8 = "",
 
     add_source: []const u8 = "",
     add_alias: ?[]const u8 = null,
@@ -63,6 +66,11 @@ pub fn main(init: std.process.Init) !u8 {
         return 0;
     }
 
+    const is_watch_request = args.len >= 2 and (std.mem.eql(u8, args[1], "--watch") or std.mem.eql(u8, args[1], "-w"));
+    if (is_watch_request) {
+        return runWatchDirect(allocator, init.io, args[0], args[2..]);
+    }
+
     if (args.len >= 2 and !isCliSubcommandOrFlag(args[1])) {
         const exit_code = runScriptFile(allocator, stdio, init.io, init.environ_map, args[1], args[2..]);
         try stderr_file_writer.interface.flush();
@@ -70,7 +78,7 @@ pub fn main(init: std.process.Init) !u8 {
     }
 
     if (args.len >= 2 and std.mem.eql(u8, args[1], "run") and !isHelpArg(args)) {
-        const exit_code = runSubcommandDirect(allocator, stdio, init.io, init.environ_map, args[2..]);
+        const exit_code = runSubcommandDirect(allocator, stdio, init.io, init.environ_map, args[0], args[2..]);
         try stderr_file_writer.interface.flush();
         return exit_code;
     }
@@ -79,6 +87,7 @@ pub fn main(init: std.process.Init) !u8 {
     cli_state.stdio = stdio;
     cli_state.io = init.io;
     cli_state.environment = init.environ_map;
+    cli_state.argv0 = args[0];
     cli_state.exit_code = 0;
 
     var runner = cli.AppRunner.init(&init);
@@ -106,6 +115,14 @@ pub fn main(init: std.process.Init) !u8 {
                     .{
                         .name = "run",
                         .description = .{ .one_line = "Run the project entry file or a given .dsk file" },
+                        .options = try runner.allocOptions(&.{
+                            .{
+                                .long_name = "watch",
+                                .short_alias = 'w',
+                                .help = "Restart the program when source files change",
+                                .value_ref = runner.mkRef(&cli_state.run_is_watch),
+                            },
+                        }),
                         .target = .{
                             .action = .{
                                 .positional_args = .{
@@ -196,6 +213,8 @@ fn isCliSubcommandOrFlag(arg: []const u8) bool {
         "remove",
         "fetch",
         "update",
+        "-w",
+        "--watch",
         "-h",
         "--help",
         "-v",
@@ -242,25 +261,75 @@ fn runScriptFile(
     return dusky_c.exit_code;
 }
 
+fn runWatchDirect(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    argv0: [:0]const u8,
+    rest: []const [:0]const u8,
+) u8 {
+    if (rest.len == 0) {
+        CliErrorReporter.usage();
+        std.process.exit(1);
+    }
+    return runWatchFile(allocator, io, argv0, rest[0], rest[1..]);
+}
+
+fn runWatchFile(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    argv0: [:0]const u8,
+    file_name: []const u8,
+    program_args: []const [:0]const u8,
+) u8 {
+    const file_z = allocator.dupeZ(u8, file_name) catch |failure| {
+        reportUnreportedFailure(failure);
+        std.process.exit(1);
+    };
+    return watch.run(.{
+        .gpa = std.heap.smp_allocator,
+        .io = io,
+        .argv0 = argv0,
+        .file_name = file_z,
+        .program_args = program_args,
+    }) catch |failure| {
+        reportUnreportedFailure(failure);
+        std.process.exit(1);
+    };
+}
+
 fn runSubcommandDirect(
     allocator: std.mem.Allocator,
     stdio: Stdio,
     io: std.Io,
     environment: ?*const std.process.Environ.Map,
-    rest: []const []const u8,
+    argv0: [:0]const u8,
+    rest: []const [:0]const u8,
 ) u8 {
-    var file_override: ?[]const u8 = null;
-    var program_args: []const []const u8 = &.{};
+    var is_watch = false;
+    var index: usize = 0;
+    while (index < rest.len) : (index += 1) {
+        const arg = rest[index];
+        const is_watch_flag = std.mem.eql(u8, arg, "--watch") or std.mem.eql(u8, arg, "-w");
+        if (is_watch_flag) {
+            is_watch = true;
+            continue;
+        }
+        break;
+    }
 
-    if (rest.len > 0) {
-        if (std.mem.eql(u8, rest[0], "--")) {
-            program_args = rest[1..];
+    const remaining = rest[index..];
+    var file_override: ?[]const u8 = null;
+    var program_args: []const [:0]const u8 = &.{};
+
+    if (remaining.len > 0) {
+        if (std.mem.eql(u8, remaining[0], "--")) {
+            program_args = remaining[1..];
         } else {
-            file_override = rest[0];
-            if (rest.len > 1 and std.mem.eql(u8, rest[1], "--")) {
-                program_args = rest[2..];
+            file_override = remaining[0];
+            if (remaining.len > 1 and std.mem.eql(u8, remaining[1], "--")) {
+                program_args = remaining[2..];
             } else {
-                program_args = rest[1..];
+                program_args = remaining[1..];
             }
         }
     }
@@ -269,6 +338,9 @@ fn runSubcommandDirect(
         reportUnreportedFailure(failure);
         std.process.exit(1);
     };
+    if (is_watch) {
+        return runWatchFile(allocator, io, argv0, target_file, program_args);
+    }
     return runScriptFile(allocator, stdio, io, environment, target_file, program_args);
 }
 
@@ -305,6 +377,10 @@ fn execInit() !void {
 
 fn execRun() !void {
     const target_file = cli_state.run_file orelse try resolveProjectEntry(cli_state.allocator, cli_state.io);
+    if (cli_state.run_is_watch) {
+        cli_state.exit_code = runWatchFile(cli_state.allocator, cli_state.io, cli_state.argv0, target_file, &.{});
+        return;
+    }
     cli_state.exit_code = runScriptFile(cli_state.allocator, cli_state.stdio, cli_state.io, cli_state.environment, target_file, &.{});
 }
 

@@ -1907,9 +1907,9 @@ import "std/str": split as split_text,
 ```
 
 - Import paths are plain double-quoted string literals without interpolation. Paths use `/` without a `.dsk` extension, and cannot be empty, contain empty segments (`"@/a//b"`), end with `/`, or use `..`.
-- `"@/"` is the project: the folder of the file passed to `dusky`. `"@/ui/button"` is the file `ui/button.dsk` in that folder.
-- `"std/"` is the [standard library](std-ref.md): `"std/array"`, `"std/map"`, `"std/str"`, `"std/buffer"`, `"std/compression"`, `"std/math"`, `"std/task"`, `"std/io"`, `"std/fs"`, `"std/net"`, `"std/url"`, `"std/http"`, `"std/time"`, `"std/os"`, `"std/path"`, `"std/random"`, `"std/process"`, `"std/serialization"`, `"std/json"`.
-- Any other first part (`import "jsonc"`) names a library. Libraries aren't supported yet (`LibrariesNotSupported`).
+- `"@/"` is the project root: the directory containing `dusky.toml` (walking up from the entry file), or the folder of the file passed to `dusky` when there is no `dusky.toml`. `"@/ui/button"` is `ui/button.dsk` under that root. Inside a dependency library, `"@/"` resolves relative to that library's own root.
+- `"std/"` is the [standard library](std-ref.md): `"std/array"`, `"std/map"`, `"std/str"`, `"std/buffer"`, `"std/compression"`, `"std/math"`, `"std/task"`, `"std/io"`, `"std/fs"`, `"std/net"`, `"std/url"`, `"std/http"`, `"std/time"`, `"std/os"`, `"std/path"`, `"std/random"`, `"std/process"`, `"std/serialization"`, `"std/json"`, `"std/toml"`, `"std/crypto"`, `"std/encoding"`, `"std/fmt"`, `"std/uuid"`, `"std/enum"`.
+- Any other first part (`import "router"`, `import "router/middleware"`) names a library declared under `[dependencies]` in the importing package's `dusky.toml`. A library must explicitly declare its public entrypoints under `[exports]` (`"."` for the root import, and submodule names for `"router/..."`). Importing an undeclared library is `UnknownLibrary`, importing a package without `[exports]` is `LibraryHasNoExports`, and importing an unlisted submodule is `LibraryExportNotFound`.
 - A missing file is a `ModuleNotFound` error and an unknown `std/` module an `UnknownStdModule` error, both at the import.
 
 ### Using a module

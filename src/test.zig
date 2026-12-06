@@ -6343,3 +6343,7 @@ test "func-type: non-failing and none!T functions coerce to E!T function types" 
     try runCase("func-type-nonfailing-coercion.dsk");
     try runCaseError("sema/func-type-failing-to-nonfailing.dsk", error.InvalidType);
 }
+
+test "jwt: JWS algorithms, claims validation, JWK/KeySet and RemoteKeySet" {
+    try runCase("jwt.dsk");
+}

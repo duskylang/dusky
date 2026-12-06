@@ -1,10 +1,15 @@
 # Changelogs
 
+## v0.19 - Kageyama
+
+### Features
+
+- Module re-exports: `pub import "@/path": Name, Other as Alias` re-exports `pub` declarations (functions, types, error sets, traits, schemas, constants and globals) from another module while preserving their identity and privacy rules; `pub import` must list names with `: ...` and doesn't bind a module alias
+
 ## v0.18 - Toji
 
 ### Features
 
-- Vendor security audit: checks pinned libraries for known CVEs twice daily, with one tracking issue per affected library and comments for new CVEs and verified fixes. Findings include advisory links and verification details, and CVEs with no verified fixed release remain open for investigation
 - Type lists in generic slots and `trait Name = ...` accept any non-nullable concrete type (enums, structs, unions, arrays, maps, buffers, functions and tasks, in addition to primitives), checking operators and `==`/`!=` against every member; `array::index_of` and `array::contains` now accept any comparable type (including enums, structs, arrays, buffers and nullables) and reject uncomparable types (`CantCompare`)
 - Payload-less union variants (`union Token eof; number: int end`): construct with `Token(eof)` or `@(eof)`, check with `tok.eof` (returns `bool`; `?bool` through `?.`) or `when` (`eof then`, `plus, minus then`), serialize in `std/json` as JSON strings (`"eof"`), and inspect with `serialization::variant_has_payload(variants, index)`
 - Int literals can be written in hex (`0xFF`), octal (`0o755`) or binary (`0b1010`), float literals can take an exponent (`1e9`, `2.5e-3`), and number literals can group digits with `_` (`1_000_000`, `0xFF80_0000`, `3.141_592`)
@@ -37,10 +42,10 @@
 - Module-level globals (`[pub] let [mut] name[: Type] = value`) and mutable/runtime static variables on `struct`, `enum` and `union` (with one shared slot across generic type instantiations): compile-time constants stay zero-cost, while runtime globals and static variables allocate slots initialized before `main` under a strict no-calls initializer rule (literals, constants, array/map literals, struct/union constructors, and named function/method references only; no calls, control flow, lambdas, or reading other runtime globals)
 - Declarations are private to their file unless marked `pub`: top-level functions, `extern` functions, structs, enums, unions, error sets, traits, schemas, constants and globals, and the static fields and methods of a type. Struct fields stay public, and `~` only marks a private struct field. `~` on anything else, and `pub` inside a function or on a field, variant, trait method or schema section, are syntax errors. A struct passed to a generic function from another module (an `io::Reader`, a serialization format) needs `pub` on the methods its trait asks for. Using a private name from another file is a `NotVisible` error that suggests marking it `pub`, or, for a private name in the standard library, names its module instead (`'time::format_timestamp' is private to std/time: it can't be used outside that module`). To update a program, add `pub` to what other files use and remove `~` from everything but struct fields
 - The string module is `std/str`, renamed from `std/string`: `import "std/str"` and call its functions as `str::split(text, ",")`, `str::to_int(text)` and so on. Its error set keeps the name `StringError`
-- Module re-exports: `pub import "@/path": Name, Other as Alias` re-exports `pub` declarations (functions, types, error sets, traits, schemas, constants and globals) from another module while preserving their identity and privacy rules; `pub import` must list names with `: ...` and doesn't bind a module alias
 
 ### Fixes
 
+- The bundled Mbed TLS is upgraded to 4.1.2 for CVE-2026-93842
 - Interpolating a very large value (a long array, a big string) no longer keeps the memory used to format it until the program ends
 - A TLS connection that ends in the middle of a record fails the read with `UnexpectedEnd` instead of returning the data before it as if it were complete
 - HTTP server handlers returning an informational status (`100–199`) are now rejected as invalid responses (`500`) instead of being sent as final responses on a kept-alive connection, and the default failure logger replaces control characters in `request.path` with `?`

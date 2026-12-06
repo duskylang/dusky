@@ -71,7 +71,7 @@ pub func plan_changes(library: Library, mbedtls_version: string, issues: []Issue
 
     let title = "Known CVEs in ${library.repo}"
     let body = library_issue_body(library, mbedtls_version)
-    array::append(changes, Change("POST", "", title, try json::encode(@(title = title, body = body))))
+    array::append(changes, Change("POST", "", title, try json::encode(@(title = title, body = body, type = "Bug", labels = ["security"]))))
 end
 
 pub func is_audit_issue(issue: Issue) -> bool

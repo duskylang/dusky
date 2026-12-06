@@ -175,9 +175,7 @@ pub const BytecodeGen = struct {
                 try self.intrinsic_by_uid.put(ext.uid, intrinsic);
                 break :blk .{ .intrinsic = intrinsic };
             },
-            .serialization => @panic("bindExtern: serialization externs are replaced by sema"),
-            .enum_conversion => @panic("bindExtern: std/enum externs are replaced by sema"),
-            .format_of => @panic("bindExtern: fmt::format_of is replaced by sema"),
+            .compile_time => @panic("bindExtern: compile-time externs are replaced by sema"),
         };
         return .{ .uid = ext.uid, .name = try self.allocator.dupe(u8, ext.identifier), .kind = kind };
     }

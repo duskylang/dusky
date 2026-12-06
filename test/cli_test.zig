@@ -602,3 +602,336 @@ test "terminal CLI: raw input, size, resize events and the terminal restored at 
     try expectTerminalRun(&cli, program, "stay", 0);
     try expectTerminalRun(&cli, program, "crash", 1);
 }
+
+fn runInDir(
+    allocator: std.mem.Allocator,
+    cwd: []const u8,
+    argv: []const []const u8,
+    env: ?*std.process.Environ.Map,
+) !std.process.RunResult {
+    return std.process.run(allocator, testing.io, .{
+        .argv = argv,
+        .cwd = .{ .path = cwd },
+        .environ_map = env,
+        .timeout = .{ .duration = .{ .raw = .fromSeconds(30), .clock = .awake } },
+    });
+}
+
+fn makeDirAndWrite(dir: std.Io.Dir, sub_path: []const u8, data: []const u8) !void {
+    if (std.fs.path.dirname(sub_path)) |parent| {
+        try dir.createDirPath(testing.io, parent);
+    }
+    try dir.writeFile(testing.io, .{ .sub_path = sub_path, .data = data });
+}
+
+fn gitCommitTag(
+    allocator: std.mem.Allocator,
+    repo_dir: []const u8,
+    tag: []const u8,
+    env: *std.process.Environ.Map,
+) !void {
+    const add_res = try runInDir(allocator, repo_dir, &.{ "git", "add", "." }, env);
+    try expectExit(add_res, 0);
+    const commit_res = try runInDir(allocator, repo_dir, &.{ "git", "commit", "-q", "-m", tag }, env);
+    try expectExit(commit_res, 0);
+    const tag_res = try runInDir(allocator, repo_dir, &.{ "git", "tag", tag }, env);
+    try expectExit(tag_res, 0);
+}
+
+test "pkg CLI: init --lib, init --app, add path, run, and remove" {
+    var cli: Cli = undefined;
+    try cli.init();
+    defer cli.deinit();
+    const alloc = cli.arena.allocator();
+
+    try cli.temporary.dir.createDirPath(testing.io, "greeter");
+    try cli.temporary.dir.createDirPath(testing.io, "demo");
+    const lib_dir = try cli.pathOf("greeter");
+    const app_dir = try cli.pathOf("demo");
+    const cache_dir = try cli.pathOf("cache");
+    const env = try cli.environment(&.{
+        .{ "DUSKY_CACHE_DIR", cache_dir },
+        .{ "PATH", "/usr/local/bin:/usr/bin:/bin" },
+    });
+
+    const init_lib = try runInDir(alloc, lib_dir, &.{ cli.dusky, "init", "--lib" }, env);
+    try expectExit(init_lib, 0);
+    try testing.expect(std.mem.indexOf(u8, init_lib.stdout, "Initialized library 'greeter'") != null);
+
+    const init_app = try runInDir(alloc, app_dir, &.{ cli.dusky, "init", "--app" }, env);
+    try expectExit(init_app, 0);
+    try testing.expect(std.mem.indexOf(u8, init_app.stdout, "Initialized application 'demo'") != null);
+
+    const add_res = try runInDir(alloc, app_dir, &.{ cli.dusky, "add", "../greeter" }, env);
+    try expectExit(add_res, 0);
+    try testing.expect(std.mem.indexOf(u8, add_res.stdout, "Added greeter") != null);
+
+    try makeDirAndWrite(cli.temporary.dir, "demo/src/main.dsk",
+        \\import "std/io"
+        \\import "greeter"
+        \\func main() -> void
+        \\    io::println(greeter::greet("dusky"))
+        \\end
+    );
+
+    const run_res = try runInDir(alloc, app_dir, &.{ cli.dusky, "run" }, env);
+    try expectExit(run_res, 0);
+    try testing.expectEqualStrings("hello, dusky\n", run_res.stdout);
+
+    const remove_res = try runInDir(alloc, app_dir, &.{ cli.dusky, "remove", "greeter" }, env);
+    try expectExit(remove_res, 0);
+    try testing.expect(std.mem.indexOf(u8, remove_res.stdout, "Removed greeter") != null);
+}
+
+test "pkg CLI: git tags, MVS diamond unification, safe update, and auto-fetch" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    var cli: Cli = undefined;
+    try cli.init();
+    defer cli.deinit();
+    const alloc = cli.arena.allocator();
+
+    const cache_dir = try cli.pathOf("cache");
+    const env = try cli.environment(&.{
+        .{ "DUSKY_CACHE_DIR", cache_dir },
+        .{ "PATH", "/usr/local/bin:/usr/bin:/bin" },
+        .{ "GIT_AUTHOR_NAME", "Dusky Test" },
+        .{ "GIT_AUTHOR_EMAIL", "test@dusky.local" },
+        .{ "GIT_COMMITTER_NAME", "Dusky Test" },
+        .{ "GIT_COMMITTER_EMAIL", "test@dusky.local" },
+    });
+
+    try cli.temporary.dir.createDirPath(testing.io, "repos/shared");
+    const shared_dir = try cli.pathOf("repos/shared");
+    try expectExit(try runInDir(alloc, shared_dir, &.{ "git", "init", "-q" }, env), 0);
+
+    try makeDirAndWrite(cli.temporary.dir, "repos/shared/dusky.toml",
+        \\[package]
+        \\name = "shared"
+        \\version = "1.0.0"
+        \\
+        \\[exports]
+        \\"." = "src/lib.dsk"
+    );
+    try makeDirAndWrite(cli.temporary.dir, "repos/shared/src/lib.dsk",
+        \\pub struct Box
+        \\    value: int
+        \\end
+        \\pub func version_num() -> int
+        \\    return 100
+        \\end
+    );
+    try gitCommitTag(alloc, shared_dir, "v1.0.0", env);
+
+    try makeDirAndWrite(cli.temporary.dir, "repos/shared/dusky.toml",
+        \\[package]
+        \\name = "shared"
+        \\version = "1.2.0"
+        \\
+        \\[exports]
+        \\"." = "src/lib.dsk"
+    );
+    try makeDirAndWrite(cli.temporary.dir, "repos/shared/src/lib.dsk",
+        \\pub struct Box
+        \\    value: int
+        \\end
+        \\pub func version_num() -> int
+        \\    return 120
+        \\end
+    );
+    try gitCommitTag(alloc, shared_dir, "v1.2.0", env);
+
+    try makeDirAndWrite(cli.temporary.dir, "repos/shared/dusky.toml",
+        \\[package]
+        \\name = "shared"
+        \\version = "2.0.0"
+        \\
+        \\[exports]
+        \\"." = "src/lib.dsk"
+    );
+    try makeDirAndWrite(cli.temporary.dir, "repos/shared/src/lib.dsk",
+        \\pub func version_num() -> int
+        \\    return 200
+        \\end
+    );
+    try gitCommitTag(alloc, shared_dir, "v2.0.0", env);
+
+    const shared_url = try std.fmt.allocPrint(alloc, "file://{s}", .{shared_dir});
+
+    try cli.temporary.dir.createDirPath(testing.io, "repos/liba");
+    const liba_dir = try cli.pathOf("repos/liba");
+    try expectExit(try runInDir(alloc, liba_dir, &.{ "git", "init", "-q" }, env), 0);
+    const liba_toml = try std.fmt.allocPrint(alloc,
+        \\[package]
+        \\name = "liba"
+        \\version = "1.0.0"
+        \\
+        \\[exports]
+        \\"." = "src/lib.dsk"
+        \\
+        \\[dependencies]
+        \\shared = {{ git = "{s}", version = "1.0.0" }}
+    , .{shared_url});
+    try makeDirAndWrite(cli.temporary.dir, "repos/liba/dusky.toml", liba_toml);
+    try makeDirAndWrite(cli.temporary.dir, "repos/liba/src/lib.dsk",
+        \\import "shared"
+        \\pub func make_box() -> shared::Box
+        \\    return shared::Box(value = shared::version_num())
+        \\end
+    );
+    try gitCommitTag(alloc, liba_dir, "v1.0.0", env);
+
+    try cli.temporary.dir.createDirPath(testing.io, "repos/libb");
+    const libb_dir = try cli.pathOf("repos/libb");
+    try expectExit(try runInDir(alloc, libb_dir, &.{ "git", "init", "-q" }, env), 0);
+    const libb_toml = try std.fmt.allocPrint(alloc,
+        \\[package]
+        \\name = "libb"
+        \\version = "1.0.0"
+        \\
+        \\[exports]
+        \\"." = "src/lib.dsk"
+        \\
+        \\[dependencies]
+        \\shared = {{ git = "{s}", version = "1.2.0" }}
+    , .{shared_url});
+    try makeDirAndWrite(cli.temporary.dir, "repos/libb/dusky.toml", libb_toml);
+    try makeDirAndWrite(cli.temporary.dir, "repos/libb/src/lib.dsk",
+        \\import "shared"
+        \\pub func read_box(b: shared::Box) -> int
+        \\    return b.value
+        \\end
+    );
+    try gitCommitTag(alloc, libb_dir, "v1.0.0", env);
+
+    try cli.temporary.dir.createDirPath(testing.io, "app");
+    const app_dir = try cli.pathOf("app");
+    try expectExit(try runInDir(alloc, app_dir, &.{ cli.dusky, "init", "--app" }, env), 0);
+
+    const liba_url = try std.fmt.allocPrint(alloc, "file://{s}", .{liba_dir});
+    const libb_url = try std.fmt.allocPrint(alloc, "file://{s}", .{libb_dir});
+    try expectExit(try runInDir(alloc, app_dir, &.{ cli.dusky, "add", liba_url }, env), 0);
+    try expectExit(try runInDir(alloc, app_dir, &.{ cli.dusky, "add", libb_url }, env), 0);
+
+    try makeDirAndWrite(cli.temporary.dir, "app/src/main.dsk",
+        \\import "std/io"
+        \\import "liba"
+        \\import "libb"
+        \\func main() -> void
+        \\    let b = liba::make_box()
+        \\    io::println("${libb::read_box(b)}")
+        \\end
+    );
+
+    const run_first = try runInDir(alloc, app_dir, &.{ cli.dusky, "run" }, env);
+    try expectExit(run_first, 0);
+    try testing.expectEqualStrings("120\n", run_first.stdout);
+
+    try cli.temporary.dir.deleteTree(testing.io, "cache");
+    const run_autofetch = try runInDir(alloc, app_dir, &.{ cli.dusky, "run" }, env);
+    try expectExit(run_autofetch, 0);
+    try testing.expectEqualStrings("120\n", run_autofetch.stdout);
+
+    try cli.temporary.dir.createDirPath(testing.io, "updater");
+    const updater_dir = try cli.pathOf("updater");
+    try expectExit(try runInDir(alloc, updater_dir, &.{ cli.dusky, "init", "--app" }, env), 0);
+    const shared_v1 = try std.fmt.allocPrint(alloc, "{s}@1.0.0", .{shared_url});
+    try expectExit(try runInDir(alloc, updater_dir, &.{ cli.dusky, "add", shared_v1 }, env), 0);
+
+    const dry_res = try runInDir(alloc, updater_dir, &.{ cli.dusky, "update", "--dry-run" }, env);
+    try expectExit(dry_res, 0);
+    try testing.expect(std.mem.indexOf(u8, dry_res.stdout, "shared: 1.0.0 -> 1.2.0") != null);
+
+    const upd_res = try runInDir(alloc, updater_dir, &.{ cli.dusky, "update" }, env);
+    try expectExit(upd_res, 0);
+    try testing.expect(std.mem.indexOf(u8, upd_res.stdout, "shared: 1.0.0 -> 1.2.0") != null);
+
+    const up_to_date = try runInDir(alloc, updater_dir, &.{ cli.dusky, "update" }, env);
+    try expectExit(up_to_date, 0);
+    try testing.expect(std.mem.indexOf(u8, up_to_date.stdout, "All dependencies are up to date") != null);
+}
+
+test "pkg CLI: tarball url dependency with wrapper dir stripping and content hash" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    var cli: Cli = undefined;
+    try cli.init();
+    defer cli.deinit();
+    const alloc = cli.arena.allocator();
+
+    const cache_dir = try cli.pathOf("cache");
+    const env = try cli.environment(&.{
+        .{ "DUSKY_CACHE_DIR", cache_dir },
+        .{ "PATH", "/usr/local/bin:/usr/bin:/bin" },
+    });
+
+    try makeDirAndWrite(cli.temporary.dir, "tar-src/my-tar-1.0.0/dusky.toml",
+        \\[package]
+        \\name = "my-tar"
+        \\version = "1.0.0"
+        \\
+        \\[exports]
+        \\"." = "src/lib.dsk"
+    );
+    try makeDirAndWrite(cli.temporary.dir, "tar-src/my-tar-1.0.0/src/lib.dsk",
+        \\pub func answer() -> int
+        \\    return 77
+        \\end
+    );
+
+    const tar_path = try cli.pathOf("pkg.tar.gz");
+    const tar_src = try cli.pathOf("tar-src");
+    const tar_res = try runInDir(alloc, cli.folder, &.{ "tar", "-czf", tar_path, "-C", tar_src, "my-tar-1.0.0" }, env);
+    try expectExit(tar_res, 0);
+
+    const server_src = try std.fmt.allocPrint(alloc,
+        \\import "std/http"
+        \\import "std/fs"
+        \\import "std/io"
+        \\func main() -> !void
+        \\    let bytes = try fs::read_bytes("{s}")
+        \\    let server = try http::listen("127.0.0.1", 0, compress = false)
+        \\    io::println("${{server.port()}}")
+        \\    server.serve(func(req: http::Request) -> http::Response
+        \\        return http::bytes(bytes)
+        \\    end)
+        \\end
+    , .{tar_path});
+    const server_file = try cli.write("server.dsk", server_src);
+
+    var server_child = try std.process.spawn(testing.io, .{
+        .argv = &.{ cli.dusky, server_file },
+        .stdout = .pipe,
+        .stderr = .inherit,
+    });
+    defer server_child.kill(testing.io);
+
+    var port_buf: [64]u8 = undefined;
+    var port_len: usize = 0;
+    while (port_len < port_buf.len) {
+        var one: [1]u8 = undefined;
+        const n = try server_child.stdout.?.readStreaming(testing.io, &.{&one});
+        if (n == 0 or one[0] == '\n') break;
+        port_buf[port_len] = one[0];
+        port_len += 1;
+    }
+    const port_str = std.mem.trim(u8, port_buf[0..port_len], " \r\n");
+
+    try cli.temporary.dir.createDirPath(testing.io, "app");
+    const app_dir = try cli.pathOf("app");
+    try expectExit(try runInDir(alloc, app_dir, &.{ cli.dusky, "init", "--app" }, env), 0);
+
+    const url = try std.fmt.allocPrint(alloc, "http://127.0.0.1:{s}/my-tar.tar.gz", .{port_str});
+    const add_res = try runInDir(alloc, app_dir, &.{ cli.dusky, "add", url, "--as", "tarlib" }, env);
+    try expectExit(add_res, 0);
+    try testing.expect(std.mem.indexOf(u8, add_res.stdout, "Added tarlib") != null);
+
+    try makeDirAndWrite(cli.temporary.dir, "app/src/main.dsk",
+        \\import "std/io"
+        \\import "tarlib"
+        \\func main() -> void
+        \\    io::println("${tarlib::answer()}")
+        \\end
+    );
+    const run_res = try runInDir(alloc, app_dir, &.{ cli.dusky, "run" }, env);
+    try expectExit(run_res, 0);
+    try testing.expectEqualStrings("77\n", run_res.stdout);
+}

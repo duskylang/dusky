@@ -155,17 +155,31 @@ pub struct RemoteKeySet
     ~last_refresh_attempt: ?time::Instant = null
 
     pub func verify[T, S: schema](mut self: @, token: string, options: VerifyOptions) -> JwtError!Token[T]
+        try validate_verify_options(options)
+        let parts = try split_token(token)
+        let header = try parse_header_segment(parts.header_b64)
+        if !is_algorithm_allowed(header.algorithm, options.algorithms) then
+            return JwtError.UnsupportedAlgorithm
+        end
+        if hmac_hash(header.algorithm) != null then
+            return JwtError.KeyMismatch
+        end
+        if options.typ: expected_typ then
+            if header.typ != expected_typ then
+                return JwtError.InvalidType
+            end
+        end
         if self.needs_cache_refresh() then
             try self.refresh()
         end
         let current_keys = self.cached orelse return JwtError.FetchFailed
-        return verify[T, S](token, @(key_set = current_keys), options) catch e then
+        return verify_parsed[T, S](parts, header, @(key_set = current_keys), options) catch e then
             if e != JwtError.KeyNotFound or !self.can_refresh_now() then
                 return e
             end
             try self.refresh()
             let updated_keys = self.cached orelse return JwtError.FetchFailed
-            return try verify[T, S](token, @(key_set = updated_keys), options)
+            return try verify_parsed[T, S](parts, header, @(key_set = updated_keys), options)
         end
     end
 
@@ -244,6 +258,10 @@ pub func verify[T, S: schema](token: string, key: VerifyKey, options: VerifyOpti
             return JwtError.InvalidType
         end
     end
+    return try verify_parsed[T, S](parts, header, key, options)
+end
+
+func verify_parsed[T, S: schema](parts: TokenParts, header: Header, key: VerifyKey, options: VerifyOptions) -> JwtError!Token[T]
     let signature = try decode_base64url(parts.signature_b64)
     let signing_input = "${parts.header_b64}.${parts.payload_b64}"
     try verify_signature(signing_input, signature, key, header)
@@ -434,7 +452,7 @@ func merge_registered_claims(claims_json: string, options: SignOptions) -> JwtEr
     if !is_json_object then
         return JwtError.InvalidClaims
     end
-    let existing_keys = try top_level_json_keys(trimmed)
+    let existing_keys = try top_level_json_keys(trimmed, false)
     let current = options.now orelse time::now()
     let mut extras: []string = []
     if options.issuer: iss then
@@ -515,6 +533,12 @@ end
 func parse_header_segment(header_b64: string) -> JwtError!Header
     let header_json = try decode_json_segment(header_b64)
     let raw = json::decode[RawHeader](header_json) catch e then
+        return JwtError.InvalidToken
+    end
+    let header_keys = top_level_json_keys(header_json, false) catch e then
+        return JwtError.InvalidToken
+    end
+    if array::contains(header_keys, "crit") then
         return JwtError.InvalidToken
     end
     let alg_name = raw.alg orelse return JwtError.UnsupportedAlgorithm
@@ -639,7 +663,7 @@ func validate_registered_claims(registered: RegisteredClaims, payload_json: stri
         end
     end
     if array::len(options.required_claims) > 0 then
-        let present_keys = try top_level_json_keys(payload_json)
+        let present_keys = try top_level_json_keys(payload_json, true)
         for options.required_claims: required do
             if !array::contains(present_keys, required) then
                 return JwtError.MissingClaim
@@ -847,7 +871,7 @@ func convert_raw_jwk(raw: RawJwk) -> JwtError!Jwk
         let pub_key = crypto::public_key_from_ed25519(x_bytes) catch e then
             return JwtError.InvalidKey
         end
-        return Jwk(public_key = pub_key, kty = kty, kid = raw.kid, alg = parsed_alg, use = raw.use, key_ops = key_ops, curve = "Ed25519")
+        return try validated_jwk(Jwk(public_key = pub_key, kty = kty, kid = raw.kid, alg = parsed_alg, use = raw.use, key_ops = key_ops, curve = "Ed25519"))
     end
     if kty == "EC" then
         let crv_name = raw.crv orelse return JwtError.InvalidKey
@@ -867,7 +891,7 @@ func convert_raw_jwk(raw: RawJwk) -> JwtError!Jwk
         let pub_key = crypto::public_key_from_ec(curve, x_bytes, y_bytes) catch e then
             return JwtError.InvalidKey
         end
-        return Jwk(public_key = pub_key, kty = kty, kid = raw.kid, alg = parsed_alg, use = raw.use, key_ops = key_ops, curve = crv_name)
+        return try validated_jwk(Jwk(public_key = pub_key, kty = kty, kid = raw.kid, alg = parsed_alg, use = raw.use, key_ops = key_ops, curve = crv_name))
     end
     if kty == "RSA" then
         let n_b64 = raw.n orelse return JwtError.InvalidKey
@@ -881,9 +905,18 @@ func convert_raw_jwk(raw: RawJwk) -> JwtError!Jwk
         let pub_key = crypto::public_key_from_rsa(n_bytes, e_bytes) catch e then
             return JwtError.InvalidKey
         end
-        return Jwk(public_key = pub_key, kty = kty, kid = raw.kid, alg = parsed_alg, use = raw.use, key_ops = key_ops, curve = null)
+        return try validated_jwk(Jwk(public_key = pub_key, kty = kty, kid = raw.kid, alg = parsed_alg, use = raw.use, key_ops = key_ops, curve = null))
     end
     return JwtError.InvalidKey
+end
+
+func validated_jwk(jwk: Jwk) -> JwtError!Jwk
+    if jwk.alg: expected_alg then
+        if !jwk_fits_algorithm(jwk, expected_alg) then
+            return JwtError.InvalidKey
+        end
+    end
+    return jwk
 end
 
 func fetch_jwks_response(url_text: string, options: RemoteKeySetOptions) -> JwtError!http::Response
@@ -982,7 +1015,7 @@ func decode_base64url(text: string) -> JwtError!buffer
     end
 end
 
-func top_level_json_keys(json_text: string) -> JwtError![]string
+func top_level_json_keys(json_text: string, should_skip_nulls: bool) -> JwtError![]string
     let length = str::len(json_text)
     let mut keys: []string = []
     let mut i = skip_json_whitespace(json_text, 0, length)
@@ -1004,12 +1037,15 @@ func top_level_json_keys(json_text: string) -> JwtError![]string
         let key_name = json::decode[string](key_literal) catch e then
             return JwtError.InvalidClaims
         end
-        array::append(keys, key_name)
         i = skip_json_whitespace(json_text, key_end, length)
         if i >= length or str::byte_at(json_text, i) != ':' then
             return JwtError.InvalidClaims
         end
         i = skip_json_whitespace(json_text, i + 1, length)
+        let is_null_value = i < length and str::byte_at(json_text, i) == 'n'
+        if !should_skip_nulls or !is_null_value then
+            array::append(keys, key_name)
+        end
         i = try skip_json_value(json_text, i, length)
         i = skip_json_whitespace(json_text, i, length)
         if i >= length then

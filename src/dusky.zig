@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const sema = @import("compiler/sema.zig");
 const modules = @import("compiler/modules.zig");
+const project = @import("project.zig");
 const bc = @import("runtime/bytecode.zig");
 const codegen = @import("compiler/codegen.zig");
 const vm = @import("runtime/vm.zig");
@@ -22,6 +23,8 @@ pub const Dusky = struct {
     pub const EntryFile = struct {
         project_root: []const u8 = ".",
         module_path: []const u8 = "",
+        packages: []const project.Package = &.{},
+        embedded_files: []const modules.EmbeddedFile = &.{},
 
         pub fn fromPath(file_path: []const u8) EntryFile {
             return .{
@@ -38,16 +41,39 @@ pub const Dusky = struct {
     program_args: []const []const u8 = &.{},
     environment: ?*const std.process.Environ.Map = null,
     exit_code: u8 = 0,
+    auto_fetch_fn: ?*const fn (self: *Self, manifest_dir: []const u8) anyerror!void = null,
 
     pub fn runFile(self: *Self, file_path: []const u8) !void {
         self.exit_code = 1;
+        const program = try self.compileFile(file_path);
+        try self.runProgram(&program);
+    }
+
+    pub fn compileFile(self: *Self, file_path: []const u8) !bc.Program {
+        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer arena.deinit();
+        const scratch = arena.allocator();
+
         const cwd = std.Io.Dir.cwd();
-        const input_file_content = cwd.readFileAlloc(self.io, file_path, self.allocator, .unlimited) catch |failure| {
+        const input_file_content = cwd.readFileAlloc(self.io, file_path, scratch, .unlimited) catch |failure| {
             return CliErrorReporter.cantReadFile(file_path, failure);
         };
-        defer self.allocator.free(input_file_content);
-        const program = try self.compileEntry(input_file_content, EntryFile.fromPath(file_path));
-        try self.runProgram(&program);
+
+        var entry = EntryFile.fromPath(file_path);
+        const manifest_dir = try project.Project.findManifestDir(scratch, self.io, entry.project_root);
+        if (manifest_dir) |root_dir| {
+            var proj = try project.Project.load(scratch, self.io, root_dir, self.environment);
+            if (proj.needs_fetch) {
+                if (self.auto_fetch_fn) |fetch_fn| {
+                    try fetch_fn(self, root_dir);
+                    proj = try project.Project.load(scratch, self.io, root_dir, self.environment);
+                }
+            }
+            entry.project_root = proj.root_dir;
+            entry.packages = proj.packages;
+            entry.module_path = try entryModulePath(scratch, self.io, root_dir, file_path);
+        }
+        return self.compileEntry(input_file_content, entry);
     }
 
     pub fn compile(self: *Self, src: []const u8) !bc.Program {
@@ -61,7 +87,11 @@ pub const Dusky = struct {
         const allocator = compilation_pipeline_arena.allocator();
 
         const prelude_ast = try parse(allocator, prelude_src);
-        var module_loader = modules.ModuleLoader.init(allocator, self.io, entry.project_root);
+        var module_loader = if (entry.packages.len > 0)
+            modules.ModuleLoader.initWithPackages(allocator, self.io, entry.packages)
+        else
+            modules.ModuleLoader.init(allocator, self.io, entry.project_root);
+        module_loader.embedded_files = entry.embedded_files;
         const loaded_modules = try module_loader.load(entry.module_path, src);
 
         var sema_analyzer = try SemaAnalyzer.init(allocator);
@@ -95,6 +125,31 @@ pub fn prepareProcess(io: std.Io) void {
     openMissingStandardFiles();
     raiseOpenFileLimit();
     enableTerminalEscapeCodes(io);
+}
+
+fn entryModulePath(allocator: std.mem.Allocator, io: std.Io, root_dir: []const u8, file_path: []const u8) ![]const u8 {
+    const abs_root = std.Io.Dir.cwd().realPathFileAlloc(io, root_dir, allocator) catch root_dir;
+    const abs_file = std.Io.Dir.cwd().realPathFileAlloc(io, file_path, allocator) catch return std.fs.path.stem(file_path);
+    if (!std.mem.startsWith(u8, abs_file, abs_root)) {
+        return std.fs.path.stem(file_path);
+    }
+    var rel = abs_file[abs_root.len..];
+    if (rel.len == 0) {
+        return std.fs.path.stem(file_path);
+    }
+    const is_sep = rel[0] == '/' or rel[0] == '\\';
+    if (!is_sep) {
+        return std.fs.path.stem(file_path);
+    }
+    rel = rel[1..];
+    const without_ext = if (std.mem.endsWith(u8, rel, ".dsk")) rel[0 .. rel.len - 4] else rel;
+    const normalized = try allocator.dupe(u8, without_ext);
+    for (normalized) |*ch| {
+        if (ch.* == '\\') {
+            ch.* = '/';
+        }
+    }
+    return normalized;
 }
 
 fn openMissingStandardFiles() void {

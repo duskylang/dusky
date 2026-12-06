@@ -5,6 +5,7 @@ const Allocator = std.mem.Allocator;
 const uv = @import("runtime/tasks/loop/libuv.zig");
 const HandleOwner = @import("runtime/tasks/loop/handle_owner.zig").HandleOwner;
 const CliErrorReporter = @import("cli_error.zig").CliErrorReporter;
+const project = @import("project.zig");
 
 const debounce_ms = 100;
 const poll_interval_ms = 200;
@@ -26,14 +27,16 @@ pub const Options = struct {
 
 pub fn run(options: Options) !u8 {
     const io = options.io;
-    const root = std.fs.path.dirname(options.file_name) orelse ".";
+    var arena = std.heap.ArenaAllocator.init(options.gpa);
+    defer arena.deinit();
+
+    const file_dir = std.fs.path.dirname(options.file_name) orelse ".";
+    const root = (project.Project.findManifestDir(arena.allocator(), io, file_dir) catch null) orelse file_dir;
     var root_dir = Io.Dir.cwd().openDir(io, root, .{ .iterate = true }) catch |failure| {
         return CliErrorReporter.cantWatch(root, failure);
     };
     defer root_dir.close(io);
 
-    var arena = std.heap.ArenaAllocator.init(options.gpa);
-    defer arena.deinit();
     const argv = try buildChildArgv(arena.allocator(), options);
 
     var watcher: Watcher = undefined;
@@ -46,10 +49,17 @@ pub fn run(options: Options) !u8 {
 
 fn buildChildArgv(arena: Allocator, options: Options) ![:null]?[*:0]const u8 {
     const executable = std.process.executablePathAlloc(options.io, arena) catch options.argv0;
-    const argv = try arena.allocSentinel(?[*:0]const u8, options.program_args.len + 2, null);
+    const extra_sep: usize = if (options.program_args.len > 0) 1 else 0;
+    const argv = try arena.allocSentinel(?[*:0]const u8, options.program_args.len + 3 + extra_sep, null);
     argv[0] = executable;
-    argv[1] = options.file_name;
-    for (argv[2..], options.program_args) |*slot, arg| {
+    argv[1] = "run";
+    argv[2] = options.file_name;
+    var offset: usize = 3;
+    if (options.program_args.len > 0) {
+        argv[offset] = "--";
+        offset += 1;
+    }
+    for (argv[offset..], options.program_args) |*slot, arg| {
         slot.* = arg;
     }
     return argv;

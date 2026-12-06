@@ -1,0 +1,452 @@
+import "std/fs"
+import "std/path"
+import "std/os"
+import "std/http"
+import "std/str"
+import "std/array"
+import "std/map"
+import "std/io"
+import "std/random"
+import "@/semver"
+import "@/dirhash"
+import "@/tar"
+import "@/git"
+import "@/manifest"
+
+pub error ResolveError
+    InvalidDependency
+    GitFailed
+    DownloadFailed
+    ExtractFailed
+    HashMismatch
+    ManifestFailed
+    IoFailed
+end
+
+struct SelectedPkg
+    id: string
+    source: string
+    url: string
+    version: ?string
+    rev: ?string
+    hash: string
+    pkg_dir: string
+    dep_specs: map[string, manifest::DepSpec]
+end
+
+struct WorkItem
+    dep: manifest::DepSpec
+    alias: string
+end
+
+pub func cache_dir() -> string
+    if os::env("DUSKY_CACHE_DIR") catch null: override_dir then
+        if str::len(override_dir) > 0 then
+            return override_dir
+        end
+    end
+    let plat = os::platform()
+    if plat == os::Platform.Windows then
+        if os::env("LOCALAPPDATA") catch null: local_app then
+            if str::len(local_app) > 0 then
+                return path::join([local_app, "dusky"])
+            end
+        end
+        if os::env("USERPROFILE") catch null: profile then
+            if str::len(profile) > 0 then
+                return path::join([profile, ".cache", "dusky"])
+            end
+        end
+        return ".dusky-cache"
+    end
+    if plat == os::Platform.MacOS then
+        if os::env("HOME") catch null: home then
+            if str::len(home) > 0 then
+                return path::join([home, "Library", "Caches", "dusky"])
+            end
+        end
+        return ".dusky-cache"
+    end
+    if os::env("XDG_CACHE_HOME") catch null: xdg then
+        if str::len(xdg) > 0 then
+            return path::join([xdg, "dusky"])
+        end
+    end
+    if os::env("HOME") catch null: home then
+        if str::len(home) > 0 then
+            return path::join([home, ".cache", "dusky"])
+        end
+    end
+    return ".dusky-cache"
+end
+
+pub func resolve_and_fetch(project_dir: string, doc: manifest::ManifestDoc, existing_lock: ?manifest::LockfileDoc) -> ResolveError!manifest::LockfileDoc
+    let cache = cache_dir()
+    let mut locked_by_id: map[string, manifest::LockedPackage] = {}
+    if existing_lock: lock_doc then
+        for lock_doc.package: pkg do
+            locked_by_id[pkg.id] = copy(pkg)
+        end
+    end
+
+    let mut selected: map[string, SelectedPkg] = {}
+    let mut queue: []WorkItem = []
+    let mut visited_paths: map[string, bool] = {}
+
+    try enqueue_local_deps(project_dir, doc.dependencies, queue, visited_paths)
+
+    let mut cursor = 0
+    for cursor < array::len(queue) do
+        let item = queue[cursor]
+        cursor = cursor + 1
+        try process_dep(item.dep, item.alias, cache, locked_by_id, selected, queue)
+    end
+
+    let mut root_map: map[string, string] = {}
+    for doc.dependencies: dep, alias do
+        if dep_id_for_spec(dep): id then
+            root_map[alias] = id
+        end
+    end
+
+    let mut reachable: map[string, bool] = {}
+    let mut reach_queue: []string = []
+    for root_map: target_id, _ do
+        if !map::has(reachable, target_id) then
+            reachable[target_id] = true
+            array::append(reach_queue, target_id)
+        end
+    end
+    let mut r_idx = 0
+    for r_idx < array::len(reach_queue) do
+        let id = reach_queue[r_idx]
+        r_idx = r_idx + 1
+        if selected[id]: pkg then
+            for pkg.dep_specs: child_dep, _ do
+                if dep_id_for_spec(child_dep): child_id then
+                    if !map::has(reachable, child_id) then
+                        reachable[child_id] = true
+                        array::append(reach_queue, child_id)
+                    end
+                end
+            end
+        end
+    end
+
+    let mut final_packages: []manifest::LockedPackage = []
+    for reachable: _, id do
+        if selected[id]: pkg then
+            let mut dep_ids: map[string, string] = {}
+            for pkg.dep_specs: child_dep, dep_alias do
+                if dep_id_for_spec(child_dep): child_id then
+                    dep_ids[dep_alias] = child_id
+                end
+            end
+            array::append(final_packages, manifest::LockedPackage(
+                id = pkg.id,
+                source = pkg.source,
+                url = pkg.url,
+                version = pkg.version,
+                rev = pkg.rev,
+                hash = pkg.hash,
+                deps = dep_ids,
+            ))
+        end
+    end
+
+    let lock_doc = manifest::LockfileDoc(
+        lock_version = 1,
+        root = root_map,
+        package = final_packages,
+    )
+
+    if array::len(final_packages) > 0 then
+        manifest::write_lockfile(project_dir, lock_doc) catch return ResolveError.IoFailed
+    else
+        let lock_path = path::join([project_dir, "dusky.lock"])
+        if fs::exists(lock_path) then
+            fs::delete(lock_path) catch return ResolveError.IoFailed
+        end
+    end
+    return lock_doc
+end
+
+pub func fetch_tarball_hash(url: string) -> ResolveError!string
+    let cache = cache_dir()
+    let pkg_dir = try ensure_url_cached(cache, url, null)
+    return dirhash::hash_dir(pkg_dir) catch return ResolveError.IoFailed
+end
+
+func enqueue_local_deps(base_dir: string, deps: map[string, manifest::DepSpec], mut queue: []WorkItem, mut visited_paths: map[string, bool]) -> ResolveError!void
+    for deps: dep, alias do
+        if dep.path: rel_path then
+            let dep_dir = path::resolve(base_dir, rel_path) catch return ResolveError.IoFailed
+            let real_dir = fs::real_path(dep_dir) catch dep_dir
+            if map::has(visited_paths, real_dir) then
+                continue
+            end
+            visited_paths[real_dir] = true
+            let dep_doc = manifest::read_manifest(real_dir) catch return ResolveError.ManifestFailed
+            try enqueue_local_deps(real_dir, dep_doc.dependencies, queue, visited_paths)
+            continue
+        end
+        array::append(queue, WorkItem(dep = copy(dep), alias = alias))
+    end
+end
+
+func process_dep(dep: manifest::DepSpec, alias: string, cache: string, locked_by_id: map[string, manifest::LockedPackage], mut selected: map[string, SelectedPkg], mut queue: []WorkItem) -> ResolveError!void
+    if dep.git: raw_git then
+        let url = git::normalize_url(raw_git)
+        if dep.version: ver_str then
+            let parsed_ver = semver::parse(ver_str)
+            if parsed_ver == null then
+                io::eprintln("error: dependency '${alias}' has invalid semver '${ver_str}'")
+                return ResolveError.InvalidDependency
+            end
+            let req_ver = parsed_ver orelse return ResolveError.InvalidDependency
+            let id = "${url}#${semver::track(req_ver)}"
+            if selected[id]: existing then
+                if existing.version: existing_ver_str then
+                    if semver::parse(existing_ver_str): existing_ver then
+                        if semver::compare(existing_ver, req_ver) >= 0 then
+                            return
+                        end
+                    end
+                end
+            end
+
+            let norm_ver = semver::format(req_ver)
+            let mut rev = ""
+            let mut expected_hash: ?string = null
+            if locked_by_id[id]: locked then
+                if locked.version: locked_ver then
+                    if locked_ver == norm_ver then
+                        if locked.rev: locked_rev then
+                            rev = locked_rev
+                            expected_hash = locked.hash
+                        end
+                    end
+                end
+            end
+            if str::len(rev) == 0 then
+                let tag_ref = git::find_version_tag(url, norm_ver) catch _ then
+                    io::eprintln("error: version '${norm_ver}' not found in ${url}")
+                    return ResolveError.GitFailed
+                end
+                rev = tag_ref.rev
+            end
+
+            let pkg_dir = try ensure_git_cached(cache, url, rev, expected_hash)
+            let actual_hash = dirhash::hash_dir(pkg_dir) catch return ResolveError.IoFailed
+            let pkg_manifest = manifest::read_manifest(pkg_dir) catch _ then
+                io::eprintln("error: dependency '${alias}' (${url}) is missing a valid dusky.toml")
+                return ResolveError.ManifestFailed
+            end
+            selected[id] = SelectedPkg(
+                id = id,
+                source = "git",
+                url = url,
+                version = norm_ver,
+                rev = rev,
+                hash = actual_hash,
+                pkg_dir = pkg_dir,
+                dep_specs = copy(pkg_manifest.dependencies),
+            )
+            for pkg_manifest.dependencies: child_dep, child_alias do
+                if child_dep.path == null then
+                    array::append(queue, WorkItem(dep = copy(child_dep), alias = child_alias))
+                end
+            end
+            return
+        end
+
+        if dep.rev: rev_str then
+            let id = "${url}@${rev_str}"
+            if map::has(selected, id) then
+                return
+            end
+            let mut expected_hash: ?string = null
+            if locked_by_id[id]: locked then
+                expected_hash = locked.hash
+            end
+            let pkg_dir = try ensure_git_cached(cache, url, rev_str, expected_hash)
+            let actual_hash = dirhash::hash_dir(pkg_dir) catch return ResolveError.IoFailed
+            let pkg_manifest = manifest::read_manifest(pkg_dir) catch _ then
+                io::eprintln("error: dependency '${alias}' (${url}) is missing a valid dusky.toml")
+                return ResolveError.ManifestFailed
+            end
+            selected[id] = SelectedPkg(
+                id = id,
+                source = "git",
+                url = url,
+                version = null,
+                rev = rev_str,
+                hash = actual_hash,
+                pkg_dir = pkg_dir,
+                dep_specs = copy(pkg_manifest.dependencies),
+            )
+            for pkg_manifest.dependencies: child_dep, child_alias do
+                if child_dep.path == null then
+                    array::append(queue, WorkItem(dep = copy(child_dep), alias = child_alias))
+                end
+            end
+            return
+        end
+
+        io::eprintln("error: git dependency '${alias}' must specify 'version' or 'rev'")
+        return ResolveError.InvalidDependency
+    end
+
+    if dep.url: archive_url then
+        let id = "url:${archive_url}"
+        if map::has(selected, id) then
+            return
+        end
+        let mut expected_hash: ?string = null
+        if dep.hash: declared_hash then
+            if str::len(declared_hash) > 0 then
+                expected_hash = declared_hash
+            end
+        end
+        if expected_hash == null then
+            if locked_by_id[id]: locked then
+                expected_hash = locked.hash
+            end
+        end
+        let pkg_dir = try ensure_url_cached(cache, archive_url, expected_hash)
+        let actual_hash = dirhash::hash_dir(pkg_dir) catch return ResolveError.IoFailed
+        let pkg_manifest = manifest::read_manifest(pkg_dir) catch _ then
+            io::eprintln("error: dependency '${alias}' (${archive_url}) is missing a valid dusky.toml")
+            return ResolveError.ManifestFailed
+        end
+        selected[id] = SelectedPkg(
+            id = id,
+            source = "url",
+            url = archive_url,
+            version = null,
+            rev = null,
+            hash = actual_hash,
+            pkg_dir = pkg_dir,
+            dep_specs = copy(pkg_manifest.dependencies),
+        )
+        for pkg_manifest.dependencies: child_dep, child_alias do
+            if child_dep.path == null then
+                array::append(queue, WorkItem(dep = copy(child_dep), alias = child_alias))
+            end
+        end
+        return
+    end
+end
+
+func dep_id_for_spec(dep: manifest::DepSpec) -> ?string
+    if dep.git: raw_git then
+        let url = git::normalize_url(raw_git)
+        if dep.version: ver_str then
+            if semver::parse(ver_str): ver then
+                return "${url}#${semver::track(ver)}"
+            end
+        end
+        if dep.rev: rev_str then
+            return "${url}@${rev_str}"
+        end
+    end
+    if dep.url: archive_url then
+        return "url:${archive_url}"
+    end
+    return null
+end
+
+func ensure_git_cached(cache: string, url: string, rev: string, expected_hash: ?string) -> ResolveError!string
+    if expected_hash: exp then
+        let hex = dirhash::strip_prefix(exp)
+        let cached = path::join([cache, "pkg", hex])
+        if fs::exists(path::join([cached, "dusky.toml"])) then
+            return cached
+        end
+    end
+
+    let staging = try make_staging_dir(cache)
+    git::fetch_into_dir(url, rev, staging) catch _ then
+        fs::delete(staging, recursive = true) catch _ then
+        end
+        return ResolveError.GitFailed
+    end
+    return try finalize_cached_dir(cache, staging, expected_hash, url)
+end
+
+func ensure_url_cached(cache: string, url: string, expected_hash: ?string) -> ResolveError!string
+    if expected_hash: exp then
+        let hex = dirhash::strip_prefix(exp)
+        let cached = path::join([cache, "pkg", hex])
+        if fs::exists(path::join([cached, "dusky.toml"])) then
+            return cached
+        end
+    end
+
+    let response = http::request(url) catch _ then
+        io::eprintln("error: failed to download '${url}'")
+        return ResolveError.DownloadFailed
+    end
+    if response.status < 200 or response.status >= 300 then
+        io::eprintln("error: failed to download '${url}' (HTTP ${response.status})")
+        return ResolveError.DownloadFailed
+    end
+
+    let staging = try make_staging_dir(cache)
+    tar::extract_tar_gz(response.body, staging) catch _ then
+        fs::delete(staging, recursive = true) catch _ then
+        end
+        io::eprintln("error: failed to extract archive from '${url}'")
+        return ResolveError.ExtractFailed
+    end
+    return try finalize_cached_dir(cache, staging, expected_hash, url)
+end
+
+func finalize_cached_dir(cache: string, staging: string, expected_hash: ?string, label: string) -> ResolveError!string
+    let actual_hash = dirhash::hash_dir(staging) catch _ then
+        fs::delete(staging, recursive = true) catch _ then
+        end
+        return ResolveError.IoFailed
+    end
+    if expected_hash: exp then
+        let exp_hex = dirhash::strip_prefix(exp)
+        let actual_hex = dirhash::strip_prefix(actual_hash)
+        if exp_hex != actual_hex then
+            fs::delete(staging, recursive = true) catch _ then
+            end
+            io::eprintln("error: hash mismatch for '${label}': expected ${exp}, got ${actual_hash}")
+            return ResolveError.HashMismatch
+        end
+    end
+
+    let hex = dirhash::strip_prefix(actual_hash)
+    let pkg_parent = path::join([cache, "pkg"])
+    fs::make_dir(pkg_parent, recursive = true) catch return ResolveError.IoFailed
+    let target = path::join([pkg_parent, hex])
+    if fs::exists(target) then
+        fs::delete(staging, recursive = true) catch _ then
+        end
+        return target
+    end
+    fs::rename(staging, target) catch _ then
+        fs::delete(staging, recursive = true) catch _ then
+        end
+        if fs::exists(target) then
+            return target
+        end
+        return ResolveError.IoFailed
+    end
+    return target
+end
+
+func make_staging_dir(cache: string) -> ResolveError!string
+    let tmp_root = path::join([cache, "tmp"])
+    fs::make_dir(tmp_root, recursive = true) catch return ResolveError.IoFailed
+    let nonce = random::integer(100000, 999999999) catch 123456
+    let staging = path::join([tmp_root, "stage-${nonce}"])
+    if fs::exists(staging) then
+        fs::delete(staging, recursive = true) catch return ResolveError.IoFailed
+    end
+    fs::make_dir(staging, recursive = true) catch return ResolveError.IoFailed
+    return staging
+end

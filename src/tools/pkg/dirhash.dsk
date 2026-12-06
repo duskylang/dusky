@@ -1,0 +1,59 @@
+import "std/fs"
+import "std/path"
+import "std/array"
+import "std/str"
+import "std/crypto"
+import "std/encoding"
+
+pub func hash_dir(root_dir: string) -> fs::FsError!string
+    let mut rel_files: []string = []
+    try collect_files(root_dir, "", rel_files)
+    array::sort(rel_files)
+
+    let mut lines: []string = []
+    for rel_files: rel_path do
+        let full_path = path::join([root_dir, rel_path])
+        let data = try fs::read_bytes(full_path)
+        let file_digest = crypto::hash(data, crypto::Hash.Sha256)
+        let file_hex = encoding::to_hex(file_digest)
+        array::append(lines, "${file_hex}  ${rel_path}\n")
+    end
+
+    let manifest_text = str::join(lines, "")
+    let overall_digest = crypto::hash(manifest_text, crypto::Hash.Sha256)
+    let overall_hex = encoding::to_hex(overall_digest)
+    return "h1:${overall_hex}"
+end
+
+pub func strip_prefix(hash: string) -> string
+    if str::starts_with(hash, "h1:") then
+        return str::slice(hash, 3, str::len(hash)) catch return hash
+    end
+    if str::starts_with(hash, "sha256:") then
+        return str::slice(hash, 7, str::len(hash)) catch return hash
+    end
+    return hash
+end
+
+func collect_files(root_dir: string, rel_dir: string, mut out: []string) -> fs::FsError!void
+    let current_dir = if str::len(rel_dir) == 0 then root_dir else path::join([root_dir, rel_dir]) end
+    let entries = try fs::read_dir(current_dir)
+    for entries: name do
+        if name == ".git" then
+            continue
+        end
+        let rel_path = if str::len(rel_dir) == 0 then name else "${rel_dir}/${name}" end
+        let full_path = path::join([current_dir, name])
+        let info = try fs::stat(full_path)
+        if info.is_symlink then
+            continue
+        end
+        if info.is_dir then
+            try collect_files(root_dir, rel_path, out)
+            continue
+        end
+        if info.is_file then
+            array::append(out, rel_path)
+        end
+    end
+end

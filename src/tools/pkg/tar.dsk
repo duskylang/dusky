@@ -1,0 +1,263 @@
+import "std/buffer"
+import "std/compression"
+import "std/fs"
+import "std/path"
+import "std/str"
+import "std/array"
+
+pub error TarError
+    InvalidArchive
+    UnsafePath
+    IoFailed
+end
+
+struct TarEntry
+    rel_path: string
+    data_start: int
+    data_len: int
+    is_dir: bool
+end
+
+pub func extract_tar_gz(archive_bytes: buffer, dest_dir: string) -> TarError!void
+    let raw = try maybe_gunzip(archive_bytes)
+    let entries = try parse_entries(raw)
+    let common_prefix = find_common_top_dir(entries)
+
+    fs::make_dir(dest_dir, recursive = true) catch return TarError.IoFailed
+    for entries: entry do
+        let mut rel = entry.rel_path
+        if str::len(common_prefix) > 0 then
+            let prefix_with_slash = "${common_prefix}/"
+            if rel == common_prefix then
+                continue
+            end
+            if str::starts_with(rel, prefix_with_slash) then
+                rel = str::slice(rel, str::len(prefix_with_slash), str::len(rel)) catch return TarError.InvalidArchive
+            end
+        end
+        if str::len(rel) == 0 then
+            continue
+        end
+        if !is_safe_rel_path(rel) then
+            return TarError.UnsafePath
+        end
+
+        let out_path = path::join([dest_dir, rel])
+        if entry.is_dir then
+            fs::make_dir(out_path, recursive = true) catch return TarError.IoFailed
+            continue
+        end
+        if path::dirname(out_path): parent then
+            fs::make_dir(parent, recursive = true) catch return TarError.IoFailed
+        end
+        let file_bytes = buffer::slice(raw, entry.data_start, entry.data_start + entry.data_len) catch return TarError.InvalidArchive
+        fs::write_bytes(out_path, file_bytes) catch return TarError.IoFailed
+    end
+end
+
+func maybe_gunzip(data: buffer) -> TarError!buffer
+    if buffer::len(data) >= 2 then
+        let b0 = buffer::read_u8(data, 0) catch return TarError.InvalidArchive
+        let b1 = buffer::read_u8(data, 1) catch return TarError.InvalidArchive
+        if b0 == 31 and b1 == 139 then
+            return compression::decompress(data, compression::Format.Gzip, max = 134217728) catch return TarError.InvalidArchive
+        end
+    end
+    return data
+end
+
+func parse_entries(raw: buffer) -> TarError![]TarEntry
+    let total = buffer::len(raw)
+    let mut offset = 0
+    let mut entries: []TarEntry = []
+    let mut next_long_name: ?string = null
+
+    for offset + 512 <= total do
+        if is_zero_block(raw, offset) then
+            break
+        end
+
+        let name_part = try read_c_string(raw, offset, 100)
+        let prefix_part = try read_c_string(raw, offset + 345, 155)
+        let size = try parse_octal(raw, offset + 124, 12)
+        let typeflag = buffer::read_u8(raw, offset + 156) catch return TarError.InvalidArchive
+        let data_start = offset + 512
+        let padded = ((size + 511) // 512) * 512
+        if data_start + size > total then
+            return TarError.InvalidArchive
+        end
+
+        if typeflag == 76 then
+            let long_bytes = buffer::slice(raw, data_start, data_start + size) catch return TarError.InvalidArchive
+            let raw_long = str::from_bytes(long_bytes) catch return TarError.InvalidArchive
+            next_long_name = strip_trailing_nulls(raw_long)
+            offset = data_start + padded
+            continue
+        end
+        if typeflag == 120 or typeflag == 103 then
+            if typeflag == 120 then
+                let pax_bytes = buffer::slice(raw, data_start, data_start + size) catch return TarError.InvalidArchive
+                let pax_text = str::from_bytes(pax_bytes) catch return TarError.InvalidArchive
+                if parse_pax_path(pax_text): pax_path then
+                    next_long_name = pax_path
+                end
+            end
+            offset = data_start + padded
+            continue
+        end
+
+        let mut full_name = name_part
+        if next_long_name: override_name then
+            full_name = override_name
+            next_long_name = null
+        else
+            if str::len(prefix_part) > 0 then
+                full_name = "${prefix_part}/${name_part}"
+            end
+        end
+
+        let clean = clean_entry_path(full_name)
+        let is_regular = typeflag == 0 or typeflag == 48
+        let is_dir = typeflag == 53
+        if str::len(clean) > 0 and (is_regular or is_dir) then
+            array::append(entries, TarEntry(
+                rel_path = clean,
+                data_start = data_start,
+                data_len = size,
+                is_dir = is_dir,
+            ))
+        end
+
+        offset = data_start + padded
+    end
+    return entries
+end
+
+func is_zero_block(raw: buffer, offset: int) -> bool
+    let mut i = 0
+    for i < 512 do
+        let b = buffer::read_u8(raw, offset + i) catch return false
+        if b != 0 then
+            return false
+        end
+        i = i + 1
+    end
+    return true
+end
+
+func read_c_string(raw: buffer, start: int, max_len: int) -> TarError!string
+    let mut end_idx = start
+    let limit = start + max_len
+    for end_idx < limit do
+        let b = buffer::read_u8(raw, end_idx) catch return TarError.InvalidArchive
+        if b == 0 then
+            break
+        end
+        end_idx = end_idx + 1
+    end
+    if end_idx == start then
+        return ""
+    end
+    let slice = buffer::slice(raw, start, end_idx) catch return TarError.InvalidArchive
+    return str::from_bytes(slice) catch return TarError.InvalidArchive
+end
+
+func parse_octal(raw: buffer, start: int, max_len: int) -> TarError!int
+    let text = str::trim(try read_c_string(raw, start, max_len))
+    if str::len(text) == 0 then
+        return 0
+    end
+    let mut value = 0
+    let mut i = 0
+    for i < str::len(text) do
+        let b = str::byte_at(text, i) orelse return TarError.InvalidArchive
+        if b < '0' or b > '7' then
+            return TarError.InvalidArchive
+        end
+        value = value * 8 + (b - '0')
+        i = i + 1
+    end
+    return value
+end
+
+func strip_trailing_nulls(text: string) -> string
+    let mut end_idx = str::len(text)
+    for end_idx > 0 do
+        let b = str::byte_at(text, end_idx - 1) orelse break
+        if b != 0 then
+            break
+        end
+        end_idx = end_idx - 1
+    end
+    return str::slice(text, 0, end_idx) catch return text
+end
+
+func parse_pax_path(pax_text: string) -> ?string
+    let lines = str::split(pax_text, "\n")
+    for lines: line do
+        if str::find(line, " path="): idx then
+            return str::slice(line, idx + 6, str::len(line)) catch return null
+        end
+    end
+    return null
+end
+
+func clean_entry_path(raw_path: string) -> string
+    let mut p = raw_path
+    for str::starts_with(p, "./") do
+        p = str::slice(p, 2, str::len(p)) catch break
+    end
+    for str::ends_with(p, "/") and str::len(p) > 0 do
+        p = str::slice(p, 0, str::len(p) - 1) catch break
+    end
+    return p
+end
+
+func find_common_top_dir(entries: []TarEntry) -> string
+    if array::len(entries) == 0 then
+        return ""
+    end
+    let mut top = ""
+    let mut has_nested = false
+    for entries: entry do
+        let first = first_segment(entry.rel_path)
+        if str::len(first) == 0 then
+            return ""
+        end
+        if str::len(top) == 0 then
+            top = first
+        elif top != first then
+            return ""
+        end
+        if str::contains(entry.rel_path, "/") then
+            has_nested = true
+        end
+    end
+    if !has_nested then
+        return ""
+    end
+    return top
+end
+
+func first_segment(rel_path: string) -> string
+    if str::find(rel_path, "/"): idx then
+        return str::slice(rel_path, 0, idx) catch return ""
+    end
+    return rel_path
+end
+
+func is_safe_rel_path(rel_path: string) -> bool
+    if str::len(rel_path) == 0 then
+        return false
+    end
+    if str::starts_with(rel_path, "/") or str::contains(rel_path, "\\") then
+        return false
+    end
+    let parts = str::split(rel_path, "/")
+    for parts: part do
+        if part == ".." or part == "" then
+            return false
+        end
+    end
+    return true
+end

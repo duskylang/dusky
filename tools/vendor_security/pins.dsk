@@ -47,7 +47,7 @@ pub func read_pins(manifest: string) -> !map[string, Library]
                 return pins
             end
 
-            if name != "timezone_data" and !map::has(pins, name) then
+            if !is_non_c_dependency(name) and !map::has(pins, name) then
                 return AuditError.InvalidManifest
             end
 
@@ -62,12 +62,16 @@ pub func read_pins(manifest: string) -> !map[string, Library]
             if map::has(pins, name) then
                 return AuditError.InvalidManifest
             end
-        elif str::starts_with(line, ".url") and name != "timezone_data" then
+        elif str::starts_with(line, ".url") and !is_non_c_dependency(name) then
             pins[name] = try parse_pin(catalog, name, line)
         end
     end
 
     return AuditError.InvalidManifest
+end
+
+func is_non_c_dependency(name: string) -> bool
+    return name == "timezone_data" or name == "toml" or name == "cli"
 end
 
 func parse_pin(catalog: []Library, name: string, line: string) -> !Library

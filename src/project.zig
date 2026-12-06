@@ -1,0 +1,577 @@
+const std = @import("std");
+const builtin = @import("builtin");
+const toml = @import("toml");
+const build_zon = @import("build_zon");
+const CliErrorReporter = @import("cli_error.zig").CliErrorReporter;
+
+pub const manifest_filename = "dusky.toml";
+pub const lockfile_filename = "dusky.lock";
+
+pub const ProjectError = error{
+    InvalidManifest,
+    InvalidLockfile,
+    IncompatibleDuskyVersion,
+    MissingDependencyPackage,
+    OutOfMemory,
+};
+
+pub const Project = struct {
+    const Self = @This();
+
+    root_dir: []const u8,
+    root_manifest: Manifest,
+    packages: []const Package,
+    needs_fetch: bool,
+
+    pub fn findManifestDir(allocator: std.mem.Allocator, io: std.Io, start_dir: []const u8) !?[]const u8 {
+        const cwd = try std.process.currentPathAlloc(io, allocator);
+        const abs_start = if (std.fs.path.isAbsolute(start_dir))
+            try std.fs.path.resolve(allocator, &.{start_dir})
+        else
+            try std.fs.path.resolve(allocator, &.{ cwd, start_dir });
+
+        var current: []const u8 = abs_start;
+        while (true) {
+            const candidate = try std.fs.path.join(allocator, &.{ current, manifest_filename });
+            if (fileExists(io, candidate)) {
+                return current;
+            }
+            const parent = std.fs.path.dirname(current) orelse return null;
+            if (std.mem.eql(u8, parent, current)) {
+                return null;
+            }
+            current = parent;
+        }
+    }
+
+    pub fn load(
+        allocator: std.mem.Allocator,
+        io: std.Io,
+        root_dir: []const u8,
+        environment: ?*const std.process.Environ.Map,
+    ) !Self {
+        const root_manifest = try Manifest.loadFromDir(allocator, io, root_dir);
+        const lockfile = try Lockfile.loadFromDir(allocator, io, root_dir);
+        const cache_dir = try cacheDir(allocator, environment);
+
+        var builder = GraphBuilder{
+            .allocator = allocator,
+            .io = io,
+            .cache_dir = cache_dir,
+            .lockfile = lockfile,
+        };
+        const root_index = try builder.addLocalPackage(root_dir, root_manifest, null);
+        std.debug.assert(root_index == 0);
+
+        return .{
+            .root_dir = root_dir,
+            .root_manifest = root_manifest,
+            .packages = try builder.packages.toOwnedSlice(allocator),
+            .needs_fetch = builder.needs_fetch,
+        };
+    }
+
+    pub fn cacheDir(allocator: std.mem.Allocator, environment: ?*const std.process.Environ.Map) ![]const u8 {
+        if (getEnvNonEmpty(environment, "DUSKY_CACHE_DIR")) |override| {
+            return allocator.dupe(u8, override);
+        }
+        if (builtin.os.tag == .windows) {
+            if (getEnvNonEmpty(environment, "LOCALAPPDATA")) |local_app_data| {
+                return std.fs.path.join(allocator, &.{ local_app_data, "dusky" });
+            }
+            if (getEnvNonEmpty(environment, "USERPROFILE")) |user_profile| {
+                return std.fs.path.join(allocator, &.{ user_profile, ".cache", "dusky" });
+            }
+            return allocator.dupe(u8, ".dusky-cache");
+        }
+        if (builtin.os.tag.isDarwin()) {
+            if (getEnvNonEmpty(environment, "HOME")) |home| {
+                return std.fs.path.join(allocator, &.{ home, "Library", "Caches", "dusky" });
+            }
+            return allocator.dupe(u8, ".dusky-cache");
+        }
+        if (getEnvNonEmpty(environment, "XDG_CACHE_HOME")) |xdg| {
+            return std.fs.path.join(allocator, &.{ xdg, "dusky" });
+        }
+        if (getEnvNonEmpty(environment, "HOME")) |home| {
+            return std.fs.path.join(allocator, &.{ home, ".cache", "dusky" });
+        }
+        return allocator.dupe(u8, ".dusky-cache");
+    }
+
+    pub fn packageCachePath(allocator: std.mem.Allocator, cache_dir: []const u8, hash: []const u8) ![]const u8 {
+        const hex = stripHashPrefix(hash);
+        return std.fs.path.join(allocator, &.{ cache_dir, "pkg", hex });
+    }
+};
+
+pub const Package = struct {
+    id: []const u8,
+    name: []const u8,
+    root_dir: []const u8,
+    exports: std.StringHashMapUnmanaged([]const u8),
+    has_exports: bool,
+    deps: std.StringHashMapUnmanaged(usize),
+};
+
+pub const Manifest = struct {
+    name: []const u8,
+    version: []const u8,
+    dusky: ?[]const u8,
+    entry: ?[]const u8,
+    exports: std.StringHashMapUnmanaged([]const u8),
+    has_exports: bool,
+    dependencies: std.StringHashMapUnmanaged(DependencySpec),
+
+    pub fn loadFromDir(allocator: std.mem.Allocator, io: std.Io, dir_path: []const u8) !Manifest {
+        const manifest_path = try std.fs.path.join(allocator, &.{ dir_path, manifest_filename });
+        const content = std.Io.Dir.cwd().readFileAlloc(io, manifest_path, allocator, .unlimited) catch |failure| {
+            return CliErrorReporter.cantReadFile(manifest_path, failure);
+        };
+        return parseManifest(allocator, manifest_path, content);
+    }
+};
+
+pub const DependencySpec = union(enum) {
+    path: []const u8,
+    git: GitDependency,
+    url: UrlDependency,
+};
+
+pub const GitDependency = struct {
+    url: []const u8,
+    version: ?[]const u8,
+    rev: ?[]const u8,
+};
+
+pub const UrlDependency = struct {
+    url: []const u8,
+    hash: []const u8,
+};
+
+pub const Lockfile = struct {
+    lock_version: i64,
+    root: std.StringHashMapUnmanaged([]const u8),
+    packages: std.StringHashMapUnmanaged(LockedPackage),
+
+    pub fn loadFromDir(allocator: std.mem.Allocator, io: std.Io, dir_path: []const u8) !?Lockfile {
+        const lock_path = try std.fs.path.join(allocator, &.{ dir_path, lockfile_filename });
+        const content = std.Io.Dir.cwd().readFileAlloc(io, lock_path, allocator, .unlimited) catch |failure| {
+            if (failure == error.FileNotFound) {
+                return null;
+            }
+            return CliErrorReporter.cantReadFile(lock_path, failure);
+        };
+        return try parseLockfile(allocator, lock_path, content);
+    }
+};
+
+pub const LockedPackage = struct {
+    id: []const u8,
+    source: []const u8,
+    url: []const u8,
+    version: ?[]const u8,
+    rev: ?[]const u8,
+    hash: []const u8,
+    deps: std.StringHashMapUnmanaged([]const u8),
+};
+
+const GraphBuilder = struct {
+    const Self = @This();
+
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    cache_dir: []const u8,
+    lockfile: ?Lockfile,
+    packages: std.ArrayList(Package) = .empty,
+    by_id: std.StringHashMapUnmanaged(usize) = .empty,
+    needs_fetch: bool = false,
+
+    fn addLocalPackage(self: *Self, dir_path: []const u8, manifest: Manifest, explicit_id: ?[]const u8) !usize {
+        const canonical_dir = std.Io.Dir.cwd().realPathFileAlloc(self.io, dir_path, self.allocator) catch try self.allocator.dupe(u8, dir_path);
+        const id = explicit_id orelse try std.fmt.allocPrint(self.allocator, "path:{s}", .{canonical_dir});
+        if (self.by_id.get(id)) |existing| {
+            return existing;
+        }
+
+        const index = self.packages.items.len;
+        try self.packages.append(self.allocator, .{
+            .id = id,
+            .name = manifest.name,
+            .root_dir = canonical_dir,
+            .exports = manifest.exports,
+            .has_exports = manifest.has_exports,
+            .deps = .empty,
+        });
+        try self.by_id.put(self.allocator, id, index);
+
+        var deps: std.StringHashMapUnmanaged(usize) = .empty;
+        var it = manifest.dependencies.iterator();
+        while (it.next()) |entry| {
+            const alias = entry.key_ptr.*;
+            switch (entry.value_ptr.*) {
+                .path => |rel_path| {
+                    const dep_dir = try std.fs.path.resolve(self.allocator, &.{ canonical_dir, rel_path });
+                    const dep_manifest = Manifest.loadFromDir(self.allocator, self.io, dep_dir) catch |failure| {
+                        if (failure == error.FileNotFound) {
+                            return reportProjectError(
+                                error.MissingDependencyPackage,
+                                "dependency '{s}' not found at '{s}'",
+                                .{ alias, dep_dir },
+                            );
+                        }
+                        return failure;
+                    };
+                    const dep_index = try self.addLocalPackage(dep_dir, dep_manifest, null);
+                    try deps.put(self.allocator, alias, dep_index);
+                },
+                .git, .url => {
+                    const locked_id = self.resolveRootOrLocalRemoteDep(index == 0, alias);
+                    if (locked_id == null) {
+                        self.needs_fetch = true;
+                        continue;
+                    }
+                    const dep_index = try self.addLockedPackage(locked_id.?);
+                    if (dep_index) |target_index| {
+                        try deps.put(self.allocator, alias, target_index);
+                    }
+                },
+            }
+        }
+        self.packages.items[index].deps = deps;
+        return index;
+    }
+
+    fn resolveRootOrLocalRemoteDep(self: *Self, is_root: bool, alias: []const u8) ?[]const u8 {
+        const lock = self.lockfile orelse return null;
+        if (is_root) {
+            return lock.root.get(alias);
+        }
+        return lock.root.get(alias);
+    }
+
+    fn addLockedPackage(self: *Self, id: []const u8) !?usize {
+        if (self.by_id.get(id)) |existing| {
+            return existing;
+        }
+        const lock = self.lockfile orelse {
+            self.needs_fetch = true;
+            return null;
+        };
+        const locked = lock.packages.get(id) orelse {
+            self.needs_fetch = true;
+            return null;
+        };
+        const pkg_dir = try Project.packageCachePath(self.allocator, self.cache_dir, locked.hash);
+        const manifest_path = try std.fs.path.join(self.allocator, &.{ pkg_dir, manifest_filename });
+        if (!fileExists(self.io, manifest_path)) {
+            self.needs_fetch = true;
+            return null;
+        }
+        const manifest = try Manifest.loadFromDir(self.allocator, self.io, pkg_dir);
+
+        const index = self.packages.items.len;
+        try self.packages.append(self.allocator, .{
+            .id = locked.id,
+            .name = manifest.name,
+            .root_dir = pkg_dir,
+            .exports = manifest.exports,
+            .has_exports = manifest.has_exports,
+            .deps = .empty,
+        });
+        try self.by_id.put(self.allocator, locked.id, index);
+
+        var deps: std.StringHashMapUnmanaged(usize) = .empty;
+        var it = locked.deps.iterator();
+        while (it.next()) |entry| {
+            const dep_alias = entry.key_ptr.*;
+            const dep_id = entry.value_ptr.*;
+            const dep_index = try self.addLockedPackage(dep_id);
+            if (dep_index) |target_index| {
+                try deps.put(self.allocator, dep_alias, target_index);
+            }
+        }
+        self.packages.items[index].deps = deps;
+        return index;
+    }
+};
+
+fn parseManifest(allocator: std.mem.Allocator, manifest_path: []const u8, content: []const u8) !Manifest {
+    var parser = toml.Parser(toml.Table).init(allocator);
+    defer parser.deinit();
+
+    const parsed = parser.parseString(content) catch {
+        return reportProjectError(error.InvalidManifest, "invalid TOML in '{s}'", .{manifest_path});
+    };
+    const root = parsed.value;
+
+    const package_val = root.get("package") orelse {
+        return reportProjectError(error.InvalidManifest, "'{s}' is missing [package] section", .{manifest_path});
+    };
+    if (package_val != .table) {
+        return reportProjectError(error.InvalidManifest, "'{s}': [package] must be a table", .{manifest_path});
+    }
+    const package_table = package_val.table;
+
+    const name = try requireStringField(package_table, "name", manifest_path, "[package]");
+    const version = try optionalStringField(package_table, "version", manifest_path, "[package]") orelse "0.0.0";
+    const dusky_min = try optionalStringField(package_table, "dusky", manifest_path, "[package]");
+    const entry = try optionalStringField(package_table, "entry", manifest_path, "[package]");
+
+    if (dusky_min) |min_version| {
+        try checkMinimumDuskyVersion(name, min_version, manifest_path);
+    }
+
+    var exports: std.StringHashMapUnmanaged([]const u8) = .empty;
+    var has_exports = false;
+    if (root.get("exports")) |exports_val| {
+        if (exports_val != .table) {
+            return reportProjectError(error.InvalidManifest, "'{s}': [exports] must be a table", .{manifest_path});
+        }
+        has_exports = true;
+        var exp_it = exports_val.table.iterator();
+        while (exp_it.next()) |item| {
+            if (item.value_ptr.* != .string) {
+                return reportProjectError(error.InvalidManifest, "'{s}': export '{s}' must be a file path string", .{ manifest_path, item.key_ptr.* });
+            }
+            const rel_file = item.value_ptr.string;
+            if (!isSafeRelativePath(rel_file)) {
+                return reportProjectError(error.InvalidManifest, "'{s}': export '{s}' has invalid path '{s}'", .{ manifest_path, item.key_ptr.*, rel_file });
+            }
+            try exports.put(allocator, item.key_ptr.*, rel_file);
+        }
+    }
+
+    var dependencies: std.StringHashMapUnmanaged(DependencySpec) = .empty;
+    if (root.get("dependencies")) |deps_val| {
+        if (deps_val != .table) {
+            return reportProjectError(error.InvalidManifest, "'{s}': [dependencies] must be a table", .{manifest_path});
+        }
+        var dep_it = deps_val.table.iterator();
+        while (dep_it.next()) |item| {
+            const alias = item.key_ptr.*;
+            if (item.value_ptr.* != .table) {
+                return reportProjectError(error.InvalidManifest, "'{s}': dependency '{s}' must be a table", .{ manifest_path, alias });
+            }
+            const spec = try parseDependencySpec(item.value_ptr.table, alias, manifest_path);
+            try dependencies.put(allocator, alias, spec);
+        }
+    }
+
+    return .{
+        .name = name,
+        .version = version,
+        .dusky = dusky_min,
+        .entry = entry,
+        .exports = exports,
+        .has_exports = has_exports,
+        .dependencies = dependencies,
+    };
+}
+
+fn parseDependencySpec(table: *toml.Table, alias: []const u8, manifest_path: []const u8) !DependencySpec {
+    const path = try optionalStringField(table, "path", manifest_path, alias);
+    const git = try optionalStringField(table, "git", manifest_path, alias);
+    const url = try optionalStringField(table, "url", manifest_path, alias);
+
+    const source_count = @as(u8, @intFromBool(path != null)) + @as(u8, @intFromBool(git != null)) + @as(u8, @intFromBool(url != null));
+    if (source_count != 1) {
+        return reportProjectError(
+            error.InvalidManifest,
+            "'{s}': dependency '{s}' must specify exactly one of 'git', 'url', or 'path'",
+            .{ manifest_path, alias },
+        );
+    }
+
+    if (path) |local_path| {
+        return .{ .path = local_path };
+    }
+    if (git) |git_url| {
+        const version = try optionalStringField(table, "version", manifest_path, alias);
+        const rev = try optionalStringField(table, "rev", manifest_path, alias);
+        const has_both = version != null and rev != null;
+        const has_neither = version == null and rev == null;
+        if (has_both or has_neither) {
+            return reportProjectError(
+                error.InvalidManifest,
+                "'{s}': git dependency '{s}' must specify exactly one of 'version' or 'rev'",
+                .{ manifest_path, alias },
+            );
+        }
+        return .{ .git = .{ .url = git_url, .version = version, .rev = rev } };
+    }
+    const hash = try optionalStringField(table, "hash", manifest_path, alias) orelse "";
+    return .{ .url = .{ .url = url.?, .hash = hash } };
+}
+
+fn parseLockfile(allocator: std.mem.Allocator, lock_path: []const u8, content: []const u8) !Lockfile {
+    var parser = toml.Parser(toml.Table).init(allocator);
+    defer parser.deinit();
+
+    const parsed = parser.parseString(content) catch {
+        return reportProjectError(error.InvalidLockfile, "invalid TOML in '{s}'", .{lock_path});
+    };
+    const root = parsed.value;
+
+    const lock_version_val = root.get("lock_version") orelse {
+        return reportProjectError(error.InvalidLockfile, "'{s}' is missing 'lock_version'", .{lock_path});
+    };
+    if (lock_version_val != .integer or lock_version_val.integer != 1) {
+        return reportProjectError(error.InvalidLockfile, "'{s}': unsupported lock_version", .{lock_path});
+    }
+
+    var root_deps: std.StringHashMapUnmanaged([]const u8) = .empty;
+    if (root.get("root")) |root_val| {
+        if (root_val != .table) {
+            return reportProjectError(error.InvalidLockfile, "'{s}': [root] must be a table", .{lock_path});
+        }
+        var it = root_val.table.iterator();
+        while (it.next()) |item| {
+            if (item.value_ptr.* != .string) {
+                return reportProjectError(error.InvalidLockfile, "'{s}': [root] entry '{s}' must be a string", .{ lock_path, item.key_ptr.* });
+            }
+            try root_deps.put(allocator, item.key_ptr.*, item.value_ptr.string);
+        }
+    }
+
+    var packages: std.StringHashMapUnmanaged(LockedPackage) = .empty;
+    if (root.get("package")) |pkg_list_val| {
+        if (pkg_list_val != .array) {
+            return reportProjectError(error.InvalidLockfile, "'{s}': [[package]] must be an array of tables", .{lock_path});
+        }
+        for (pkg_list_val.array.items) |item| {
+            if (item != .table) {
+                return reportProjectError(error.InvalidLockfile, "'{s}': [[package]] entry must be a table", .{lock_path});
+            }
+            const pkg_table = item.table;
+            const id = try requireStringField(pkg_table, "id", lock_path, "[[package]]");
+            const source = try requireStringField(pkg_table, "source", lock_path, "[[package]]");
+            const url = try requireStringField(pkg_table, "url", lock_path, "[[package]]");
+            const hash = try requireStringField(pkg_table, "hash", lock_path, "[[package]]");
+            const version = try optionalStringField(pkg_table, "version", lock_path, "[[package]]");
+            const rev = try optionalStringField(pkg_table, "rev", lock_path, "[[package]]");
+
+            var deps: std.StringHashMapUnmanaged([]const u8) = .empty;
+            if (pkg_table.get("deps")) |deps_val| {
+                if (deps_val != .table) {
+                    return reportProjectError(error.InvalidLockfile, "'{s}': package '{s}' deps must be a table", .{ lock_path, id });
+                }
+                var dep_it = deps_val.table.iterator();
+                while (dep_it.next()) |dep_item| {
+                    if (dep_item.value_ptr.* != .string) {
+                        return reportProjectError(error.InvalidLockfile, "'{s}': package '{s}' dep '{s}' must be a string", .{ lock_path, id, dep_item.key_ptr.* });
+                    }
+                    try deps.put(allocator, dep_item.key_ptr.*, dep_item.value_ptr.string);
+                }
+            }
+            try packages.put(allocator, id, .{
+                .id = id,
+                .source = source,
+                .url = url,
+                .version = version,
+                .rev = rev,
+                .hash = hash,
+                .deps = deps,
+            });
+        }
+    }
+
+    return .{
+        .lock_version = lock_version_val.integer,
+        .root = root_deps,
+        .packages = packages,
+    };
+}
+
+fn requireStringField(table: *toml.Table, field: []const u8, file_path: []const u8, section: []const u8) ![]const u8 {
+    return try optionalStringField(table, field, file_path, section) orelse {
+        return reportProjectError(error.InvalidManifest, "'{s}': {s} is missing '{s}'", .{ file_path, section, field });
+    };
+}
+
+fn optionalStringField(table: *toml.Table, field: []const u8, file_path: []const u8, section: []const u8) !?[]const u8 {
+    const val = table.get(field) orelse return null;
+    if (val != .string) {
+        return reportProjectError(error.InvalidManifest, "'{s}': {s}.{s} must be a string", .{ file_path, section, field });
+    }
+    return val.string;
+}
+
+const VersionTriple = struct {
+    major: u32,
+    minor: u32,
+    patch: u32,
+};
+
+fn checkMinimumDuskyVersion(package_name: []const u8, min_str: []const u8, manifest_path: []const u8) !void {
+    const required = parseVersionTriple(min_str) orelse {
+        return reportProjectError(error.InvalidManifest, "'{s}': invalid dusky version '{s}'", .{ manifest_path, min_str });
+    };
+    const current = parseVersionTriple(build_zon.version) orelse return;
+    if (isVersionLess(current, required)) {
+        return reportProjectError(
+            error.IncompatibleDuskyVersion,
+            "package '{s}' requires Dusky {s} or newer, but running {s}",
+            .{ package_name, min_str, build_zon.version },
+        );
+    }
+}
+
+pub fn parseVersionTriple(raw: []const u8) ?VersionTriple {
+    const trimmed = std.mem.trimStart(u8, raw, "v");
+    const core = if (std.mem.indexOfAny(u8, trimmed, "-+")) |idx| trimmed[0..idx] else trimmed;
+    var parts = std.mem.splitScalar(u8, core, '.');
+    const major_str = parts.next() orelse return null;
+    const minor_str = parts.next() orelse return null;
+    const patch_str = parts.next() orelse "0";
+    if (parts.next() != null) return null;
+    const major = std.fmt.parseInt(u32, major_str, 10) catch return null;
+    const minor = std.fmt.parseInt(u32, minor_str, 10) catch return null;
+    const patch = std.fmt.parseInt(u32, patch_str, 10) catch return null;
+    return .{ .major = major, .minor = minor, .patch = patch };
+}
+
+fn isVersionLess(a: VersionTriple, b: VersionTriple) bool {
+    if (a.major != b.major) return a.major < b.major;
+    if (a.minor != b.minor) return a.minor < b.minor;
+    return a.patch < b.patch;
+}
+
+fn isSafeRelativePath(path: []const u8) bool {
+    if (path.len == 0) return false;
+    if (std.fs.path.isAbsolute(path)) return false;
+    var it = std.mem.splitAny(u8, path, "/\\");
+    while (it.next()) |segment| {
+        if (std.mem.eql(u8, segment, "..")) return false;
+    }
+    return true;
+}
+
+fn stripHashPrefix(hash: []const u8) []const u8 {
+    if (std.mem.startsWith(u8, hash, "h1:")) {
+        return hash[3..];
+    }
+    if (std.mem.startsWith(u8, hash, "sha256:")) {
+        return hash[7..];
+    }
+    return hash;
+}
+
+fn getEnvNonEmpty(environment: ?*const std.process.Environ.Map, key: []const u8) ?[]const u8 {
+    const env = environment orelse return null;
+    const value = env.get(key) orelse return null;
+    if (value.len == 0) return null;
+    return value;
+}
+
+fn fileExists(io: std.Io, path: []const u8) bool {
+    const file = std.Io.Dir.cwd().openFile(io, path, .{}) catch return false;
+    file.close(io);
+    return true;
+}
+
+fn reportProjectError(err: ProjectError, comptime fmt: []const u8, args: anytype) ProjectError {
+    CliErrorReporter.has_reported_error = true;
+    std.debug.print("error: " ++ fmt ++ "\n", args);
+    return err;
+}

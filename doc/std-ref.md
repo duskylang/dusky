@@ -2353,7 +2353,7 @@ Functions that can fail return an error union, handled with `try` or `catch` lik
 
 ## Known limitations
 
-These are known gaps in v0.19. Most are planned in the [roadmap](roadmap.md).
+These are known gaps in v0.19. Most are planned in the [roadmap](https://github.com/orgs/duskylang/projects/4).
 
 - **Strings**: Positions are byte offsets; only `str::char_count` and `str::char_at` count characters (`char_at` scans from the start), and case changes cover ASCII and Latin-1 letters only. There's no case-insensitive comparison: compare `str::lower(a) == str::lower(b)`.
 - **Building strings in a loop**: `s = str::concat(s, x)` copies the whole string every time. To build a long string, collect the pieces in an array and call `str::join` once.

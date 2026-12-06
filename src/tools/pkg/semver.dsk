@@ -1,2 +1,121 @@
-pub func placeholder() -> void
+import "std/str"
+import "std/array"
+
+pub struct Version
+    major: int
+    minor: int
+    patch: int
+    prerelease: string = ""
+end
+
+pub func parse(text: string) -> ?Version
+    let mut trimmed = str::trim(text)
+    if str::starts_with(trimmed, "v") then
+        trimmed = str::slice(trimmed, 1, str::len(trimmed)) catch return null
+    end
+
+    if str::find(trimmed, "+"): plus_idx then
+        trimmed = str::slice(trimmed, 0, plus_idx) catch return null
+    end
+
+    let mut prerelease = ""
+    let mut core = trimmed
+    if str::find(trimmed, "-"): dash_idx then
+        core = str::slice(trimmed, 0, dash_idx) catch return null
+        prerelease = str::slice(trimmed, dash_idx + 1, str::len(trimmed)) catch return null
+        if str::len(prerelease) == 0 then
+            return null
+        end
+    end
+
+    let parts = str::split(core, ".")
+    if array::len(parts) != 3 then
+        return null
+    end
+    let major = parse_non_negative(parts[0]) orelse return null
+    let minor = parse_non_negative(parts[1]) orelse return null
+    let patch = parse_non_negative(parts[2]) orelse return null
+    return Version(major = major, minor = minor, patch = patch, prerelease = prerelease)
+end
+
+pub func compare(a: Version, b: Version) -> int
+    if a.major != b.major then
+        if a.major < b.major then
+            return -1
+        end
+        return 1
+    end
+    if a.minor != b.minor then
+        if a.minor < b.minor then
+            return -1
+        end
+        return 1
+    end
+    if a.patch != b.patch then
+        if a.patch < b.patch then
+            return -1
+        end
+        return 1
+    end
+    let a_has_pre = str::len(a.prerelease) > 0
+    let b_has_pre = str::len(b.prerelease) > 0
+    if !a_has_pre and !b_has_pre then
+        return 0
+    end
+    if !a_has_pre and b_has_pre then
+        return 1
+    end
+    if a_has_pre and !b_has_pre then
+        return -1
+    end
+    return str::compare(a.prerelease, b.prerelease)
+end
+
+pub func track(v: Version) -> string
+    if v.major >= 1 then
+        return "${v.major}"
+    end
+    if v.minor >= 1 then
+        return "0.${v.minor}"
+    end
+    return "0.0.${v.patch}"
+end
+
+pub func is_compatible_update(current: Version, candidate: Version) -> bool
+    let current_is_stable = str::len(current.prerelease) == 0
+    let candidate_is_pre = str::len(candidate.prerelease) > 0
+    if current_is_stable and candidate_is_pre then
+        return false
+    end
+    if track(current) != track(candidate) then
+        return false
+    end
+    return compare(candidate, current) > 0
+end
+
+pub func is_stable(v: Version) -> bool
+    return str::len(v.prerelease) == 0
+end
+
+pub func format(v: Version) -> string
+    if str::len(v.prerelease) > 0 then
+        return "${v.major}.${v.minor}.${v.patch}-${v.prerelease}"
+    end
+    return "${v.major}.${v.minor}.${v.patch}"
+end
+
+func parse_non_negative(part: string) -> ?int
+    if str::len(part) == 0 then
+        return null
+    end
+    let mut i = 0
+    for i < str::len(part) do
+        let b = str::byte_at(part, i) orelse return null
+        let is_digit = b >= '0' and b <= '9'
+        if !is_digit then
+            return null
+        end
+        i = i + 1
+    end
+    return str::to_int(part) catch return null
 end

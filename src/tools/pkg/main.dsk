@@ -1,7 +1,414 @@
 import "std/io"
 import "std/os"
+import "std/fs"
+import "std/path"
+import "std/str"
+import "std/array"
+import "std/map"
+import "@/semver"
+import "@/git"
+import "@/manifest"
+import "@/resolver"
 
 func main() -> void
-    io::eprintln("package manager not yet implemented")
+    let args = os::args() catch _ then
+        io::eprintln("error: failed to read arguments")
+        set_fail()
+        return
+    end
+    if array::len(args) == 0 then
+        io::eprintln("error: missing package manager command")
+        set_fail()
+        return
+    end
+
+    let cmd = args[0]
+    let ok = if cmd == "init" then
+        cmd_init(args)
+    elif cmd == "add" then
+        cmd_add(args)
+    elif cmd == "remove" then
+        cmd_remove(args)
+    elif cmd == "fetch" then
+        cmd_fetch(args)
+    elif cmd == "update" then
+        cmd_update(args)
+    else
+        io::eprintln("error: unknown command '${cmd}'")
+        false
+    end
+
+    if !ok then
+        set_fail()
+    end
+end
+
+func cmd_init(args: []string) -> bool
+    let mut is_lib = false
+    let mut custom_name: ?string = null
+    let mut i = 1
+    for i < array::len(args) do
+        let arg = args[i]
+        if arg == "--lib" then
+            is_lib = true
+        elif arg == "--app" then
+            is_lib = false
+        elif arg == "--name" and i + 1 < array::len(args) then
+            custom_name = args[i + 1]
+            i = i + 1
+        end
+        i = i + 1
+    end
+
+    let cwd = os::cwd() catch _ then
+        io::eprintln("error: failed to determine current directory")
+        return false
+    end
+    let manifest_path = path::join([cwd, "dusky.toml"])
+    if fs::exists(manifest_path) then
+        io::eprintln("error: dusky.toml already exists in this directory")
+        return false
+    end
+
+    let pkg_name = custom_name orelse path::basename(cwd)
+    let mut exports: map[string, string] = {}
+    let mut entry: ?string = null
+    if is_lib then
+        exports["."] = "src/lib.dsk"
+    else
+        entry = "src/main.dsk"
+    end
+
+    let doc = manifest::ManifestDoc(
+        package = manifest::PackageMeta(
+            name = pkg_name,
+            version = "0.1.0",
+            entry = entry,
+        ),
+        exports = exports,
+    )
+    manifest::write_manifest(cwd, doc) catch _ then
+        io::eprintln("error: failed to write dusky.toml")
+        return false
+    end
+
+    let src_dir = path::join([cwd, "src"])
+    fs::make_dir(src_dir, recursive = true) catch _ then
+        io::eprintln("error: failed to create src directory")
+        return false
+    end
+
+    if is_lib then
+        let lib_file = path::join([src_dir, "lib.dsk"])
+        if !fs::exists(lib_file) then
+            let lib_src = "pub func greet(name: string) -> string\n    return \"hello, \${name}\"\nend\n"
+            fs::write(lib_file, lib_src) catch _ then
+                io::eprintln("error: failed to write src/lib.dsk")
+                return false
+            end
+        end
+        io::println("Initialized library '${pkg_name}' (dusky.toml, src/lib.dsk)")
+    else
+        let main_file = path::join([src_dir, "main.dsk"])
+        if !fs::exists(main_file) then
+            let main_src = "import \"std/io\"\n\nfunc main() -> void\n    io::println(\"Hello from ${pkg_name}!\")\nend\n"
+            fs::write(main_file, main_src) catch _ then
+                io::eprintln("error: failed to write src/main.dsk")
+                return false
+            end
+        end
+        io::println("Initialized application '${pkg_name}' (dusky.toml, src/main.dsk)")
+    end
+    return true
+end
+
+func cmd_add(args: []string) -> bool
+    if array::len(args) < 2 then
+        io::eprintln("error: 'dusky add' requires a package source")
+        return false
+    end
+    let source = args[1]
+    let mut alias_override: ?string = null
+    let mut rev_override: ?string = null
+    let mut hash_override: ?string = null
+
+    let mut i = 2
+    for i < array::len(args) do
+        let arg = args[i]
+        if arg == "--as" and i + 1 < array::len(args) then
+            alias_override = args[i + 1]
+            i = i + 1
+        elif arg == "--rev" and i + 1 < array::len(args) then
+            rev_override = args[i + 1]
+            i = i + 1
+        elif arg == "--hash" and i + 1 < array::len(args) then
+            hash_override = args[i + 1]
+            i = i + 1
+        end
+        i = i + 1
+    end
+
+    let project_dir = find_current_project(null) orelse return false
+    let mut doc = manifest::read_manifest(project_dir) catch _ then
+        io::eprintln("error: failed to read dusky.toml")
+        return false
+    end
+    let existing_lock = manifest::read_lockfile(project_dir) catch null
+
+    let mut alias = alias_override orelse ""
+    let mut dep = manifest::DepSpec()
+    let mut summary = ""
+
+    if is_local_path_source(source, project_dir) then
+        let resolved_dir = path::resolve(project_dir, source) catch _ then
+            io::eprintln("error: invalid path '${source}'")
+            return false
+        end
+        let target_manifest = manifest::read_manifest(resolved_dir) catch _ then
+            io::eprintln("error: local package at '${source}' is missing a valid dusky.toml")
+            return false
+        end
+        if str::len(alias) == 0 then
+            alias = target_manifest.package.name
+        end
+        dep = manifest::DepSpec(path = source)
+        summary = "path ${source}"
+    elif is_tarball_url(source) then
+        let hash_val = if hash_override: expected then
+            expected
+        else
+            resolver::fetch_tarball_hash(source) catch return false
+        end
+        if str::len(alias) == 0 then
+            alias = git::default_alias(source)
+        end
+        dep = manifest::DepSpec(url = source, hash = hash_val)
+        summary = "url ${source} (${hash_val})"
+    else
+        let split = split_source_and_version(source)
+        let url = git::normalize_url(split.url)
+        if str::len(alias) == 0 then
+            alias = git::default_alias(url)
+        end
+        if rev_override: rev then
+            dep = manifest::DepSpec(git = url, rev = rev)
+            summary = "${url} @ ${rev}"
+        else
+            if split.version: ver_str then
+                let tag = git::find_version_tag(url, ver_str) catch _ then
+                    io::eprintln("error: version '${ver_str}' not found in ${url}")
+                    return false
+                end
+                let formatted = semver::format(tag.version)
+                dep = manifest::DepSpec(git = url, version = formatted)
+                summary = "${url} v${formatted}"
+            else
+                let tag = git::find_latest_stable(url) catch _ then
+                    io::eprintln("error: no semver tags found in ${url} (use --rev <sha> to pin a commit)")
+                    return false
+                end
+                let formatted = semver::format(tag.version)
+                dep = manifest::DepSpec(git = url, version = formatted)
+                summary = "${url} v${formatted}"
+            end
+        end
+    end
+
+    if str::len(alias) == 0 then
+        io::eprintln("error: could not infer dependency alias; pass --as <name>")
+        return false
+    end
+
+    doc.dependencies[alias] = dep
+    resolver::resolve_and_fetch(project_dir, doc, existing_lock) catch return false
+    manifest::write_manifest(project_dir, doc) catch _ then
+        io::eprintln("error: failed to write dusky.toml")
+        return false
+    end
+    io::println("Added ${alias} (${summary})")
+    return true
+end
+
+func cmd_remove(args: []string) -> bool
+    if array::len(args) < 2 then
+        io::eprintln("error: 'dusky remove' requires a dependency name")
+        return false
+    end
+    let name = args[1]
+    let project_dir = find_current_project(null) orelse return false
+    let mut doc = manifest::read_manifest(project_dir) catch _ then
+        io::eprintln("error: failed to read dusky.toml")
+        return false
+    end
+    if !map::has(doc.dependencies, name) then
+        io::eprintln("error: dependency '${name}' is not in dusky.toml")
+        return false
+    end
+
+    let existing_lock = manifest::read_lockfile(project_dir) catch null
+    map::remove(doc.dependencies, name)
+    manifest::write_manifest(project_dir, doc) catch _ then
+        io::eprintln("error: failed to write dusky.toml")
+        return false
+    end
+    resolver::resolve_and_fetch(project_dir, doc, existing_lock) catch return false
+    io::println("Removed ${name}")
+    return true
+end
+
+func cmd_fetch(args: []string) -> bool
+    let mut dir_override: ?string = null
+    let mut i = 1
+    for i < array::len(args) do
+        if args[i] == "--dir" and i + 1 < array::len(args) then
+            dir_override = args[i + 1]
+            i = i + 1
+        end
+        i = i + 1
+    end
+
+    let project_dir = find_current_project(dir_override) orelse return false
+    let doc = manifest::read_manifest(project_dir) catch _ then
+        io::eprintln("error: failed to read dusky.toml")
+        return false
+    end
+    let existing_lock = manifest::read_lockfile(project_dir) catch null
+    let lock_doc = resolver::resolve_and_fetch(project_dir, doc, existing_lock) catch return false
+    if dir_override == null then
+        io::println("Fetched ${array::len(lock_doc.package)} package(s)")
+    end
+    return true
+end
+
+func cmd_update(args: []string) -> bool
+    let mut target_name: ?string = null
+    let mut is_dry_run = false
+    let mut i = 1
+    for i < array::len(args) do
+        let arg = args[i]
+        if arg == "--dry-run" then
+            is_dry_run = true
+        elif target_name == null then
+            target_name = arg
+        end
+        i = i + 1
+    end
+
+    let project_dir = find_current_project(null) orelse return false
+    let mut doc = manifest::read_manifest(project_dir) catch _ then
+        io::eprintln("error: failed to read dusky.toml")
+        return false
+    end
+    if target_name: only_name then
+        if !map::has(doc.dependencies, only_name) then
+            io::eprintln("error: dependency '${only_name}' is not in dusky.toml")
+            return false
+        end
+    end
+
+    let mut keys = map::keys(doc.dependencies)
+    array::sort(keys)
+    let mut updated_count = 0
+
+    for keys: alias do
+        if target_name: only_name then
+            if alias != only_name then
+                continue
+            end
+        end
+        let dep = doc.dependencies[alias] orelse continue
+        let raw_git = dep.git orelse continue
+        let current_ver = dep.version orelse continue
+        let url = git::normalize_url(raw_git)
+        let newer = git::find_compatible_update(url, current_ver) catch _ then
+            io::eprintln("error: failed to check updates for '${alias}' (${url})")
+            return false
+        end
+        if newer: tag then
+            let next_ver = semver::format(tag.version)
+            io::println("${alias}: ${current_ver} -> ${next_ver}")
+            updated_count = updated_count + 1
+            if !is_dry_run then
+                doc.dependencies[alias] = manifest::DepSpec(git = url, version = next_ver)
+            end
+        end
+    end
+
+    if updated_count == 0 then
+        io::println("All dependencies are up to date")
+        return true
+    end
+    if is_dry_run then
+        return true
+    end
+
+    let existing_lock = manifest::read_lockfile(project_dir) catch null
+    resolver::resolve_and_fetch(project_dir, doc, existing_lock) catch return false
+    manifest::write_manifest(project_dir, doc) catch _ then
+        io::eprintln("error: failed to write dusky.toml")
+        return false
+    end
+    return true
+end
+
+struct SplitSource
+    url: string
+    version: ?string
+end
+
+func split_source_and_version(source: string) -> SplitSource
+    let at_idx = str::find_reverse(source, "@") orelse return SplitSource(url = source, version = null)
+    let after = str::slice(source, at_idx + 1, str::len(source)) catch return SplitSource(url = source, version = null)
+    let before = str::slice(source, 0, at_idx) catch return SplitSource(url = source, version = null)
+    if str::contains(after, "/") or str::contains(after, ":") then
+        return SplitSource(url = source, version = null)
+    end
+    if str::len(before) == 0 or str::len(after) == 0 then
+        return SplitSource(url = source, version = null)
+    end
+    return SplitSource(url = before, version = after)
+end
+
+func is_local_path_source(source: string, project_dir: string) -> bool
+    if str::contains(source, "://") or str::starts_with(source, "git@") then
+        return false
+    end
+    if str::starts_with(source, "./") or str::starts_with(source, "../") or str::starts_with(source, "/") then
+        return true
+    end
+    let candidate = path::resolve(project_dir, source) catch return false
+    if !fs::exists(candidate) then
+        return false
+    end
+    let info = fs::stat(candidate) catch return false
+    return info.is_dir
+end
+
+func is_tarball_url(source: string) -> bool
+    let is_http = str::starts_with(source, "http://") or str::starts_with(source, "https://")
+    if !is_http then
+        return false
+    end
+    let lower = str::lower(source)
+    return str::ends_with(lower, ".tar.gz") or str::ends_with(lower, ".tgz") or str::ends_with(lower, ".tar")
+end
+
+func find_current_project(dir_override: ?string) -> ?string
+    let start_dir = if dir_override: d then
+        d
+    else
+        os::cwd() catch _ then
+            io::eprintln("error: failed to determine current directory")
+            return null
+        end
+    end
+    if manifest::find_project_dir(start_dir): found then
+        return found
+    end
+    io::eprintln("error: no dusky.toml found in this directory or its parents")
+    return null
+end
+
+func set_fail() -> void
     os::set_exit_code(1) catch return
 end

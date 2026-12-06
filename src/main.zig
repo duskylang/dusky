@@ -82,6 +82,7 @@ pub fn main(init: std.process.Init) !u8 {
     cli_state.exit_code = 0;
 
     var runner = cli.AppRunner.init(&init);
+    defer runner.deinit();
     const app = cli.App{
         .version = build_zon.version,
         .command = cli.Command{

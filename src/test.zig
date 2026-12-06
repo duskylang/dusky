@@ -240,6 +240,12 @@ test "serialization: reference formats written in Dusky (JSON-like, record notat
     try runCaseError("sema/serialization-missing-capability.dsk", error.FormatLacksMethod);
 }
 
+test "toml: decode, encode, syntax and errors" {
+    try runCase("toml.dsk");
+    try runCase("toml-syntax.dsk");
+    try runCase("toml-errors.dsk");
+}
+
 test "process: captured output, arguments, environment, directory and termination" {
     try runProcessCase("process-run.dsk");
 }
@@ -3393,6 +3399,13 @@ test "buffer binary numbers, search, fill, copy and parse_int" {
     try runCase("buffer-binary.dsk");
 }
 
+test "slices are zero-copy views" {
+    try runCase("slice-views.dsk");
+    try runCaseOutput("slice-views-gc.dsk", "1160000\n");
+    try runCaseRuntimeError("buffer-view-index-out-of-bounds.dsk", error.IndexOutOfBounds);
+    try runCaseRuntimeError("buffer-view-store-out-of-bounds.dsk", error.IndexOutOfBounds);
+}
+
 test "buffer GC" {
     try runCaseOutput("buffer-gc.dsk", "388894\n");
 }
@@ -5328,6 +5341,22 @@ test "modules: qualified names, selective imports and aliases across files" {
     try runModuleCase("qualified-access/main.dsk");
     try runModuleCase("non-ident-names/main.dsk");
     try runModuleCase("non-ident-names/selective-only.dsk");
+}
+
+test "modules: pub import re-exports" {
+    try runModuleCase("reexports/main.dsk");
+    try runCaseError("parser/pub-import.dsk", error.ParserError);
+    try runCaseError("parser/pub-import-alias.dsk", error.ParserError);
+    try runCaseError("parser/pub-import-alias-only.dsk", error.ParserError);
+    try runCaseError("parser/pub-import-after-declaration.dsk", error.ParserError);
+    try runCaseError("parser/pub-import-inside-function.dsk", error.ParserError);
+    try runModuleCaseError("reexports/private-target.dsk", error.NotVisible);
+    try runModuleCaseError("reexports/missing-target.dsk", error.NotDefined);
+    try runModuleCaseError("reexports/clash-local.dsk", error.AlreadyDefined);
+    try runModuleCaseError("reexports/clash-two-reexports.dsk", error.AlreadyDefined);
+    try runModuleCaseError("reexports/clash-prelude.dsk", error.AlreadyDefined);
+    try runModuleCaseError("reexports/tilde-stays-private.dsk", error.NotVisible);
+    try runModuleCaseError("reexports/module-name-not-exported.dsk", error.NotDefined);
 }
 
 fn runModuleCase(entry_file: []const u8) !void {

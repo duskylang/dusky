@@ -37,6 +37,7 @@ const HeapValueType = enum(u8) {
     map,
     map_storage,
     resource,
+    bytes_view,
 };
 
 pub const HeapValue = extern struct {
@@ -328,7 +329,7 @@ pub const Map = extern struct {
         const raw: u64 = switch (self.key_type) {
             .int64 => @bitCast(key.int64),
             .bool => @intFromBool(key.bool),
-            .string => std.hash.Wyhash.hash(self.seed, HeapValue.getParentPtr(Bytes, key.heap_obj).slice()),
+            .string => std.hash.Wyhash.hash(self.seed, Bytes.of(key.heap_obj)),
             .@"struct" => HeapValue.getParentPtr(Struct, key.heap_obj).ensureIdentity(),
             else => unreachable,
         };
@@ -441,7 +442,7 @@ pub const MapStorage = extern struct {
         return switch (self.key_type) {
             .int64 => a.int64 == b.int64,
             .bool => a.bool == b.bool,
-            .string => HeapValue.getParentPtr(Bytes, a.heap_obj).eql(HeapValue.getParentPtr(Bytes, b.heap_obj)),
+            .string => a.heap_obj == b.heap_obj or std.mem.eql(u8, Bytes.of(a.heap_obj), Bytes.of(b.heap_obj)),
             .@"struct" => a.heap_obj == b.heap_obj,
             else => unreachable,
         };
@@ -573,6 +574,81 @@ pub const Bytes = extern struct {
         new_obj.obj.gc_forward = null;
 
         return new_obj;
+    }
+
+    pub fn plain(obj: *HeapValue) *Self {
+        std.debug.assert(obj.kind == .string or obj.kind == .buffer);
+        return HeapValue.getParentPtr(Self, obj);
+    }
+
+    pub inline fn of(obj: *HeapValue) []const u8 {
+        return mutableOf(obj);
+    }
+
+    pub inline fn mutableOf(obj: *HeapValue) []u8 {
+        if (obj.kind == .bytes_view) {
+            return HeapValue.getParentPtr(BytesView, obj).mutableSlice();
+        }
+        return HeapValue.getParentPtr(Self, obj).mutableSlice();
+    }
+
+    pub inline fn lenOf(obj: *HeapValue) usize {
+        return HeapValue.getParentPtr(Self, obj).len;
+    }
+
+    pub inline fn startOf(obj: *HeapValue) [*]u8 {
+        if (obj.kind == .bytes_view) {
+            const view = HeapValue.getParentPtr(BytesView, obj);
+            return view.parentBytes().getDataPtr() + view.offset;
+        }
+        return HeapValue.getParentPtr(Self, obj).getDataPtr();
+    }
+};
+
+pub const BytesView = extern struct {
+    const Self = @This();
+
+    obj: HeapValue,
+    len: usize,
+    parent: Value,
+    offset: usize,
+
+    comptime {
+        std.debug.assert(@offsetOf(Self, "len") == @offsetOf(Bytes, "len"));
+    }
+
+    pub fn init(allocator: std.mem.Allocator, parent: *HeapValue, offset: usize, len: usize) !*Self {
+        std.debug.assert(parent.kind == .string or parent.kind == .buffer);
+        const ptr = try allocator.create(Self);
+        ptr.* = .{ .obj = .{ .kind = .bytes_view }, .parent = .{ .heap_obj = parent }, .offset = offset, .len = len };
+        return ptr;
+    }
+
+    pub fn parentBytes(self: *const Self) *Bytes {
+        return HeapValue.getParentPtr(Bytes, self.parent.heap_obj);
+    }
+
+    pub fn parentKind(self: *const Self) HeapValueType {
+        return self.parent.heap_obj.kind;
+    }
+
+    pub fn mutableSlice(self: *const Self) []u8 {
+        return self.parentBytes().getDataPtr()[self.offset..][0..self.len];
+    }
+
+    pub fn slice(self: *const Self) []const u8 {
+        return self.mutableSlice();
+    }
+
+    pub fn clone(self: *const Self, allocator: std.mem.Allocator) !*Self {
+        const ptr = try allocator.create(Self);
+        ptr.* = self.*;
+        ptr.obj.gc_forward = null;
+        return ptr;
+    }
+
+    pub fn calc_size() usize {
+        return @sizeOf(Self);
     }
 };
 

@@ -1,6 +1,6 @@
 # Language Reference
 
-This is the reference for **v0.18 - Toji** (in development). Planned features are listed in the [roadmap](roadmap.md).
+This is the reference for **v0.19 - Kageyama** (in development). Planned features are listed in the [roadmap](https://github.com/orgs/duskylang/projects/4).
 
 Code blocks use Nim highlighting, which is close enough to Dusky's syntax.
 
@@ -73,7 +73,7 @@ let name = "Dusky"
 let count: int = 100
 ```
 
-A local variable with a type annotation can also be declared without an initial value and assigned later. The compiler checks that every path reaching a read has assigned it; an immutable `let` can be assigned once per path (and not inside a loop when declared outside it), while `let mut` can be reassigned freely afterward.
+A local variable with a type annotation can also be declared without an initial value and assigned later. The compiler checks that every path reaching a read has assigned it; a `let` without `mut` can be assigned once per path (and not inside a loop when declared outside it), while `let mut` can be reassigned freely afterward.
 
 ```nim
 let user: User
@@ -85,7 +85,7 @@ end
 io::println(user.name)
 ```
 
-Variables are immutable by default. Add `mut` to allow reassignment.
+Variables are read-only by default: a `let` name can't be reassigned or used to change its value. Add `mut` to allow both. `mut` marks where changes happen; it doesn't make other values unchangeable.
 
 ```nim
 let x = 10
@@ -122,17 +122,17 @@ io::println("$snapshot")   # [1, 2]
 
 Strings and primitives can't be changed in place, so sharing them never shows.
 
-A value read through a name that can't change it (a `let` variable, a parameter or capture without `mut`, `self` in a method without `mut self`, or a field or item reached through one of them) can't go into a mutable place: a `let mut` variable, an assignment to one or to its fields and items, or a `mut` argument (`append` and `insert` take the stored item as `mut`). Constructors, array literals and `if`, `when`, `orelse` and `catch` results count as the values they hold. Otherwise the value could change without any `mut` on its own name:
+A value read through a name that can't change it (a `let` variable, a parameter or capture without `mut`, `self` in a method without `mut self`, or a field or item reached through one of them) can't go into a mutable place: a `let mut` variable, an assignment to one or to its fields and items, or a `mut` argument (`append` and `insert` take the stored item as `mut`). Constructors, array literals and `if`, `when`, `orelse` and `catch` results count as the values they hold. This keeps a read-only name from being turned into a writable one directly:
 
 ```nim
 let frozen = [1, 2]
-let mut z = frozen                      # error: 'frozen' can't change, so it can't go into a mutable value
+let mut z = frozen                      # error: 'frozen' is read-only, so it can't go into a mutable value
 let mut x = Obj(items = frozen)         # error, same reason
 let view = Obj(items = frozen)          # fine: nothing changes through 'view'
 let mut owned = Obj(items = copy(frozen))   # fine
 ```
 
-New values (literals, constructors of new values, call results and `copy(x)`) can go anywhere. The other way around is fine too: a `let` can share a `let mut` value, and sees its changes.
+New values (literals, constructors of new values, call results and `copy(x)`) can go anywhere. The other way around is fine too: a `let` can share a `let mut` value, and sees its changes. This check covers that one direct step and isn't a guarantee: a call result counts as a new value, so a value passed through a function and returned (`let mut z = id(frozen)`) can end up in a mutable place.
 
 ### Constants and globals
 
@@ -283,6 +283,7 @@ let text = str::from_bytes(bytes) catch "not UTF-8"
 - Writing requires a `let mut` variable (or a mutable struct holding the buffer). A function that writes to a buffer argument takes it as `mut b: buffer`, and the caller must pass a mutable value (see [Mutable parameters](#mutable-parameters)). An index outside the buffer stops the program with a runtime error.
 - `buffer::from_string(s)` copies a string's UTF-8 bytes into a new buffer. `str::from_bytes(b)` copies a buffer into a new string, and fails with `StringError.InvalidUtf8` when the bytes aren't valid UTF-8. Changing the buffer afterwards never changes the string.
 - `==` on buffers compares identity: a buffer is only equal to itself. `buffer::equal(a, b)` compares their bytes.
+- `buffer::slice(b, start, stop)` and `str::slice(s, start, stop)` return views that share the original's bytes instead of copying them. Writing through a buffer slice changes the original buffer, and the other way around. Use `copy(buffer::slice(b, start, stop))` (or `copy(str::slice(...))`) for an independent copy (see [Slices are views](std-ref.md#slices-are-views)).
 
 ### Multiline strings
 
@@ -924,7 +925,7 @@ for items: item do
 end
 ```
 
-Use `_` to ignore either capture, as in `for items: _, index do ... end`. Captures are immutable and visible only inside the loop body. They can shadow outer names, which become visible again after the loop. Assignments and mutations through a capture are errors. `for items: mut item do` makes the item capture mutable, so changes through it (fields, items, `append`) change the array's element. It needs a mutable source and items that are arrays, maps, buffers, structs or unions, and the capture can't be reassigned. To replace elements, or to change items of other types, use a mutable source array and its index.
+Use `_` to ignore either capture, as in `for items: _, index do ... end`. Captures are read-only and visible only inside the loop body. They can shadow outer names, which become visible again after the loop. Assignments and mutations through a capture are errors. `for items: mut item do` makes the item capture mutable, so changes through it (fields, items, `append`) change the array's element. It needs a mutable source and items that are arrays, maps, buffers, structs or unions, and the capture can't be reassigned. To replace elements, or to change items of other types, use a mutable source array and its index.
 
 The source can be any expression returning a non-nullable array, buffer or string. Unwrap nullable values first. Buffers and strings are traversed byte by byte: the item is a `byte` and the index its byte offset. The loop evaluates the source and its length once, retains that array, and reads each item when its iteration begins. Empty arrays run zero iterations. Appended items are not visited; changes to upcoming elements are visible. Reassigning the source variable does not change the array being traversed. Heap values retain their ordinary shared identity; iteration does not clone them.
 
@@ -1088,7 +1089,7 @@ A positional argument after a named one is a `PositionalAfterNamed` error (`dele
 
 ### Mutable parameters
 
-Parameters are immutable. Arrays, buffers, structs and unions can be taken as `mut` to change the caller's value through them: items, fields, `append`, and union payloads through `mut` captures. The argument must then be mutable: a `let mut` variable or a field or item of one (`grow(config.items)`), or a new value such as `[1, 2]`. Primitive, string and enum parameters can't be `mut`.
+Parameters are read-only. Arrays, buffers, structs and unions can be taken as `mut` to change the caller's value through them: items, fields, `append`, and union payloads through `mut` captures. The argument must then be mutable: a `let mut` variable or a field or item of one (`grow(config.items)`), or a new value such as `[1, 2]`. Primitive, string and enum parameters can't be `mut`.
 
 A generic `T` parameter can be `mut` too (`mut item: T`). The argument then has to be mutable only when `T` is filled with an array, buffer, struct or union; an `int`, string or enum goes through as is. A function that stores a `T` argument somewhere mutable, like `append`, needs it as `mut`, since the stored value could be changed through that place later:
 
@@ -1931,7 +1932,22 @@ The name before `::` is the name after `as`, or otherwise the last `/`-separated
 
 In a file, a name means one thing: a declaration, a selected name and a prelude builtin can't share a name, and two imports can't use the same module name (`AlreadyDefined`). Use `as` to rename one of them.
 
-`physics::x` only reaches what `physics.dsk` declares itself, not what it imported.
+`physics::x` reaches what `physics.dsk` declares itself with `pub` or re-exports with `pub import`, not its plain imports.
+
+### Re-exports
+
+`pub import` re-exports specific `pub` names from another module so importers of this file can reach them through `::` or selective imports:
+
+```nim
+pub import "@/client": Client, Request, get
+pub import "@/client": send as send_request
+pub import "std/str": trim as clean_text
+```
+
+- `pub import` must come at the top of the file with other imports and must list names with `: ...` (it can't omit `: ...` or bind a module alias with `as`).
+- The listed names are also available locally in the re-exporting file. Because `pub import` doesn't bind a module name, the same file can also write a regular `import "@/client"` without clashing.
+- Re-exporting preserves the original declaration's identity and visibility rules: a re-exported struct is the same type as the original, its `~` fields remain private to its defining module, and re-exports can chain across modules.
+- Re-exporting a private name is a `NotVisible` error, and colliding with another import, local declaration or prelude name is `AlreadyDefined`.
 
 ### Visibility
 
@@ -2001,7 +2017,7 @@ The **prelude** is always available. Everything else is in the **standard librar
 
 The prelude also declares the error set `ConversionError` (`Invalid`, `Overflow`).
 
-`copy(x)` copies everything reachable from `x`: nested arrays, map values, struct fields, union payloads and buffers, so changing the copy never changes the original (shared references inside `x`, including cycles, are kept shared within the copy). Map keys aren't copied: a struct key stays the same struct, so it still finds its entry in the copy. Strings and nullable primitives are immutable, so they are shared instead of copied, and `copy` of an `int`, `float`, `bool`, `byte`, string or enum returns the value itself.
+`copy(x)` copies everything reachable from `x`: nested arrays, map values, struct fields, union payloads and buffers, so changing the copy never changes the original (shared references inside `x`, including cycles, are kept shared within the copy). Map keys aren't copied: a struct key stays the same struct, so it still finds its entry in the copy. Strings and nullable primitives are immutable, so they are shared instead of copied, and `copy` of an `int`, `float`, `bool`, `byte`, string or enum returns the value itself. The exception is a slice from `str::slice` or `buffer::slice`: `copy` turns it into a new string or buffer holding only the sliced bytes, so it no longer shares writes with (or keeps alive) the original. This also happens for slices inside the copied value, map keys included.
 
 ### Errors from the prelude
 
@@ -2026,7 +2042,7 @@ The program doesn't run if it has a compile error. Runtime errors (a failed `ass
 
 ## 17. Known Limitations
 
-These are known gaps in v0.18. Most are planned in the [roadmap](roadmap.md).
+These are known gaps in v0.19. Most are planned in the [roadmap](https://github.com/orgs/duskylang/projects/4).
 
 - **Registers**: a function can have at most 255 variables and temporaries alive at once. Going over is a compile error; split the code into smaller functions.
 - **Function size**: a function can compile to at most 65,535 bytecode instructions. Going over is a compile error; split the code into smaller functions.

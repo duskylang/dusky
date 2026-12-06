@@ -1,0 +1,374 @@
+import "std/toml"
+import "std/array"
+import "std/map"
+import "std/math"
+import "std/time"
+import "std/str"
+
+enum Role
+    Admin
+    Editor
+    Viewer
+end
+
+union Action
+    ping
+    redirect: string
+    retry: RetryPolicy
+end
+
+struct RetryPolicy
+    max_attempts: int
+    backoff_ms: int = 100
+end
+
+struct Server
+    host: string
+    port: int = 8080
+    tls: bool = false
+    weight: float = 1.0
+end
+
+struct Empty
+end
+
+struct Point
+    x: int
+    y: int
+end
+
+struct AppConfig
+    title: string
+    debug: bool = false
+    ratio: float = 0.5
+    level: byte = 3
+    role: Role = Role.Viewer
+    action: Action = Action(ping)
+    nickname: ?string = null
+    tags: []string = []
+    server: Server
+    mirrors: []Server = []
+    labels: map[string, string] = {}
+    empty: Empty = Empty()
+    grid: [][]Point = []
+end
+
+schema SnakeApi(case = "snake")
+    time::Timestamp: via(time::to_utc_iso_string, time::from_iso_string)
+end
+
+struct AuditRecord
+    userId: int
+    displayName: string
+    secret: string = "hidden"
+    note: ?string = null
+    createdAt: time::Timestamp
+
+    schema SnakeApi
+        userId: "user_id", "legacy_id"
+        secret: skip
+        note: omit_null
+    end
+end
+
+struct Box[T]
+    value: T
+end
+
+let mut default_calls = 0
+
+func next_default() -> string
+    default_calls = default_calls + 1
+    return "generated-${default_calls}"
+end
+
+struct WithFuncDefault
+    name: string
+    token: string = next_default()
+end
+
+func main() -> !void
+    try test_basic_decode_and_roundtrip()
+    try test_out_of_order_tables_and_super_tables()
+    try test_maps_and_special_keys()
+    try test_unions_and_enums()
+    try test_schemas_and_timestamp_via()
+    try test_function_defaults()
+    try test_generic_decode_encode()
+    try test_special_floats_roundtrip()
+    try test_null_field_omission_on_encode()
+end
+
+func test_basic_decode_and_roundtrip() -> !void
+    let doc = """
+title = "Dusky"
+debug = true
+ratio = 2
+level = 255
+role = "Admin"
+action = { retry = { max_attempts = 3, backoff_ms = 250 } }
+tags = ["web", "api"]
+grid = [[{ x = 1, y = 2 }], [{ x = 3, y = 4 }]]
+
+[server]
+host = "127.0.0.1"
+port = 9000
+tls = true
+weight = 2.5
+
+[[mirrors]]
+host = "m1.example.com"
+port = 8443
+
+[[mirrors]]
+host = "m2.example.com"
+
+[labels]
+env = "prod"
+"region.name" = "us-east"
+"""
+    let cfg: AppConfig = try toml::decode(doc)
+    assert(cfg.title == "Dusky")
+    assert(cfg.debug == true)
+    assert(cfg.ratio == 2.0)
+    assert(cfg.level == 255)
+    assert(cfg.role == Role.Admin)
+    assert(cfg.nickname == null)
+    assert(array::len(cfg.tags) == 2)
+    assert(cfg.tags[0] == "web")
+    assert(cfg.tags[1] == "api")
+    assert(cfg.server.host == "127.0.0.1")
+    assert(cfg.server.port == 9000)
+    assert(cfg.server.tls == true)
+    assert(cfg.server.weight == 2.5)
+    assert(array::len(cfg.mirrors) == 2)
+    assert(cfg.mirrors[0].host == "m1.example.com")
+    assert(cfg.mirrors[0].port == 8443)
+    assert(cfg.mirrors[1].host == "m2.example.com")
+    assert(cfg.mirrors[1].port == 8080)
+    assert(cfg.labels["env"] == "prod")
+    assert(cfg.labels["region.name"] == "us-east")
+    assert(array::len(cfg.grid) == 2)
+    assert(cfg.grid[0][0].x == 1)
+    assert(cfg.grid[1][0].y == 4)
+    when cfg.action
+        retry: p then
+            assert(p.max_attempts == 3)
+            assert(p.backoff_ms == 250)
+        end
+        else then
+            assert(false, "expected retry action")
+        end
+    end
+
+    let encoded = try toml::encode(cfg)
+    assert(str::contains(encoded, "title = \"Dusky\"\n"))
+    assert(str::contains(encoded, "[server]\n"))
+    assert(str::contains(encoded, "[[mirrors]]\n"))
+    assert(str::contains(encoded, "\"region.name\" = \"us-east\"\n"))
+
+    let reparsed: AppConfig = try toml::decode(encoded)
+    assert(reparsed.title == cfg.title)
+    assert(reparsed.debug == cfg.debug)
+    assert(reparsed.ratio == cfg.ratio)
+    assert(reparsed.level == cfg.level)
+    assert(reparsed.role == cfg.role)
+    assert(reparsed.nickname == null)
+    assert(reparsed.server.host == cfg.server.host)
+    assert(reparsed.server.port == cfg.server.port)
+    assert(array::len(reparsed.mirrors) == 2)
+    assert(reparsed.mirrors[1].host == "m2.example.com")
+    assert(reparsed.labels["region.name"] == "us-east")
+    assert(reparsed.grid[1][0].x == 3)
+end
+
+struct Outer
+    a: Middle
+    other: Other
+end
+
+struct Middle
+    b: Leaf
+    z: int
+end
+
+struct Leaf
+    x: int
+end
+
+struct Other
+    y: int
+end
+
+func test_out_of_order_tables_and_super_tables() -> !void
+    let doc = """
+[a.b]
+x = 10
+
+[other]
+y = 20
+
+[a]
+z = 30
+"""
+    let parsed: Outer = try toml::decode(doc)
+    assert(parsed.a.b.x == 10)
+    assert(parsed.a.z == 30)
+    assert(parsed.other.y == 20)
+end
+
+func test_maps_and_special_keys() -> !void
+    let doc = """
+"" = 1
+"a.b" = 2
+'c d' = 3
+bare_key-1 = 4
+"""
+    let m: map[string, int] = try toml::decode(doc)
+    assert(map::len(m) == 4)
+    assert(m[""] == 1)
+    assert(m["a.b"] == 2)
+    assert(m["c d"] == 3)
+    assert(m["bare_key-1"] == 4)
+
+    let encoded = try toml::encode(m)
+    let decoded: map[string, int] = try toml::decode(encoded)
+    assert(decoded[""] == 1)
+    assert(decoded["a.b"] == 2)
+    assert(decoded["c d"] == 3)
+    assert(decoded["bare_key-1"] == 4)
+end
+
+struct UnionHolder
+    a: Action
+    b: Action
+    c: Action
+end
+
+func test_unions_and_enums() -> !void
+    let doc = """
+a = "ping"
+b = { redirect = "https://example.com" }
+
+[c.retry]
+max_attempts = 5
+"""
+    let h: UnionHolder = try toml::decode(doc)
+    when h.a
+        ping then end
+        else then assert(false, "expected ping") end
+    end
+    when h.b
+        redirect: url then assert(url == "https://example.com") end
+        else then assert(false, "expected redirect") end
+    end
+    when h.c
+        retry: r then
+            assert(r.max_attempts == 5)
+            assert(r.backoff_ms == 100)
+        end
+        else then assert(false, "expected retry") end
+    end
+
+    let encoded = try toml::encode(h)
+    let decoded: UnionHolder = try toml::decode(encoded)
+    when decoded.b
+        redirect: url then assert(url == "https://example.com") end
+        else then assert(false, "expected redirect after roundtrip") end
+    end
+end
+
+func test_schemas_and_timestamp_via() -> !void
+    let doc = """
+legacy_id = 42
+display_name = "Ada"
+secret = "ignored"
+created_at = 2026-05-27 07:32:00z
+"""
+    let rec = try toml::decode[AuditRecord, SnakeApi](doc)
+    assert(rec.userId == 42)
+    assert(rec.displayName == "Ada")
+    assert(rec.secret == "hidden")
+    assert(rec.note == null)
+    assert(time::to_utc_iso_string(rec.createdAt) == "2026-05-27T07:32:00.000Z")
+
+    let encoded = try toml::encode[AuditRecord, SnakeApi](rec)
+    assert(str::contains(encoded, "user_id = 42\n"))
+    assert(!str::contains(encoded, "secret"))
+    assert(!str::contains(encoded, "note"))
+    assert(str::contains(encoded, "created_at = \"2026-05-27T07:32:00.000Z\"\n"))
+end
+
+func test_function_defaults() -> !void
+    default_calls = 0
+    let ok = try toml::decode[WithFuncDefault]("name = \"ok\"\n")
+    assert(ok.token == "generated-1")
+    assert(default_calls == 1)
+
+    let failed = toml::decode[WithFuncDefault]("name = 123\n") catch e then
+        assert(e == toml::TomlError.TypeMismatch)
+        assert(default_calls == 1)
+        return
+    end
+    assert(false, "expected decode failure")
+end
+
+func decode_box[T](text: string) -> toml::TomlError!Box[T]
+    return try toml::decode[Box[T]](text)
+end
+
+func test_generic_decode_encode() -> !void
+    let b = try decode_box[int]("value = 99\n")
+    assert(b.value == 99)
+    let encoded = try toml::encode(b)
+    assert(encoded == "value = 99\n")
+end
+
+struct FloatHolder
+    whole: float
+    neg_zero: float
+    pos_inf: float
+    neg_inf: float
+    not_num: float
+end
+
+func test_special_floats_roundtrip() -> !void
+    let orig = FloatHolder(whole = 4.0, neg_zero = -0.0, pos_inf = math::inf, neg_inf = -math::inf, not_num = math::nan)
+    let encoded = try toml::encode(orig)
+    assert(str::contains(encoded, "whole = 4.0\n"))
+    assert(str::contains(encoded, "pos_inf = inf\n"))
+    assert(str::contains(encoded, "neg_inf = -inf\n"))
+    assert(str::contains(encoded, "not_num = nan\n"))
+
+    let decoded: FloatHolder = try toml::decode(encoded)
+    assert(decoded.whole == 4.0)
+    assert(math::is_inf(decoded.pos_inf) and decoded.pos_inf > 0.0)
+    assert(math::is_inf(decoded.neg_inf) and decoded.neg_inf < 0.0)
+    assert(math::is_nan(decoded.not_num))
+end
+
+struct OptionalFields
+    name: string
+    port: ?int = null
+    nested: ?Server = null
+end
+
+func test_null_field_omission_on_encode() -> !void
+    let val = OptionalFields(name = "svc")
+    let encoded = try toml::encode(val)
+    assert(encoded == "name = \"svc\"\n")
+    let decoded: OptionalFields = try toml::decode(encoded)
+    assert(decoded.name == "svc")
+    assert(decoded.port == null)
+    assert(decoded.nested == null)
+
+    let with_vals = OptionalFields(name = "svc", port = 443, nested = Server(host = "h"))
+    let encoded2 = try toml::encode(with_vals)
+    let decoded2: OptionalFields = try toml::decode(encoded2)
+    assert(decoded2.port == 443)
+    if decoded2.nested: s then
+        assert(s.host == "h")
+    else
+        assert(false, "expected nested server")
+    end
+end

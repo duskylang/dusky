@@ -36,6 +36,7 @@ pub const ImportStmt = struct {
     path_loc: err.Loc,
     name: ?[]const u8,
     selected: []const ImportedName,
+    is_public: bool = false,
 };
 
 pub const ImportSource = enum {

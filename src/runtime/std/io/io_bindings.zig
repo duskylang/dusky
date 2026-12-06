@@ -16,7 +16,7 @@ const Stream = @import("stdio.zig").Stream;
 pub const error_sets = .{IoError};
 
 pub const bindings = native.BindingMap.initComptime(.{
-    .{ "format_of", Binding.format_of },
+    .{ "format_of", Binding{ .compile_time = .format_of } },
     .{ "write_value", Binding{ .native = &writeValue } },
     .{ "stdin_stream_id", Binding{ .native = &stdinStreamId } },
     .{ "stream_read_bytes", Binding{ .native = &streamReadBytes } },

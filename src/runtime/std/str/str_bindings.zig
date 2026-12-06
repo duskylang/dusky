@@ -15,6 +15,8 @@ pub const error_sets = .{ ConversionError, StringError };
 
 const ascii_whitespace = " \t\n\r\x0b\x0c";
 
+pub const min_string_view_len = 32;
+
 const ParseFailure = error{ Invalid, Overflow };
 
 pub const bindings = native.BindingMap.initComptime(.{
@@ -326,12 +328,6 @@ fn strSlice(vm: *VM, args: []v.Value) anyerror!NativeResult {
     }
     return ok(try vm.allocBytesView(&args[0], start_index, len));
 }
-
-/// Slices shorter than this are copied instead of viewed: a view object costs
-/// about as much as copying a short string, and copying keeps tiny slices from
-/// holding large parents alive. Strings are immutable, so the choice is not
-/// observable from Dusky code.
-pub const min_string_view_len = 32;
 
 fn strRepeat(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const count = args[1].int64;

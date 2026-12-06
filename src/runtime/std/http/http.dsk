@@ -1468,7 +1468,7 @@ pub func test_request(target: string, method: string = "GET", headers: map[strin
         end
         let remaining = total - offset
         let take = if max < remaining then max else remaining end
-        let chunk = buffer::slice(body_bytes, offset, offset + take) catch buffer::from_string("")
+        let chunk = copy(buffer::slice(body_bytes, offset, offset + take) catch buffer::from_string(""))
         offset = offset + take
         return chunk
     end

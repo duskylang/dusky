@@ -283,6 +283,7 @@ let text = str::from_bytes(bytes) catch "not UTF-8"
 - Writing requires a `let mut` variable (or a mutable struct holding the buffer). A function that writes to a buffer argument takes it as `mut b: buffer`, and the caller must pass a mutable value (see [Mutable parameters](#mutable-parameters)). An index outside the buffer stops the program with a runtime error.
 - `buffer::from_string(s)` copies a string's UTF-8 bytes into a new buffer. `str::from_bytes(b)` copies a buffer into a new string, and fails with `StringError.InvalidUtf8` when the bytes aren't valid UTF-8. Changing the buffer afterwards never changes the string.
 - `==` on buffers compares identity: a buffer is only equal to itself. `buffer::equal(a, b)` compares their bytes.
+- `buffer::slice(b, start, stop)` and `str::slice(s, start, stop)` return views that share the original's bytes instead of copying them. Writing through a buffer slice changes the original buffer, and the other way around. Use `copy(buffer::slice(b, start, stop))` (or `copy(str::slice(...))`) for an independent copy (see [Slices are views](std-ref.md#slices-are-views)).
 
 ### Multiline strings
 
@@ -2016,7 +2017,7 @@ The **prelude** is always available. Everything else is in the **standard librar
 
 The prelude also declares the error set `ConversionError` (`Invalid`, `Overflow`).
 
-`copy(x)` copies everything reachable from `x`: nested arrays, map values, struct fields, union payloads and buffers, so changing the copy never changes the original (shared references inside `x`, including cycles, are kept shared within the copy). Map keys aren't copied: a struct key stays the same struct, so it still finds its entry in the copy. Strings and nullable primitives are immutable, so they are shared instead of copied, and `copy` of an `int`, `float`, `bool`, `byte`, string or enum returns the value itself.
+`copy(x)` copies everything reachable from `x`: nested arrays, map values, struct fields, union payloads and buffers, so changing the copy never changes the original (shared references inside `x`, including cycles, are kept shared within the copy). Map keys aren't copied: a struct key stays the same struct, so it still finds its entry in the copy. Strings and nullable primitives are immutable, so they are shared instead of copied, and `copy` of an `int`, `float`, `bool`, `byte`, string or enum returns the value itself. The exception is a slice from `str::slice` or `buffer::slice`: `copy` turns it into a new string or buffer holding only the sliced bytes, so it no longer shares writes with (or keeps alive) the original. This also happens for slices inside the copied value, map keys included.
 
 ### Errors from the prelude
 

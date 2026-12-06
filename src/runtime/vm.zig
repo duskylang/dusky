@@ -337,8 +337,7 @@ pub const VM = struct {
                 },
 
                 .BYTES_LEN => {
-                    const bytes = v.HeapValue.getParentPtr(v.Bytes, stack[stack_base + inst.b].heap_obj);
-                    stack[stack_base + inst.a] = .{ .int64 = @intCast(bytes.len) };
+                    stack[stack_base + inst.a] = .{ .int64 = @intCast(v.Bytes.lenOf(stack[stack_base + inst.b].heap_obj)) };
                 },
 
                 .STR_EQ => {
@@ -354,23 +353,25 @@ pub const VM = struct {
                 },
 
                 .BYTES_GET => {
-                    const bytes = v.HeapValue.getParentPtr(v.Bytes, stack[stack_base + inst.b].heap_obj);
+                    const obj = stack[stack_base + inst.b].heap_obj;
+                    const len = v.Bytes.lenOf(obj);
                     const index = stack[stack_base + inst.c].int64;
-                    const is_out_of_bounds = index < 0 or index >= bytes.len;
+                    const is_out_of_bounds = index < 0 or index >= len;
                     if (is_out_of_bounds) {
-                        return RuntimeErrorReporter.indexOutOfBounds(index, bytes.len);
+                        return RuntimeErrorReporter.indexOutOfBounds(index, len);
                     }
-                    stack[stack_base + inst.a] = .{ .int64 = bytes.getDataPtr()[@intCast(index)] };
+                    stack[stack_base + inst.a] = .{ .int64 = v.Bytes.startOf(obj)[@intCast(index)] };
                 },
 
                 .BYTES_SET => {
-                    const bytes = v.HeapValue.getParentPtr(v.Bytes, stack[stack_base + inst.a].heap_obj);
+                    const obj = stack[stack_base + inst.a].heap_obj;
+                    const len = v.Bytes.lenOf(obj);
                     const index = stack[stack_base + inst.b].int64;
-                    const is_out_of_bounds = index < 0 or index >= bytes.len;
+                    const is_out_of_bounds = index < 0 or index >= len;
                     if (is_out_of_bounds) {
-                        return RuntimeErrorReporter.indexOutOfBounds(index, bytes.len);
+                        return RuntimeErrorReporter.indexOutOfBounds(index, len);
                     }
-                    bytes.getDataPtr()[@intCast(index)] = @intCast(stack[stack_base + inst.c].int64);
+                    v.Bytes.startOf(obj)[@intCast(index)] = @intCast(stack[stack_base + inst.c].int64);
                 },
 
                 .DEEP_COPY => {
@@ -839,6 +840,21 @@ pub const VM = struct {
         return result;
     }
 
+    pub fn allocBytesView(self: *Self, source: *const v.Value, start: usize, len: usize) !v.Value {
+        const size = v.BytesView.calc_size();
+        try self.maybeCollectGarbage(size);
+        var parent = source.heap_obj;
+        var offset = start;
+        if (parent.kind == .bytes_view) {
+            const outer = v.HeapValue.getParentPtr(v.BytesView, parent);
+            parent = outer.parent.heap_obj;
+            offset += outer.offset;
+        }
+        const view = try v.BytesView.init(self.getCurrentHeapAllocator(), parent, offset, len);
+        self.increaseHeapAllocationCount(size);
+        return .{ .heap_obj = &view.obj };
+    }
+
     pub fn allocNullBox(self: *Self, value: v.Value, kind: v.ValueType) !v.Value {
         const size = v.NullBox.calc_size();
         try self.maybeCollectGarbage(size);
@@ -882,7 +898,7 @@ pub const VM = struct {
             const format_type = self.program.format_types[format_id];
             const is_plain_string = format_type == .value and format_type.value == .string;
             if (is_plain_string) {
-                self.scratch.writer.writeAll(v.HeapValue.getParentPtr(v.Bytes, part.heap_obj).slice()) catch return error.OutOfMemory;
+                self.scratch.writer.writeAll(v.Bytes.of(part.heap_obj)) catch return error.OutOfMemory;
                 continue;
             }
             format.printValue(&self.scratch.writer, self.program, part, format_id, .{}) catch return error.OutOfMemory;
@@ -985,9 +1001,7 @@ pub const VM = struct {
         if (left_bits == right_bits) return true;
         const is_either_null = left_bits == 0 or right_bits == 0;
         if (is_either_null) return false;
-        const left_bytes = v.HeapValue.getParentPtr(v.Bytes, left.heap_obj).slice();
-        const right_bytes = v.HeapValue.getParentPtr(v.Bytes, right.heap_obj).slice();
-        return std.mem.eql(u8, left_bytes, right_bytes);
+        return std.mem.eql(u8, v.Bytes.of(left.heap_obj), v.Bytes.of(right.heap_obj));
     }
 
     fn areArraysEqual(left: v.Value, right: v.Value) bool {
@@ -1009,7 +1023,9 @@ pub const VM = struct {
         if (@as(u64, @bitCast(self.stack[source_index])) == 0) {
             return self.stack[source_index];
         }
-        try self.maybeCollectGarbage(gc.heapObjectSize(self.stack[source_index].heap_obj.followRelocated()));
+        const source = self.stack[source_index].heap_obj.followRelocated();
+        const source_size = if (source.kind == .bytes_view) v.Bytes.calc_size(v.HeapValue.getParentPtr(v.BytesView, source).len) else gc.heapObjectSize(source);
+        try self.maybeCollectGarbage(source_size);
 
         var copies: std.AutoHashMapUnmanaged(*v.HeapValue, *v.HeapValue) = .empty;
         defer copies.deinit(self.allocator);
@@ -1046,10 +1062,19 @@ pub const VM = struct {
                 .map => try self.deepCopySlot(&v.HeapValue.getParentPtr(v.Map, copy).storage, &copies, &pending),
                 .map_storage => {
                     const storage = v.HeapValue.getParentPtr(v.MapStorage, copy);
-                    if (!storage.value_type.isHeapType()) continue;
-                    for (storage.usedEntries()) |*entry| try self.deepCopySlot(&entry.value, &copies, &pending);
+                    const has_heap_keys = storage.key_type.isHeapType();
+                    const has_heap_values = storage.value_type.isHeapType();
+                    for (storage.usedEntries()) |*entry| {
+                        const is_view_key = has_heap_keys and @as(u64, @bitCast(entry.key)) != 0 and entry.key.heap_obj.kind == .bytes_view;
+                        if (is_view_key) {
+                            try self.copyViewedBytes(&entry.key, entry.key.heap_obj, &copies);
+                        }
+                        if (has_heap_values) {
+                            try self.deepCopySlot(&entry.value, &copies, &pending);
+                        }
+                    }
                 },
-                .string, .buffer, .null_box, .closure, .cell, .task, .resource => {},
+                .string, .buffer, .null_box, .closure, .cell, .task, .resource, .bytes_view => {},
             }
         }
         return result;
@@ -1058,6 +1083,10 @@ pub const VM = struct {
     fn deepCopySlot(self: *Self, slot: *v.Value, copies: *std.AutoHashMapUnmanaged(*v.HeapValue, *v.HeapValue), pending: *std.ArrayList(*v.HeapValue)) !void {
         if (@as(u64, @bitCast(slot.*)) == 0) return;
         const current = slot.heap_obj.followRelocated();
+        if (current.kind == .bytes_view) {
+            try self.copyViewedBytes(slot, current, copies);
+            return;
+        }
         const is_immutable = switch (current.kind) {
             .string, .null_box, .closure, .cell, .task, .resource => true,
             else => false,
@@ -1080,6 +1109,19 @@ pub const VM = struct {
             try pending.append(self.allocator, copy);
         }
         slot.heap_obj = copy;
+    }
+
+    fn copyViewedBytes(self: *Self, slot: *v.Value, view_obj: *v.HeapValue, copies: *std.AutoHashMapUnmanaged(*v.HeapValue, *v.HeapValue)) !void {
+        if (copies.get(view_obj)) |copy| {
+            slot.heap_obj = copy;
+            return;
+        }
+        const view = v.HeapValue.getParentPtr(v.BytesView, view_obj);
+        const size = v.Bytes.calc_size(view.len);
+        const detached = try v.Bytes.init(self.getCurrentHeapAllocator(), view.slice(), view.parentKind());
+        self.increaseHeapAllocationCount(size);
+        try copies.put(self.allocator, view_obj, &detached.obj);
+        slot.heap_obj = &detached.obj;
     }
 
     noinline fn spawnTask(self: *Self, target_index: usize, closure_index: usize, result_kind: v.ValueType) !void {

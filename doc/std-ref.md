@@ -114,7 +114,7 @@ end
 
 ## std/str
 
-String functions never change their argument: a function that produces text returns a new string. They work with pipes: `line |> str::trim()`. The module declares the error set `StringError` (`OutOfRange`, `NegativeCount`, `InvalidUtf8`). Strings compare with `==` (see [Comparison and logic](language-ref.md#comparison-and-logic)).
+String functions never change their argument: a function that produces text returns a new string (`str::slice` returns a view of the original bytes instead; see [Slices are views](#slices-are-views)). They work with pipes: `line |> str::trim()`. The module declares the error set `StringError` (`OutOfRange`, `NegativeCount`, `InvalidUtf8`). Strings compare with `==` (see [Comparison and logic](language-ref.md#comparison-and-logic)).
 
 Positions are **byte offsets**, the same unit as `str::len(s)` and `str::byte_at`, so a position from `str::find` can be passed straight to `str::slice`. `char_count` and `char_at` are the only functions that count characters. The `start` argument of `find` is inclusive; a byte offset inside a multi-byte character searches forward from that byte. `find_reverse` searches backward from an inclusive starting byte offset and returns a match start usable with `slice`. A match may extend beyond the starting offset: `find_reverse("abcdef", "bcd", 1)` returns `1`.
 
@@ -140,7 +140,7 @@ Positions are **byte offsets**, the same unit as `str::len(s)` and `str::byte_at
 | `split(text: string, separator: string, limit: int = -1)` | `[]string` | The pieces between separators, keeping empty ones: `"a,,b"` gives `["a", "", "b"]`. An empty `separator` splits into characters: `"olá"` gives `["o", "l", "á"]`. A positive `limit` caps the number of parts, preserving the remainder in the last part: `split("a=b=c", "=", 2)` gives `["a", "b=c"]`. A negative limit means unlimited; `0` returns an empty array. |
 | `replace(text: string, old: string, new: string)` | `string` | Replaces every non-overlapping `old`, left to right. An empty `new` deletes; an empty `old` returns `text` unchanged. |
 | `repeat(text: string, count: int)` | `StringError!string` | `text` repeated `count` times; `0` gives `""`. |
-| `slice(text: string, start: int, stop: int)` | `StringError!string` | The bytes from `start` up to, not including, `stop`: `str::slice(s, 0, str::len(s))` is all of `s`. |
+| `slice(text: string, start: int, stop: int)` | `StringError!string` | The bytes from `start` up to, not including, `stop`: `str::slice(s, 0, str::len(s))` is all of `s`. The result is a zero-copy view of `text`'s bytes (see [Slices are views](#slices-are-views)). |
 | `to_int(text: string)` | `ConversionError!int` | Reads an int written like a Dusky literal. |
 | `to_float(text: string)` | `ConversionError!float` | Reads a float (or int) written like a Dusky literal. |
 | `to_bool(text: string)` | `ConversionError!bool` | `true` for `"true"`, `false` for `"false"`; anything else (`"True"`, `"1"`, `" true"`) fails with `ConversionError.Invalid`. |
@@ -186,7 +186,7 @@ end
 | `from_string(text: string)` | `buffer` | Copies a string's bytes into a new buffer. |
 | `put(mut data: buffer, at: int, text: string)` | `BufferError!int` | Writes the text's bytes into `data` starting at `at` and returns the position after them. |
 | `put_bytes(mut data: buffer, at: int, source: buffer)` | `BufferError!int` | Same, copying another buffer. |
-| `slice(data: buffer, start: int, stop: int)` | `BufferError!buffer` | A new buffer with a copy of bytes `start` to `stop` (not included). |
+| `slice(data: buffer, start: int, stop: int)` | `BufferError!buffer` | A view of bytes `start` to `stop` (not included) that shares them with `data`: writing through either one changes both. `copy(buffer::slice(...))` gives an independent buffer (see [Slices are views](#slices-are-views)). |
 | `equal(a: buffer, b: buffer)` | `bool` | Whether both buffers hold the same bytes. |
 | `starts_with(data: buffer, prefix: buffer)` | `bool` | Whether `data` begins with the bytes of `prefix`. |
 | `index_of(data: buffer, needle: buffer, from: int = 0)` | `?int` | Position of the first copy of `needle` at or after `from`, or `null` for no match, an empty needle, or a `from` outside the buffer. |
@@ -203,6 +203,8 @@ used = try buffer::put(frame, used, "$done%\n")
 try out.write_bytes(try buffer::slice(frame, 0, used))
 ```
 
+The slice sent above is a view, so nothing is copied; once `write_bytes` returns, `frame` can be reused.
+
 `==` on buffers checks whether both sides are the same buffer; `buffer::equal` compares their bytes. `copy_within` moves bytes inside one buffer, for example to drop the part of a reused buffer that was already handled:
 
 ```nim
@@ -211,6 +213,31 @@ used = used - handled
 ```
 
 `parse_int` takes an optional `-` followed by digits, nothing else (no `+`, spaces or `_`). Other text fails with `InvalidNumber`, and a number outside the `int` range with `ValueOutOfRange`.
+
+### Slices are views
+
+`str::slice` and `buffer::slice` don't copy: the result is a view that points into the original string or buffer, so slicing a large text or buffer costs the same whatever the size of the part. A slice of a slice points into the original too. Views work everywhere a `string` or `buffer` does: indexing, `for`, `len`, interpolation, `==`, map keys, and every standard library function.
+
+- **Buffer slices share their bytes.** A write through the slice (`part[0] = 'x'`, `buffer::put`, `buffer::fill`, `buffer::write_u32`, ...) changes the original buffer, and a write into the original shows up in the slice. Indexing and writes are bounded by the slice: `part[i]` past `buffer::len(part)` fails with an index error even when the original buffer is longer.
+- **String slices** can't be changed, so a view behaves exactly like a copy. Short slices (under 32 bytes) are copied anyway, which is cheaper than a view.
+- **A slice keeps its original alive.** A 40-byte slice of a 10 MB text holds on to the whole 10 MB for as long as the slice is reachable.
+
+**When you need an independent copy, use `copy(slice)`**, for example `copy(str::slice(text, a, b))` or `copy(buffer::slice(data, a, b))`. `copy` of a slice returns a new string or buffer holding only that range. Use it to:
+
+- keep a buffer slice that must not change when the original buffer is reused or written to later,
+- change a buffer slice without touching the original,
+- keep a small slice of a large text or buffer without keeping the whole original in memory.
+
+```nim
+let mut frame = try buffer::new(4096)
+let used = try buffer::put(frame, 0, "first message")
+let view = try buffer::slice(frame, 0, used)          # shares frame's bytes
+let saved = copy(try buffer::slice(frame, 0, used))   # independent copy
+try buffer::put(frame, 0, "second")
+# view now starts with "second"; saved still holds "first message"
+```
+
+`copy` of a struct, array or map also turns the slices inside it into independent copies.
 
 ### Binary numbers
 
@@ -2356,6 +2383,7 @@ Functions that can fail return an error union, handled with `try` or `catch` lik
 These are known gaps in v0.19. Most are planned in the [roadmap](https://github.com/orgs/duskylang/projects/4).
 
 - **Strings**: Positions are byte offsets; only `str::char_count` and `str::char_at` count characters (`char_at` scans from the start), and case changes cover ASCII and Latin-1 letters only. There's no case-insensitive comparison: compare `str::lower(a) == str::lower(b)`.
+- **Slices keep their original alive**: a slice from `str::slice` or `buffer::slice` holds on to the whole original string or buffer. Use `copy(str::slice(...))` / `copy(buffer::slice(...))` to keep a small part of a large value without the rest. `str::split` and `str::trim` copy their results.
 - **Building strings in a loop**: `s = str::concat(s, x)` copies the whole string every time. To build a long string, collect the pieces in an array and call `str::join` once.
 - **Network**: TCP and TLS only: no UDP, no half-closing a connection and no socket options other than `reuse_port` on listeners. Only one task at a time can wait in `accept` on a listener. TLS has no client certificates, no choosing a server certificate by host name, and no revocation checks.
 - **HTTP**: HTTP/1.1 only: no HTTP/2 and no WebSocket. The client uses only `http://` and `https://` proxies (no SOCKS, and `HTTP_PROXY` and similar variables aren't read on their own), doesn't store cookies between requests, has no client certificates, and decompresses only gzip and deflate (not `br` or `zstd`). The server has no router (handlers match `req.path` themselves) and compresses only with gzip.

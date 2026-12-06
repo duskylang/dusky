@@ -258,6 +258,10 @@ const Collector = struct {
                     try self.copyHeapValue(&slot[0]);
                 }
             },
+            .bytes_view => {
+                const view = v.HeapValue.getParentPtr(v.BytesView, obj);
+                try self.copyHeapValue(&view.parent);
+            },
             .string, .buffer, .null_box, .resource => {},
         }
     }
@@ -286,6 +290,7 @@ pub fn cloneHeapObj(allocator: std.mem.Allocator, obj_ptr: *v.HeapValue) !*v.Hea
         .map_storage => &(try v.HeapValue.getParentPtr(v.MapStorage, obj_ptr).clone(allocator)).obj,
         .resource => &(try v.HeapValue.getParentPtr(v.Resource, obj_ptr).clone(allocator)).obj,
         .string, .buffer => &(try v.HeapValue.getParentPtr(v.Bytes, obj_ptr).clone(allocator)).obj,
+        .bytes_view => &(try v.HeapValue.getParentPtr(v.BytesView, obj_ptr).clone(allocator)).obj,
     };
 }
 
@@ -302,5 +307,6 @@ pub fn heapObjectSize(ptr: *v.HeapValue) usize {
         .map_storage => v.MapStorage.calc_size(v.HeapValue.getParentPtr(v.MapStorage, ptr).capacity),
         .resource => v.Resource.calc_size(),
         .string, .buffer => v.Bytes.calc_size(v.HeapValue.getParentPtr(v.Bytes, ptr).len),
+        .bytes_view => v.BytesView.calc_size(),
     };
 }

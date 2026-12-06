@@ -4,6 +4,7 @@
 
 ### Features
 
+- Breaking: zero-copy slices. `str::slice(text, start, stop)` and `buffer::slice(data, start, stop)` now return views into the original bytes instead of copies, so slicing costs the same whatever the size of the part, and a slice of a slice points into the original too. Signatures, bounds checks and errors (`StringError.OutOfRange`, `BufferError.OutOfRange`) are unchanged, and views work everywhere a `string` or `buffer` does. A buffer slice shares its bytes with the original: writing through either one changes both (`part[0] = 'x'`, `buffer::put`, `buffer::fill`...), and indexing is bounded by the slice. Code that relied on `buffer::slice` copying, for example keeping a slice of a buffer that is reused afterwards, should use `copy(buffer::slice(...))`, which now returns an independent buffer holding only the range. `copy(str::slice(...))` does the same for strings, so a small part of a large text doesn't keep the whole text alive. `copy` of a struct, array or map detaches the slices inside it as well
 - Module re-exports: `pub import "@/path": Name, Other as Alias` re-exports `pub` declarations (functions, types, error sets, traits, schemas, constants and globals) from another module while preserving their identity and privacy rules; `pub import` must list names with `: ...` and doesn't bind a module alias
 
 ## v0.18 - Toji

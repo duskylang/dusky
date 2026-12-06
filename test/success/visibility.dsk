@@ -1,0 +1,103 @@
+import "std/array": len, append, remove
+import "std/json"
+import "std/str"
+
+let LIMIT = 3
+pub let VERSION = "1"
+let mut created = 0
+
+pub error ParseError
+    Empty
+end
+
+trait Named
+    func name(self: @) -> string
+end
+
+pub enum Color
+    pub let fallback_name = "red"
+
+    Red
+    Green
+
+    pub func is_red(self: @) -> bool
+        return self == Color.Red
+    end
+end
+
+union Shape
+    let unit = 1.0
+
+    circle: float
+    square: float
+
+    func size(self: @) -> float
+        return (self.circle orelse self.square orelse 0.0) * Shape.unit
+    end
+end
+
+pub schema Api(case = "snake")
+end
+
+schema Internal(case = "kebab")
+end
+
+pub struct Counter
+    pub let max = LIMIT
+    let mut instances = 0
+
+    count: int
+    ~history: []int = []
+
+    pub func increment(mut self: @) -> void
+        self.trim()
+        append(self.history, self.count)
+        self.count = self.count + 1
+    end
+
+    func trim(mut self: @) -> void
+        if len(self.history) >= Counter.max then
+            remove(self.history, 0) catch 0
+        end
+    end
+
+    pub func name(self: @) -> string
+        return "counter"
+    end
+end
+
+struct Record
+    firstName: string
+end
+
+func describe[T: Named](item: T) -> string
+    return item.name()
+end
+
+pub func parse(text: string) -> ParseError!int
+    if str::len(text) == 0 then
+        return ParseError.Empty
+    end
+    return 1
+end
+
+func main() -> !void
+    created = created + 1
+    Counter.instances = Counter.instances + 1
+    let mut c = Counter(count = 0)
+    for 1..5: _ do
+        c.increment()
+    end
+    assert(c.count == 5)
+    assert(len(c.history) == LIMIT)
+    assert(describe(c) == "counter")
+    assert((parse("") catch -1) == -1)
+    let s: Shape = Shape(circle = 2.0)
+    assert(s.size() == 2.0)
+    assert(Color.Green != Color.Red)
+    assert(Color.Red.is_red() and Color.fallback_name == "red")
+    assert(VERSION == "1" and created == 1 and Counter.instances == 1)
+    let record = Record(firstName = "Ada")
+    assert((try json::encode[Record, Api](record)) == "{\"first_name\":\"Ada\"}")
+    assert((try json::encode[Record, Internal](record)) == "{\"first-name\":\"Ada\"}")
+end

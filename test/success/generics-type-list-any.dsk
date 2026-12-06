@@ -1,0 +1,135 @@
+import "std/array"
+import "std/buffer"
+
+enum Color
+    Red
+    Green
+    Blue
+end
+
+struct Circle
+    radius: int
+end
+
+struct Square
+    side: int
+end
+
+struct Box[T]
+    value: T
+end
+
+union Token
+    number: int
+    text: string
+end
+
+trait Shape = Circle | Square
+
+func is_same[T: int | Color](a: T, b: T) -> bool
+    return a == b
+end
+
+func is_same_shape[T: Shape](a: T, b: T) -> bool
+    return a == b
+end
+
+func first_of[T: []int | []string](items: []T) -> T
+    return items[0]
+end
+
+func keep_box[T: Box[int] | Box[string]](b: T) -> T
+    return b
+end
+
+func keep_token_or_int[T: Token | int](v: T) -> T
+    return v
+end
+
+func keep_collection[T: map[string, int] | buffer](v: T) -> T
+    return v
+end
+
+func has_member[T: int | Color](items: []T, target: T) -> bool
+    return array::contains(items, target)
+end
+
+func main() -> void
+    assert(is_same(1, 1))
+    assert(!is_same(1, 2))
+    assert(is_same(Color.Red, Color.Red))
+    assert(!is_same(Color.Red, Color.Blue))
+
+    let c1 = Circle(radius = 5)
+    let c2 = Circle(radius = 5)
+    assert(is_same_shape(c1, c1))
+    assert(!is_same_shape(c1, c2))
+    let s1 = Square(side = 3)
+    assert(is_same_shape(s1, s1))
+
+    let ints_first = first_of([[1, 2], [3, 4]])
+    assert(ints_first[0] == 1 and ints_first[1] == 2)
+    let strs_first = first_of([["a"], ["b"]])
+    assert(strs_first[0] == "a")
+
+    let bi = keep_box(Box[int](value = 7))
+    assert(bi.value == 7)
+    let bs = keep_box(Box[string](value = "hi"))
+    assert(bs.value == "hi")
+
+    let tok = keep_token_or_int(Token(number = 42))
+    when tok
+        number: n then assert(n == 42) end
+        text: _ then assert(false) end
+    end
+    assert(keep_token_or_int(9) == 9)
+
+    let m = { "a": 1 }
+    let m2 = keep_collection(m)
+    assert(m2 == m)
+    let buf = buffer::from_string("ab")
+    let buf2 = keep_collection(buf)
+    assert(buf2 == buf)
+
+    let colors = [Color.Red, Color.Green, Color.Blue]
+    assert(array::index_of(colors, Color.Green) == 1)
+    assert(array::index_of(colors, Color.Blue) == 2)
+    assert(array::contains(colors, Color.Red))
+    assert(has_member(colors, Color.Blue))
+    assert(has_member([10, 20], 20))
+    assert(!has_member([10, 20], 30))
+
+    let circles = [c1]
+    assert(array::contains(circles, c1))
+    assert(!array::contains(circles, c2))
+    assert(array::index_of(circles, c1) == 0)
+    assert(array::index_of(circles, c2) == null)
+
+    let mut arr1: []int = [1]
+    let arr2: []int = [1]
+    let nested = [arr1, arr2]
+    let mut i = 0
+    for i < 20 do
+        array::append(arr1, i)
+        i = i + 1
+    end
+    assert(array::index_of(nested, arr1) == 0)
+    assert(array::contains(nested, arr2))
+
+    let maybe_ints: []?int = [null, 5, 10]
+    assert(array::index_of(maybe_ints, null) == 0)
+    assert(array::index_of(maybe_ints, 10) == 2)
+    assert(array::index_of(maybe_ints, 99) == null)
+    assert(array::contains(maybe_ints, 5))
+
+    let maybe_strs: []?string = [null, "hello"]
+    assert(array::index_of(maybe_strs, null) == 0)
+    assert(array::index_of(maybe_strs, "hello") == 1)
+    assert(array::index_of(maybe_strs, "world") == null)
+
+    let nan_val: ?float = 0.0 / 0.0
+    let maybe_floats: []?float = [nan_val, 1.5]
+    assert(!array::contains(maybe_floats, nan_val))
+    assert(!array::contains(maybe_floats, 0.0 / 0.0))
+    assert(array::contains(maybe_floats, 1.5))
+end

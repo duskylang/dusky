@@ -1,11 +1,11 @@
-enum Platform
+pub enum Platform
     Linux
     MacOS
     Windows
     Other
 end
 
-error OsError
+pub error OsError
     InvalidArgument
     InvalidUtf8
     NotFound
@@ -15,39 +15,39 @@ error OsError
     Other
 end
 
-extern func platform() -> Platform
-extern func args() -> OsError![]string
-extern func env(name: string) -> OsError!?string
-extern func cwd() -> OsError!string
-extern func set_exit_code(code: int) -> OsError!void
+pub extern func platform() -> Platform
+pub extern func args() -> OsError![]string
+pub extern func env(name: string) -> OsError!?string
+pub extern func cwd() -> OsError!string
+pub extern func set_exit_code(code: int) -> OsError!void
 
-enum Signal
+pub enum Signal
     Interrupt
     Terminate
     WindowChange
 end
 
-struct SignalStream
+pub struct SignalStream
     ~signal_id: int
     ~owner: resource
 
-    func wait(self: @) -> OsError!void
+    pub func wait(self: @) -> OsError!void
         try signal_wait(self.signal_id)
     end
 
-    func close(self: @) -> void
+    pub func close(self: @) -> void
         signal_close(self.signal_id)
         release(self.owner)
     end
 end
 
-func watch_signal(signal: Signal) -> OsError!SignalStream
+pub func watch_signal(signal: Signal) -> OsError!SignalStream
     let signal_id = try signal_watch(signal)
     return SignalStream(signal_id = signal_id, owner = own(4, signal_id))
 end
 
-extern func ~signal_watch(signal: Signal) -> OsError!int
-extern func ~signal_wait(signal_id: int) -> OsError!void
-extern func ~signal_close(signal_id: int) -> void
-extern func ~own(kind: int, id: int) -> resource
-extern func ~release(owner: ?resource) -> void
+extern func signal_watch(signal: Signal) -> OsError!int
+extern func signal_wait(signal_id: int) -> OsError!void
+extern func signal_close(signal_id: int) -> void
+extern func own(kind: int, id: int) -> resource
+extern func release(owner: ?resource) -> void

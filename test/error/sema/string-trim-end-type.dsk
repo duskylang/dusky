@@ -1,5 +1,5 @@
-import "std/string"
+import "std/str"
 
 func main() -> void
-    let result = string::trim_end(1)
+    let result = str::trim_end(1)
 end

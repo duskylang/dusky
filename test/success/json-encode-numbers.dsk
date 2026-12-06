@@ -1,13 +1,13 @@
 import "std/json"
-import "std/string"
+import "std/str"
 
 func main() -> !void
     let largest = 179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000.0
     let smallest = 1.0 / largest / 4503599627370496.0
     let values = [largest, -largest, smallest, -smallest, 0.1, -0.0, 1000000000000000000000.0]
     let text = try json::encode(values)
-    assert(string::starts_with(text, "[17976931348623160000"))
-    assert(string::contains(text, ",-0.000000000000000000000"))
+    assert(str::starts_with(text, "[17976931348623160000"))
+    assert(str::contains(text, ",-0.000000000000000000000"))
     let back = try json::decode[[]float](text)
     assert(back[0] == largest and back[1] == -largest)
     assert(back[2] == smallest and back[3] == -smallest)

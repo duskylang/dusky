@@ -1,0 +1,12 @@
+struct Point
+    x: int
+
+    func sum(self: @) -> int
+        return self.x + self.y
+    end
+
+    y: int
+end
+
+func main() -> void
+end

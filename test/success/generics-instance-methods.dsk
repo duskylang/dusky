@@ -1,0 +1,101 @@
+import "std/json"
+
+error AppError
+    failed
+end
+
+struct Context
+    raw: string
+    count: int = 0
+
+    func decode[T](self: Context) -> json::JsonError!T
+        return try json::decode[T](self.raw)
+    end
+
+    func bump_and_decode[T](mut self: Context) -> json::JsonError!T
+        self.count = self.count + 1
+        return try json::decode[T](self.raw)
+    end
+end
+
+struct Box[S]
+    val: S
+    steps: int = 0
+
+    func with[NextS](self: Box[S], f: func(S) -> NextS) -> Box[NextS]
+        return Box[NextS](val = f(self.val), steps = self.steps + 1)
+    end
+
+    func map_mut[NextS](mut self: Box[S], f: func(mut Context, S) -> AppError!NextS, mut ctx: Context) -> AppError!Box[NextS]
+        self.steps = self.steps + 1
+        let next = try f(ctx, self.val)
+        return Box[NextS](val = next, steps = self.steps)
+    end
+
+    func bump_with[NextS](mut self: Box[S], f: func(S) -> NextS) -> Box[NextS]
+        self.steps = self.steps + 1
+        return Box[NextS](val = f(self.val), steps = self.steps)
+    end
+end
+
+func to_str(x: int) -> string
+    return "${x}"
+end
+
+func failing_step(mut ctx: Context, x: int) -> AppError!string
+    ctx.count = ctx.count + 1
+    if x < 0 then
+        return AppError.failed
+    end
+    return "ok:${x}:${ctx.count}"
+end
+
+func nonfailing_step(mut ctx: Context, x: int) -> none!string
+    ctx.count = ctx.count + 1
+    return "nf:${x}:${ctx.count}"
+end
+
+func main() -> void
+    let mut ctx = Context(raw = "42")
+    let decoded = ctx.decode[int]() catch 0
+    assert(decoded == 42)
+    let decoded2 = ctx.bump_and_decode[int]() catch 0
+    assert(decoded2 == 42)
+    assert(ctx.count == 1)
+
+    let mut b = Box[int](val = 21)
+    let b1 = b.with[string](to_str)
+    assert(b1.val == "21")
+    assert(b1.steps == 1)
+
+    let b2 = b.with(to_str)
+    assert(b2.val == "21")
+
+    let b3: Box[string] = b.with(to_str)
+    assert(b3.val == "21")
+
+    let b4 = b.with(func(x) return "${x + 1}" end)
+    assert(b4.val == "22")
+
+    let b5 = b.map_mut(failing_step, ctx) catch Box[string](val = "err")
+    assert(b5.val == "ok:21:2")
+    assert(b.steps == 1)
+    assert(ctx.count == 2)
+
+    let b6 = b.map_mut(nonfailing_step, ctx) catch Box[string](val = "err")
+    assert(b6.val == "nf:21:3")
+    assert(b.steps == 2)
+    assert(ctx.count == 3)
+
+    let mut opt: ?Box[int] = Box[int](val = 5)
+    let opt_res = opt?.bump_with(to_str)
+    if opt_res: inner then
+        assert(inner.val == "5")
+        assert(inner.steps == 1)
+    else
+        assert(false)
+    end
+    if opt: inner then
+        assert(inner.steps == 1)
+    end
+end

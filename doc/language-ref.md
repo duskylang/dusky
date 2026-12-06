@@ -1,6 +1,6 @@
 # Language Reference
 
-This is the reference for **v0.17 - Fujiwara**. Planned features are listed in the [roadmap](roadmap.md).
+This is the reference for **v0.18 - Toji**. Planned features are listed in the [roadmap](roadmap.md).
 
 Code blocks use Nim highlighting, which is close enough to Dusky's syntax.
 
@@ -36,9 +36,9 @@ func main() -> void
 end
 ```
 
-The top level only holds declarations: functions, structs, enums, unions, error sets and [constants](#constants). Any other statement, a `let mut` or a `let` that isn't a constant at the top level is a compile error (`StatementOutsideMain`, `TopLevelLetNotConstant`). Functions and types are declared at the top level only, not inside a function (`DeclarationInsideFunction`).
+The top level only holds declarations: functions, structs, enums, unions, error sets, [constants and globals](#constants-and-globals). Any other statement at the top level is a compile error (`StatementOutsideMain`). Functions and types are declared at the top level only, not inside a function (`DeclarationInsideFunction`).
 
-To keep them short, the examples in this reference show statements without the `main` around them. Examples that use the standard library (`io::println`, `len`, `append`, `string::split`, `task::sleep`, ...) leave out its imports too: `import "std/io"`, `import "std/array": len, append`, `import "std/string"` and so on (see [Modules](#14-modules)).
+To keep them short, the examples in this reference show statements without the `main` around them. Examples that use the standard library (`io::println`, `len`, `append`, `str::split`, `task::sleep`, ...) leave out its imports too: `import "std/io"`, `import "std/array": len, append`, `import "std/str"` and so on (see [Modules](#14-modules)).
 
 **Comments** start with `#` and run to the end of the line.
 
@@ -60,9 +60,9 @@ let total = 1 #= explanation =# + 2
 
 **Line breaks** aren't significant. A statement can span several lines, but two expressions on consecutive lines can also join into one: `when n` followed by `-1 then` on the next line is read as `when n - 1`.
 
-**Hoisting**: functions, structs, enums, unions, error sets and [constants](#constants) can be used before they're defined. Other variables must be defined before use.
+**Hoisting**: functions, structs, enums, unions, error sets, [constants and globals](#constants-and-globals) can be used before they're defined. Local variables must be defined before use.
 
-**Keywords**: `let`, `mut`, `func`, `return`, `struct`, `enum`, `union`, `error`, `trait`, `try`, `catch`, `extern`, `if`, `elif`, `else`, `when`, `for`, `break`, `continue`, `then`, `do`, `end`, `and`, `or`, `orelse`, `import`, `as`, `true`, `false`, `null`, `int`, `byte`, `float`, `string`, `buffer`, `bool`, `void`.
+**Keywords**: `let`, `mut`, `func`, `return`, `struct`, `enum`, `union`, `error`, `trait`, `try`, `catch`, `extern`, `pub`, `if`, `elif`, `else`, `when`, `for`, `break`, `continue`, `then`, `do`, `end`, `and`, `or`, `orelse`, `import`, `as`, `true`, `false`, `null`, `int`, `byte`, `float`, `string`, `buffer`, `bool`, `void`.
 
 ## 2. Variables
 
@@ -73,7 +73,7 @@ let name = "Dusky"
 let count: int = 100
 ```
 
-A local variable with a type annotation can also be declared without an initial value and assigned later. The compiler checks that every path reaching a read has assigned it; an immutable `let` can be assigned once per path (and not inside a loop when declared outside it), while `let mut` can be reassigned freely afterward.
+A local variable with a type annotation can also be declared without an initial value and assigned later. The compiler checks that every path reaching a read has assigned it; a `let` without `mut` can be assigned once per path (and not inside a loop when declared outside it), while `let mut` can be reassigned freely afterward.
 
 ```nim
 let user: User
@@ -85,7 +85,7 @@ end
 io::println(user.name)
 ```
 
-Variables are immutable by default. Add `mut` to allow reassignment.
+Variables are read-only by default: a `let` name can't be reassigned or used to change its value. Add `mut` to allow both. `mut` marks where changes happen; it doesn't make other values unchangeable.
 
 ```nim
 let x = 10
@@ -122,34 +122,42 @@ io::println("$snapshot")   # [1, 2]
 
 Strings and primitives can't be changed in place, so sharing them never shows.
 
-A value read through a name that can't change it (a `let` variable, a parameter or capture without `mut`, `self` in a method without `mut self`, or a field or item reached through one of them) can't go into a mutable place: a `let mut` variable, an assignment to one or to its fields and items, or a `mut` argument (`append` and `insert` take the stored item as `mut`). Constructors, array literals and `if`, `when`, `orelse` and `catch` results count as the values they hold. Otherwise the value could change without any `mut` on its own name:
+A value read through a name that can't change it (a `let` variable, a parameter or capture without `mut`, `self` in a method without `mut self`, or a field or item reached through one of them) can't go into a mutable place: a `let mut` variable, an assignment to one or to its fields and items, or a `mut` argument (`append` and `insert` take the stored item as `mut`). Constructors, array literals and `if`, `when`, `orelse` and `catch` results count as the values they hold. This keeps a read-only name from being turned into a writable one directly:
 
 ```nim
 let frozen = [1, 2]
-let mut z = frozen                      # error: 'frozen' can't change, so it can't go into a mutable value
+let mut z = frozen                      # error: 'frozen' is read-only, so it can't go into a mutable value
 let mut x = Obj(items = frozen)         # error, same reason
 let view = Obj(items = frozen)          # fine: nothing changes through 'view'
 let mut owned = Obj(items = copy(frozen))   # fine
 ```
 
-New values (literals, constructors of new values, call results and `copy(x)`) can go anywhere. The other way around is fine too: a `let` can share a `let mut` value, and sees its changes.
+New values (literals, constructors of new values, call results and `copy(x)`) can go anywhere. The other way around is fine too: a `let` can share a `let mut` value, and sees its changes. This check covers that one direct step and isn't a guarantee: a call result counts as a new value, so a value passed through a function and returned (`let mut z = id(frozen)`) can end up in a mutable place.
 
-### Constants
+### Constants and globals
 
-A top-level `let` whose value is known at compile time is a constant: an `int`, `float`, `bool`, `byte`, string or enum value built from literals, other constants, enum variants, static fields and operators. Constants are the only variables allowed at the top level, every function can see them (see [Scope](#scope)), and they can be used anywhere in the program, even above their declaration.
+A top-level `[pub] let [mut] name[: Type] = value` declares either a compile-time constant or a runtime global variable. Top-level declarations always require an `= value` initializer (use `?T = null` for deferred setup). Like every top-level declaration, it stays in its file unless marked `pub` (see [Visibility](#visibility)).
+
+A non-`mut` top-level `let` whose value is an `int`, `float`, `bool`, `byte`, `string` or enum built from literals, other constants, enum variants, constant static fields and operators is a **compile-time constant**. Constants have no runtime slot and can be used in `when` cases, `byte` narrowing and default values.
+
+Any `let mut`, and any non-`mut` `let` holding runtime data (`null`, arrays, maps, structs, unions, function references or nullable primitives), is a **runtime global** initialized before `main` runs. Every function can read it, and functions can reassign or mutate `let mut` globals (including through `mod::name`). Non-`mut` globals follow the same read-only rules as local `let` variables (`NotMutable`, `ReadOnlyIntoMutable`).
+
+Global and static variable initializers follow a strict **no-code-runs** rule (`GlobalInitNotAllowed`):
+
+- **Allowed**: literals (`int`, `float`, `bool`, `byte`, `string`, `null`, `void`), enum and error variants, compile-time constants and constant static fields (with operators), array and map literals, struct and union constructors (`Client(timeout = ...)`, `@(...)`, `Token(eof)`), named function and unbound method references (`default_handler`, `mod::handler`, `Type.method`), and implicit conversions (`int` to `float`, `T` to `?T`).
+- **Rejected**: function or method calls (including builtins), `try`, `catch`, `orelse`, `if`, `when`, `spawn`, `await`, lambdas, indexing, field access on values, non-constant string interpolation, and reading another runtime global or runtime static variable.
 
 ```nim
 let WIDTH = 80
 let HEIGHT = WIDTH - 20
-let TITLE = "dusky"
-let MODE = Mode.Fast
+let mut request_count = 0
+let mut cache: map[string, int] = {}
+let default_tags = ["core", "v1"]
 
 func area() -> int
     return WIDTH * HEIGHT
 end
 ```
-
-Any other value (a `let mut`, an array, a struct, a value computed by a call) is a variable and belongs inside a function, usually `main`.
 
 ## 3. Types
 
@@ -163,11 +171,31 @@ Any other value (a `let mut`, an array, a struct, a value computed by a call) is
 | `string` | Text in double quotes                         | `"Hello"`           |
 | `buffer` | Fixed-size block of mutable bytes             | `buffer::new(16)`        |
 | `bool`   | Boolean                                       | `true`, `false`     |
-| `void`   | No value, used as a function return type      |                     |
+| `void`   | Unit type with a single value                 | `void`              |
 
 An `int` converts to `float` wherever a `float` is expected: a typed `let`, an assignment, an argument, a return value, a struct field, a union payload, an array item and a `catch` or `orelse` fallback (`let ratio: float = count`). An `int` or `?int` converts to `?float` the same way. An untyped array literal that mixes them is a `[]float` (`[1, 2.5]`). `to_float(x)` converts an `int` or `byte` explicitly (`let ratio = to_float(count)`).
 
 A `float` never converts to `int` automatically (use `to_int(x)`, which truncates and can fail), a `byte` only converts to `float` with `to_float(x)`, and `[]int` doesn't convert to `[]float`. Ints larger than 2^53 lose precision as floats.
+
+Int literals can be written in hex (`0x`), octal (`0o`) or binary (`0b`), float literals can take an exponent (`e` or `E`, then an optional sign and digits), and any number literal can use `_` between digits to group them:
+
+```nim
+let mask = 0xFF80_0000     # hex digits can be upper or lower case
+let mode = 0o755
+let flags = 0b1010_0110
+let million = 1_000_000
+let pi = 3.141_592
+let big = 6.022e23
+let small = 2.5e-3         # 0.0025
+let thousand = 1e3         # a float: 1000.0
+```
+
+- A literal with an exponent is always a `float`, even without a `.` (`1e3`).
+
+- Prefixes are lowercase only (`0X1F` is an error).
+- A `_` must sit between two digits: `1__000`, `1_000_`, `0x_FF` and `1._5` are errors.
+- A digit outside the base (`0b102`, `0o8`), a prefix without digits (`0x`), an exponent without digits (`1e`, `2e-`) or a letter right after a number (`12abc`) is an error.
+- A decimal literal with leading zeros is still decimal (`0755` is `755`).
 
 Strings contain valid UTF-8 text in double quotes. Invalid UTF-8 and missing closing quotes are compile errors. The runtime stores the UTF-8 bytes with an explicit byte length, so embedded NUL characters are preserved.
 
@@ -192,20 +220,20 @@ io::println("Moon: \u{1F319}")
 io::println("A literal backslash: \\")
 ```
 
-Strings can't be indexed with `s[i]`. Use `string::byte_at(s, i)` for the byte at a byte offset, or `string::char_at(s, i)` for the `i`-th character. Both return `null` if the index is out of range. See [std/string](std-ref.md#stdstring). `for s: b, i do` loops over a string's bytes. Strings are immutable; use a buffer to change bytes.
+Strings can't be indexed with `s[i]`. Use `str::byte_at(s, i)` for the byte at a byte offset, or `str::char_at(s, i)` for the `i`-th character. Both return `null` if the index is out of range. See [std/str](std-ref.md#stdstr). `for s: b, i do` loops over a string's bytes. Strings are immutable; use a buffer to change bytes.
 
 ```nim
 let word = "olá"
-if string::byte_at(word, 0): b then
+if str::byte_at(word, 0): b then
     io::println("$b")            # 111 ('o')
 end
-io::println(string::char_at(word, 2) orelse "")   # á
+io::println(str::char_at(word, 2) orelse "")   # á
 for word: b, i do                # 4 bytes: "á" is two bytes in UTF-8
     io::println("$i: $b")
 end
 ```
 
-A double-quoted string must end on the line where it starts: a line break inside it is a compile error. Use `\n` or a multiline string instead. Line breaks inside a `${ ... }` interpolation are allowed, because they belong to the expression. There is no `+` for strings: join text with interpolation (`"$a$b"`), `string::concat(a, b)` or `string::join(parts)`.
+A double-quoted string must end on the line where it starts: a line break inside it is a compile error. Use `\n` or a multiline string instead. Line breaks inside a `${ ... }` interpolation are allowed, because they belong to the expression. There is no `+` for strings: join text with interpolation (`"$a$b"`), `str::concat(a, b)` or `str::join(parts)`.
 
 ### Bytes
 
@@ -248,12 +276,12 @@ for data: b, i do
 end
 
 let bytes = buffer::from_string("olá")    # [111, 108, 195, 161]
-let text = string::from_bytes(bytes) catch "not UTF-8"
+let text = str::from_bytes(bytes) catch "not UTF-8"
 ```
 
 - The type is written `buffer`: `let mut data: buffer = try buffer::new(4)`, `?buffer`, `[]buffer`, struct fields and parameters.
 - Writing requires a `let mut` variable (or a mutable struct holding the buffer). A function that writes to a buffer argument takes it as `mut b: buffer`, and the caller must pass a mutable value (see [Mutable parameters](#mutable-parameters)). An index outside the buffer stops the program with a runtime error.
-- `buffer::from_string(s)` copies a string's UTF-8 bytes into a new buffer. `string::from_bytes(b)` copies a buffer into a new string, and fails with `StringError.InvalidUtf8` when the bytes aren't valid UTF-8. Changing the buffer afterwards never changes the string.
+- `buffer::from_string(s)` copies a string's UTF-8 bytes into a new buffer. `str::from_bytes(b)` copies a buffer into a new string, and fails with `StringError.InvalidUtf8` when the bytes aren't valid UTF-8. Changing the buffer afterwards never changes the string.
 - `==` on buffers compares identity: a buffer is only equal to itself. `buffer::equal(a, b)` compares their bytes.
 
 ### Multiline strings
@@ -292,7 +320,7 @@ io::println("A literal dollar: \$name")
 
 `$name` consumes a complete identifier, including underscores and digits after its first character. Use braces to separate a name from following text (`"${name}_suffix"`), access a member (`"${item.field}"`), index an array or call a function. A dollar sign that starts neither an identifier nor `${` stays literal, as in `"$5"`.
 
-Expressions are evaluated and formatted exactly once, from left to right. Values of any type can be interpolated, including arrays, structs, unions, nullable values and `null` (see [how values are formatted](std-ref.md#stdio)), without adding a newline. This is also how to print a value that isn't a string: `io::println("$count")`. An empty `${}`, an unknown name or a `void` result is a compile error. Failing calls require `try` or `catch`, as elsewhere. Expressions can contain nested strings, interpolations, conditionals and comments; error locations refer to the original source.
+Expressions are evaluated and formatted exactly once, from left to right. Values of any type can be interpolated, including arrays, structs, unions, nullable values and `null` (see [how values are formatted](std-ref.md#stdio)), without adding a newline. Interpolation always gives the whole value; for a shortened form laid out over several lines, use [`fmt::inspect`](std-ref.md#stdfmt). This is also how to print a value that isn't a string: `io::println("$count")`. An empty `${}`, an unknown name or a `void` result is a compile error. Failing calls require `try` or `catch`, as elsewhere. Expressions can contain nested strings, interpolations, conditionals and comments; error locations refer to the original source.
 
 Escaped dollars (`\$`) and dollars produced by Unicode escapes (`\u{24}`) remain literal and do not start interpolation.
 
@@ -332,7 +360,7 @@ io::println("${ages["zoe"] orelse 0}")    # 0
 - `m[k] = v` adds an entry or replaces its value. It needs a mutable map, like changing an array.
 - `m?[k]` reads from a nullable map, so lookups chain: `grid[1]?[2]` on a `map[int, map[int, string]]`.
 - Entries keep the order they were added in, for loops, `map::keys` and `map::values`. Replacing a value keeps its place.
-- `==` compares identity, and interpolating a map gives `<map>`.
+- `==` compares identity, and interpolating a map gives its entries in the order they were added: `{"ana": 31, "bob": 27}`.
 
 The other map functions (`map::len`, `map::remove`, ...) are in [std/map](std-ref.md#stdmap). `map` is a built-in type name: a struct, enum or union can't be called `map`, but functions and variables can.
 
@@ -373,26 +401,30 @@ user.change_id("100")
 
 Methods can also be called through the type, passing the instance first: `User.display_name(user)`.
 
+Interpolating a struct gives its name and every field, private ones included, in the order they're declared: `"$user"` is `User(id = "100", username = "geromel", auth_method = "DUSK")`. A generic struct shows its slots (`Box[int](value = 1)`), and an anonymous one has no name (`(x = 1, y = 2)`).
+
 ### Static fields
 
-Fields declared with `let` belong to the type, not to an instance. They are constants, with the same rules as top-level [constants](#constants): an `int`, `float`, `bool`, `byte`, string or enum value known at compile time. They can't be `mut` and can't be assigned.
+Fields declared with `[pub] let [mut] name[: Type] = value` belong to the type, not to an instance. They follow the same constant, runtime-slot and strict initializer rules as top-level [constants and globals](#constants-and-globals). A `let mut` static field can be reassigned (`Api.port = 9090`) or mutated in place (`Cache.items["k"] = 1`). Like methods, static fields stay in their file unless marked `pub`, while instance fields are public unless marked `~` (see [Visibility](#visibility)).
 
 ```nim
-struct Api
-    let host = "127.0.0.1"
-    let port = 8080
+pub struct Api
+    pub let host = "127.0.0.1"
+    pub let mut port = 8080
+    let mut requests = 0
 
     endpoint: string = ""
 
-    func url(self: @) -> string
+    pub func url(self: @) -> string
         return "${Api.host}:${Api.port}${self.endpoint}"
     end
 end
 
 io::println(Api.host)
+Api.port = 9090
 ```
 
-Members should be written in this order: static fields, then instance fields, then methods. The same order applies to enums and unions. The compiler doesn't check the order yet.
+Members are written in this order: static fields, then instance fields, then `schema` sections, then methods. The same order applies to enums and unions, with variants in place of instance fields. A member out of order is a syntax error.
 
 ### Nested structs
 
@@ -474,49 +506,56 @@ io::println("${Direction.DEFAULT.is_north()}")
 
 - Enums support `==` and `!=`, but not `<`, `>` or arithmetic.
 - An enum is a different type from `int`: `Color.Red == 0` is a type error.
-- Interpolating an enum gives its number, not its name.
+- Interpolating an enum gives its name (`Green`). When several variants share a number, it gives the first one declared.
+- [`std/enum`](std-ref.md#stdenum) converts an enum to and from its number (`enum::to_int`, `enum::from_int[T]`) and its name (`enum::name`, `enum::from_name[T]`).
 
 ## 6. Unions
 
-A union holds exactly one of several variants, and each variant carries a value (its payload).
+A union holds exactly one of several variants. A variant can carry a value (its payload) or have no payload at all:
 
 ```nim
-union Response
-    success: string
-    failure: string
+union Token
+    eof
+    number: int
+    ident: string
 end
 
-let ok = Response(success = "saved")
-let failed = Response(failure = "not found")
+let end_tok = Token(eof)
+let num = Token(number = 42)
 ```
 
-Build a union by calling its name with exactly one named variant. Where a union type is expected (annotated `let`, assignment, argument, return value, field or array item), `@(variant = value)` works too:
+Build a union by calling its name with a single variant: `Type(variant = value)` for a payload variant, or `Type(variant)` for a payload-less variant. Where a union type is expected (annotated `let`, assignment, argument, return value, field or array item), `@(variant = value)` and `@(variant)` work too:
 
 ```nim
-func fetch(id: int) -> Response
-    if id == 1 then
-        return @(success = "found")
+func next_token(is_done: bool) -> Token
+    if is_done then
+        return @(eof)
     end
-    return @(failure = "missing")
+    return @(number = 42)
 end
 ```
 
 ### Reading variants
 
-Reading a variant gives a nullable (`?T`): its payload when it's the active variant, `null` otherwise. Capture it with `if`:
+Reading a payload variant gives a nullable (`?T`): its payload when it's the active variant, `null` otherwise. Reading a payload-less variant gives a `bool` (`true` when active, `false` otherwise; through `?.` on a nullable union, `?bool`):
 
 ```nim
-if ok.success: message then
-    io::println(message)
+if num.number: value then
+    io::println("$value")
+end
+
+if end_tok.eof then
+    io::println("done")
 end
 ```
 
 To handle every variant, use [`when`](#when):
 
 ```nim
-when fetch(2)
-    success: message then io::println(message) end
-    failure: reason then io::println(reason) end
+when next_token(false)
+    eof then io::println("done") end
+    number: n then io::println("$n") end
+    ident: name then io::println(name) end
 end
 ```
 
@@ -566,7 +605,7 @@ io::println("${Shape(square = 3).area()}")
 ```
 
 - `==` and `!=` can't compare unions: check the variant with `when` or `if u.variant: value then ... end`.
-- Interpolating a union gives `<union>`.
+- Interpolating a union gives its type and active variant: `Token(number = 42)`, or `Token(eof)` for a payload-less variant.
 
 ## 7. Nullables
 
@@ -625,7 +664,29 @@ let result = maybe_number orelse fetch_number() catch 0
 
 These group as `primary orelse (secondary orelse 0)`, `maybe_ready orelse (first or second)` and `maybe_number orelse (fetch_number() catch 0)`. To compare a coalesced result, write `(maybe_number orelse 0) == 0`. To pipe the selected result, write `(maybe_number orelse 0) |> process()`.
 
-Fallbacks are expressions, including `if` and `when` expressions. Direct `orelse return`, `orelse break` and `orelse continue` forms are not supported. `orelse` is a reserved keyword.
+Fallbacks are expressions, including `if` and `when` expressions. `orelse` is a reserved keyword.
+
+The fallback can also leave instead of giving a value: `orelse return`, `orelse break` or `orelse continue`. The result is then the unwrapped value, never `null`:
+
+```nim
+func greet(name: ?string) -> string
+    let n = name orelse return "nobody"
+    return "hi ${n}"
+end
+
+func sum_known(values: []?int) -> int
+    let mut total = 0
+    for values: v do
+        total = total + (v orelse continue)
+    end
+    return total
+end
+```
+
+- `return` follows the usual rules: a value in a function that returns one (`orelse return 0`, `orelse return ParseError.Empty`), none in a `void` function. Deferred statements run as for any `return`.
+- The returned value must start on the same line as `return`. In `let n = name orelse return` followed by `io::println(n)` on the next line, `return` has no value.
+- `break` and `continue` only work inside a loop.
+- These work anywhere an expression does, not just in a `let`: `add(value orelse return -1, 1)`.
 
 ### Optional chaining
 
@@ -646,7 +707,7 @@ io::println("${user.country?.name}")   # null
 
 A method call through `?.` (`maybe_user?.display_name()`) calls the method when the value isn't null and gives `null` otherwise, so its result is nullable too (`maybe_counter?.get() orelse 0`); the arguments are only evaluated when the call happens. A method that returns nothing (`maybe_file?.close()`) is simply skipped on null, and a `mut self` method needs the nullable value to be mutable, like `if x: mut y`. A struct's field of its own nullable type works in chains too: `node.next?.next?.value`.
 
-`?[` reads an item from a nullable array or map the same way: `maybe_items?[0]`, `grid[1]?[2]`.
+`?[` reads an item from a nullable array, map or buffer the same way: `maybe_items?[0]`, `grid[1]?[2]`, `maybe_data?[0]` (a `?byte`).
 
 Using `?.` or `?[` on a value that can't be null is an error. Assigning through them (`user.country?.name = "x"`) is an error too: unwrap the value first with `if user.country: mut country then`.
 
@@ -738,12 +799,13 @@ when command
 end
 ```
 
-Union cases name a variant and capture its payload. Use `_` to ignore it:
+Union cases name a payload variant and capture its payload (`_` ignores it), or name one or more payload-less variants separated by commas:
 
 ```nim
-when shape
-    circle: r then io::println("${3 * r * r}") end
-    square: _ then io::println("square") end
+when token
+    eof, newline then io::println("break") end
+    number: n then io::println("$n") end
+    ident: _ then io::println("identifier") end
 end
 ```
 
@@ -862,7 +924,7 @@ for items: item do
 end
 ```
 
-Use `_` to ignore either capture, as in `for items: _, index do ... end`. Captures are immutable and visible only inside the loop body. They can shadow outer names, which become visible again after the loop. Assignments and mutations through a capture are errors. `for items: mut item do` makes the item capture mutable, so changes through it (fields, items, `append`) change the array's element. It needs a mutable source and items that are arrays, maps, buffers, structs or unions, and the capture can't be reassigned. To replace elements, or to change items of other types, use a mutable source array and its index.
+Use `_` to ignore either capture, as in `for items: _, index do ... end`. Captures are read-only and visible only inside the loop body. They can shadow outer names, which become visible again after the loop. Assignments and mutations through a capture are errors. `for items: mut item do` makes the item capture mutable, so changes through it (fields, items, `append`) change the array's element. It needs a mutable source and items that are arrays, maps, buffers, structs or unions, and the capture can't be reassigned. To replace elements, or to change items of other types, use a mutable source array and its index.
 
 The source can be any expression returning a non-nullable array, buffer or string. Unwrap nullable values first. Buffers and strings are traversed byte by byte: the item is a `byte` and the index its byte offset. The loop evaluates the source and its length once, retains that array, and reads each item when its iteration begins. Empty arrays run zero iterations. Appended items are not visited; changes to upcoming elements are visible. Reassigning the source variable does not change the array being traversed. Heap values retain their ordinary shared identity; iteration does not clone them.
 
@@ -954,7 +1016,7 @@ end
 
 Parameter types and the return type are required. A function that returns nothing uses `-> void`.
 
-A function with a return type must return on every path. A path returns if it has a `return`, an `if` whose branches all return (including `else`), or a `when` whose cases all return and that has an `else` or covers every variant.
+A function with a return type must return on every path. A path returns if it has a `return`, an `if` whose branches all return (including `else`), a `when` whose cases all return and that has an `else` or covers every variant, or a `for true` loop without a `break` (it can only be left by returning).
 
 ```nim
 func sign(x: int) -> int
@@ -968,7 +1030,21 @@ func sign(x: int) -> int
 end
 ```
 
-Loops don't count, even `for true`: add a `return` after the loop.
+Other loops don't count, and neither does a `for true` with a `break` (a `break` inside a nested loop leaves only that loop, so it doesn't count): add a `return` after the loop.
+
+```nim
+func first_even(values: []int) -> int
+    let mut i = 0
+    for true do
+        if values[i] % 2 == 0 then
+            return values[i]
+        end
+        i = i + 1
+    end
+end
+```
+
+A statement after one that always leaves the block (a `return`, `break` or `continue`, an `if` or `when` whose branches all leave, or a `for true` loop without a `break`) can never run, and is an error (`UnreachableCode`).
 
 ### Inline return
 
@@ -1012,7 +1088,7 @@ A positional argument after a named one is a `PositionalAfterNamed` error (`dele
 
 ### Mutable parameters
 
-Parameters are immutable. Arrays, buffers, structs and unions can be taken as `mut` to change the caller's value through them: items, fields, `append`, and union payloads through `mut` captures. The argument must then be mutable: a `let mut` variable or a field or item of one (`grow(config.items)`), or a new value such as `[1, 2]`. Primitive, string and enum parameters can't be `mut`.
+Parameters are read-only. Arrays, buffers, structs and unions can be taken as `mut` to change the caller's value through them: items, fields, `append`, and union payloads through `mut` captures. The argument must then be mutable: a `let mut` variable or a field or item of one (`grow(config.items)`), or a new value such as `[1, 2]`. Primitive, string and enum parameters can't be `mut`.
 
 A generic `T` parameter can be `mut` too (`mut item: T`). The argument then has to be mutable only when `T` is filled with an array, buffer, struct or union; an `int`, string or enum goes through as is. A function that stores a `T` argument somewhere mutable, like `append`, needs it as `mut`, since the stored value could be changed through that place later:
 
@@ -1068,7 +1144,7 @@ end
 
 ### Scope
 
-A function can see its parameters, its own variables, other functions and types, static fields and top-level [constants](#constants). A function declared with a name can't see the variables of other functions, including `main`: state it reads or changes must be passed to it, with `mut` to change it. [Lambdas](#lambdas) are the exception: they can use the variables of the functions around them (see [Closures](#closures)). Default values (field and parameter defaults) can only use constants.
+A function can see its parameters, its own variables, other functions and types, static fields and top-level [constants and globals](#constants-and-globals). A function declared with a name can't see the local variables of other functions, including `main`: local state it reads or changes must be passed to it, with `mut` to change it. [Lambdas](#lambdas) are the exception: they can capture the local variables of the functions around them (see [Closures](#closures)); globals are read and written directly without being captured.
 
 ```nim
 let LIMIT = 3          # a constant: visible everywhere
@@ -1114,7 +1190,11 @@ A call through a value passes every argument, in order: default values and named
 
 A struct field that holds a function is called like a method: `button.on_click()`. A struct can't have a field and a method with the same name, so `x.name()` always has one meaning.
 
-A type's method without parentheses (`Type.method` or `mod::Type.method`, on structs, enums and unions) is also a function value with the method's full signature — taking the receiver first when the method has `self: @` or `mut self: @` (`Counter.add` has type `func(mut Counter, int) -> void`), or just its parameters when it has no `self`. File-only `~` methods stay `NotVisible` outside their file. Generic types and methods take their slots from the expected function type (`let push: func(mut Stack[int], int) -> void = Stack.push`) or explicit type arguments (`Stack[int].push`, `Stack[int].map_first[string]`). Bound methods on an instance (`counter.add`) still can't be used as values: use `Type.method` or wrap the call in a lambda.
+A type's method without parentheses (`Type.method` or `mod::Type.method`, on structs, enums and unions) is also a function value with the method's full signature — taking the receiver first when the method has `self: @` or `mut self: @` (`Counter.add` has type `func(mut Counter, int) -> void`), or just its parameters when it has no `self`. Methods without `pub` stay `NotVisible` outside their file. Generic types and methods take their slots from the expected function type (`let push: func(mut Stack[int], int) -> void = Stack.push`) or explicit type arguments (`Stack[int].push`, `Stack[int].map_first[string]`). Bound methods on an instance (`counter.add`) still can't be used as values: use `Type.method` or wrap the call in a lambda.
+
+A function that infers its errors (`-> !T`) can't be used as a value (`InferredErrorsAsValue`): name its error set (`-> ParseError!T`) instead. The one exception is passing it straight to a parameter or field whose function type has an [error slot](#error-slots) (`server.serve(route)`, `map(items, parse)`), which takes the function's errors as they are. Lambdas that infer their errors are values as usual.
+
+A function value fits a function type whose error set holds every error it can return, when its parameters and payload type are the same: `func() -> ParseError!int` fits `func() -> LoadError!int` when `LoadError = ParseError | IoError`, and a lambda written as `func() -> !int` that only returns `ParseError.Empty` fits a `func() -> ParseError!int` parameter. A lambda that can return an error outside the expected set is `ErrorNotInSet`.
 
 A generic function becomes a value when a function type fills its slots: `let same: func(int) -> int = id` makes `id[int]`. Without one, `let f = id` is an error. Builtins can't be used as values: call the builtin from a lambda or a function and use that instead.
 
@@ -1170,7 +1250,7 @@ func keep[T](items: []T, ok: func(T) -> bool) -> []T
 func map_to[T, U](items: []T, f: func(T) -> U) -> []U
 
 io::println("${keep([1, 5, 12], func(x) -> return x > 2)}")            # [5, 12]
-io::println("${map_to(["a", "bbb"], func(s) -> return string::len(s))}")   # [1, 3]: U is int
+io::println("${map_to(["a", "bbb"], func(s) -> return str::len(s))}")  # [1, 3]: U is int
 ```
 
 A lambda can also leave out its return type. Where a function type is expected, it takes the return type from it. Otherwise its body decides: every `return` must give the same type, and a lambda that never returns a value returns `void`. Using `try`, or returning an error, makes the lambda fail with the errors it can return, as `-> !T` does for a declaration:
@@ -1192,7 +1272,7 @@ io::println("${people[1].id}")    # 2
 let sum_all = func(items: []string)
     let mut total = 0
     for items: item do
-        total = total + try string::to_int(item)
+        total = total + try str::to_int(item)
     end
     return total
 end
@@ -1291,7 +1371,7 @@ A slot that nothing fills is an error (`Can't work out 'T' for 'empty'`). Supply
 
 Lambda arguments are checked after the other arguments: their parameters take their types from the slots filled so far, and their result can fill the rest (see [Lambdas](#lambdas)).
 
-A slot can't be `void` or a type that can fail. Passing `parse`, which returns `ConversionError!int`, for `f: func(T) -> U` is an error at the call (`'U' can't be 'ConversionError!int'`), and so is a lambda that uses `try`: take the errors through an [error slot](#error-slots) instead. A caught error value fills a slot like any other value (`id(e)` after `catch e then`).
+A slot can't be a type that can fail. Passing `parse`, which returns `ConversionError!int`, for `f: func(T) -> U` is an error at the call (`'U' can't be 'ConversionError!int'`), and so is a lambda that uses `try`: take the errors through an [error slot](#error-slots) instead. A caught error value fills a slot like any other value (`id(e)` after `catch e then`), and `void` works as a unit type in generic arguments, fields, parameters and maps (`Box[void]`, `map[string, void]`).
 
 ### Generic structs and unions
 
@@ -1317,7 +1397,7 @@ let mut names: Stack[string] = @(items = [])
 let parsed: Result[int, string] = @(ok = 42)
 ```
 
-Each filled type is its own type: a `Stack[int]` isn't a `Stack[float]`. Recursive types work (`next: ?Node[T]`), and static fields are shared by every copy (`Stack.MAX`).
+Each filled type is its own type: a `Stack[int]` isn't a `Stack[float]`. Recursive types work (`next: ?Node[T]`), and static fields are shared by every copy (`Stack.MAX`, `Stack.count`); a static field's type and initializer cannot use the type's slots (`StaticFieldUsesSlot`).
 
 ### Methods with their own slots
 
@@ -1350,7 +1430,7 @@ error: in first[[]int] (created at line 7): ...
 
 ### Type lists
 
-A slot can be limited to some primitives with `|`. Members are `int`, `float`, `byte`, `string` and `bool`. A `trait` with `=` names a list, and lists can include other named lists.
+A slot can be limited to a fixed list of non-nullable types with `|` (primitives, enums, structs, unions, arrays, maps, buffers, functions or tasks). A `trait` with `=` names a list, and lists can include other named lists.
 
 ```nim
 trait Number = int | float
@@ -1377,6 +1457,22 @@ Each operator on `T` is checked for every member with the usual rules. It's allo
 
 A value converts to or from `T` when it converts for every member: `let total: T = 0` works for `Number` (`0` fits `int` and `float`), `let x: T = 2.5` doesn't. `==` and `!=` on `T` compare each member like they do outside a generic (strings by content). `x == null` works on any `?T`.
 
+A slot with a type list that nothing fills takes the list's first type. That lets a param whose type uses the slot be left out:
+
+```nim
+func label[T: string | buffer](suffix: ?T = null) -> string
+    if suffix == null then
+        return "plain"
+    end
+    return "with suffix"
+end
+
+io::println(label())            # plain, T is string
+io::println(label(data))        # with suffix, T is buffer
+```
+
+A slot without a type list still has to be filled (`Can't work out 'T'`).
+
 ### Error slots
 
 A slot marked `: error` holds an error set. Written before `!`, it lets a generic function take functions that can fail and pass their errors on:
@@ -1390,7 +1486,7 @@ func map[T, U, E: error](items: []T, f: func(T) -> E!U) -> E![]U
     return out
 end
 
-io::println("${map(["a", "bbb"], func(s) -> return string::len(s))}")    # [1, 3]
+io::println("${map(["a", "bbb"], func(s) -> return str::len(s))}")   # [1, 3]
 io::println("${try map(["1", "2"], parse)}")                         # [1, 2]
 io::println("${map(["1", "x"], parse) catch []}")                    # []
 ```
@@ -1399,8 +1495,9 @@ io::println("${map(["1", "x"], parse) catch []}")                    # []
 
 - A slot written before `!` must be marked: `func run[T, E](f: func() -> E!T)` is an error.
 - Only error sets fill an error slot (`'E' is an error slot, so it must be an error set, not 'int'`), and `none` only fills error slots.
-- A function with an error slot fails only with `E`: `try string::to_int(s)` in its body is an error (`'ConversionError.Invalid' is not in error E`). Catch other errors there.
-- Two functions passed for the same `E` must fail with the same set. One that can't fail doesn't fit where another one fills `E` with `ConversionError`.
+- An error slot that nothing constrains defaults to `none`, so `App.init(void)` on `App[S, E: error]` infers `App[void, none]` without explicit type arguments.
+- A function with an error slot fails only with `E`: `try str::to_int(s)` in its body is an error (`'ConversionError.Invalid' is not in error E`). Catch other errors there.
+- When `E` is already bound (for example on `self` in a generic struct method), a function whose error set is a subset of `E` (including `none`) fits `E` while inferring the remaining slots. Unrelated or wider error sets are still an error.
 
 `catch e then` on a call that fails with `E` gives `e` the type `E`. It can be returned, passed on, stored (`?E`, `[]E`) or printed, but not matched with `when`, since its errors depend on the call:
 
@@ -1445,7 +1542,7 @@ let user = try load[User, Api](text)
 let plain = try load[User](text)
 ```
 
-A schema slot that nothing fills means the names as declared, so `json::decode[User](text)` needs no schema. It's the only kind of slot with a default, and an explicit type list may leave trailing schema slots out.
+A schema slot that nothing fills means the names as declared, so `json::decode[User](text)` needs no schema. An explicit type list may leave trailing schema slots out.
 
 ### Traits
 
@@ -1522,7 +1619,7 @@ error ParseError
 end
 ```
 
-An error is written like an enum variant (`ParseError.Empty`). It can be stored in variables, fields, arrays and nullables (`?ParseError`), passed around, and compared with `==` and `!=`, also against errors from other sets. Interpolating an error gives its number.
+An error is written like an enum variant (`ParseError.Empty`). It can be stored in variables, fields, arrays and nullables (`?ParseError`), passed around, and compared with `==` and `!=`, also against errors from other sets. Interpolating an error gives its set and name: `ParseError.Empty`, or `fs::FsError.NotFound` for a set from a module.
 
 An error set can also be declared as the union of existing error sets with `= ... | ...` (no `end`), including module-qualified names and other merged error sets:
 
@@ -1532,10 +1629,10 @@ error AppError =
     | fs::FsError
     | http::HttpError
 
-error ~InternalError = AppError | SecretError
+error InternalError = AppError | SecretError
 ```
 
-A merged error set contains every variant from its members, flattened and deduplicated. It works anywhere an error set is expected: return types (`AppError!void`), function types (`func(Request) -> AppError!void`), `Task[T, AppError]`, error slots (`[E: error]`), variables, fields and `when`. Inside a `-> AppError!T` function, `try` accepts any call whose errors are a subset of `AppError`, and `return ParseError.Empty` succeeds directly. An error value from a constituent set can be assigned or passed where `AppError` is expected. In an exhaustive `when` on a merged error, each case names its defining set (`fs::FsError.NotFound`, `ParseError.Empty`). A public merged error set can't include a file-only (`~`) error set, and merged error sets can't refer to themselves directly or indirectly.
+A merged error set contains every variant from its members, flattened and deduplicated. It works anywhere an error set is expected: return types (`AppError!void`), function types (`func(Request) -> AppError!void`), `Task[T, AppError]`, error slots (`[E: error]`), variables, fields and `when`. Inside a `-> AppError!T` function, `try` accepts any call whose errors are a subset of `AppError`, and `return ParseError.Empty` succeeds directly. An error value from a constituent set can be assigned or passed where `AppError` is expected. In an exhaustive `when` on a merged error, each case names its defining set (`fs::FsError.NotFound`, `ParseError.Empty`). A `pub` merged error set can't include a private error set, and merged error sets can't refer to themselves directly or indirectly.
 
 ### Functions that can fail
 
@@ -1611,6 +1708,16 @@ end
 
 parse_digit(-1) catch e then
     io::println("$e")
+end
+```
+
+`call catch return`, `call catch break` and `call catch continue` leave when the call fails, without naming the error. They follow the same rules as [`orelse return`](#nullable-fallback):
+
+```nim
+let n = str::to_int(text) catch return 0
+
+for texts: text do
+    total = total + (str::to_int(text) catch continue)
 end
 ```
 
@@ -1736,15 +1843,15 @@ end
 
 ```nim
 func main() -> !void
-    let parsed = spawn(func() -> return try string::to_int("12"))   # Task[int, ConversionError]
+    let parsed = spawn(func() -> return try str::to_int("12"))             # Task[int, ConversionError]
     io::println("${try await(parsed)}")                                    # 12
 
-    let bad = spawn(func() -> return try string::to_int("x"))
+    let bad = spawn(func() -> return try str::to_int("x"))
     io::println("${await(bad) catch -1}")                                  # -1
 
     let mut tasks: []Task[int, ConversionError] = []
     for ["1", "2", "3"]: text do
-        append(tasks, spawn(func() -> return try string::to_int(text)))
+        append(tasks, spawn(func() -> return try str::to_int(text)))
     end
     let mut total = 0
     for tasks: t do
@@ -1792,28 +1899,28 @@ import "@/ui/button" as btn            # ui/button.dsk, used as btn
 import "@/ui/theme": dark, light       # also brings dark and light in as plain names
 import "@/rss/rss-item-cache" as cache # non-identifier filename needs `as` or `: ...`
 import "@/rss/rss-item-cache": Cache   # selective import without binding a module name
-import "std/string"                    # a standard library module
+import "std/str"                       # a standard library module
 import "std/array": len, append
-import "std/string": split as split_text,
+import "std/str": split as split_text,
     trim
 ```
 
 - Import paths are plain double-quoted string literals without interpolation. Paths use `/` without a `.dsk` extension, and cannot be empty, contain empty segments (`"@/a//b"`), end with `/`, or use `..`.
 - `"@/"` is the project: the folder of the file passed to `dusky`. `"@/ui/button"` is the file `ui/button.dsk` in that folder.
-- `"std/"` is the [standard library](std-ref.md): `"std/array"`, `"std/map"`, `"std/string"`, `"std/buffer"`, `"std/compression"`, `"std/math"`, `"std/task"`, `"std/io"`, `"std/fs"`, `"std/net"`, `"std/url"`, `"std/http"`, `"std/time"`, `"std/os"`, `"std/path"`, `"std/random"`, `"std/process"`, `"std/serialization"`, `"std/json"`.
+- `"std/"` is the [standard library](std-ref.md): `"std/array"`, `"std/map"`, `"std/str"`, `"std/buffer"`, `"std/compression"`, `"std/math"`, `"std/task"`, `"std/io"`, `"std/fs"`, `"std/net"`, `"std/url"`, `"std/http"`, `"std/time"`, `"std/os"`, `"std/path"`, `"std/random"`, `"std/process"`, `"std/serialization"`, `"std/json"`.
 - Any other first part (`import "jsonc"`) names a library. Libraries aren't supported yet (`LibrariesNotSupported`).
 - A missing file is a `ModuleNotFound` error and an unknown `std/` module an `UnknownStdModule` error, both at the import.
 
 ### Using a module
 
-`::` reaches what a module declares: functions, types, constants and error sets.
+`::` reaches what a module declares with `pub` (see [Visibility](#visibility)): functions, types, constants, globals and error sets.
 
 ```nim
 let world = physics::World(gravity = 9.8)
 physics::step(world, 0.016)
 let bodies: []physics::Body = []
 let theme: ?btn::Theme = null
-let parts = string::split("a,b", ",")
+let parts = str::split("a,b", ",")
 let color = physics::Color.Red
 let limit = physics::MAX_BODIES
 ```
@@ -1826,48 +1933,54 @@ In a file, a name means one thing: a declaration, a selected name and a prelude 
 
 `physics::x` only reaches what `physics.dsk` declares itself, not what it imported.
 
-### File-only declarations
+### Visibility
 
-`~` before a name keeps it in its file. Without `~`, a declaration can be used by any file that imports the module.
+Declarations stay in their file unless marked `pub`. Struct fields are the other way around: public unless marked `~`.
 
 ```nim
-let ~SCRATCH_SIZE = 256
+let SCRATCH_SIZE = 256
+pub let MAX_BODIES = 64
 
-func step(world: mut World, dt: float) -> void
+pub func step(world: mut World, dt: float) -> void
     integrate(world, dt)
 end
 
-func ~integrate(world: mut World, dt: float) -> void
+func integrate(world: mut World, dt: float) -> void
 end
 
-struct Counter
-    count: int = 0
-    ~history: []int = []
+pub struct Counter
+    pub let start = 0
+    let mut created = 0
 
-    func increment(mut self: @) -> void
+    count: int = 0
+    history: []int = []
+
+    pub func increment(mut self: @) -> void
         self.remember()
         self.count = self.count + 1
     end
 
-    func ~remember(mut self: @) -> void
+    func remember(mut self: @) -> void
         append(self.history, self.count)
     end
 end
 ```
 
-- `~` goes on top-level functions, structs, enums, unions, error sets, traits and constants, and on fields and methods. Variants and static fields follow their type. It's only written where the name is declared.
-- From another file, a file-only name is a `NotVisible` error, through `::`, a selective import, a field read or write, or a method call. Inside its own file it works like any other name.
-- Another file can build a struct only through its public fields: a file-only field with a default value gets it, and a file-only field without one makes the struct impossible to build outside its file (`CantBuildOutsideModule`; give the file a function that builds it).
-- A public declaration can't mention a file-only type: a public function's parameters, return type and error set, a public field or static field, a public method, a union variant (`PrivateTypeInPublicSignature`). Mark both `~`, or neither.
-- A file-only method doesn't count for a trait outside its file.
+- `pub` goes before top-level functions, `extern` functions, structs, enums, unions, error sets, traits, schemas, constants and globals, and before static fields and methods. It's only written where the name is declared, and only on those: not inside a function, not on fields, variants, trait methods or schema sections (a syntax error).
+- `~` goes only before a struct's instance fields. On any other declaration it's a syntax error: they're already private without `pub`.
+- Variants follow their type, and a trait's methods follow the trait. `main` needs no `pub`: the file passed to `dusky` runs its own `main`.
+- From another file, a private name is a `NotVisible` error, through `::`, a selective import, a field read or write, or a method call. Inside its own file it works like any other name.
+- Another file can build a struct only through its public fields: a `~` field with a default value gets it, and a `~` field without one makes the struct impossible to build outside its file (`CantBuildOutsideModule`; give the file a function that builds it).
+- A `pub` declaration can't mention a private type: a `pub` function's parameters, return type and error set, a public field or `pub` static field, a `pub` method, a union variant (`PrivateTypeInPublicSignature`). Mark the type `pub` too, or keep both private.
+- A method without `pub` doesn't count for a trait outside its file. A struct passed to a generic function from another module (a `std/io` `Reader`, a `std/serialization` format) needs `pub` on the methods the trait asks for.
 
 ### Rules
 
-- Importing a module runs nothing: modules only hold declarations and constants.
+- Importing a module runs no user code: modules only hold declarations, constants and data-only global initializers (allocated before `main`).
 - Only the `main` of the file passed to `dusky` runs. Other modules can have one, and it's ignored when they're imported.
 - Modules can't import each other in a cycle (`ImportCycle`, with the chain: `@/a -> @/b -> @/a`).
-- A generic function or type from another module is checked in its own file: it can use that file's file-only helpers, and its copies are named after it (`util::first[int]`).
-- Traits match by shape, so a struct from one module fits a trait from another.
+- A generic function or type from another module is checked in its own file: it can use that file's private helpers, and its copies are named after it (`util::first[int]`).
+- Traits match by shape, so a struct from one module fits a trait from another through its `pub` methods.
 - Compile errors in another file name it (`... at line 2 col 12 in ui/button.dsk`). Types from other modules are shown with their module (`struct shapes::Square`), and so are functions in runtime errors (`in function 'util::divide'`) and errors (`unhandled error util::ParseError.Empty`).
 
 ## 15. Prelude
@@ -1878,7 +1991,7 @@ The **prelude** is always available. Everything else is in the **standard librar
 
 | Function   | Signature                                         | Description                                                                          |
 | :--------- | :------------------------------------------------ | :----------------------------------------------------------------------------------- |
-| `assert`   | `assert(cond: bool) -> void`                      | Stops the program with an error if `cond` is false.                                  |
+| `assert`   | `assert(cond: bool, message: ?string = null) -> void` | Stops the program with an error if `cond` is false, including `message` when given.  |
 | `copy`     | `copy(value: T) -> T`                             | Returns a deep copy of an array, map, buffer, struct or union (see below).           |
 | `to_byte`  | `to_byte(value: int) -> ConversionError!byte`     | Converts an `int` or `byte` to `byte`; fails with `ConversionError.Overflow` outside `0..255`. |
 | `to_float` | `to_float(value: int \| byte \| float) -> float` | Converts an `int`, `byte` or `float` to `float`. Also takes a `T` whose type list only has `int`, `byte` and `float` (`[T: int \| float]`). |
@@ -1896,7 +2009,7 @@ Functions that can fail return an error union, handled with `try` or `catch` lik
 
 | Error | When |
 | :---- | :--- |
-| `ConversionError.Invalid` | The text isn't a number. `string::to_int` accepts an optional `-` and digits; `string::to_float` also accepts one `.` followed by digits. Spaces, `+`, `_`, exponents, hex, `inf` and `nan` are invalid. |
+| `ConversionError.Invalid` | The text isn't a number. `str::to_int` accepts an optional `-` and digits; `str::to_float` also accepts one `.` followed by digits. Spaces, `+`, `_`, exponents, hex, `inf` and `nan` are invalid. |
 | `ConversionError.Overflow` | An int that doesn't fit in 64 bits, a float too large to represent, a `to_byte` value outside `0..255`, or a `to_int` value that's `nan`, infinite or outside the `int` range. |
 
 ## 16. Errors
@@ -1913,19 +2026,18 @@ The program doesn't run if it has a compile error. Runtime errors (a failed `ass
 
 ## 17. Known Limitations
 
-These are known gaps in v0.17. Most are planned in the [roadmap](roadmap.md).
+These are known gaps in v0.18. Most are planned in the [roadmap](roadmap.md).
 
 - **Registers**: a function can have at most 255 variables and temporaries alive at once. Going over is a compile error; split the code into smaller functions.
 - **Function size**: a function can compile to at most 65,535 bytecode instructions. Going over is a compile error; split the code into smaller functions.
 - **Call depth**: at most 100,000 nested calls. Going deeper stops the program with a runtime error. A call returned directly (`return f(x)`, also in a `void` function) is a tail call: it reuses the current call instead of nesting, so tail-recursive functions can run any number of steps. In a function that can fail, `return try f(x)` is a tail call too when `f` succeeds with the same type (a `-> E!?int` function returning `try` of an `E!int` call isn't, since the result is converted first).
 - **String literals**: a program can have at most 65,536 different string literals.
-- **Formatting**: interpolating a struct shows its raw values, not its field names, and interpolating a union doesn't show which variant is active.
 - **Read-only values**: a function call counts as a new value, so a function that returns its own non-`mut` parameter (`func keep(items: []int) -> []int return items end`) lets `let mut y = keep(frozen)` change `frozen`.
 - **Union size**: a union can have at most 256 variants.
 - **Maps**: keys can't be floats, nullables, arrays, maps, buffers, unions or functions, and struct keys match by identity only. There's no content comparison for maps (`==` is identity).
 - **Prelude names**: a top-level declaration can't use the name of a prelude builtin (`assert`, `copy`, `to_int`, ...). Standard library functions don't have this problem: they're only visible after an import, and `as` renames them.
 - **Modules**: libraries (`import "jsonc"`) and package manifests aren't supported yet, a folder can't be a module, and a module can't re-export what it imports.
-- **Function values**: builtins and bound instance methods can't be used as values (`let f = string::len`, `let f = point.length`): use `Type.method` for unbound methods or wrap the call in a lambda. A lambda can use at most 255 variables from the functions around it.
+- **Function values**: builtins and bound instance methods can't be used as values (`let f = str::len`, `let f = point.length`): use `Type.method` for unbound methods or wrap the call in a lambda. A lambda can use at most 255 variables from the functions around it.
 - **Lambda parameter types**: in a generic call, a slot that only the expected result type fills (`let xs: []string = make(func(x) -> ...)`) doesn't reach a lambda's parameters, so that lambda needs its parameter types written.
 - **Tasks**: all tasks share one thread, and a task only gives way when it waits (`await`, `task::sleep`, or a call that waits on files, streams, the network, child processes, signals or SQLite). A running task can't be stopped from outside.
-- **Generics**: traits can't require static methods, methods with their own slots or fields, and type lists hold primitives only. A generic copy calling itself with a bigger type (`f([x])` inside `f[T]`) stops after 64 nested copies.
+- **Generics**: traits can't require static methods, methods with their own slots or fields. A generic copy calling itself with a bigger type (`f([x])` inside `f[T]`) stops after 64 nested copies.

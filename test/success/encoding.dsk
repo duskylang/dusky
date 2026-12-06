@@ -1,0 +1,107 @@
+import "std/buffer"
+import "std/encoding"
+import "std/str"
+
+func hex_failure(text: string) -> ?encoding::EncodingError
+    let decoded = encoding::from_hex(text) catch e then
+        return e
+    end
+    return null
+end
+
+func base64_failure(text: string, url_safe: bool = false) -> ?encoding::EncodingError
+    let decoded = encoding::from_base64(text, url_safe) catch e then
+        return e
+    end
+    return null
+end
+
+func decoded_text(text: string, url_safe: bool = false) -> !string
+    return try str::from_bytes(try encoding::from_base64(text, url_safe))
+end
+
+func check_hex() -> !void
+    assert(encoding::to_hex("") == "")
+    assert(encoding::to_hex("Hi!") == "486921")
+    let mut bytes = try buffer::new(2)
+    bytes[1] = 127
+    assert(encoding::to_hex(bytes) == "007f")
+
+    let mut all = try buffer::new(256)
+    let mut i = 0
+    for i < 256 do
+        all[i] = try to_byte(i)
+        i = i + 1
+    end
+    let text = encoding::to_hex(all)
+    assert(str::len(text) == 512)
+    assert(str::starts_with(text, "000102"))
+    assert(str::ends_with(text, "fdfeff"))
+    assert(buffer::equal(try encoding::from_hex(text), all))
+    assert(buffer::equal(try encoding::from_hex("DEADbeef"), try encoding::from_hex("deadbeef")))
+    assert(buffer::len(try encoding::from_hex("")) == 0)
+
+    assert(hex_failure("abc") == encoding::EncodingError.InvalidLength)
+    assert(hex_failure("zz") == encoding::EncodingError.InvalidCharacter)
+    assert(hex_failure("0x00") == encoding::EncodingError.InvalidCharacter)
+    assert(hex_failure(" 0") == encoding::EncodingError.InvalidCharacter)
+end
+
+func check_base64() -> !void
+    assert(encoding::to_base64("") == "")
+    assert(encoding::to_base64("f") == "Zg==")
+    assert(encoding::to_base64("fo") == "Zm8=")
+    assert(encoding::to_base64("foo") == "Zm9v")
+    assert(encoding::to_base64("foob") == "Zm9vYg==")
+    assert(encoding::to_base64("fooba") == "Zm9vYmE=")
+    assert(encoding::to_base64("foobar") == "Zm9vYmFy")
+    assert(encoding::to_base64("f", padding = false) == "Zg")
+    assert(encoding::to_base64(buffer::from_string("foob"), padding = false) == "Zm9vYg")
+
+    let marks = try encoding::from_hex("fbff")
+    assert(encoding::to_base64(marks) == "+/8=")
+    assert(encoding::to_base64(marks, url_safe = true) == "-_8=")
+    assert(encoding::to_base64(marks, url_safe = true, padding = false) == "-_8")
+
+    assert(try decoded_text("Zm9vYmFy") == "foobar")
+    assert(try decoded_text("Zm9vYg==") == "foob")
+    assert(try decoded_text("Zm9vYg") == "foob")
+    assert(try decoded_text("Zm8=") == "fo")
+    assert(try decoded_text("Zm8") == "fo")
+    assert(try decoded_text("") == "")
+    assert(buffer::equal(try encoding::from_base64("+/8="), marks))
+    assert(buffer::equal(try encoding::from_base64("-_8", url_safe = true), marks))
+    assert(buffer::equal(try encoding::from_base64("-_8=", url_safe = true), marks))
+
+    assert(base64_failure("-_8=") == encoding::EncodingError.InvalidCharacter)
+    assert(base64_failure("+/8=", url_safe = true) == encoding::EncodingError.InvalidCharacter)
+    assert(base64_failure("Zm9v Yg==") == encoding::EncodingError.InvalidCharacter)
+    assert(base64_failure("Zm9vYg==\n") == encoding::EncodingError.InvalidCharacter)
+    assert(base64_failure("Zm9vY") == encoding::EncodingError.InvalidPadding)
+    assert(base64_failure("Zm9vYg=") == encoding::EncodingError.InvalidPadding)
+    assert(base64_failure("Zm8==") == encoding::EncodingError.InvalidPadding)
+    assert(base64_failure("Zg=a") == encoding::EncodingError.InvalidPadding)
+    assert(base64_failure("Zh==") == encoding::EncodingError.InvalidPadding)
+    assert(base64_failure("Zh") == encoding::EncodingError.InvalidPadding)
+    assert(base64_failure("=") == encoding::EncodingError.InvalidPadding)
+    assert(base64_failure("====") == encoding::EncodingError.InvalidPadding)
+    assert(base64_failure("A===") == encoding::EncodingError.InvalidPadding)
+end
+
+func check_large() -> !void
+    let mut data = try buffer::new(100000)
+    let mut i = 0
+    for i < 100000 do
+        data[i] = try to_byte(i % 251)
+        i = i + 1
+    end
+    assert(buffer::equal(try encoding::from_base64(encoding::to_base64(data)), data))
+    assert(buffer::equal(try encoding::from_base64(encoding::to_base64(data, url_safe = true, padding = false), url_safe = true), data))
+    assert(buffer::equal(try encoding::from_hex(encoding::to_hex(data)), data))
+end
+
+func main() -> !void
+    try check_hex()
+    try check_base64()
+    try check_large()
+end

@@ -1,0 +1,5 @@
+let items = [1, 2]
+
+func main() -> void
+    items = [3, 4]
+end

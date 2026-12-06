@@ -1,0 +1,5 @@
+pub if true then
+end
+
+func main() -> void
+end

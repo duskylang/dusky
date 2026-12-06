@@ -1,0 +1,12 @@
+func prefix_exit(is_first: bool) -> int
+    let value = if true then
+        if is_first then return 15 else return 16 end
+        let unreachable_local = 1
+    else
+        2
+    end
+    return value
+end
+
+func main() -> void
+end

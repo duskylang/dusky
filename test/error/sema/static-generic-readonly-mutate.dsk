@@ -1,0 +1,8 @@
+struct Box[T]
+    let items = [1, 2]
+    value: T
+end
+
+func main() -> void
+    Box[int].items[0] = 99
+end

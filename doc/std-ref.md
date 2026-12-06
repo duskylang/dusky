@@ -1,6 +1,6 @@
 # Standard Library Reference
 
-This is the reference for the standard library of **v0.17 - Fujiwara**. The language itself, including the prelude (the builtins every program has without an import), is in [language-ref.md](language-ref.md).
+This is the reference for the standard library of **v0.18 - Toji**. The language itself, including the prelude (the builtins every program has without an import), is in [language-ref.md](language-ref.md).
 
 Each module is imported with `import "std/<name>"` and used through its name (`io::println`, `fs::read`), or with the names it exports listed in the import (`import "std/array": append, len`). See [Modules](language-ref.md#14-modules).
 
@@ -8,9 +8,13 @@ Each module is imported with `import "std/<name>"` and used through its name (`i
 
 - [std/array](#stdarray)
 - [std/map](#stdmap)
-- [std/string](#stdstring)
+- [std/str](#stdstr)
 - [std/buffer](#stdbuffer)
 - [std/compression](#stdcompression)
+- [std/crypto](#stdcrypto)
+- [std/encoding](#stdencoding)
+- [std/enum](#stdenum)
+- [std/fmt](#stdfmt)
 - [std/process](#stdprocess)
 - [std/random](#stdrandom)
 - [std/path](#stdpath)
@@ -22,6 +26,7 @@ Each module is imported with `import "std/<name>"` and used through its name (`i
 - [std/fs](#stdfs)
 - [std/net](#stdnet)
 - [std/url](#stdurl)
+- [std/uuid](#stduuid)
 - [std/http](#stdhttp)
 - [std/serialization](#stdserialization)
 - [std/json](#stdjson)
@@ -58,7 +63,7 @@ Functions that change an array take it as `mut`, and the ones that can fail retu
 
 `map` and `filter` infer the callback's error set. A non-failing callback gives a plain array result with no `try`; a failing callback stops at the first error and propagates it. `extend`, `map` and `filter` do not deep-copy items; use `copy` when independent nested values are needed. For `map` and `filter`, callbacks must leave the source array unchanged.
 
-`index_of` and `contains` take arrays of `int`, `float`, `byte`, `bool` or `string`, and compare strings by content. Floats compare like `==`, so `nan` is never found and `-0.0` matches `0.0`.
+`index_of` and `contains` take arrays of any type that supports `==` (primitives, enums, strings, structs, arrays, maps, buffers and nullables of them — not unions, functions or tasks). Strings compare by content, heap containers by identity, and floats like `==` (so `nan` is never found and `-0.0` matches `0.0`).
 
 ```nim
 import "std/array": pop
@@ -107,11 +112,11 @@ func main() -> void
 end
 ```
 
-## std/string
+## std/str
 
-String functions never change their argument: a function that produces text returns a new string. They work with pipes: `line |> string::trim()`. The module declares the error set `StringError` (`OutOfRange`, `NegativeCount`, `InvalidUtf8`). Strings compare with `==` (see [Comparison and logic](language-ref.md#comparison-and-logic)).
+String functions never change their argument: a function that produces text returns a new string. They work with pipes: `line |> str::trim()`. The module declares the error set `StringError` (`OutOfRange`, `NegativeCount`, `InvalidUtf8`). Strings compare with `==` (see [Comparison and logic](language-ref.md#comparison-and-logic)).
 
-Positions are **byte offsets**, the same unit as `string::len(s)` and `string::byte_at`, so a position from `string::find` can be passed straight to `string::slice`. `char_count` and `char_at` are the only functions that count characters. The `start` argument of `find` is inclusive; a byte offset inside a multi-byte character searches forward from that byte. `find_reverse` searches backward from an inclusive starting byte offset and returns a match start usable with `slice`. A match may extend beyond the starting offset: `find_reverse("abcdef", "bcd", 1)` returns `1`.
+Positions are **byte offsets**, the same unit as `str::len(s)` and `str::byte_at`, so a position from `str::find` can be passed straight to `str::slice`. `char_count` and `char_at` are the only functions that count characters. The `start` argument of `find` is inclusive; a byte offset inside a multi-byte character searches forward from that byte. `find_reverse` searches backward from an inclusive starting byte offset and returns a match start usable with `slice`. A match may extend beyond the starting offset: `find_reverse("abcdef", "bcd", 1)` returns `1`.
 
 | Function | Returns | Description |
 | :------- | :------ | :---------- |
@@ -120,7 +125,7 @@ Positions are **byte offsets**, the same unit as `string::len(s)` and `string::b
 | `concat(a: string, b: string)` | `string` | `b` after `a`. |
 | `join(parts: []string, sep: string = "")` | `string` | The `[]string` parts with `sep` between them (nothing by default); `""` for an empty array. |
 | `byte_at(text: string, index: int)` | `?byte` | The byte at byte offset `index`, or `null` if the index is out of range. |
-| `char_at(text: string, index: int)` | `?string` | The `index`-th character as a one-character string (`string::char_at("olá", 2)` gives `"á"`), or `null` if the index is out of range. Scans from the start. |
+| `char_at(text: string, index: int)` | `?string` | The `index`-th character as a one-character string (`str::char_at("olá", 2)` gives `"á"`), or `null` if the index is out of range. Scans from the start. |
 | `find(text: string, needle: string, start: int = 0)` | `?int` | Byte offset of the first match at or after `start`, or `null` for no match, an empty needle, or a start outside the string. Negative starts return `null`. |
 | `find_reverse(text: string, needle: string, start: ?int = null)` | `?int` | Byte offset of the rightmost match starting at or before `start`. Omitted/null starts search from the end; past-end starts search from the end too. Negative starts, no match, or an empty needle return `null`. Overlapping matches count. |
 | `compare(a: string, b: string)` | `int` | Lexicographic UTF-8 byte ordering: exactly `-1` if `a` comes before `b`, `0` if equal, or `1` if it comes after. Case-sensitive, matching `array::sort` on strings. |
@@ -135,22 +140,24 @@ Positions are **byte offsets**, the same unit as `string::len(s)` and `string::b
 | `split(text: string, separator: string, limit: int = -1)` | `[]string` | The pieces between separators, keeping empty ones: `"a,,b"` gives `["a", "", "b"]`. An empty `separator` splits into characters: `"olá"` gives `["o", "l", "á"]`. A positive `limit` caps the number of parts, preserving the remainder in the last part: `split("a=b=c", "=", 2)` gives `["a", "b=c"]`. A negative limit means unlimited; `0` returns an empty array. |
 | `replace(text: string, old: string, new: string)` | `string` | Replaces every non-overlapping `old`, left to right. An empty `new` deletes; an empty `old` returns `text` unchanged. |
 | `repeat(text: string, count: int)` | `StringError!string` | `text` repeated `count` times; `0` gives `""`. |
-| `slice(text: string, start: int, stop: int)` | `StringError!string` | The bytes from `start` up to, not including, `stop`: `string::slice(s, 0, string::len(s))` is all of `s`. |
+| `slice(text: string, start: int, stop: int)` | `StringError!string` | The bytes from `start` up to, not including, `stop`: `str::slice(s, 0, str::len(s))` is all of `s`. |
 | `to_int(text: string)` | `ConversionError!int` | Reads an int written like a Dusky literal. |
 | `to_float(text: string)` | `ConversionError!float` | Reads a float (or int) written like a Dusky literal. |
+| `to_bool(text: string)` | `ConversionError!bool` | `true` for `"true"`, `false` for `"false"`; anything else (`"True"`, `"1"`, `" true"`) fails with `ConversionError.Invalid`. |
 | `from_bytes(data: buffer)` | `StringError!string` | Copies a buffer into a new string; fails with `StringError.InvalidUtf8` if it isn't valid UTF-8. |
+| `from_byte(value: byte)` | `StringError!string` | A one-byte string holding `value`: `str::from_byte('A')` is `"A"`. Fails with `StringError.InvalidUtf8` for `128` and above, which aren't text on their own; use `from_codepoint` for those characters. |
 | `from_codepoint(codepoint: int)` | `StringError!string` | Encodes a Unicode scalar value (`0`..`0x10FFFF`, excluding surrogates `0xD800`..`0xDFFF`) as a 1-to-4-byte UTF-8 string; fails with `StringError.InvalidUtf8` otherwise. |
 
-Use `string::compare` for string fields in custom sorting: `array::sort_by(players, func(a, b) -> return string::compare(a.name, b.name) < 0)`. It compares bytes without case folding or locale rules.
+Use `str::compare` for string fields in custom sorting: `array::sort_by(players, func(a, b) -> return str::compare(a.name, b.name) < 0)`. It compares bytes without case folding or locale rules.
 
-`to_int` and `to_float` share their names with the prelude's conversions, so `import "std/string": to_int` is an `AlreadyDefined` error: call them as `string::to_int`, or rename them (`import "std/string": to_int as parse_int`).
+`to_int` and `to_float` share their names with the prelude's conversions, so `import "std/str": to_int` is an `AlreadyDefined` error: call them as `str::to_int`, or rename them (`import "std/str": to_int as parse_int`).
 
 ```nim
-import "std/string"
+import "std/str"
 import "std/io"
 
 func describe_age(text: string) -> string
-    let age = string::to_int(text) catch e then
+    let age = str::to_int(text) catch e then
         return when e
             ConversionError.Invalid then "not a number" end
             ConversionError.Overflow then "too big" end
@@ -161,9 +168,9 @@ end
 
 func main() -> void
     let line = "  name = Dusky, age = 13  "
-    for string::split(string::trim(line), ","): field do
-        let pair = string::split(field, "=")
-        io::println("${string::upper(string::trim(pair[0]))}: ${string::trim(pair[1])}")
+    for str::split(str::trim(line), ","): field do
+        let pair = str::split(field, "=")
+        io::println("${str::upper(str::trim(pair[0]))}: ${str::trim(pair[1])}")
     end
     io::println(describe_age("13"))     # age 13
     io::println(describe_age("abc"))    # not a number
@@ -251,7 +258,7 @@ Compressing and decompressing bytes. Import with `import "std/compression"`.
 let packed = try compression::compress(buffer::from_string(report), compression::Format.Gzip)
 try fs::write_bytes("report.txt.gz", packed)
 
-let text = try string::from_bytes(try compression::decompress(try fs::read_bytes("report.txt.gz"), compression::Format.Gzip))
+let text = try str::from_bytes(try compression::decompress(try fs::read_bytes("report.txt.gz"), compression::Format.Gzip))
 ```
 
 `decompress` checks the data's checksum and fails with `InvalidData` for corrupted or cut-short data, data in another format, or bytes left after the end. A gzip file made of several members back to back (as `cat a.gz b.gz` makes) decodes to their contents joined. Pass `max` whenever the data comes from outside: a few kilobytes of compressed data can expand to gigabytes.
@@ -296,9 +303,277 @@ let mut plain = try compression::reader(source, compression::Format.Gzip, max = 
 let copied = try io::copy(plain, io::stdout())
 ```
 
+**Limits.** `decompress`, `Decompressor` and `compression::reader` have no output limit by default (`max = -1`). A few KB of compressed data can expand to gigabytes, so pass a `max` whenever the data comes from outside the program (an upload, a download, a file you didn't write). `http::request` and `http::open` already limit what they decompress with `max_body`.
+
 A `Writer` has `write(text: string)`, `write_bytes(data: buffer)`, `flush()` (also flushes `inner`) and `finish()`, which ends the compressed stream and must be called last; it doesn't close `inner`. A `Reader` has `read_bytes(max: int)`, returning `null` after the end of the compressed stream, and `close()`. Errors are `io::IoError`: input that ends before the compressed stream does is `UnexpectedEnd`, bad data or going past `max` is `Other`, and writing after `finish` is `Closed`.
 
 The module declares the error set `CompressionError` (`InvalidData`, `TooLarge`, `InvalidLevel`, `Finished`, `Other`). It uses a bundled zlib-ng.
+
+## std/crypto
+
+Hashes, message authentication codes, comparing secrets, encryption, key derivation, password hashing and signatures. Import with `import "std/crypto"`.
+
+| Function | Returns | Description |
+| :------- | :------ | :---------- |
+| `hash(data: T, algorithm: Hash)` | `buffer` | The digest of `data`. |
+| `hmac(data: T, key: K, algorithm: Hash)` | `buffer` | The HMAC of `data` with `key`, which proves who wrote `data` to anyone who has the key. |
+| `equal(a: A, b: B)` | `bool` | Whether `a` and `b` hold the same bytes, taking the same time wherever they differ. |
+
+`data`, `key`, `a` and `b` are each a `string` or a `buffer`. `algorithm` is a `crypto::Hash`: `Sha256` (32 bytes), `Sha384` (48), `Sha512` (64), or `Md5` (16) and `Sha1` (20). Use `Md5` and `Sha1` only to match existing formats (checksums, old protocols): collisions for both can be made on purpose, so they don't protect against tampering. Results are raw bytes; [`encoding::to_hex`](#stdencoding) or `encoding::to_base64` turn them into text.
+
+```nim
+let digest = encoding::to_hex(crypto::hash("hello", crypto::Hash.Sha256))
+
+let signature = crypto::hmac(body, secret, crypto::Hash.Sha256)
+let received = try encoding::from_hex(header)
+if !crypto::equal(signature, received) then
+    return http::text("bad signature", status = 401)
+end
+```
+
+Check a received MAC, token or password digest with `crypto::equal`, not `==` or `buffer::equal`: those stop at the first byte that differs, so how long they take tells an attacker how much of a guess is right. `equal` returns `false` right away when the lengths differ, since lengths aren't secret.
+
+Hashing runs on the calling task without waiting on the event loop: a few hundred megabytes take a noticeable fraction of a second, and other tasks wait for it.
+
+**Hashing in pieces.** For data that arrives in parts (a file read in chunks, a body as it streams), `crypto::hasher(algorithm: Hash)` and `crypto::hmac_hasher(key: K, algorithm: Hash)` return a `crypto::Hasher` that takes the data piece by piece and gives the same result as hashing it all at once.
+
+| Method | Returns | Description |
+| :----- | :------ | :---------- |
+| `Hasher.update(data: T)` | `void` | Adds `data` (a `string` or a `buffer`). |
+| `Hasher.digest()` | `buffer` | The digest (or HMAC) of everything added so far. |
+
+```nim
+let mut hasher = crypto::hasher(crypto::Hash.Sha256)
+let mut file = try fs::open("backup.tar")
+for true do
+    let chunk = try file.read_bytes(65536) orelse break
+    hasher.update(chunk)
+end
+try file.close()
+io::println(encoding::to_hex(hasher.digest()))
+```
+
+`digest()` doesn't end the hasher: it can keep taking data, and a later `digest()` covers everything added. A `Hasher` is an ordinary value: `copy(hasher)` gives an independent hasher with the same data so far (useful for digests of several messages that share a prefix), while `let other = hasher` refers to the same one.
+
+**Encryption.** `encrypt` hides data from anyone without the key and seals it, so `decrypt` notices any change made to it.
+
+| Function | Returns | Description |
+| :------- | :------ | :---------- |
+| `encrypt(plaintext: T, key: K, nonce: N, algorithm: Aead = Aead.Aes256Gcm, aad: ?A = null)` | `CryptoError!buffer` | The encrypted data followed by a 16-byte tag. |
+| `decrypt(ciphertext: buffer, key: K, nonce: N, algorithm: Aead = Aead.Aes256Gcm, aad: ?A = null)` | `CryptoError!buffer` | The original data, after checking the tag. |
+
+`plaintext`, `key`, `nonce` and `aad` are each a `string` or a `buffer`. `algorithm` is a `crypto::Aead`: `Aes256Gcm` (the default, fast where the processor has AES instructions) or `ChaCha20Poly1305` (fast everywhere). Both take a 32-byte key and a 12-byte nonce; other lengths fail with `InvalidKey` or `InvalidNonce`. The result is `plaintext.len + 16` bytes: the encrypted bytes, then the tag that `decrypt` checks.
+
+```nim
+let key = try random::secure_bytes(32)
+let nonce = try random::secure_bytes(12)
+let sealed = try crypto::encrypt(session_json, key, nonce)
+let cookie = "${encoding::to_base64(nonce, url_safe = true, padding = false)}.${encoding::to_base64(sealed, url_safe = true, padding = false)}"
+
+let opened = crypto::decrypt(sealed, key, nonce) catch e then
+    return http::text("bad cookie", status = 400)
+end
+```
+
+A nonce must never be used twice with the same key: two messages sealed with the same pair give away how they differ, and with `Aes256Gcm` let anyone forge new ones. Take a fresh `random::secure_bytes(12)` for each message and store or send it next to the result, as above (it isn't secret). With random nonces, change the key before it has sealed a few billion messages.
+
+`aad` (additional authenticated data) is data the tag covers without being encrypted, such as a header, a user id or a version: `decrypt` must be given the same `aad`, so a sealed value can't be moved to another context. `decrypt` fails with `AuthenticationFailed` when the tag doesn't match: the data, the tag, the key, the nonce or the `aad` differ from the ones `encrypt` used, or `ciphertext` is shorter than 16 bytes. It never returns data that didn't pass the check.
+
+**Deriving keys.** `hkdf` turns a secret that is already strong (a random key, a key exchange result) into one or more keys for different uses. `pbkdf2` and `scrypt` turn a password into a key; prefer `hash_password` below for storing passwords, and use these to match formats that need them or to encrypt with a key made from a password.
+
+| Function | Returns | Description |
+| :------- | :------ | :---------- |
+| `hkdf(ikm: I, length: int, algorithm: Hash = Hash.Sha256, salt: ?S = null, info: ?F = null)` | `CryptoError!buffer` | `length` bytes derived from `ikm`. |
+| `pbkdf2(password: P, salt: S, iterations: int, length: int, algorithm: Hash = Hash.Sha256)` | `CryptoError!buffer` | `length` bytes derived from `password` with `iterations` rounds of HMAC. |
+| `scrypt(password: P, salt: S, length: int, n: int = 16384, r: int = 8, p: int = 1)` | `CryptoError!buffer` | `length` bytes derived from `password` with scrypt. |
+
+Every input is a `string` or a `buffer`. For `hkdf`, `info` tells keys apart: the same secret with `info = "cookies"` and `info = "tokens"` gives two unrelated keys. `salt` is optional (leaving it out is the same as an empty one). `length` goes from 1 to 255 digests (8160 bytes with `Sha256`), and `Md5` isn't allowed; anything else fails with `InvalidOptions`.
+
+```nim
+let cookie_key = try crypto::hkdf(master, 32, info = "cookies")
+let file_key = try crypto::scrypt(password, salt, 32)
+let legacy = try crypto::pbkdf2(password, salt, 600000, 32)
+```
+
+`pbkdf2` takes `iterations` from 1 to 4294967295 (OWASP suggests 600000 with `Sha256`) and any `Hash`. `scrypt`'s `n` is the cost (a power of two, at least 2), `r` the block size and `p` how many times the work is repeated, each at least 1; the defaults use 16 MiB (`128 * n * r` bytes). Both need a `length` from 1 to 64 MiB. Settings outside these ranges, or that need more memory than the system can give, fail with `InvalidOptions`. Use a random salt per password (`random::secure_bytes(16)`) and store it with the result. `pbkdf2` and `scrypt` run on the same background threads as password hashing (below), so only the calling task waits, and fail with `Busy` like it; `hkdf` is fast and runs on the calling task.
+
+**Passwords.** Never store a password, or a plain hash of one: `hash_password` turns it into a slow, salted hash, and `verify_password` checks a password against it.
+
+| Function | Returns | Description |
+| :------- | :------ | :---------- |
+| `hash_password(password: T, algorithm: Password = Password.Argon2id, memory_cost: int = 19456, time_cost: int = 2, cost: int = 10)` | `CryptoError!string` | A new hash of `password`, with a random salt. |
+| `verify_password(password: T, hash: string)` | `CryptoError!bool` | Whether `password` is the one `hash` was made from. |
+
+```nim
+let stored = try crypto::hash_password(form.password)
+try db.execute_with("insert into users (name, password) values (:name, :password)", @(name = form.name, password = stored))
+
+if !try crypto::verify_password(form.password, user.password) then
+    return http::text("wrong name or password", status = 401)
+end
+```
+
+`algorithm` is a `crypto::Password`: `Argon2id` (the default, and the better choice for new programs) or `Bcrypt` (to match systems that already use it). The result is text that holds the algorithm, its settings, the salt and the hash (`$argon2id$v=19$m=19456,t=2,p=1$...` or `$2b$10$...`), so store it whole: `verify_password` reads everything it needs from it, and hashes made with other settings, or by other programs (argon2id, argon2i, argon2d, and bcrypt's `$2a$`, `$2b$`, `$2y$`), keep working. Hashing the same password twice gives different text, because the salt is new each time. A wrong password returns `false`; text that isn't a hash these algorithms can read fails with `InvalidHash`.
+
+The settings decide how long each hash takes, which is what makes guessing slow. For `Argon2id`, `memory_cost` is the memory each hash uses, in KiB (at least 8), and `time_cost` how many passes it makes over it (at least 1); the defaults are the minimum OWASP recommends, a few tens of milliseconds. For `Bcrypt`, `cost` goes from `4` to `31`, and each step doubles the time; `10` is the usual default. Settings outside these ranges, or that need more memory than the system can give, fail with `InvalidOptions`. The options of the algorithm not chosen are ignored. Bcrypt only reads the first 72 bytes of a password, so `hash_password` fails with `PasswordTooLong` for longer ones instead of silently ignoring the rest; `verify_password` reads the first 72 bytes, like other bcrypt programs.
+
+Hashing and verifying run on background threads (up to four): only the calling task waits, and other tasks keep running. Up to 1024 calls and 64 MiB of queued input and output buffers can wait for a thread; past that they fail with `Busy` (a single call whose own buffers exceed 64 MiB fails with `InvalidOptions`). `verify_password` uses the settings written in the hash (bcrypt costs must be 4 to 31), so the hashes it checks must come from storage the program controls: a hash written by someone else can ask for any amount of time and memory.
+
+**Signing.** A signature proves who wrote some data to anyone holding the matching public key, without letting them sign anything themselves: the private key signs, the public key checks. Keys are `crypto::PrivateKey` and `crypto::PublicKey` values, made once and used for many calls.
+
+| Function | Returns | Description |
+| :------- | :------ | :---------- |
+| `generate_key_pair(algorithm: KeyAlgorithm)` | `CryptoError!KeyPair` | A new random key pair. |
+| `import_public_key_pem(pem: T)` | `CryptoError!PublicKey` | A public key read from PEM text. |
+| `import_private_key_pem(pem: T)` | `CryptoError!PrivateKey` | A private key read from PEM text. |
+| `public_key_from_ed25519(bytes: buffer)` | `CryptoError!PublicKey` | An Ed25519 public key from its 32 bytes. |
+| `public_key_from_ec(curve: Curve, x: buffer, y: buffer)` | `CryptoError!PublicKey` | A P-256 or P-384 public key from its coordinates. |
+| `public_key_from_rsa(modulus: buffer, exponent: buffer)` | `CryptoError!PublicKey` | An RSA public key from its modulus and public exponent. |
+| `sign(data: T, key: PrivateKey, algorithm: SignatureAlgorithm)` | `CryptoError!buffer` | The signature of `data`. |
+| `verify(data: T, signature: buffer, key: PublicKey, algorithm: SignatureAlgorithm)` | `CryptoError!bool` | Whether `signature` is a signature of `data` by the owner of `key`. |
+
+| Method | Returns | Description |
+| :----- | :------ | :---------- |
+| `PublicKey.to_pem()` | `string` | The key as PEM text (`PUBLIC KEY`). |
+| `PrivateKey.to_pem()` | `string` | The key as PEM text (`PRIVATE KEY`). Treat it like a password. |
+| `PrivateKey.public_key()` | `PublicKey` | The public key that checks this key's signatures. |
+
+`data` and `pem` are each a `string` or a `buffer`. A `crypto::KeyPair` has the fields `public` and `private`. `crypto::KeyAlgorithm` picks the kind of key to generate: `Ed25519`, `P256`, `P384`, `Rsa2048`, `Rsa3072` or `Rsa4096`. `crypto::SignatureAlgorithm` picks how to sign, and must fit the key:
+
+| `SignatureAlgorithm` | Key | Signature |
+| :------------------- | :-- | :-------- |
+| `Ed25519` | Ed25519 | 64 bytes |
+| `EcdsaP256Sha256` | P-256 | 64 bytes (`r` then `s`) |
+| `EcdsaP384Sha384` | P-384 | 96 bytes (`r` then `s`) |
+| `RsaPkcs1Sha256`, `RsaPkcs1Sha384`, `RsaPkcs1Sha512` | RSA | the key's size (256 bytes for 2048 bits) |
+| `RsaPssSha256`, `RsaPssSha384`, `RsaPssSha512` | RSA | the key's size, with a salt as long as the hash |
+
+A key that doesn't fit the algorithm fails with `KeyMismatch`. `verify` returns `false` for any signature that doesn't check out, whatever its length or content. These are the formats JSON Web Tokens use (`EdDSA`, `ES256`, `ES384`, `RS256`..`RS512`, `PS256`..`PS512`).
+
+```nim
+let pair = try crypto::generate_key_pair(crypto::KeyAlgorithm.Ed25519)
+let key_file = try fs::open("/var/lib/myapp/signing-key.pem", fs::Mode.CreateNew, permissions = 384, follow_symlinks = false)
+defer key_file.close()
+try key_file.write(pair.private.to_pem())
+try key_file.flush()
+
+let key = try crypto::import_private_key_pem(try fs::read_bytes("/var/lib/myapp/signing-key.pem"))
+let signature = try crypto::sign(release, key, crypto::SignatureAlgorithm.Ed25519)
+
+let public_key = try crypto::import_public_key_pem(published_pem)
+if !try crypto::verify(release, signature, public_key, crypto::SignatureAlgorithm.Ed25519) then
+    return http::text("bad signature", status = 401)
+end
+```
+
+`import_public_key_pem` reads `PUBLIC KEY` and `RSA PUBLIC KEY` blocks; `import_private_key_pem` reads `PRIVATE KEY`, `RSA PRIVATE KEY` and `EC PRIVATE KEY` blocks. Other blocks in the text (such as `EC PARAMETERS`) are skipped, and the first block of a kind it reads is used. Password-protected keys (`ENCRYPTED PRIVATE KEY`), RSA keys under 2048 or over 4096 bits, curves other than P-256 and P-384, and text that isn't a key fail with `InvalidKey`. `to_pem` always writes `PUBLIC KEY` and `PRIVATE KEY` blocks, which other programs read for every kind of key.
+
+The `public_key_from_*` functions build keys from the parts published in a JSON Web Key set (`x` for Ed25519; `crv`, `x` and `y` for EC; `n` and `e` for RSA), after base64url decoding with `encoding::from_base64(text, url_safe = true)`. Coordinates are 32 bytes for P-256 and 48 for P-384, and RSA numbers are big-endian (leading zero bytes are fine). Wrong lengths, a point that isn't on the curve, or an RSA key outside 2048 to 4096 bits fail with `InvalidKey`.
+
+A key lives as long as some value refers to it: `copy` of a key, or of a struct holding one, refers to the same key, and memory is freed once nothing does.
+
+Signing and checking run on the calling task. Ed25519 and ECDSA take well under a millisecond. RSA signing takes a few milliseconds (about 20 for 4096 bits), and generating an RSA key takes from a fraction of a second (2048 bits) to several seconds (4096 bits), while other tasks wait. Prefer Ed25519 or P-256 for new keys, and generate RSA keys ahead of time rather than while serving requests.
+
+The module declares the error set `CryptoError` (`InvalidHash`, `InvalidOptions`, `PasswordTooLong`, `Busy`, `InvalidKey`, `InvalidNonce`, `KeyMismatch`, `AuthenticationFailed`, `EntropyUnavailable`). `generate_key_pair` and ECDSA `sign` fail with `EntropyUnavailable` if the system's secure random source can't be read.
+
+## std/encoding
+
+Writing bytes as text and reading them back, in hex or base64. Import with `import "std/encoding"`.
+
+| Function | Returns | Description |
+| :------- | :------ | :---------- |
+| `to_hex(data: T)` | `string` | Two lowercase hex digits per byte (`"Hi!"` gives `"486921"`). |
+| `from_hex(text: string)` | `EncodingError!buffer` | Reads hex digits in either case back into bytes. |
+| `to_base64(data: T, url_safe: bool = false, padding: bool = true)` | `string` | Base64 text (`"foo"` gives `"Zm9v"`). |
+| `from_base64(text: string, url_safe: bool = false)` | `EncodingError!buffer` | Reads base64 text back into bytes. |
+
+`data` is a `string` or a `buffer` (`T: string | buffer`). Decoding gives a `buffer`; use `str::from_bytes` when it holds text.
+
+The default base64 alphabet uses `+` and `/` and pads the text with `=` to a multiple of four characters. `url_safe = true` uses `-` and `_` instead, so the text fits in URLs and file names; `padding = false` leaves out the `=` (tokens and URLs usually have neither). `from_base64` takes the text with or without padding, but only in the alphabet `url_safe` picks.
+
+```nim
+let token = encoding::to_base64(try random::secure_bytes(32), url_safe = true, padding = false)
+let header = "Basic ${encoding::to_base64("${user}:${password}")}"
+let data = try encoding::from_base64(text)
+```
+
+Decoding is strict: anything outside the alphabet, whitespace and line breaks included, fails with `InvalidCharacter`. Odd-length hex fails with `InvalidLength`. Base64 with the wrong number of `=`, text after `=`, a length that can't come from encoding, or unused bits that aren't zero fails with `InvalidPadding`, so each value has one accepted text apart from the padding.
+
+The module declares the error set `EncodingError` (`InvalidCharacter`, `InvalidLength`, `InvalidPadding`).
+
+## std/enum
+
+Converting enums to and from their numbers and names. Import with `import "std/enum"`.
+
+| Function | Returns | Description |
+| :------- | :------ | :---------- |
+| `to_int(value: T)` | `int` | The variant's number: its position from `0`, or its explicit value. |
+| `name(value: T)` | `string` | The variant's name, as declared. |
+| `from_int[T](value: int)` | `ConversionError!T` | The variant with that number. |
+| `from_name[T](text: string)` | `ConversionError!T` | The variant with that name. |
+
+`T` is an enum. A number or name no variant has fails with `ConversionError.Invalid`.
+
+```nim
+enum HttpStatus
+    Ok = 200
+    NotFound = 404
+end
+
+let code = enum::to_int(HttpStatus.NotFound)                 # 404
+io::println(enum::name(HttpStatus.Ok))                       # Ok
+let status = enum::from_int[HttpStatus](code) catch HttpStatus.Ok
+let parsed = try enum::from_name[HttpStatus]("NotFound")
+```
+
+Names match exactly: `from_name` is case-sensitive and doesn't trim spaces. When two variants share a number (`Low = 1`, `Minimal = 1`), they are the same value, so `name` gives the first one declared and `from_name` accepts both. Anything other than an enum, including a nullable enum or an error, is a compile error (`NotAnEnum`); unwrap a nullable first.
+
+The functions work inside generic functions too: `enum::name(value)` with `value: T` is checked when `T` is known. `to_int` costs nothing at run time, and `name` returns a string that is never allocated.
+
+## std/fmt
+
+Turns values into text for people to read. Every function returns a `string`, to print, log or put in an interpolation. Import with `import "std/fmt"`. Functions whose arguments can be out of range fail with `FmtError.OutOfRange`.
+
+| Function | Returns | Description |
+| :------- | :------ | :---------- |
+| `inspect(value: T, depth: int = 4, max_items: int = 100, max_string: int = 10000)` | `string` | `value` laid out for reading, shortened past the limits (below). |
+| `fixed(value: T, decimals: int)` | `FmtError!string` | The number with exactly `decimals` digits after the point (`0..20`): `fixed(19.5, 2)` is `19.50`. |
+| `scientific(value: T, decimals: int)` | `FmtError!string` | The number as a digit, `decimals` more digits (`0..20`) and a power of ten: `scientific(1234.5, 2)` is `1.23e3`. |
+| `base(value: int, radix: int)` | `FmtError!string` | The integer in base `radix` (`2..36`), lowercase, without a prefix: `base(255, 16)` is `ff`, `base(-5, 2)` is `-101`. |
+| `grouped(value: T, separator: string = ",")` | `string` | The number with its whole part in groups of three: `grouped(1234567)` is `1,234,567`, `grouped(1000000, separator = ".")` is `1.000.000`. |
+| `size(bytes: int, binary: bool = true)` | `string` | A byte count for people: `512 B`, `1.5 KiB`, `79 MiB`. `binary = false` counts in thousands: `1.5 kB`. |
+
+**Numbers.** `T` is `int` or `float`. `fixed` and `scientific` round the number as it prints (`fixed(2.675, 2)` is `2.68`, halves away from zero); an `int` keeps every digit (`fixed(7, 2)` is `7.00`). `scientific` writes the exponent like a float literal, so the result reads back with `str::to_float`. NaN and infinities stay `nan`, `inf` and `-inf`. `size` shows one decimal below 10 units and none from 10 up, up to `EiB` / `EB`.
+
+```nim
+io::println("total: ${try fmt::fixed(total, 2)}")    # total: 19.50
+io::println("${fmt::grouped(downloads)} downloads")  # 1,234,567 downloads
+io::println("cache: ${fmt::size(cache_bytes)}")      # cache: 79 MiB
+let color = try fmt::base(0xff8800, 16)               # ff8800
+```
+
+**Inspecting values.** `inspect` writes values like [interpolation](#stdio) does (`User(id = 1, name = "alice")`, `Token(eof)`, `Green`), with three differences:
+
+- **It's shortened.** Arrays, buffers and maps show at most `max_items` items (`[0, 1, 2, ... 997 more items]`, `{"a": 1, ... 2 more entries}`), strings at most `max_string` characters (`"abcde"... 5 more characters`), and values nested deeper than `depth` show as `User(...)`, `[...]` or `{...}`. `-1` means no limit; `depth` stops at 32 either way.
+- **It's laid out.** A value that fits in 80 columns stays on one line. A longer one puts each field or entry on its own line, indented by four spaces, and an array of numbers, strings or enums fills each line before starting the next.
+- **A string is quoted**, even on its own: `fmt::inspect("hi")` is `"hi"`.
+
+```nim
+import "std/fmt"
+import "std/io"
+
+io::println(fmt::inspect(user))
+# User(
+#     id = 1,
+#     name = "alice",
+#     roles = ["admin", "dev"],
+#     address = Address(street = "Rua A", city = "Recife"),
+# )
+
+io::println("ids: ${fmt::inspect(ids, max_items = 3)}")   # ids: [1, 2, 3, ... 997 more items]
+```
+
+Interpolation is the exact form and is never shortened: `"$ids"` has every item. Use `inspect` for logs and debugging output, where a huge value shouldn't flood the screen.
 
 ## std/process
 
@@ -571,8 +846,9 @@ A `Duration` is a length of time in nanoseconds, positive or negative, up to abo
 | `seconds()` | `float` | Seconds with a fraction (very long durations lose some precision). |
 | `add(other: Duration)` / `subtract(other: Duration)` | `TimeError!Duration` | The sum or difference. |
 | `is_equal(other: Duration)` / `is_less_than(other: Duration)` / `is_greater_than(other: Duration)` | `bool` | Compares two lengths. |
+| `to_string()` | `string` | The length for people: `1h2m3.5s`, `1m1s`, `1.5s`, `300ms`, `250us`, `40ns`, `0s`, `-1.5s`. |
 
-`task::sleep` takes a `Duration`: `task::sleep(time::milliseconds(250))`.
+`task::sleep` takes a `Duration`: `task::sleep(time::milliseconds(250))`. Interpolating a `Duration` shows its field (`Duration(~nanosecond_count = 1500000000)`); call `to_string()` for the readable form: `"took ${elapsed.to_string()}"`.
 
 ### Measuring elapsed time
 
@@ -659,6 +935,7 @@ Numbers. Import with `import "std/math"`.
 | `pi`, `tau`, `e` | `float` | The constants π, 2π and e. |
 | `inf`, `nan` | `float` | Positive infinity and not-a-number. |
 | `min(values: []T)`, `max(values: []T)` | `MathError!T` | The smallest or largest item of an `[]int` or `[]float`; fails with `MathError.Empty` for an empty array. |
+| `sum(values: []T)` | `T` | The total of an `[]int` or `[]float`; `0` for an empty array. An `int` total that doesn't fit stops the program, like `+`. |
 | `abs(value: int)` | `int` | Absolute value of an `int`. `abs` of the smallest `int` doesn't fit and stops the program, like any integer overflow. |
 | `f_abs(value: float)` | `float` | Absolute value of a `float`. |
 | `clamp(value: int, lower: int, upper: int)`, `f_clamp(value: float, lower: float, upper: float)` | `MathError!int` / `MathError!float` | `value` limited to `lower..upper`; fails with `MathError.InvalidBounds` when `lower > upper` (or a bound is `nan`). `f_clamp` keeps a `nan` value as it is. |
@@ -679,14 +956,14 @@ The module declares the error set `MathError` (`InvalidBounds`, `Empty`).
 
 ## std/io
 
-Writes text to the standard output (stdout) and the standard error output (stderr). The functions take a `string`: use [interpolation](language-ref.md#string-interpolation) for any other value.
+Writes text and values to the standard output (stdout) and the standard error output (stderr). Strings (and present `?string` values) print as is; any other value formats with `fmt::inspect`'s defaults (multi-line past 80 columns, `depth = 4`, `max_items = 100`, `max_string = 10000`, quoted nested strings, `<cycle>`).
 
 | Function | Returns | Description |
 | :------- | :------ | :---------- |
-| `print(text: string)` | `void` | Writes `text` to stdout. |
-| `println(text: string)` | `void` | Writes `text` and a newline to stdout. |
-| `eprint(text: string)` | `void` | Writes `text` to stderr. |
-| `eprintln(text: string)` | `void` | Writes `text` and a newline to stderr. |
+| `print[T](value: T)` | `void` | Writes `value` to stdout. |
+| `println[T](value: T)` | `void` | Writes `value` and a newline to stdout. |
+| `eprint[T](value: T)` | `void` | Writes `value` to stderr. |
+| `eprintln[T](value: T)` | `void` | Writes `value` and a newline to stderr. |
 
 ```nim
 import "std/io"
@@ -694,6 +971,7 @@ import "std/io"
 func main() -> void
     let scores = [10, 20]
     io::println("hello")
+    io::println(scores)               # [10, 20]
     io::println("scores: $scores")    # scores: [10, 20]
     io::print("no newline, ")
     io::println("then one")
@@ -705,7 +983,27 @@ Output is buffered. On a terminal, stdout shows at the end of each line. When st
 
 Printing never needs `try`. If the program reading the output stops early (`dusky app.dsk | head -1`), the program ends quietly, like other command-line tools; any other failure to write is a runtime error (`can't write to stdout: NoSpaceLeft`).
 
-Interpolation formats primitives, arrays and nullables as their values. It formats enums as their number, unions as `<union>`, maps as `<map>`, functions as `<func name>` (`<func>` for a lambda), tasks as `<task>` or `<task done>`, and structs as their raw values.
+Interpolation formats every value completely, on one line:
+
+| Value | Text |
+| :---- | :--- |
+| numbers, `bool`, `null` | as written: `42`, `1.5`, `true`, `null` |
+| `string` | as is; inside another value, quoted with escapes: `["a", "b\n"]` |
+| arrays, buffers | `[1, 2, 3]` |
+| maps | `{"ana": 31, "bob": 27}`, in the order entries were added |
+| structs | `User(id = 1, name = "alice")`, every field including private (`~`) ones; anonymous: `(x = 1)` |
+| unions | `Token(number = 42)`, `Token(eof)` |
+| enums | the variant's name: `Green` |
+| errors | `ParseError.Empty`, `fs::FsError.NotFound` |
+| nullables | the value, or `null` |
+| functions, tasks | `<func name>` (`<func>` for a lambda), `<task>` or `<task done>` |
+
+A value that contains itself prints `<cycle>` where it repeats (`Node(value = 1, next = <cycle>)`), and values nested more than 32 levels deep are cut at that depth: `Node(...)`, `[...]`, `{...}`.
+
+Passing a value directly (`io::println(user)`) differs from interpolating it (`io::println("$user")`):
+
+- `io::println(user)` wraps across lines past 80 columns and caps output with `fmt::inspect`'s defaults (`depth = 4`, `max_items = 100`, `max_string = 10000`), writing straight to the output without allocating a string.
+- `io::println("$user")` evaluates the interpolation first: it keeps everything on one line with no item or string length cap (only `<cycle>` and the 32-level depth cap) and builds the full string in memory first. Use `io::println("user: ${fmt::inspect(user)}")` when you want a label with `inspect`'s layout and limits.
 
 #### Reading stdin
 
@@ -857,7 +1155,7 @@ trait Writer
 end
 ```
 
-`io::copy(mut from: R, mut to: W)` reads from a `Reader` until its end and writes everything to a `Writer`, then flushes it, and returns the number of bytes copied. `io::Stdin`, `io::Stdout`, `io::Stderr`, files (`fs::File`, see [std/fs](#files)) and network connections (`net::TcpConn`, see [std/net](#stdnet)) fit these traits, and so does any struct with the same methods, so your own types work with `io::copy` too:
+`io::copy(mut from: R, mut to: W)` reads from a `Reader` until its end and writes everything to a `Writer`, then flushes it, and returns the number of bytes copied. `io::Stdin`, `io::Stdout`, `io::Stderr`, files (`fs::File`, see [std/fs](#files)) and network connections (`net::TcpConn`, see [std/net](#stdnet)) fit these traits, and so does any struct with the same methods marked `pub`, so your own types work with `io::copy` too:
 
 ```nim
 import "std/io"
@@ -868,7 +1166,7 @@ struct Greetings
     names: []string
     position: int = 0
 
-    func read_bytes(mut self: @, max: int) -> io::IoError!?buffer
+    pub func read_bytes(mut self: @, max: int) -> io::IoError!?buffer
         if self.position >= len(self.names) then
             return null
         end
@@ -1169,6 +1467,8 @@ end
 
 **When the handshake happens.** `tls_connect` and `start_tls` return once it's done. On the server, `accept` returns right away, and the handshake runs in the connection's own task on its first read or write, so a slow or hostile client can't hold up the others. A server that writes first (a greeting) waits for the handshake before its bytes go out. Reads and writes on a connection whose handshake failed fail with `io::IoError.HandshakeFailed`. `conn.handshake()` waits for it explicitly and reports why it failed as a `NetError`; with `timeout`, a handshake that takes too long fails with `TimedOut`, and the connection can't be used anymore.
 
+**The end of a connection.** `close()` on a TLS connection sends a closing message first, so the other side can tell a finished connection from a cut one. A connection that stops in the middle of a TLS record fails the read with `UnexpectedEnd`. One that stops between records without that message still counts as the end, since many servers don't send it: someone on the network who cuts the connection there can make `read_all` return a shorter text that looks complete. A protocol that matters should say how long its data is (a length prefix, HTTP's `Content-Length` or chunked bodies) instead of reading until the connection closes.
+
 #### Errors
 
 Opening (`tcp_connect`, `tcp_listen`, `tls_connect`, `tls_listen`, `certificate`) and the handshake calls (`start_tls`, `accept_tls`, `handshake`) fail with `NetError`; using a listener or a connection fails with `io::IoError` (see [std/io](#stdio)), so generic code like `io::copy` has one error type.
@@ -1233,11 +1533,52 @@ end
 - A host written as an IP address is rewritten to its usual form, the address a connection to it reaches: `127.1`, `0177.0.0.1`, `0x7f.0.0.1` and `2130706433` all give `host == "127.0.0.1"`, and `[0:0:0:0:0:0:0:1]` gives `"::1"`. A host that ends in a number but isn't a valid address (`1.2.3.4.5`, `256.0.0.1`, `1.2.3.09`) fails with `Invalid`, and an IPv6 address can only hold an IPv4 part in the `::ffff:` form (`::ffff:127.0.0.1`, which is the IPv4 address `127.0.0.1`). Names stay as written: `host` doesn't tell which address a name (`localhost.`, `internal.example.com`) leads to, so a check on `host` can only block addresses written as addresses.
 - Ports go from `1` to `65535`.
 
+When a URL or a part of one comes from outside the program, these are the checks `std/url` leaves to you:
+
+- `parse` takes any scheme, not only `http` and `https`: `javascript://x/` and `file://localhost/etc/passwd` both parse. Check `scheme` before you follow or fetch a URL you were given.
+- `parse` keeps the path as written, `.` and `..` segments included (`/a/../b`, `/%2e%2e/c`). Only `resolve` removes them. Don't compare a parsed path against an allowed prefix; resolve it first, or use `fs::resolve_under` for files.
+- A path can start with `//` (`http://a.com//evil.com/x` has the path `//evil.com/x`). Sent back as a `Location` or a link, a path like that is read as a different host. Check that a path you echo back starts with a single `/`.
+- `resolve` with a full URL (`ftp://evil.com/x`) or a `//host/path` reference leaves the base's host and scheme. When the reference comes from outside, check `host` and `scheme` on the result.
+- `decode` turns `%00` into a zero byte and `%0d%0a` into a line break, since both are valid UTF-8. Check decoded text before you put it in a header, a file path, a log line or an SQL statement built by hand.
+
 | `url::UrlError` | When |
 | :-------------- | :--- |
 | `Invalid` | Not an absolute URL, an empty or invalid host, a user name and password, or a character that must be encoded |
 | `InvalidPort` | A port that isn't a number from `1` to `65535` |
 | `InvalidEncoding` | `decode` got a `%` without two hex digits after it, or bytes that aren't valid UTF-8 |
+
+## std/uuid
+
+Unique ids in the standard 36-character text form (`"0192f4a3-6c1e-7b52-9d3f-2a8e4c6b1f07"`), random (version 4) or ordered by creation time (version 7). Import with `import "std/uuid"`.
+
+| Function | Returns | Description |
+| :------- | :------ | :---------- |
+| `v4()` | `UuidError!string` | A random id: 122 bits from the system's secure random source. |
+| `v7()` | `UuidError!string` | An id that starts with the current Unix time in milliseconds, followed by 74 secure random bits. |
+| `is_valid(text: string)` | `bool` | Whether `text` is an id in the standard form. |
+| `to_bytes(text: string)` | `UuidError!buffer` | The id's 16 bytes. |
+| `from_bytes(data: buffer)` | `UuidError!string` | The text form of 16 bytes. |
+
+Ids are written in lowercase, as `8-4-4-4-12` hex digits separated by `-`. Ids from `v7` sort in creation order when compared as text or bytes, a millisecond at a time: two ids made in the same millisecond can sort either way. They suit database keys, where new rows land next to each other; they also show when the id was made, so use `v4` when that must stay hidden.
+
+Reading is strict: `is_valid` and `to_bytes` take exactly 36 characters, hex digits in either case with `-` at the four standard places, and nothing around them (no braces, no `urn:uuid:` prefix, no form without hyphens). Any hex digits are accepted, whatever version they claim, so the all-zero and all-`f` ids are valid too.
+
+```nim
+let id = try uuid::v7()
+let key = try uuid::to_bytes(id)
+assert(try uuid::from_bytes(key) == id)
+if !uuid::is_valid(text) then
+    return null
+end
+```
+
+The module declares the error set `UuidError`:
+
+| Variant | When |
+| :------ | :--- |
+| `InvalidUuid` | `to_bytes` with a character out of place: not a hex digit, or no `-` where one belongs |
+| `InvalidLength` | `to_bytes` with text that isn't 36 characters, or `from_bytes` with a buffer that isn't 16 bytes |
+| `EntropyUnavailable` | `v4` or `v7` when the system's secure random source failed or isn't available |
 
 ## std/http
 
@@ -1266,7 +1607,7 @@ end
 | Function | Returns |
 | :------- | :------ |
 | `request(url: string, method: string = "GET", headers: map[string, string] = {}, body: ?Body = null, query: map[string, string] = {}, timeout: ?time::Duration = null, max_redirects: int = 10, max_body: int = 67108864, ca: ?string = null, verify: bool = true)` | `HttpError!Response` |
-| `open(url: string, method: string = "GET", headers: map[string, string] = {}, body: ?Body = null, query: map[string, string] = {}, timeout: ?time::Duration = null, max_redirects: int = 10, ca: ?string = null, verify: bool = true)` | `HttpError!ResponseStream` |
+| `open(url: string, method: string = "GET", headers: map[string, string] = {}, body: ?Body = null, query: map[string, string] = {}, timeout: ?time::Duration = null, max_redirects: int = 10, max_body: int = 67108864, ca: ?string = null, verify: bool = true)` | `HttpError!ResponseStream` |
 
 | Parameter | Description |
 | :-------- | :---------- |
@@ -1277,7 +1618,7 @@ end
 | `query` | Entries to add to the URL's query, encoded with `url::encode`: `query = {"q": "dusky lang"}` on `https://example.com/search?lang=en` asks for `/search?lang=en&q=dusky%20lang`. |
 | `timeout` | The time the whole call may take: looking up the name, connecting, the TLS handshake, sending the request, every redirect, and for `request`, reading the whole body. `null` waits forever; zero or negative expires at once; positive sub-millisecond durations round up to 1 ms. |
 | `max_redirects` | How many redirects to follow (see below). |
-| `max_body` | The largest body `request` reads, in bytes, after decompression (64 MiB by default). A larger one fails with `BodyTooLarge`. |
+| `max_body` | The largest body `request` reads, in bytes, after decompression (64 MiB by default). A larger one fails with `BodyTooLarge`. For `open`, it's the limit of each `ResponseStream` read that doesn't pass its own `max` (see below). `-1` means no limit. |
 | `ca`, `verify` | How `https` servers are checked, as for `net::tls_connect` (see [TLS](#tls)): `ca` trusts only the authorities in that PEM text, `verify = false` skips the check. |
 
 **`Body`** is a union with one variant per kind of body, named like the server's response builders. Where a `Body` is expected, `@(...)` builds one: `body = @(text = json)`.
@@ -1316,14 +1657,14 @@ A status code is never an error: a `404` or a `500` is a normal `Response`. Call
 | `entries()` | `[]Header` | Every header, as `Header(name, value)`, in order. |
 | `set(name: string, value: string)`, `add(name: string, value: string)`, `remove(name: string)` | `void` | Change the headers (see Building responses). |
 
-**`ResponseStream`**, from `http::open`, has `status`, `reason`, `headers` and `url` like a `Response`, and reads its body like a `TcpConn`. Each read takes its own `timeout`, and reading fails with `io::IoError` like any connection, so a `ResponseStream` fits `io::Reader` and works with `io::copy`.
+**`ResponseStream`**, from `http::open`, has `status`, `reason`, `headers` and `url` like a `Response`, and reads its body like a `TcpConn`. Each read takes its own `timeout`, and reading fails with `io::IoError` like any connection, so a `ResponseStream` fits `io::Reader` and works with `io::copy`. A `read_line`, `read_all` or `read_all_bytes` called without `max` stops at the `max_body` given to `open` (64 MiB by default), counted after decompression, so a small compressed body can't fill memory: pass a `max` to that read, or `max_body = -1` to `open`, for a larger one.
 
 | Method | Returns | Description |
 | :----- | :------ | :---------- |
 | `read_bytes(max: int)` | `io::IoError!?buffer` | Up to `max` bytes of the body; `null` once the body is over. Uses the timeout from `set_read_timeout`. |
-| `read_line(max: int = -1, timeout: ?time::Duration = null)` | `io::IoError!?string` | The next line of the body, without its `\n` or `\r\n`; `null` once the body is over. Fails with `LineTooLong` past `max` bytes. |
-| `read_all(max_bytes: int = -1, timeout: ?time::Duration = null)` | `io::IoError!string` | The rest of the body, as text (fails with `TooLarge` past `max_bytes`). |
-| `read_all_bytes(max_bytes: int = -1, timeout: ?time::Duration = null)` | `io::IoError!buffer` | The rest of the body, as bytes (fails with `TooLarge` past `max_bytes`). |
+| `read_line(max: int = -1, timeout: ?time::Duration = null)` | `io::IoError!?string` | The next line of the body, without its `\n` or `\r\n`; `null` once the body is over. Fails with `LineTooLong` past `max` bytes (`-1`: `max_body`). |
+| `read_all(max_bytes: int = -1, timeout: ?time::Duration = null)` | `io::IoError!string` | The rest of the body, as text (fails with `TooLarge` past `max_bytes`; `-1`: `max_body`). |
+| `read_all_bytes(max_bytes: int = -1, timeout: ?time::Duration = null)` | `io::IoError!buffer` | The rest of the body, as bytes (fails with `TooLarge` past `max_bytes`; `-1`: `max_body`). |
 | `set_read_timeout(timeout: ?time::Duration)` | `void` | Sets the default timeout for `read_bytes` (`null`, the default: wait forever). |
 | `close()` | `void` | Done with the response. Reads after it fail with `Closed`. |
 
@@ -1351,7 +1692,8 @@ A body that ends before its announced length, or that breaks the chunked format,
 **Redirects.** A `301`, `302`, `303`, `307` or `308` response with a `Location` header is followed, up to `max_redirects` times; one more fails with `TooManyRedirects`. With `max_redirects = 0`, the redirect itself is returned. A `Location` relative to the current URL works, and a redirect to a URL that isn't `http` or `https` fails with `UnsupportedScheme`.
 
 - A `303`, and a `301` or `302` after any method but `GET` or `HEAD`, is followed with a `GET` without the body (and without `Content-Type`). A `307` or `308` sends the same method and body again.
-- When a redirect goes to another scheme, host or port, `Authorization`, `Cookie` and a given `Host` header are left out, so credentials meant for one server don't reach another.
+- When a redirect goes to another scheme, host or port, `Authorization`, `Proxy-Authorization`, `Cookie` and a given `Host` header are left out, so credentials meant for one server don't reach another.
+- Every other header goes along, your own credential headers included (`X-Api-Key`, `X-Auth-Token`...), and a `307` or `308` sends the body to the new server as well. A server can redirect to another host (a CDN, a storage service) or, from `https`, to plain `http`, where headers and body travel unencrypted. When a request carries secrets in custom headers or in its body, send the credentials in `Authorization` instead, or pass `max_redirects = 0` and check the `Location` header yourself before following it.
 - `response.url` is where the final response came from.
 
 **Connections.** After a response, its connection is kept open for the next request to the same scheme, host and port (and, for `https`, the same `ca` and `verify`), which skips connecting and the TLS handshake. Up to 8 idle connections are kept per server. An idle connection closes after 30 seconds, or as soon as the server closes it, and never keeps the program running. A `ResponseStream` gives its connection back on `close()` when the whole response has arrived; otherwise, the connection is closed. A `ResponseStream` dropped without `close()` has its connection closed after a garbage collection finds it. If a kept connection turns out to be closed when it's reused, before any answer arrives, a `GET`, `HEAD`, `PUT`, `DELETE` or `OPTIONS` request is sent again on a new connection; a `POST` or `PATCH` fails with `ConnectionReset` instead, since the server may already have acted on it.
@@ -1426,7 +1768,7 @@ end
 
 | Function | Returns | Description |
 | :------- | :------ | :---------- |
-| `listen(host: string, port: int, cert: ?net::Certificate = null, max_body: int = 1048576, head_timeout: ?time::Duration = time::seconds(10), body_timeout: ?time::Duration = time::seconds(30), idle_timeout: ?time::Duration = time::seconds(30), backlog: int = 1024, max_connections: int = -1, write_timeout: ?time::Duration = time::seconds(30), compress: bool = true, compression_level: int = 6, stop_on_signal: bool = true, shutdown_timeout: ?time::Duration = time::seconds(10), reuse_port: bool = false)` | `HttpError!Server` | Listens on `host` and `port` like `net::tcp_listen` (port `0` picks a free one; `reuse_port = true` allows several processes to share the port on Linux and FreeBSD). With a `net::Certificate` as `cert`, it serves `https`. With `max_connections` above 0, at most that many connections are open at once: the server stops accepting at the limit, so new clients wait in the system's queue (`backlog`) until a connection closes. `compress` and `compression_level` control response compression (see below); a level outside `0..9` is a runtime error. `stop_on_signal` and `shutdown_timeout` control how the server stops (see Stopping). |
+| `listen(host: string, port: int, cert: ?net::Certificate = null, max_body: int = 1048576, head_timeout: ?time::Duration = time::seconds(10), body_timeout: ?time::Duration = time::seconds(30), idle_timeout: ?time::Duration = time::seconds(30), backlog: int = 1024, max_connections: int = -1, write_timeout: ?time::Duration = time::seconds(30), compress: bool = true, compression_level: int = 6, stop_on_signal: bool = true, shutdown_timeout: ?time::Duration = time::seconds(10), reuse_port: bool = false)` | `HttpError!Server` | Listens on `host` and `port` like `net::tcp_listen` (port `0` picks a free one; `reuse_port = true` allows several processes to share the port on Linux and FreeBSD). With a `net::Certificate` as `cert`, it serves `https`. With `max_connections` above 0, at most that many connections are open at once: the server stops accepting at the limit, so new clients wait in the system's queue (`backlog`) until a connection closes. There's no limit by default: a connection that hasn't sent anything costs a few KiB, `https` included (a TLS connection allocates its handshake buffers, about 40 KiB, only once the client's first handshake message has fully arrived), and a connection whose request head doesn't arrive within `head_timeout` is closed. Set a limit when the memory or file descriptors of many open connections matter more than turning clients away. `compress` and `compression_level` control response compression (see below); a level outside `0..9` is a runtime error. `stop_on_signal` and `shutdown_timeout` control how the server stops (see Stopping). |
 
 **`Server`**
 
@@ -1472,10 +1814,12 @@ Here Ctrl+C lets the requests in flight finish, then `log.close()` writes what's
 | `query_param(name: string)` | `?string` | The first value of a query parameter, decoded, with `+` read as a space. |
 | `text(timeout: ?time::Duration = null)` | `HttpError!string` | The body as text (`InvalidUtf8` when it isn't valid UTF-8). With `null`, the whole body must arrive within the server's `body_timeout` (`TimedOut` otherwise). |
 | `bytes(timeout: ?time::Duration = null)` | `HttpError!buffer` | The body as bytes, with the same timeout. |
-| `read_bytes(max: int)` | `io::IoError!?buffer` | The next piece of the body, up to `max` bytes; `null` at its end. For bodies too big to hold at once: it isn't limited by `max_body`. Each read waits at most the timeout from `set_read_timeout`. |
+| `read_bytes(max: int)` | `io::IoError!?buffer` | The next piece of the body, up to `max` bytes; `null` at its end. Rejects a declared `Content-Length` above `max_body`; chunked bodies aren't limited by `max_body`. Each read waits at most the timeout from `set_read_timeout`. |
 | `set_read_timeout(timeout: ?time::Duration)` | `void` | Sets the timeout that `read_bytes`, `text` and `bytes` use for this request (the server's `body_timeout` until then; `null`: wait forever). |
 
 The body is read only when the handler asks for it. `text` and `bytes` fail with `BodyTooLarge` past `max_body` bytes, and with `InvalidRequest` when the client sends a broken body.
+
+**Testing handlers.** `http::test_request(target, method = "GET", headers = {}, body = null, max_body = 1048576, remote_address = net::Address(host = "127.0.0.1", port = 0))` builds an in-memory `Request` so a handler can be called directly in tests without opening a socket. `target` splits `path` and `query` (percent-decoding `path`), and `body` accepts `http::Body(text = ...)` or `http::Body(bytes = ...)`, readable through `text()`, `bytes()` and `read_bytes(max)`.
 
 **Building responses.** A handler returns a `Response`, the same type `http::request` returns, usually made with one of these:
 
@@ -1495,7 +1839,7 @@ The body is read only when the handler asks for it. `text` and `bytes` fail with
 ```nim
 "/logo" then return try http::file("assets/logo.svg", http::ContentType.SVG) end
 else then
-    let relative = string::slice(req.path, 1, string::len(req.path)) catch ""
+    let relative = str::slice(req.path, 1, str::len(req.path)) catch ""
     let file = fs::resolve_under("public", relative) catch e then
         return http::status(404)
     end
@@ -1672,7 +2016,7 @@ let row = try serialization::decode[User, RowReader, Db](reader)
 let plain = try json::encode(user)
 ```
 
-- `schema Name(case = "...") ... end` declares a schema at the top of a file. `case` is `"snake"` (`user_id`), `"camel"` (`userId`), `"kebab"` (`user-id`), `"pascal"` (`UserId`) or `"exact"`, the default. An empty schema is `schema Db end`.
+- `schema Name(case = "...", omit_null = true) ... end` declares a schema at the top of a file. `case` is `"snake"` (`user_id`), `"camel"` (`userId`), `"kebab"` (`user-id`), `"pascal"` (`UserId`) or `"exact"`, the default. `omit_null = true` leaves out every nullable field that is `null` when writing, as if each one had the `omit_null` rule (default `false`). An empty schema is `schema Db end`.
 - Inside a struct, enum or union, `schema Name ... end` (after the fields or variants, before the methods) sets that type's names for that schema.
 - Inside a schema, a `struct`, `enum` or `union` block does the same for a type declared elsewhere, such as in another module. The keyword must match the type. A generic type is written without its slots, and the rules apply to every version of it.
 - A member can have rules in only one place for a given schema. Schemas reach public fields only.
@@ -1712,7 +2056,7 @@ struct Job
 end
 ```
 
-Proxies are how a type with private fields, such as `time::Timestamp`, gets written. Both functions must be named functions, not lambdas or generic functions. A whole-type proxy can't return its own type, since it would apply again. Proxies can chain (a `Stamp` written as a `time::Timestamp`, itself written as text), but not through a nullable: a `via` whose other type is nullable and has its own `via` is `InvalidSchema`.
+Proxies are how a type with private fields, such as `time::Timestamp` or a generic container like `Set[T]`, gets written. Both functions must be named functions (concrete or generic, not lambdas); for a generic function, its type slots are worked out from the target type and the other type. A whole-type proxy can't return its own type, since it would apply again. Proxies can chain (a `Stamp` written as a `time::Timestamp`, itself written as text), but not through a nullable: a `via` whose other type is nullable and has its own `via` is `InvalidSchema`.
 
 #### Writing a format
 
@@ -1739,46 +2083,46 @@ A format is a struct whose methods match traits in `std/serialization`. A type o
 | `UnionReader` | `begin_union(variants: int) -> int`, `end_union()` |
 | `DocumentReader` | `end_document()`, for `decode_document` |
 
-Every method takes `mut self: @` and returns `SerializationError!` its result. `byte` values go through `read_int` / `write_int` and are checked against `0..255` (`OutOfRange`).
+Every method is `pub` (the derived code calling it lives in `std/serialization`), takes `mut self: @` and returns `SerializationError!` its result. `byte` values go through `read_int` / `write_int` and are checked against `0..255` (`OutOfRange`).
 
-`fields` and `variants` are plan ids. Read names with `field_count(fields: int) -> int`, `field_name(fields: int, index: int) -> string`, `variant_count(variants: int) -> int` and `variant_name(variants: int, index: int) -> string`, and match input with `find_field(fields: int, name: string) -> int` and `find_variant(variants: int, name: string) -> int`, which accept every outside name, aliases included, and return an index or `-1`. `find_field_in(fields: int, text: string, start: int, stop: int) -> int` and `find_variant_in` (same arguments) match a slice of the input without copying it. `next_field` returns the index of the next known field, or `-1` when the struct ends; unknown names are the format's choice to skip or reject. A format reading rows can match column names once per result and then answer `next_field` by position.
+`fields` and `variants` are plan ids. Read names with `field_count(fields: int) -> int`, `field_name(fields: int, index: int) -> string`, `variant_count(variants: int) -> int`, `variant_name(variants: int, index: int) -> string` and `variant_has_payload(variants: int, index: int) -> bool`, and match input with `find_field(fields: int, name: string) -> int` and `find_variant(variants: int, name: string) -> int`, which accept every outside name, aliases included, and return an index or `-1`. For a payload-less union variant, derived codecs call `begin_union` and `end_union` with no payload read or write in between. `find_field_in(fields: int, text: string, start: int, stop: int) -> int` and `find_variant_in` (same arguments) match a slice of the input without copying it. `next_field` returns the index of the next known field, or `-1` when the struct ends; unknown names are the format's choice to skip or reject. A format reading rows can match column names once per result and then answer `next_field` by position.
 
 ```nim
 import "std/serialization"
 import "std/array"
-import "std/string"
+import "std/str"
 import "std/url"
 
 struct QueryWriter
     parts: []string = []
 
-    func write_int(mut self: @, value: int) -> serialization::SerializationError!void
+    pub func write_int(mut self: @, value: int) -> serialization::SerializationError!void
         array::append(self.parts, "${value}")
     end
 
-    func write_float(mut self: @, value: float) -> serialization::SerializationError!void
+    pub func write_float(mut self: @, value: float) -> serialization::SerializationError!void
         array::append(self.parts, "${value}")
     end
 
-    func write_bool(mut self: @, value: bool) -> serialization::SerializationError!void
+    pub func write_bool(mut self: @, value: bool) -> serialization::SerializationError!void
         array::append(self.parts, if value then "1" else "0" end)
     end
 
-    func write_string(mut self: @, value: string) -> serialization::SerializationError!void
+    pub func write_string(mut self: @, value: string) -> serialization::SerializationError!void
         array::append(self.parts, url::encode(value))
     end
 
-    func begin_struct(mut self: @, fields: int, count: int) -> serialization::SerializationError!void
+    pub func begin_struct(mut self: @, fields: int, count: int) -> serialization::SerializationError!void
     end
 
-    func field(mut self: @, fields: int, index: int) -> serialization::SerializationError!void
+    pub func field(mut self: @, fields: int, index: int) -> serialization::SerializationError!void
         if index > 0 then
             array::append(self.parts, "&")
         end
         array::append(self.parts, "${serialization::field_name(fields, index)}=")
     end
 
-    func end_struct(mut self: @) -> serialization::SerializationError!void
+    pub func end_struct(mut self: @) -> serialization::SerializationError!void
     end
 end
 
@@ -1790,7 +2134,7 @@ end
 func main() -> !void
     let mut writer = QueryWriter()
     try serialization::encode(Search(term = "dusky lang"), writer)
-    assert(string::join(writer.parts) == "term=dusky%20lang&page=1")
+    assert(str::join(writer.parts) == "term=dusky%20lang&page=1")
 end
 ```
 
@@ -1829,9 +2173,9 @@ Supported types, at the root and inside other values, are the ones `std/serializ
 | `map[string, T]` | Object |
 | Struct | Object with the field names (or the schema's names) |
 | Enum | Variant name as a string |
-| Union | Object with exactly one variant-named member and its payload |
+| Union | Object with one variant-named member and its payload, or the variant name as a string when payload-less |
 
-Concrete generic and recursive types work. A union built as `Response(success = value)` uses `{"success": ...}`. Static fields and methods do not participate.
+Concrete generic and recursive types work. A union built as `Response(success = value)` uses `{"success": ...}`, and a payload-less variant like `Token(eof)` uses `"eof"`. Static fields and methods do not participate.
 
 **Fields and numbers.** Missing fields and defaults follow `std/serialization`: an absent field uses its declared default or fails with `MissingField`, and defaults that call functions run only after the whole document passed. Explicit JSON null is accepted only for nullable fields, regardless of defaults.
 
@@ -1839,7 +2183,7 @@ Unknown fields are ignored by default, but their values must still be valid JSON
 
 `int` and `byte` accept integer-form tokens only: `42` works, while `42.0`, `42e0` and `"42"` fail with `TypeMismatch`. Integers preserve their full range; `byte` is checked against `0..255`. Floats accept integer, decimal and exponent forms and round to their representable precision; overflow fails, and sufficiently small values can underflow to signed zero. Encoding NaN or infinity fails with `NonFiniteNumber`.
 
-Encoding includes null fields (unless the schema says `omit_null`) and fields equal to their defaults. Struct fields appear in declaration order, and map entries in insertion order. Shared objects are written independently wherever they occur; cycles fail with `CycleDetected`. Decoding does not restore sharing between separate JSON objects.
+Encoding includes null fields (unless the schema says `omit_null`, for the field or the whole schema) and fields equal to their defaults. Struct fields appear in declaration order, and map entries in insertion order. Shared objects are written independently wherever they occur; cycles fail with `CycleDetected`. Decoding does not restore sharing between separate JSON objects.
 
 **Schemas and proxies.** `json::encode[User, Api](user)` and `json::decode[User, Api](text)` use a schema's names. A fast built-in engine handles every type, proxies included: it reads or writes the other type, and only the `to` and `from` functions themselves run as Dusky code. A `from` that fails makes decoding fail with `InvalidValue`, and a `json::Diagnostic` then points at that value (its path and position). Encoding fails with `InvalidValue` if a `to` function mutates the value being encoded.
 
@@ -1995,26 +2339,25 @@ end
 
 ## Shared error sets
 
-Functions that can fail return an error union, handled with `try` or `catch` like any failing call. Error sets from the standard library are written with their module (`string::StringError.OutOfRange`) unless they're imported by name. Each module's section lists its own error set; these are the small ones shared by the collection modules:
+Functions that can fail return an error union, handled with `try` or `catch` like any failing call. Error sets from the standard library are written with their module (`str::StringError.OutOfRange`) unless they're imported by name. Each module's section lists its own error set; these are the small ones shared by the collection modules:
 
 | Error | When |
 | :---- | :--- |
 | `ArrayError.Empty` | `pop` on an empty array. |
 | `ArrayError.OutOfRange` | `insert`, `remove` or `slice` outside the array. |
-| `StringError.OutOfRange` | `string::slice` with a negative bound, `start > stop`, `stop > string::len(text)`, or a bound inside a multi-byte character. |
-| `StringError.NegativeCount` | `string::repeat` with a negative `count`. |
-| `StringError.InvalidUtf8` | `string::from_bytes` with bytes that aren't valid UTF-8, or `string::from_codepoint` with a value outside `0`..`0x10FFFF` or in the surrogate range `0xD800`..`0xDFFF`. |
+| `StringError.OutOfRange` | `str::slice` with a negative bound, `start > stop`, `stop > str::len(text)`, or a bound inside a multi-byte character. |
+| `StringError.NegativeCount` | `str::repeat` with a negative `count`. |
+| `StringError.InvalidUtf8` | `str::from_bytes` with bytes that aren't valid UTF-8, or `str::from_codepoint` with a value outside `0`..`0x10FFFF` or in the surrogate range `0xD800`..`0xDFFF`. |
 | `BufferError.NegativeSize` | `buffer::new` with a negative size. |
 | `BufferError.OutOfRange` | `buffer::put`, `buffer::put_bytes` or `buffer::slice` with bounds outside the buffer (or `start > stop`). |
 
 ## Known limitations
 
-These are known gaps in v0.17. Most are planned in the [roadmap](roadmap.md).
+These are known gaps in v0.18. Most are planned in the [roadmap](roadmap.md).
 
-- **Strings**: Positions are byte offsets; only `string::char_count` and `string::char_at` count characters (`char_at` scans from the start), and case changes cover ASCII and Latin-1 letters only. There's no case-insensitive comparison: compare `string::lower(a) == string::lower(b)`.
-- **Building strings in a loop**: `s = string::concat(s, x)` copies the whole string every time. To build a long string, collect the pieces in an array and call `string::join` once.
-- **Array search**: `index_of` and `contains` don't take arrays of enums, structs, unions, arrays or buffers yet.
+- **Strings**: Positions are byte offsets; only `str::char_count` and `str::char_at` count characters (`char_at` scans from the start), and case changes cover ASCII and Latin-1 letters only. There's no case-insensitive comparison: compare `str::lower(a) == str::lower(b)`.
+- **Building strings in a loop**: `s = str::concat(s, x)` copies the whole string every time. To build a long string, collect the pieces in an array and call `str::join` once.
 - **Network**: TCP and TLS only: no UDP, no half-closing a connection and no socket options other than `reuse_port` on listeners. Only one task at a time can wait in `accept` on a listener. TLS has no client certificates, no choosing a server certificate by host name, and no revocation checks.
 - **HTTP**: HTTP/1.1 only: no HTTP/2 and no WebSocket. The client uses only `http://` and `https://` proxies (no SOCKS, and `HTTP_PROXY` and similar variables aren't read on their own), doesn't store cookies between requests, has no client certificates, and decompresses only gzip and deflate (not `br` or `zstd`). The server has no router (handlers match `req.path` themselves) and compresses only with gzip.
-- **Serialization**: map keys must be strings, and schemas have no flattening of nested structs and no unions written without their variant name. `via` takes named, non-generic functions. Values written through `std/serialization` are read field by field into the type, never into a general tree of values.
+- **Serialization**: map keys must be strings, and schemas have no flattening of nested structs and no unions written without their variant name. Values written through `std/serialization` are read field by field into the type, never into a general tree of values.
 - **SQLite**: `buffer` parameters and `BLOB` columns are not supported yet, and queries load their rows (up to `max_bytes`) rather than streaming a cursor.

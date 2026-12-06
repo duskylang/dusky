@@ -1,0 +1,9 @@
+import "std/enum"
+
+error ParseError
+    Empty
+end
+
+func main() -> void
+    let number = enum::to_int(ParseError.Empty)
+end

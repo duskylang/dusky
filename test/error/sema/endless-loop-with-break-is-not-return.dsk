@@ -1,0 +1,11 @@
+func missing_return(n: int) -> int
+    for true do
+        if n > 3 then
+            break
+        end
+        return n
+    end
+end
+
+func main() -> void
+end

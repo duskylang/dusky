@@ -163,18 +163,22 @@ pub fn streamStartTunneledTls(vm: *VM, args: []v.Value) anyerror!NativeResult {
 }
 
 fn startClientTls(vm: *VM, stream: *Stream, args: []v.Value, is_tunneled: bool) anyerror!NativeResult {
+    const host = bytesArg(args, 1);
+    if (host.len == 0) {
+        return fail(NetError.HandshakeFailed);
+    }
     const should_verify = args[3].bool;
     const ca = native.optionalBytesArg(args, 2);
     const current = vm.running_task.?;
     const timeout_ms = timeoutArg(args[4].int64);
     const uses_system_roots = should_verify and ca == null;
     if (uses_system_roots) {
-        return startWithSystemRoots(vm, stream, current, args[0].int64, bytesArg(args, 1), timeout_ms, is_tunneled);
+        return startWithSystemRoots(vm, stream, current, args[0].int64, host, timeout_ms, is_tunneled);
     }
     const config = tls_layer.newClientConfig(should_verify, ca) catch |failure| {
         return fail(if (failure == error.InvalidCertificate) NetError.InvalidCertificate else NetError.Other);
     };
-    const wait = stream.startClientTls(current, config, true, bytesArg(args, 1), timeout_ms, is_tunneled) catch return fail(NetError.Other);
+    const wait = stream.startClientTls(current, config, true, host, timeout_ms, is_tunneled) catch return fail(NetError.Other);
     return handshakeResult(current, wait);
 }
 

@@ -1,4 +1,4 @@
-import "std/string"
+import "std/str"
 import "std/array": len, append
 import "std/math": sqrt as square_root,
     PI,

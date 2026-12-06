@@ -1,5 +1,5 @@
 import "std/sqlite"
-import "std/string"
+import "std/str"
 import "std/task"
 import "std/time"
 
@@ -20,7 +20,7 @@ func main() -> !void
         has_timed_out = true
     end
     assert(has_timed_out)
-    assert(string::len(diagnostic.message) > 0)
+    assert(str::len(diagnostic.message) > 0)
     assert((try db.query_one[int]("select 42")) == 42)
 
     has_timed_out = false
@@ -52,7 +52,7 @@ func main() -> !void
     end)
     await(queued_reader)
     assert(queued_timed_out)
-    assert(string::contains(queued_diagnostic.message, "timed out"))
+    assert(str::contains(queued_diagnostic.message, "timed out"))
     assert((try db.query_one[int]("select value from items where id = 1")) == 20)
 
     has_timed_out = false

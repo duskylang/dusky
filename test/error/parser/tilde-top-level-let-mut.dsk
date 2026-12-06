@@ -1,0 +1,4 @@
+let mut ~count = 0
+
+func main() -> void
+end

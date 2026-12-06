@@ -1,8 +1,8 @@
-enum ~Mode
+enum Mode
     Fast
 end
 
-func mode() -> ?Mode
+pub func mode() -> ?Mode
     return null
 end
 

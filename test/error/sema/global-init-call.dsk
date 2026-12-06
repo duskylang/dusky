@@ -1,0 +1,8 @@
+func compute() -> int
+    return 1
+end
+
+let mut x = compute()
+
+func main() -> void
+end

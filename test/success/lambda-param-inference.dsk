@@ -1,5 +1,5 @@
 import "std/array": len, append
-import "std/string"
+import "std/str"
 
 struct Button
     on_click: func(int) -> string
@@ -36,7 +36,7 @@ func apply(f: func(int, int) -> int) -> int
 end
 
 func pick() -> func(string) -> int
-    return func(s) -> return string::len(s)
+    return func(s) -> return str::len(s)
 end
 
 struct Handler[T]
@@ -65,14 +65,14 @@ func main() -> void
 
     let labels = map_to([1, 2, 3], func(x) -> return "<$x>")
     assert(labels[2] == "<3>")
-    let sizes = map_to(["a", "bb"], func(s) -> return string::len(s))
+    let sizes = map_to(["a", "bb"], func(s) -> return str::len(s))
     assert(sizes[1] == 2)
 
     assert(fold([1, 2, 3], 0, func(acc, x) -> return acc + x) == 6)
     assert(fold(["x", "y"], "", func(acc, s) -> return "$acc$s") == "xy")
 
     let lengths = map_to(["one", "three"], func(s) -> int
-        return string::len(s)
+        return str::len(s)
     end)
     assert(lengths[1] == 5)
 

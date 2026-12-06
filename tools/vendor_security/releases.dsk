@@ -1,0 +1,139 @@
+import "std/array"
+import "std/json"
+import "std/map"
+import "std/str"
+import "@/model": AuditError, Library, Finding, Evidence, is_version,
+    is_earlier_version
+import "@/client": GITHUB, request, github_pages, contains_fix, report
+import "@/osv": osv_evidence
+import "@/nvd": nvd_evidence
+
+pub func scan(mut library: Library) -> !void
+    let evidence = try advisory_evidence(library, library.version)
+
+    if map::len(evidence) == 0 then
+        return
+    end
+
+    let mut releases: []string = []
+
+    for (try github_pages[Tag]("${GITHUB}${library.repo}/tags", "")): tag do
+        if str::starts_with(tag.name, library.prefix) then
+            let version = try str::slice(tag.name, str::len(library.prefix), str::len(tag.name))
+
+            if is_version(version) then
+                array::append(releases, version)
+            end
+        end
+    end
+
+    try select_fixes(library, evidence, releases)
+end
+
+struct Tag
+    name: string
+end
+
+pub func select_fixes(mut library: Library, evidence: map[string, Evidence], mut releases: []string) -> !void
+    array::sort_by(releases, is_earlier_version)
+
+    for evidence: hints, cve do
+        let mut finding = Finding(summary = hints.summary)
+        let mut newer_releases = 0
+        let mut affected_releases: []string = []
+
+        for releases: release do
+            if !is_earlier_version(library.version, release) then
+                continue
+            end
+
+            newer_releases = newer_releases + 1
+            if !(try has_fix_evidence(library, release, hints)) then
+                continue
+            end
+
+            let affected = try advisory_evidence(library, release)
+
+            if !map::has(affected, cve) then
+                finding.fixed = release
+                break
+            end
+
+            array::append(affected_releases, release)
+        end
+
+        finding.verification = fix_verification(hints, newer_releases, affected_releases, finding.fixed)
+        library.affected[cve] = finding
+
+        if finding.fixed == "" then
+            try report("$cve is reported to affect ${library.repo} ${library.version}. No fixed release verified. ${finding.verification}")
+        end
+    end
+end
+
+func has_fix_evidence(library: Library, release: string, hints: Evidence) -> !bool
+    if array::contains(hints.releases, release) then
+        return true
+    end
+
+    for hints.commits: commit do
+        if try contains_fix(library, release, commit) then
+            return true
+        end
+    end
+
+    return false
+end
+
+func fix_verification(hints: Evidence, newer_releases: int, affected_releases: []string, fixed: string) -> string
+    let releases = if array::len(hints.releases) == 0 then "none" else str::join(hints.releases, ", ") end
+    let commits = if array::len(hints.commits) == 0 then "none" else str::join(hints.commits, ", ") end
+    let evidence = "NVD fixed-version hints: $releases. OSV fix commits: $commits. Checked $newer_releases newer upstream tags."
+
+    if fixed != "" then
+        return "$evidence Verified release: $fixed."
+    end
+
+    if newer_releases == 0 then
+        return "$evidence No newer version tags were found."
+    end
+
+    if array::len(affected_releases) > 0 then
+        return "$evidence Advisory sources still report the CVE for candidate releases: ${str::join(affected_releases, ", ")}."
+    end
+
+    let has_no_fix_evidence = array::len(hints.releases) == 0 and array::len(hints.commits) == 0
+
+    if has_no_fix_evidence then
+        return "$evidence Advisory sources provide no fixed-version or fix-commit evidence."
+    end
+
+    return "$evidence No newer tag matched a fixed-version hint or contained a fix commit."
+end
+
+func advisory_evidence(mut library: Library, version: string) -> !map[string, Evidence]
+    if library.evidence_cache[version]: cached then
+        return cached
+    end
+
+    let tag = "${library.prefix}$version"
+    let reference = try json::decode[Reference](try request("${GITHUB}${library.repo}/git/ref/tags/$tag"))
+
+    if reference.ref != "refs/tags/$tag" then
+        return AuditError.InvalidResponse
+    end
+
+    let mut evidence: map[string, Evidence] = {}
+    try osv_evidence(library, tag, evidence)
+
+    for library.products: product do
+        try nvd_evidence(product, version, evidence)
+    end
+
+    library.evidence_cache[version] = evidence
+    return evidence
+end
+
+struct Reference
+    ref: string
+end

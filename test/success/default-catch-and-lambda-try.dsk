@@ -1,17 +1,17 @@
-import "std/string"
+import "std/str"
 
 struct Parser
-    fallback: int = string::to_int("bad") catch 42
+    fallback: int = str::to_int("bad") catch 42
     run: func(string) -> ConversionError!int = func(s: string) -> ConversionError!int
-        return try string::to_int(s)
+        return try str::to_int(s)
     end
-    run_inferred = func(s: string) -> return try string::to_int(s)
+    run_inferred = func(s: string) -> return try str::to_int(s)
 end
 
 func read_value(
-    x: int = string::to_int("bad") catch 7,
+    x: int = str::to_int("bad") catch 7,
     parse: func(string) -> ConversionError!int = func(s: string) -> ConversionError!int
-        return try string::to_int(s)
+        return try str::to_int(s)
     end
 ) -> !int
     return x + try parse("3")

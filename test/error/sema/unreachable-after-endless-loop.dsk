@@ -1,0 +1,9 @@
+func wait() -> int
+    for true do
+        return 1
+    end
+    return 0
+end
+
+func main() -> void
+end

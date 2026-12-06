@@ -11,7 +11,10 @@ pub const Program = struct {
     struct_descriptors: []const StructDescriptor,
     union_descriptors: []const UnionDescriptor,
     error_names: []const []const u8,
+    format_types: []const FormatType = &.{},
     serialization_plans: []const serialization_plan.Plan = &.{},
+    global_count: usize = 0,
+    global_heap_bitmap: []const u64 = &.{},
 };
 
 pub const StringPool = struct {
@@ -62,6 +65,50 @@ pub const StructDescriptor = struct {
     heap_bitmap: u256,
 };
 
+pub const FormatType = union(enum) {
+    value: v.ValueType,
+    void_value,
+    enumeration: []const EnumName,
+    error_value,
+    opaque_type: []const u8,
+    array: u16,
+    map: MapFormat,
+    nullable: u16,
+    structure: StructFormat,
+    tagged_union: UnionFormat,
+};
+
+pub const EnumName = struct {
+    value: i64,
+    name: []const u8,
+};
+
+pub const MapFormat = struct {
+    key: u16,
+    value: u16,
+};
+
+pub const StructFormat = struct {
+    name: []const u8,
+    fields: []const FieldFormat,
+};
+
+pub const FieldFormat = struct {
+    name: []const u8,
+    slot: u8,
+    format: u16,
+};
+
+pub const UnionFormat = struct {
+    name: []const u8,
+    variants: []const VariantFormat,
+};
+
+pub const VariantFormat = struct {
+    name: []const u8,
+    payload: ?u16,
+};
+
 pub const HeapMap = struct {
     pc: u16,
     bitmap: u256,
@@ -100,7 +147,7 @@ pub const Chunk = struct {
     constants: []v.Value,
     shadow_types: []v.ValueType,
     heap_maps: []const HeapMap,
-    build_recipes: []const []const v.ValueType,
+    build_recipes: []const []const u16,
     jump_tables: []const JumpTable = &.{},
     capture_kinds: []const v.ValueType = &.{},
 
@@ -121,6 +168,8 @@ pub const Chunk = struct {
                 .function => std.debug.print("<func>", .{}),
                 .cell => std.debug.print("<cell>", .{}),
                 .task => std.debug.print("<task>", .{}),
+                .map => std.debug.print("<map>", .{}),
+                .resource => std.debug.print("<resource>", .{}),
                 .string, .buffer => @panic("disassemble: strings and buffers don't live in the constant pool"),
             }
             std.debug.print("\n", .{});
@@ -141,6 +190,8 @@ pub const Chunk = struct {
             .LOAD_CONST => std.debug.print("R[{d}] C[{d}]", .{ inst.a, inst.bEx() }),
             .LOAD_STRING => std.debug.print("R[{d}] STR[{d}]", .{ inst.a, inst.bEx() }),
             .LOAD => std.debug.print("R[{d}] R[{d}]", .{ inst.a, inst.b }),
+            .LOAD_GLOBAL => std.debug.print("R[{d}] G[{d}]", .{ inst.a, inst.bEx() }),
+            .STORE_GLOBAL => std.debug.print("G[{d}] R[{d}]", .{ inst.bEx(), inst.a }),
             .I_ADD,
             .I_SUB,
             .I_MULT,
@@ -203,7 +254,8 @@ pub const Chunk = struct {
             .ARRAY_INIT => std.debug.print("R[{d}] T[{d}] C[{d}]", .{ inst.a, inst.b, inst.c }),
             .MAP_INIT => std.debug.print("R[{d}] T[{d}] T[{d}]", .{ inst.a, inst.b, inst.c }),
             .STR_BUILD => std.debug.print("R[{d}] RECIPE[{d}]", .{ inst.a, inst.bEx() }),
-            .TO_STRING, .TASK_SPAWN => std.debug.print("R[{d}] R[{d}] T[{d}]", .{ inst.a, inst.b, inst.c }),
+            .TO_STRING => std.debug.print("R[{d}] FORMAT[{d}]", .{ inst.a, inst.bEx() }),
+            .TASK_SPAWN => std.debug.print("R[{d}] R[{d}] T[{d}]", .{ inst.a, inst.b, inst.c }),
             .STRUCT_INIT => std.debug.print("R[{d}] N[{d}]", .{ inst.a, inst.b }),
             .STRUCT_STORE => std.debug.print("R[{d}] F[{d}] R[{d}]", .{ inst.a, inst.b, inst.c }),
             .STRUCT_LOAD => std.debug.print("R[{d}] R[{d}] F[{d}]", .{ inst.a, inst.b, inst.c }),
@@ -252,6 +304,8 @@ pub const OpCode = enum(u8) {
 
     LOAD_CONST,
     LOAD,
+    LOAD_GLOBAL,
+    STORE_GLOBAL,
 
     LOAD_STRING,
     STR_BUILD,

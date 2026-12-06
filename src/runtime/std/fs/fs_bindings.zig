@@ -2,6 +2,7 @@ const std = @import("std");
 const v = @import("../../value.zig");
 const io = @import("../io/io_bindings.zig");
 const Stream = @import("../io/stream.zig").Stream;
+const stream_file = @import("../io/stream_file.zig");
 const VM = @import("../../vm.zig").VM;
 const native = @import("../../native.zig");
 const FsJob = @import("fs_job.zig").FsJob;
@@ -65,9 +66,13 @@ pub fn openDescriptor(vm: *VM, args: []v.Value) anyerror!NativeResult {
 }
 
 pub fn fileStream(vm: *VM, args: []v.Value) anyerror!NativeResult {
+    const file: c_int = @intCast(args[0].int64);
     const mode: FsJob.OpenMode = @enumFromInt(args[2].int64);
     const loop = try vm.event_loop.ensureLoopStarted();
-    const stream = try Stream.open(vm.event_loop.allocator, &vm.event_loop, &vm.scheduler, loop, @intCast(args[0].int64));
+    const stream = Stream.openFile(vm.event_loop.allocator, &vm.event_loop, &vm.scheduler, loop, file) catch |failure| {
+        stream_file.closeFileNow(vm.event_loop.allocator, loop, file);
+        return failure;
+    };
     errdefer stream.close();
     stream.owns_file = true;
     stream.can_write_file = mode != .read;

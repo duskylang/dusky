@@ -1,5 +1,5 @@
 import "std/json"
-import "std/string"
+import "std/str"
 import "std/array"
 import "std/task"
 import "std/time"
@@ -22,7 +22,7 @@ end
 
 func worker() -> !void
     let row = "{\"label\":\"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789\"}"
-    let repeated = try string::repeat("$row,", 5999)
+    let repeated = try str::repeat("$row,", 5999)
     let source = "[$repeated$row]"
     let mut batch = try json::decode[Batch]("{\"entries\":$source}")
     assert(batch.stamp == 11)
@@ -36,7 +36,7 @@ func worker() -> !void
     let decoded = try json::decode[[]Entry](text)
     assert(decoded[0].items[0] == 99)
     assert(decoded[5999].items[0] == 1)
-    let bad_repeated = try string::repeat("$row,", 6000)
+    let bad_repeated = try str::repeat("$row,", 6000)
     let bad = "[${bad_repeated}null]"
     let mut diagnostic = json::Diagnostic()
     for 0..3: _ do

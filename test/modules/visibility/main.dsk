@@ -1,4 +1,9 @@
+import "std/json"
 import "@/counter"
+
+struct Point
+    x_value: int
+end
 
 func helper() -> int
     return 1
@@ -8,7 +13,7 @@ func unchecked_pop() -> int
     return 2
 end
 
-func main() -> void
+func main() -> !void
     let mut c = counter::Counter()
     c.increment()
     c.increment()
@@ -21,4 +26,7 @@ func main() -> void
     assert(counter::secret_key(s) == 7)
     let d: counter::Counter = @(count = 5)
     assert(d.count == 5)
+    assert(counter::LIMIT == 10)
+    assert(counter::Counter.start == 0)
+    assert((try json::encode[Point, counter::Api](Point(x_value = 1))) == "{\"x_value\":1}")
 end

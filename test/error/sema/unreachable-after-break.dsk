@@ -1,0 +1,7 @@
+func main() -> void
+    let mut i = 0
+    for i < 10 do
+        break
+        i = i + 1
+    end
+end

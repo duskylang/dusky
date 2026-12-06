@@ -1,0 +1,7 @@
+struct Box[T]
+    let mut items: []T = []
+    value: T
+end
+
+func main() -> void
+end

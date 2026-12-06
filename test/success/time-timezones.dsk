@@ -1,5 +1,5 @@
 import "std/time"
-import "std/string"
+import "std/str"
 import "std/array"
 import "std/task"
 
@@ -80,7 +80,7 @@ func check_named() -> !void
     for ["", "utc", "America/new_york", "../UTC", "/etc/localtime", "Etc/../UTC", "Etc//UTC", "Etc/UTC/", "UTC\0", "right/UTC", "posix/UTC", "NoSuch/Zone", "UTC0", "UTC+05:30"]: name do
         check_unknown(name)
     end
-    check_unknown(try string::repeat("A", 10000))
+    check_unknown(try str::repeat("A", 10000))
 end
 
 func check_gc_and_tasks() -> !void

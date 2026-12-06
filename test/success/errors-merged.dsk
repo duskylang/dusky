@@ -13,11 +13,11 @@ error LocalC
     Delta
 end
 
-error ~SecretError
+error SecretError
     Hidden
 end
 
-error ~InternalError = SecretError | LocalA
+error InternalError = SecretError | LocalA
 
 error Combined =
     LocalA
@@ -87,7 +87,7 @@ func diamond_work() -> Diamond!int
     return try all_work(1)
 end
 
-func ~internal_work() -> InternalError!int
+func internal_work() -> InternalError!int
     return SecretError.Hidden
 end
 

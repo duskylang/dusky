@@ -205,77 +205,34 @@ pub const Parser = struct {
             .import_kw => {
                 return self.err_reporter.importNotAtTop(tk.loc);
             },
-            .let_kw => {
-                const file_only_refusal: ?[]const u8 = if (self.block_depth == 1) null else "local variables already exist only inside their function";
-                const let_stmt_value = try self.parseLetStmt(file_only_refusal, false);
-                return ast.StatementNode{
-                    .data = .{ .let = let_stmt_value },
-                    .loc = .{ .start = tk.loc.start, .end = if (let_stmt_value.value) |value| value.loc.end else self.tokens[self.cur_index - 1].loc.end },
-                };
+            .pub_kw => {
+                if (self.block_depth != 1) {
+                    return self.err_reporter.pubNotAllowed(.nested_declaration, tk.loc);
+                }
+                self.walk();
+                return self.parsePublicDeclaration(tk);
+            },
+            .let_kw, .extern_kw, .struct_kw, .union_kw, .error_kw, .trait_kw => {
+                return self.parseDeclaration(self.block_depth == 1);
             },
             .func_kw => {
                 const is_lambda_branch = self.branch_depth > 0 and self.peekNext().tag == .l_paren;
-                if (is_lambda_branch) return self.parseIdentifierStmt();
-                const func_stmt_value = try self.parseFuncStmt();
-                return ast.StatementNode{
-                    .data = .{ .func = func_stmt_value },
-                    .loc = .{ .start = tk.loc.start, .end = self.tokens[self.cur_index - 1].loc.end },
-                };
-            },
-            .extern_kw => {
-                const func_stmt_value = try self.parseExternFuncStmt();
-                return ast.StatementNode{
-                    .data = .{ .func = func_stmt_value },
-                    .loc = .{ .start = tk.loc.start, .end = self.tokens[self.cur_index - 1].loc.end },
-                };
-            },
-            .struct_kw => {
-                const struct_stmt_value = try self.parseStructStmt();
-                return ast.StatementNode{
-                    .data = .{ .@"struct" = struct_stmt_value },
-                    .loc = .{ .start = tk.loc.start, .end = self.tokens[self.cur_index - 1].loc.end },
-                };
+                if (is_lambda_branch) {
+                    return self.parseIdentifierStmt();
+                }
+                return self.parseDeclaration(self.block_depth == 1);
             },
             .enum_kw => {
-                const enum_stmt_value = try self.parseEnumStmt();
-                return ast.StatementNode{
-                    .data = .{ .@"enum" = enum_stmt_value },
-                    .loc = .{ .start = tk.loc.start, .end = self.tokens[self.cur_index - 1].loc.end },
-                };
-            },
-            .union_kw => {
-                const union_stmt_value = try self.parseUnionStmt();
-                return ast.StatementNode{
-                    .data = .{ .@"union" = union_stmt_value },
-                    .loc = .{
-                        .start = tk.loc.start,
-                        .end = self.tokens[self.cur_index - 1].loc.end,
-                    },
-                };
-            },
-            .error_kw => {
-                const error_set_stmt = try self.parseErrorSetStmt();
-                return ast.StatementNode{
-                    .data = .{ .error_set = error_set_stmt },
-                    .loc = .{ .start = tk.loc.start, .end = self.tokens[self.cur_index - 1].loc.end },
-                };
+                if (self.peekNext().tag == .double_colon) {
+                    return self.parseIdentifierStmt();
+                }
+                return self.parseDeclaration(self.block_depth == 1);
             },
             .schema_kw => {
                 if (self.block_depth != 1) {
                     return self.err_reporter.invalidSyntax("a schema only at the top of a file", tk);
                 }
-                const schema_stmt = try self.parseSchemaStmt();
-                return ast.StatementNode{
-                    .data = .{ .schema = schema_stmt },
-                    .loc = .{ .start = tk.loc.start, .end = self.tokens[self.cur_index - 1].loc.end },
-                };
-            },
-            .trait_kw => {
-                const trait_stmt = try self.parseTraitStmt();
-                return ast.StatementNode{
-                    .data = .{ .trait = trait_stmt },
-                    .loc = .{ .start = tk.loc.start, .end = self.tokens[self.cur_index - 1].loc.end },
-                };
+                return self.parseDeclaration(true);
             },
             .if_kw, .when_kw => {
                 return self.parseIdentifierStmt();
@@ -306,7 +263,8 @@ pub const Parser = struct {
                 self.walk();
                 const next = self.peekCurrent();
                 const can_defer = switch (next.tag) {
-                    .defer_kw, .errdefer_kw, .return_kw, .break_kw, .continue_kw, .let_kw, .func_kw, .extern_kw, .struct_kw, .enum_kw, .union_kw, .error_kw, .schema_kw, .trait_kw, .import_kw, .end_kw, .eof => false,
+                    .enum_kw => self.peekNext().tag == .double_colon,
+                    .defer_kw, .errdefer_kw, .return_kw, .break_kw, .continue_kw, .pub_kw, .let_kw, .func_kw, .extern_kw, .struct_kw, .union_kw, .error_kw, .schema_kw, .trait_kw, .import_kw, .end_kw, .eof => false,
                     else => true,
                 };
                 if (!can_defer) {
@@ -328,16 +286,54 @@ pub const Parser = struct {
                 return self.err_reporter.invalidSyntax("unexpected keyword", tk);
             },
             else => {
-                if (self.branch_depth > 0 and self.canStartExpression(tk.tag)) return self.parseIdentifierStmt();
+                const is_branch_expression = self.branch_depth > 0 and self.canStartExpression();
+                if (is_branch_expression) {
+                    return self.parseIdentifierStmt();
+                }
                 return self.err_reporter.invalidSyntax("let, if, for, return ...", tk);
             },
         }
     }
 
-    fn parseLetStmt(self: *Self, file_only_refusal: ?[]const u8, must_have_value: bool) !ast.LetStmt {
+    fn parsePublicDeclaration(self: *Self, pub_token: Token) CompileError!ast.StatementNode {
+        const tk = self.peekCurrent();
+        const is_declaration = switch (tk.tag) {
+            .let_kw, .func_kw, .extern_kw, .struct_kw, .enum_kw, .union_kw, .error_kw, .trait_kw, .schema_kw => true,
+            else => false,
+        };
+        if (!is_declaration) {
+            return self.err_reporter.invalidSyntax("let, func, extern func, struct, enum, union, error, trait or schema after 'pub'", tk);
+        }
+        var declaration = try self.parseDeclaration(false);
+        declaration.loc.start = pub_token.loc.start;
+        return declaration;
+    }
+
+    fn parseDeclaration(self: *Self, is_file_only: bool) CompileError!ast.StatementNode {
+        const tk = self.peekCurrent();
+        const data: ast.Statement = switch (tk.tag) {
+            .let_kw => .{ .let = try self.parseLetStmt(is_file_only, self.block_depth == 1) },
+            .func_kw => .{ .func = try self.parseFuncStmt(is_file_only) },
+            .extern_kw => .{ .func = try self.parseExternFuncStmt(is_file_only) },
+            .struct_kw => .{ .@"struct" = try self.parseStructStmt(is_file_only) },
+            .enum_kw => .{ .@"enum" = try self.parseEnumStmt(is_file_only) },
+            .union_kw => .{ .@"union" = try self.parseUnionStmt(is_file_only) },
+            .error_kw => .{ .error_set = try self.parseErrorSetStmt(is_file_only) },
+            .trait_kw => .{ .trait = try self.parseTraitStmt(is_file_only) },
+            .schema_kw => .{ .schema = try self.parseSchemaStmt(is_file_only) },
+            else => unreachable,
+        };
+        return ast.StatementNode{
+            .data = data,
+            .loc = .{ .start = tk.loc.start, .end = self.tokens[self.cur_index - 1].loc.end },
+        };
+    }
+
+    fn parseLetStmt(self: *Self, is_file_only: bool, must_have_value: bool) !ast.LetStmt {
         self.walk();
         const is_mutable = self.match(.mut_kw);
-        const is_file_only = try self.matchFileOnly(file_only_refusal);
+        const tilde_refusal: err.MarkerRefusal = if (self.block_depth == 1) .declaration else .local_variable;
+        try self.refuseFileOnlyMarker(tilde_refusal);
         const identifier_token = try self.expect(.identifier);
         var type_annotation: ?*ast.TypeAnnotation = null;
 
@@ -363,9 +359,9 @@ pub const Parser = struct {
         };
     }
 
-    fn parseFuncStmt(self: *Self) !ast.FuncStmt {
+    fn parseFuncStmt(self: *Self, is_file_only: bool) !ast.FuncStmt {
         self.walk();
-        const is_file_only = try self.matchFileOnly(null);
+        try self.refuseFileOnlyMarker(.declaration);
         const identifier_token = try self.expect(.identifier);
         const slots = try self.parseSlots();
         const fn_def = try self.parseFnDef();
@@ -378,16 +374,10 @@ pub const Parser = struct {
         };
     }
 
-    fn matchFileOnly(self: *Self, refusal: ?[]const u8) CompileError!bool {
+    fn refuseFileOnlyMarker(self: *Self, reason: err.MarkerRefusal) CompileError!void {
         const tk = self.peekCurrent();
-        if (tk.tag != .tilde) {
-            return false;
-        }
-        if (refusal) |reason| {
-            return self.err_reporter.fileOnlyNotAllowed(reason, tk.loc);
-        }
-        self.walk();
-        return true;
+        if (tk.tag != .tilde) return;
+        return self.err_reporter.fileOnlyNotAllowed(reason, tk.loc);
     }
 
     fn parseSlots(self: *Self) ![]const ast.Slot {
@@ -434,9 +424,9 @@ pub const Parser = struct {
         return terms.toOwnedSlice(self.allocator);
     }
 
-    fn parseTraitStmt(self: *Self) !ast.TraitStmt {
+    fn parseTraitStmt(self: *Self, is_file_only: bool) !ast.TraitStmt {
         self.walk();
-        const is_file_only = try self.matchFileOnly(null);
+        try self.refuseFileOnlyMarker(.declaration);
         const identifier_token = try self.expect(.identifier);
         const identifier = identifier_token.value(self.src);
         if (self.match(.eq)) {
@@ -454,6 +444,9 @@ pub const Parser = struct {
         var methods: std.ArrayList(ast.StatementNode) = .empty;
         while (!self.match(.end_kw)) {
             const start = self.peekCurrent();
+            if (start.tag == .pub_kw) {
+                return self.err_reporter.pubNotAllowed(.trait_method, start.loc);
+            }
             if (start.tag != .func_kw) return self.err_reporter.invalidSyntax("func or end", start);
             self.walk();
             const method = try self.parseFuncSignature(false);
@@ -471,9 +464,9 @@ pub const Parser = struct {
         };
     }
 
-    fn parseStructStmt(self: *Self) !ast.StructStmt {
+    fn parseStructStmt(self: *Self, is_file_only: bool) !ast.StructStmt {
         self.walk();
-        const is_file_only = try self.matchFileOnly(null);
+        try self.refuseFileOnlyMarker(.declaration);
         const identifier_token = try self.expect(.identifier);
         const slots = try self.parseSlots();
         const struct_def = try self.parseStructDef();
@@ -486,9 +479,9 @@ pub const Parser = struct {
         };
     }
 
-    fn parseEnumStmt(self: *Self) !ast.EnumStmt {
+    fn parseEnumStmt(self: *Self, is_file_only: bool) !ast.EnumStmt {
         self.walk();
-        const is_file_only = try self.matchFileOnly(null);
+        try self.refuseFileOnlyMarker(.declaration);
         const identifier_token = try self.expect(.identifier);
         const enum_def = try self.parseEnumDef();
 
@@ -499,9 +492,9 @@ pub const Parser = struct {
         };
     }
 
-    fn parseUnionStmt(self: *Self) !ast.UnionStmt {
+    fn parseUnionStmt(self: *Self, is_file_only: bool) !ast.UnionStmt {
         self.walk();
-        const is_file_only = try self.matchFileOnly(null);
+        try self.refuseFileOnlyMarker(.declaration);
         const identifier_token = try self.expect(.identifier);
         const slots = try self.parseSlots();
         const union_def = try self.parseUnionDef();
@@ -514,8 +507,9 @@ pub const Parser = struct {
         };
     }
 
-    fn parseSchemaStmt(self: *Self) !ast.SchemaStmt {
+    fn parseSchemaStmt(self: *Self, is_file_only: bool) !ast.SchemaStmt {
         _ = try self.expect(.schema_kw);
+        try self.refuseFileOnlyMarker(.declaration);
         const identifier = (try self.expect(.identifier)).value(self.src);
         var options: std.ArrayList(ast.SchemaOption) = .empty;
         if (self.match(.l_paren)) {
@@ -560,6 +554,7 @@ pub const Parser = struct {
         }
         return .{
             .identifier = identifier,
+            .is_file_only = is_file_only,
             .options = try options.toOwnedSlice(self.allocator),
             .type_rules = try type_rules.toOwnedSlice(self.allocator),
             .blocks = try blocks.toOwnedSlice(self.allocator),
@@ -627,9 +622,9 @@ pub const Parser = struct {
         return .{ .kind = .{ .via = .{ .to = to, .from = from } }, .loc = .{ .start = word.loc.start, .end = close.loc.end } };
     }
 
-    fn parseErrorSetStmt(self: *Self) !ast.ErrorSetStmt {
+    fn parseErrorSetStmt(self: *Self, is_file_only: bool) !ast.ErrorSetStmt {
         self.walk();
-        const is_file_only = try self.matchFileOnly(null);
+        try self.refuseFileOnlyMarker(.declaration);
         const identifier_token = try self.expect(.identifier);
         const identifier = identifier_token.value(self.src);
         if (self.match(.eq)) {
@@ -884,30 +879,26 @@ pub const Parser = struct {
         };
     }
 
-    const static_field_refusal = "static fields follow their type: put '~' on the type instead";
-
     fn parseStructDef(self: *Self) CompileError!ast.Struct {
         var static_fields: std.ArrayList(ast.Field) = .empty;
         var fields: std.ArrayList(ast.Field) = .empty;
         var funcs: std.ArrayList(ast.StatementNode) = .empty;
         var schema_sections: std.ArrayList(ast.SchemaSection) = .empty;
+        var order: MemberOrder = .{ .instance_members = "instance fields" };
 
         while (true) {
             const tk = self.peekCurrent();
+            try self.checkMemberOrder(&order, tk);
             switch (tk.tag) {
                 .schema_kw => try schema_sections.append(self.allocator, try self.parseSchemaSection()),
-                .let_kw => {
-                    const let_stmt = try self.parseLetStmt(static_field_refusal, true);
-                    try static_fields.append(self.allocator, .{
-                        .identifier = let_stmt.identifier,
-                        .is_mut = let_stmt.is_mut,
-                        .type = let_stmt.type_annotation,
-                        .default_value = let_stmt.value.?,
-                    });
+                .let_kw => try static_fields.append(self.allocator, try self.parseStaticField(true)),
+                .func_kw => try funcs.append(self.allocator, try self.parseMethod(true)),
+                .pub_kw => switch (try self.parsePublicMember(.instance_field)) {
+                    .static_field => |field| try static_fields.append(self.allocator, field),
+                    .method => |method| try funcs.append(self.allocator, method),
                 },
-                .func_kw => try funcs.append(self.allocator, try self.parseMethod()),
                 .identifier, .tilde => {
-                    const is_file_only = try self.matchFileOnly(null);
+                    const is_file_only = self.match(.tilde);
                     const identifier = try self.expect(.identifier);
                     const has_type_annotation = self.match(.colon);
                     var strc_field = try self.parseField(identifier.value(self.src), has_type_annotation);
@@ -965,10 +956,38 @@ pub const Parser = struct {
         };
     }
 
-    fn parseMethod(self: *Self) CompileError!ast.StatementNode {
+    fn parsePublicMember(self: *Self, instance_member_refusal: err.MarkerRefusal) CompileError!PublicMember {
+        const pub_token = self.peekCurrent();
+        self.walk();
+        const tk = self.peekCurrent();
+        switch (tk.tag) {
+            .let_kw => return .{ .static_field = try self.parseStaticField(false) },
+            .func_kw => {
+                var method = try self.parseMethod(false);
+                method.loc.start = pub_token.loc.start;
+                return .{ .method = method };
+            },
+            .identifier, .tilde => return self.err_reporter.pubNotAllowed(instance_member_refusal, pub_token.loc),
+            .schema_kw => return self.err_reporter.pubNotAllowed(.schema, pub_token.loc),
+            else => return self.err_reporter.invalidSyntax("let or func after 'pub'", tk),
+        }
+    }
+
+    fn parseStaticField(self: *Self, is_file_only: bool) CompileError!ast.Field {
+        const let_stmt = try self.parseLetStmt(is_file_only, true);
+        return .{
+            .identifier = let_stmt.identifier,
+            .is_mut = let_stmt.is_mut,
+            .is_file_only = let_stmt.is_file_only,
+            .type = let_stmt.type_annotation,
+            .default_value = let_stmt.value.?,
+        };
+    }
+
+    fn parseMethod(self: *Self, is_file_only: bool) CompileError!ast.StatementNode {
         const start = self.peekCurrent();
         self.walk();
-        const is_file_only = try self.matchFileOnly(null);
+        try self.refuseFileOnlyMarker(.declaration);
         const identifier_token = try self.expect(.identifier);
         const slots = try self.parseSlots();
         const fn_def = try self.parseFnDef();
@@ -983,15 +1002,32 @@ pub const Parser = struct {
         };
     }
 
+    fn checkMemberOrder(self: *Self, order: *MemberOrder, tk: Token) CompileError!void {
+        const visible_tag = if (tk.tag == .pub_kw) self.peekNext().tag else tk.tag;
+        const section: MemberOrder.Section = switch (visible_tag) {
+            .let_kw => .static_fields,
+            .identifier, .tilde => .instance_members,
+            .schema_kw => .schemas,
+            .func_kw => .methods,
+            else => return,
+        };
+        if (@intFromEnum(section) < @intFromEnum(order.latest)) {
+            return self.err_reporter.memberOutOfOrder(order.sectionName(section), order.sectionName(order.latest), tk.loc);
+        }
+        order.latest = section;
+    }
+
     fn parseEnumDef(self: *Self) CompileError!ast.EnumDef {
         var variants: std.ArrayList(ast.EnumVariant) = .empty;
         var static_fields: std.ArrayList(ast.Field) = .empty;
         var funcs: std.ArrayList(ast.StatementNode) = .empty;
         var schema_sections: std.ArrayList(ast.SchemaSection) = .empty;
         var mode: enum { none, implicit, explicit } = .none;
+        var order: MemberOrder = .{ .instance_members = "variants" };
 
         while (true) {
             const tk = self.peekCurrent();
+            try self.checkMemberOrder(&order, tk);
             switch (tk.tag) {
                 .schema_kw => try schema_sections.append(self.allocator, try self.parseSchemaSection()),
                 .identifier => {
@@ -1009,7 +1045,7 @@ pub const Parser = struct {
                         }
 
                         const value_tk = try self.expect(.int_literal);
-                        const value = std.fmt.parseInt(i64, value_tk.value(self.src), 10) catch {
+                        const value = std.fmt.parseInt(i64, value_tk.value(self.src), 0) catch {
                             return self.err_reporter.invalidSyntax("integer literal", value_tk);
                         };
 
@@ -1033,16 +1069,13 @@ pub const Parser = struct {
                         });
                     }
                 },
-                .func_kw => try funcs.append(self.allocator, try self.parseMethod()),
-                .let_kw => {
-                    const let_stmt = try self.parseLetStmt(static_field_refusal, true);
-                    try static_fields.append(self.allocator, .{
-                        .identifier = let_stmt.identifier,
-                        .is_mut = let_stmt.is_mut,
-                        .type = let_stmt.type_annotation,
-                        .default_value = let_stmt.value.?,
-                    });
+                .func_kw => try funcs.append(self.allocator, try self.parseMethod(true)),
+                .pub_kw => switch (try self.parsePublicMember(.variant)) {
+                    .static_field => |field| try static_fields.append(self.allocator, field),
+                    .method => |method| try funcs.append(self.allocator, method),
                 },
+                .tilde => return self.err_reporter.fileOnlyNotAllowed(.variant, tk.loc),
+                .let_kw => try static_fields.append(self.allocator, try self.parseStaticField(true)),
                 .end_kw => {
                     self.walk();
                     break;
@@ -1067,29 +1100,27 @@ pub const Parser = struct {
         var static_fields: std.ArrayList(ast.Field) = .empty;
         var funcs: std.ArrayList(ast.StatementNode) = .empty;
         var schema_sections: std.ArrayList(ast.SchemaSection) = .empty;
+        var order: MemberOrder = .{ .instance_members = "variants" };
 
         while (true) {
             const tk = self.peekCurrent();
+            try self.checkMemberOrder(&order, tk);
             switch (tk.tag) {
                 .schema_kw => try schema_sections.append(self.allocator, try self.parseSchemaSection()),
                 .identifier => {
                     self.walk();
                     const identifier = tk.value(self.src);
-                    _ = try self.expect(.colon);
-                    const @"type" = try self.parseTypeAnnotation(true);
+                    const @"type" = if (self.match(.colon)) try self.parseTypeAnnotation(true) else null;
 
                     try variants.append(self.allocator, .{ .identifier = identifier, .type = @"type" });
                 },
-                .func_kw => try funcs.append(self.allocator, try self.parseMethod()),
-                .let_kw => {
-                    const let_stmt = try self.parseLetStmt(static_field_refusal, true);
-                    try static_fields.append(self.allocator, .{
-                        .identifier = let_stmt.identifier,
-                        .is_mut = let_stmt.is_mut,
-                        .type = let_stmt.type_annotation,
-                        .default_value = let_stmt.value.?,
-                    });
+                .func_kw => try funcs.append(self.allocator, try self.parseMethod(true)),
+                .pub_kw => switch (try self.parsePublicMember(.variant)) {
+                    .static_field => |field| try static_fields.append(self.allocator, field),
+                    .method => |method| try funcs.append(self.allocator, method),
                 },
+                .tilde => return self.err_reporter.fileOnlyNotAllowed(.variant, tk.loc),
+                .let_kw => try static_fields.append(self.allocator, try self.parseStaticField(true)),
                 .end_kw => {
                     self.walk();
                     break;
@@ -1160,10 +1191,10 @@ pub const Parser = struct {
         };
     }
 
-    fn parseExternFuncStmt(self: *Self) CompileError!ast.FuncStmt {
+    fn parseExternFuncStmt(self: *Self, is_file_only: bool) CompileError!ast.FuncStmt {
         self.walk();
         _ = try self.expect(.func_kw);
-        const is_file_only = try self.matchFileOnly(null);
+        try self.refuseFileOnlyMarker(.declaration);
         var func_stmt = try self.parseFuncSignature(true);
         func_stmt.is_extern = true;
         func_stmt.is_file_only = is_file_only;
@@ -1359,7 +1390,11 @@ pub const Parser = struct {
         return args.toOwnedSlice(self.allocator);
     }
 
-    fn canStartExpression(_: *Self, tag: Tag) bool {
+    fn canStartExpression(self: *Self) bool {
+        const tag = self.peekCurrent().tag;
+        if (tag == .enum_kw) {
+            return self.peekNext().tag == .double_colon;
+        }
         return switch (tag) {
             .identifier,
             .int_literal,
@@ -1370,6 +1405,7 @@ pub const Parser = struct {
             .true_literal,
             .false_literal,
             .null_literal,
+            .void_kw,
             .l_paren,
             .l_bracket,
             .l_brace,
@@ -1391,7 +1427,7 @@ pub const Parser = struct {
         self.walk();
         const cur_tk = self.peekCurrent();
 
-        if (cur_tk.tag == .eof or !self.canStartExpression(cur_tk.tag)) {
+        if (cur_tk.tag == .eof or !self.canStartExpression()) {
             return ast.ReturnStmt{ .exp = null };
         }
 
@@ -1441,6 +1477,13 @@ pub const Parser = struct {
             });
         }
 
+        if (try self.parseFallbackExit()) |exit| {
+            return ast.ExpNode.init(self.allocator, .{
+                .data = .{ .catch_exp = .{ .operand = operand, .fallback = .{ .exit = exit } } },
+                .loc = .{ .start = operand.loc.start, .end = exit.loc.end },
+            });
+        }
+
         const value = try self.parseExp(self.getBindingPower(.catch_kw) - 1);
         return ast.ExpNode.init(self.allocator, .{
             .data = .{ .catch_exp = .{
@@ -1453,11 +1496,45 @@ pub const Parser = struct {
 
     fn parseOrelse(self: *Self, operand: *ast.ExpNode) CompileError!*ast.ExpNode {
         self.walk();
+        if (try self.parseFallbackExit()) |exit| {
+            return ast.ExpNode.init(self.allocator, .{
+                .data = .{ .orelse_exp = .{ .operand = operand, .fallback = .{ .exit = exit } } },
+                .loc = .{ .start = operand.loc.start, .end = exit.loc.end },
+            });
+        }
+
         const fallback = try self.parseExp(self.getBindingPower(.orelse_kw) - 1);
         return ast.ExpNode.init(self.allocator, .{
-            .data = .{ .orelse_exp = .{ .operand = operand, .fallback = fallback } },
+            .data = .{ .orelse_exp = .{ .operand = operand, .fallback = .{ .value = fallback } } },
             .loc = .{ .start = operand.loc.start, .end = fallback.loc.end },
         });
+    }
+
+    fn parseFallbackExit(self: *Self) CompileError!?*ast.StatementNode {
+        const tk = self.peekCurrent();
+        const statement = try self.allocator.create(ast.StatementNode);
+        switch (tk.tag) {
+            .break_kw, .continue_kw => statement.* = try self.parseStmt(),
+            .return_kw => {
+                self.walk();
+                const next = self.peekCurrent();
+                const has_value = self.canStartExpression() and self.areOnSameLine(tk, next);
+                const value = if (has_value) try self.parseExp(0) else null;
+                statement.* = .{
+                    .data = .{ .@"return" = .{ .exp = value } },
+                    .loc = .{ .start = tk.loc.start, .end = if (value) |exp| exp.loc.end else tk.loc.end },
+                };
+            },
+            else => {
+                self.allocator.destroy(statement);
+                return null;
+            },
+        }
+        return statement;
+    }
+
+    fn areOnSameLine(self: *Self, first: Token, second: Token) bool {
+        return std.mem.indexOfScalar(u8, self.src[first.loc.end..second.loc.start], '\n') == null;
     }
 
     fn parseExp(self: *Self, min_bp: u8) CompileError!*ast.ExpNode {
@@ -1725,14 +1802,14 @@ pub const Parser = struct {
                     .loc = tk.loc,
                 });
             },
-            .string_kw, .buffer_kw => {
+            .string_kw, .buffer_kw, .enum_kw => {
                 if (self.peekCurrent().tag != .double_colon) {
                     return self.err_reporter.invalidSyntax("valid expression", tk);
                 }
                 return self.parseModuleMember(tk);
             },
             .int_literal => {
-                const value = std.fmt.parseInt(i64, tk.value(self.src), 10) catch {
+                const value = std.fmt.parseInt(i64, tk.value(self.src), 0) catch {
                     return self.err_reporter.invalidSyntax("int literal", tk);
                 };
                 return ast.ExpNode.init(self.allocator, .{
@@ -1764,6 +1841,9 @@ pub const Parser = struct {
             },
             .null_literal => {
                 return ast.ExpNode.init(self.allocator, .{ .data = .{ .null_literal = {} }, .loc = tk.loc });
+            },
+            .void_kw => {
+                return ast.ExpNode.init(self.allocator, .{ .data = .{ .void_literal = {} }, .loc = tk.loc });
             },
             .l_bracket => {
                 const arr = try self.parseArrayLiteral();
@@ -2116,4 +2196,25 @@ pub const Parser = struct {
         return self.tokens[self.cur_index + n];
     }
 
+};
+
+const MemberOrder = struct {
+    const Section = enum { static_fields, instance_members, schemas, methods };
+
+    instance_members: []const u8,
+    latest: Section = .static_fields,
+
+    fn sectionName(self: MemberOrder, section: Section) []const u8 {
+        return switch (section) {
+            .static_fields => "static fields",
+            .instance_members => self.instance_members,
+            .schemas => "schema sections",
+            .methods => "methods",
+        };
+    }
+};
+
+const PublicMember = union(enum) {
+    static_field: ast.Field,
+    method: ast.StatementNode,
 };

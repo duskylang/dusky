@@ -1,6 +1,6 @@
 import "std/array": append
 import "std/sqlite"
-import "std/string"
+import "std/str"
 
 schema Db end
 
@@ -26,7 +26,7 @@ func expect_failure(db: sqlite::Database, sql: string, expected: sqlite::SqliteE
         has_failed = true
     end
     assert(has_failed)
-    assert(string::contains(diagnostic.message, needle))
+    assert(str::contains(diagnostic.message, needle))
 end
 
 func insert_user(db: sqlite::Database, name: string) -> sqlite::SqliteError!int
@@ -62,7 +62,7 @@ func main() -> !void
         has_failed = true
     end
     assert(has_failed)
-    assert(string::contains(diagnostic.message, "parameters must be a struct"))
+    assert(str::contains(diagnostic.message, "parameters must be a struct"))
 
     let renamed = try db.execute_with[NewUser, Db]("insert into users (name, age) values (:name, :age)", NewUser(user_name = "Bo", age = 25))
     assert(renamed.last_id == 3)

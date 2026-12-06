@@ -25,7 +25,9 @@ pub const BytecodeGen = struct {
     const_id_by_value: std.HashMap(TypedValue, u32, TypedValueHashContext, 80),
 
     string_texts: std.ArrayList([]const u8),
-    chunk_build_recipes: std.ArrayList([]const v.ValueType) = .empty,
+    chunk_build_recipes: std.ArrayList([]const u16) = .empty,
+    format_types: std.ArrayList(bc.FormatType) = .empty,
+    format_id_by_type_id: std.AutoHashMapUnmanaged(tt.TypeId, u16) = .empty,
     chunk_jump_tables: std.ArrayList(bc.JumpTable) = .empty,
     string_id_by_text: std.StringHashMap(u16),
 
@@ -141,6 +143,15 @@ pub const BytecodeGen = struct {
         self.string_texts.clearAndFree(self.allocator);
         self.string_id_by_text.clearAndFree();
 
+        const word_count = (program.globals.len + 63) / 64;
+        const global_heap_bitmap = try self.allocator.alloc(u64, word_count);
+        @memset(global_heap_bitmap, 0);
+        for (program.globals, 0..) |global, i| {
+            if (valueTypeFromTypeId(self.type_table, global.type_id).isHeapType()) {
+                global_heap_bitmap[i >> 6] |= @as(u64, 1) << @intCast(i & 63);
+            }
+        }
+
         return bc.Program{
             .string_pool = string_pool,
             .main_func_index = main_index,
@@ -149,7 +160,10 @@ pub const BytecodeGen = struct {
             .struct_descriptors = try self.struct_descriptors.toOwnedSlice(self.allocator),
             .union_descriptors = try self.union_descriptors.toOwnedSlice(self.allocator),
             .error_names = try self.copyNames(program.error_names),
+            .format_types = try self.format_types.toOwnedSlice(self.allocator),
             .serialization_plans = serialization_plans,
+            .global_count = program.globals.len,
+            .global_heap_bitmap = global_heap_bitmap,
         };
     }
 
@@ -161,7 +175,7 @@ pub const BytecodeGen = struct {
                 try self.intrinsic_by_uid.put(ext.uid, intrinsic);
                 break :blk .{ .intrinsic = intrinsic };
             },
-            .serialization => @panic("bindExtern: serialization externs are replaced by sema"),
+            .compile_time => @panic("bindExtern: compile-time externs are replaced by sema"),
         };
         return .{ .uid = ext.uid, .name = try self.allocator.dupe(u8, ext.identifier), .kind = kind };
     }
@@ -235,6 +249,14 @@ pub const BytecodeGen = struct {
             switch (instruction) {
                 .store_var => |store_var| {
                     try self.genStoreVar(store_var);
+                },
+                .store_global => |store_global| {
+                    const saved_next_free = self.next_free_register;
+                    const reg = try self.genValue(store_global.value, try self.consumeRegister());
+                    var inst = bc.Instruction{ .op = .STORE_GLOBAL, .a = reg };
+                    inst.putBEx(store_global.global_index);
+                    try self.chunk_instructions.append(self.allocator, inst);
+                    self.freeRegisterN(self.next_free_register - saved_next_free);
                 },
                 .expression_stmt => |stmt| {
                     const saved_next_free = self.next_free_register;
@@ -345,6 +367,12 @@ pub const BytecodeGen = struct {
 
             .string_interpolation => |parts| try self.genStringBuild(parts, value.type_id, target_reg),
 
+            .format_of => |type_id| {
+                const format_id = try self.formatTypeId(type_id);
+                try self.genLoadConst(.{ .value = .{ .int64 = format_id }, .type = .int64 }, target_reg);
+                self.register_types[target_reg] = value.type_id;
+            },
+
             .indexed => |idx| {
                 try self.genIndexedLoad(idx, value, target_reg);
             },
@@ -365,6 +393,13 @@ pub const BytecodeGen = struct {
 
                 try self.chunk_instructions.append(self.allocator, inst);
                 self.register_types[target_reg] = self.register_types[symbol_reg];
+            },
+
+            .global_var => |global_index| {
+                var inst = bc.Instruction{ .op = .LOAD_GLOBAL, .a = target_reg };
+                inst.putBEx(global_index);
+                try self.chunk_instructions.append(self.allocator, inst);
+                self.register_types[target_reg] = value.type_id;
             },
 
             .i_array => {
@@ -533,40 +568,44 @@ pub const BytecodeGen = struct {
         }
         const build_reg = try self.consumeRegister();
         defer self.freeRegister();
-        var kinds: std.ArrayList(v.ValueType) = .empty;
-        defer kinds.deinit(self.allocator);
+        const string_format = try self.formatTypeId(self.type_table.getPrimitive(.string));
+        var format_ids: std.ArrayList(u16) = .empty;
+        defer format_ids.deinit(self.allocator);
         var index: usize = 0;
         var has_previous = false;
 
         while (index < parts.len) {
             const saved_next_free = self.next_free_register;
-            kinds.clearRetainingCapacity();
+            format_ids.clearRetainingCapacity();
             if (has_previous) {
                 const previous_reg = try self.consumeRegister();
                 try self.chunk_instructions.append(self.allocator, .{ .op = .LOAD, .a = previous_reg, .b = build_reg });
                 self.register_types[previous_reg] = result_type;
-                try kinds.append(self.allocator, .string);
+                try format_ids.append(self.allocator, string_format);
             }
 
             while (index < parts.len) : (index += 1) {
-                const is_build_full = kinds.items.len == max_str_build_parts;
+                const is_build_full = format_ids.items.len == max_str_build_parts;
                 if (is_build_full) break;
                 const part_reg = try self.genValue(parts[index], try self.consumeRegister());
                 const kind = valueTypeFromTypeId(self.type_table, parts[index].type_id);
+                const format_id = try self.formatTypeId(parts[index].type_id);
                 const needs_format_now = !kind.isImmutable();
                 if (needs_format_now) {
-                    try self.chunk_instructions.append(self.allocator, .{ .op = .TO_STRING, .a = part_reg, .b = part_reg, .c = @intFromEnum(kind) });
+                    var to_string = bc.Instruction{ .op = .TO_STRING, .a = part_reg };
+                    to_string.putBEx(format_id);
+                    try self.chunk_instructions.append(self.allocator, to_string);
                     try self.recordHeapMap();
                     self.register_types[part_reg] = result_type;
-                    try kinds.append(self.allocator, .string);
+                    try format_ids.append(self.allocator, string_format);
                     continue;
                 }
-                try kinds.append(self.allocator, kind);
+                try format_ids.append(self.allocator, format_id);
             }
 
             var build = bc.Instruction{ .op = .STR_BUILD, .a = build_reg };
             build.putBEx(@intCast(self.chunk_build_recipes.items.len));
-            try self.chunk_build_recipes.append(self.allocator, try self.allocator.dupe(v.ValueType, kinds.items));
+            try self.chunk_build_recipes.append(self.allocator, try self.allocator.dupe(u16, format_ids.items));
             try self.chunk_instructions.append(self.allocator, build);
             try self.recordHeapMap();
             self.register_types[build_reg] = result_type;
@@ -576,6 +615,89 @@ pub const BytecodeGen = struct {
 
         try self.chunk_instructions.append(self.allocator, .{ .op = .LOAD, .a = target_reg, .b = build_reg });
         self.register_types[target_reg] = result_type;
+    }
+
+    fn formatTypeId(self: *Self, type_id: tt.TypeId) anyerror!u16 {
+        if (self.format_id_by_type_id.get(type_id)) |id| {
+            return id;
+        }
+        if (self.format_types.items.len > std.math.maxInt(u16)) {
+            return self.err_reporter.tooManyFormatTypes();
+        }
+        const id: u16 = @intCast(self.format_types.items.len);
+        try self.format_types.append(self.allocator, .{ .value = .null });
+        try self.format_id_by_type_id.put(self.allocator, type_id, id);
+        const format_type = try self.describeFormatType(type_id);
+        self.format_types.items[id] = format_type;
+        return id;
+    }
+
+    fn describeFormatType(self: *Self, type_id: tt.TypeId) !bc.FormatType {
+        const ty = self.type_table.getTypePtrById(type_id);
+        if (ty.is_nullable) {
+            const inner = self.type_table.typeIdByNullableTypeId.get(type_id) orelse return .{ .value = .null };
+            return .{ .nullable = try self.formatTypeId(inner) };
+        }
+        return switch (ty.kind) {
+            .void => .void_value,
+            .array => |item| .{ .array = try self.formatTypeId(item) },
+            .map => |map| .{ .map = .{ .key = try self.formatTypeId(map.key), .value = try self.formatTypeId(map.value) } },
+            .@"enum" => |enumeration| if (enumeration.error_set != null) .error_value else .{ .enumeration = try self.enumNames(enumeration) },
+            .@"struct" => |structure| if (structure.is_opaque_format)
+                .{ .opaque_type = try self.displayTypeName(structure.identifier) }
+            else
+                .{ .structure = try self.structFormat(structure) },
+            .@"union" => |tagged_union| .{ .tagged_union = try self.unionFormat(tagged_union) },
+            else => .{ .value = valueTypeFromTypeId(self.type_table, type_id) },
+        };
+    }
+
+    fn enumNames(self: *Self, enumeration: tt.Enum) ![]const bc.EnumName {
+        var names: std.ArrayList(bc.EnumName) = .empty;
+        outer: for (enumeration.variants_in_order) |variant| {
+            const number = enumeration.variants.get(variant).?;
+            for (names.items) |known| {
+                if (known.value == number) continue :outer;
+            }
+            try names.append(self.allocator, .{ .value = number, .name = try self.allocator.dupe(u8, variant) });
+        }
+        return names.toOwnedSlice(self.allocator);
+    }
+
+    fn structFormat(self: *Self, structure: tt.Struct) !bc.StructFormat {
+        const fields = try self.allocator.alloc(bc.FieldFormat, structure.field_index_by_name.count());
+        var it = structure.field_index_by_name.iterator();
+        while (it.next()) |entry| {
+            const field = structure.fields.get(entry.key_ptr.*).?;
+            const prefix = if (field.is_file_only) "~" else "";
+            fields[entry.value_ptr.*] = .{
+                .name = try std.fmt.allocPrint(self.allocator, "{s}{s}", .{ prefix, entry.key_ptr.* }),
+                .slot = entry.value_ptr.*,
+                .format = try self.formatTypeId(field.type_id),
+            };
+        }
+        return .{ .name = try self.displayTypeName(structure.identifier), .fields = fields };
+    }
+
+    fn unionFormat(self: *Self, tagged_union: tt.Union) !bc.UnionFormat {
+        const variants = try self.allocator.alloc(bc.VariantFormat, tagged_union.variants_in_order.len);
+        for (tagged_union.variants_in_order, variants) |name, *variant| {
+            const payload_type = tagged_union.variants.get(name).?;
+            variant.* = .{
+                .name = try self.allocator.dupe(u8, name),
+                .payload = if (payload_type) |payload| try self.formatTypeId(payload) else null,
+            };
+        }
+        return .{ .name = try self.displayTypeName(tagged_union.identifier), .variants = variants };
+    }
+
+    fn displayTypeName(self: *Self, identifier: []const u8) ![]const u8 {
+        if (std.mem.eql(u8, identifier, "@")) {
+            return "";
+        }
+        const base_end = std.mem.indexOfScalar(u8, identifier, '[') orelse identifier.len;
+        const module_end = if (std.mem.lastIndexOf(u8, identifier[0..base_end], "::")) |i| i + 2 else 0;
+        return self.allocator.dupe(u8, identifier[module_end..]);
     }
 
     fn consumeRegister(self: *Self) !u8 {
@@ -633,7 +755,7 @@ pub const BytecodeGen = struct {
             const is_instance_member = switch (target_type.kind) {
                 .@"struct" => |s| s.field_index_by_name.contains(idx.index.data.i_string),
                 .@"union" => |u| u.variants.contains(idx.index.data.i_string),
-                .array, .map => true,
+                .array, .map, .buffer => true,
                 else => false,
             };
             if (is_instance_member) {
@@ -677,12 +799,16 @@ pub const BytecodeGen = struct {
             .@"union" => |@"union"| {
                 const field_name = idx.index.data.i_string;
 
-                if (!@"union".variants.contains(field_name)) return BytecodeError.UndefinedVariable;
+                const variant_payload = @"union".variants.get(field_name) orelse return BytecodeError.UndefinedVariable;
 
                 const union_reg = try self.genValue(idx.target, try self.consumeRegister());
                 defer self.freeRegister();
 
-                try self.genUnionLoad(target_reg, union_reg, idx.target.type_id, field_name);
+                if (variant_payload != null) {
+                    try self.genUnionLoad(target_reg, union_reg, idx.target.type_id, field_name);
+                } else {
+                    try self.genUnionTagMatch(target_reg, union_reg, idx.target.type_id, field_name);
+                }
                 self.register_types[target_reg] = value.type_id;
             },
             else => @panic("genIndexedLoad: type can't be indexed"),
@@ -742,7 +868,27 @@ pub const BytecodeGen = struct {
 
             .map => try self.genMapLoad(target_reg, obj_reg, idx.index),
 
-            .@"union" => try self.genUnionLoad(target_reg, obj_reg, idx.target.type_id, idx.index.data.i_string),
+            .buffer => {
+                const raw_reg = try self.consumeRegister();
+                const index_reg = try self.genValue(idx.index, try self.consumeRegister());
+                defer self.freeRegisterN(2);
+                try self.chunk_instructions.append(self.allocator, .{ .op = .BYTES_GET, .a = raw_reg, .b = obj_reg, .c = index_reg });
+                self.register_types[raw_reg] = self.type_table.getPrimitive(.byte);
+                try self.genRegisterNullBox(target_reg, raw_reg, .int64);
+            },
+
+            .@"union" => |@"union"| {
+                const variant_name = idx.index.data.i_string;
+                if (@"union".variants.get(variant_name).? != null) {
+                    try self.genUnionLoad(target_reg, obj_reg, idx.target.type_id, variant_name);
+                } else {
+                    const raw_reg = try self.consumeRegister();
+                    defer self.freeRegister();
+                    try self.genUnionTagMatch(raw_reg, obj_reg, idx.target.type_id, variant_name);
+                    self.register_types[raw_reg] = self.type_table.getPrimitive(.boolean);
+                    try self.genRegisterNullBox(target_reg, raw_reg, .bool);
+                }
+            },
             else => @panic("genNullableIndexedLoad: type can't be indexed"),
         }
 
@@ -789,6 +935,19 @@ pub const BytecodeGen = struct {
         try self.recordHeapMap();
     }
 
+    fn genUnionTagMatch(self: *Self, target_reg: u8, union_reg: u8, union_type_id: tt.TypeId, variant_name: []const u8) !void {
+        const tag_index = try self.unionTagIndex(union_type_id, variant_name);
+        const tag_reg = try self.consumeRegister();
+        const expected_reg = try self.consumeRegister();
+        defer self.freeRegisterN(2);
+
+        try self.chunk_instructions.append(self.allocator, .{ .op = .UNION_TAG, .a = tag_reg, .b = union_reg });
+        self.register_types[tag_reg] = self.type_table.getPrimitive(.int);
+        try self.genLoadConst(.{ .value = .{ .int64 = @intCast(tag_index) }, .type = .int64 }, expected_reg);
+        self.register_types[expected_reg] = self.type_table.getPrimitive(.int);
+        try self.chunk_instructions.append(self.allocator, .{ .op = .I_EQ, .a = target_reg, .b = tag_reg, .c = expected_reg });
+    }
+
     fn unionTagIndex(self: *Self, type_id: tt.TypeId, name: []const u8) !u16 {
         _ = try self.getOrCreateUnionDescriptor(type_id);
         const tag_map = self.union_tag_by_type_id.get(type_id).?;
@@ -808,13 +967,16 @@ pub const BytecodeGen = struct {
         for (union_def.variants_in_order, 0..) |variant_name, i| {
             const tag: u16 = @intCast(i);
             try tag_map.put(variant_name, tag);
-            const vt = valueTypeFromTypeId(self.type_table, union_def.variants.get(variant_name).?);
-            variant_kinds[tag] = vt;
-            if (vt.isHeapType()) {
-                bitmap |= @as(u256, 1) << @intCast(tag);
+            if (union_def.variants.get(variant_name).?) |payload_type_id| {
+                const vt = valueTypeFromTypeId(self.type_table, payload_type_id);
+                variant_kinds[tag] = vt;
+                if (vt.isHeapType()) {
+                    bitmap |= @as(u256, 1) << @intCast(tag);
+                } else {
+                    box_bitmap |= @as(u256, 1) << @intCast(tag);
+                }
             } else {
-                // reading a primitive variant yields ?T, which needs a null box
-                box_bitmap |= @as(u256, 1) << @intCast(tag);
+                variant_kinds[tag] = .null;
             }
         }
 
@@ -966,18 +1128,22 @@ pub const BytecodeGen = struct {
         self.register_types[target_reg] = value.type_id;
 
         if (union_init.tag) |tag_name| {
-            if (union_init.value) |payload| {
-                const tag_index = try self.unionTagIndex(value.type_id, tag_name);
-                const value_reg = try self.genValue(payload, try self.consumeRegister());
-                defer self.freeRegister();
+            const tag_index = try self.unionTagIndex(value.type_id, tag_name);
+            const value_reg = try self.consumeRegister();
+            defer self.freeRegister();
 
-                try self.chunk_instructions.append(self.allocator, .{
-                    .op = .UNION_STORE,
-                    .a = target_reg,
-                    .b = @intCast(tag_index),
-                    .c = value_reg,
-                });
+            if (union_init.value) |payload| {
+                _ = try self.genValue(payload, value_reg);
+            } else {
+                try self.genLoadConst(.{ .value = v.NULL_VALUE, .type = .null }, value_reg);
             }
+
+            try self.chunk_instructions.append(self.allocator, .{
+                .op = .UNION_STORE,
+                .a = target_reg,
+                .b = @intCast(tag_index),
+                .c = value_reg,
+            });
         }
     }
 
@@ -1400,6 +1566,7 @@ pub const BytecodeGen = struct {
     fn readsVariable(value: *const ir.Value, uid: usize) bool {
         return switch (value.data) {
             .identifier => |id| id.uid == uid,
+            .global_var => false,
             .indexed => |indexed| readsVariable(indexed.target, uid) or readsVariable(indexed.index, uid),
             .binary_op => |op| readsVariable(op.left, uid) or readsVariable(op.right, uid),
             .unary_op => |op| readsVariable(op.right, uid),
@@ -1445,7 +1612,7 @@ pub const BytecodeGen = struct {
             .union_tag, .union_payload, .int_to_float, .array_length, .bytes_length => |inner| readsVariable(inner, uid),
             .map_advance, .map_entry_key, .map_entry_value => |map_cursor| readsVariable(map_cursor.map, uid) or readsVariable(map_cursor.cursor, uid),
             .try_call, .catch_call, .block_value => true,
-            .i_float, .i_int, .i_bool, .i_string, .i_void, .i_null, .func_ref => false,
+            .i_float, .i_int, .i_bool, .i_string, .i_void, .i_null, .func_ref, .format_of => false,
         };
     }
 
@@ -1876,7 +2043,7 @@ pub const BytecodeGen = struct {
                     runtime_variant.* = .{
                         .name = try self.allocator.dupe(u8, variant.name),
                         .aliases = try self.copyNames(variant.aliases),
-                        .plan = @intCast(variant.plan.?),
+                        .plan = if (variant.plan) |payload_plan| @intCast(payload_plan) else null,
                         .tag = try self.unionTagIndex(plan.type_id, variant.declared_name),
                         .proxy = try self.runtimeProxySite(variant.proxy_site, funcs),
                     };

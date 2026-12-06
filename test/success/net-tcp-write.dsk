@@ -1,6 +1,6 @@
 import "std/io"
 import "std/net"
-import "std/string"
+import "std/str"
 import "std/buffer"
 import "std/task"
 import "std/time"
@@ -43,7 +43,7 @@ func main() -> !void
     client.close()
     try await(echo)
 
-    let big = try string::repeat("0123456789abcdef", 1048576)
+    let big = try str::repeat("0123456789abcdef", 1048576)
     let receiver = spawn(func() -> io::IoError!string
         let conn = try listener.accept()
         task::sleep(time::milliseconds(20))
@@ -56,8 +56,8 @@ func main() -> !void
     sender.close()
     assert(try await(receiver) == big)
 
-    let block_a = try string::repeat("a", 4194304)
-    let block_b = try string::repeat("b", 4194304)
+    let block_a = try str::repeat("a", 4194304)
+    let block_b = try str::repeat("b", 4194304)
     let collector = spawn(func() -> io::IoError!string
         let conn = try listener.accept()
         task::sleep(time::milliseconds(20))
@@ -76,7 +76,7 @@ func main() -> !void
     try await(writer_b)
     shared.close()
     let collected = try await(collector)
-    let is_whole = collected == string::concat(block_a, block_b) or collected == string::concat(block_b, block_a)
+    let is_whole = collected == str::concat(block_a, block_b) or collected == str::concat(block_b, block_a)
     assert(is_whole)
 
     let closer = spawn(func() -> io::IoError!void

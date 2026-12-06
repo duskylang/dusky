@@ -1,6 +1,7 @@
-import "std/io"
+func show(text: string) -> void
+end
 
 func main() -> void
     let count = 5
-    io::println(count)
+    show(count)
 end

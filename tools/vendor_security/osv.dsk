@@ -1,0 +1,114 @@
+import "std/array"
+import "std/json"
+import "std/map"
+import "std/str"
+import "@/model": AuditError, Library, Evidence, is_cve
+import "@/client": OSV, request
+
+pub struct OsvPage
+    vulns: ?[]Advisory = null
+    next_page_token: string = ""
+end
+
+pub struct Advisory
+    id: string
+    summary: string = ""
+    aliases: []string = []
+    affected: []Affected = []
+end
+
+pub struct Affected
+    ranges: []Span = []
+end
+
+pub struct Span
+    type: string
+    repo: string = ""
+    events: []Event
+end
+
+pub struct Event
+    fixed: string = ""
+end
+
+pub func osv_evidence(library: Library, tag: string, mut evidence: map[string, Evidence]) -> !void
+    let repo = "https://github.com/${library.repo}"
+    let package = @(ecosystem = "GIT", name = "$repo.git")
+    let mut payload = try json::encode(@(package = package, version = tag))
+
+    for true do
+        let page = try decode_osv_page(try request(OSV, "POST", payload))
+        let advisories = page.vulns orelse []
+
+        for advisories: advisory do
+            collect_advisory_evidence(advisory, repo, evidence)
+        end
+
+        if page.next_page_token == "" then
+            return
+        end
+
+        payload = try json::encode(@(package = package, version = tag, page_token = page.next_page_token))
+    end
+end
+
+func collect_advisory_evidence(advisory: Advisory, repository: string, mut evidence: map[string, Evidence]) -> void
+    let mut identifiers = copy(advisory.aliases)
+    array::append(identifiers, advisory.id)
+    let commits = fix_commits(advisory, str::lower(repository))
+
+    for identifiers: cve do
+        if !is_cve(cve) then
+            continue
+        end
+
+        let mut hints = evidence[cve] orelse Evidence()
+
+        if hints.summary == "" then
+            hints.summary = str::trim(advisory.summary)
+        end
+
+        for commits: commit do
+            array::append(hints.commits, commit)
+        end
+
+        evidence[cve] = hints
+    end
+end
+
+func fix_commits(advisory: Advisory, repository: string) -> []string
+    let mut commits: []string = []
+
+    for advisory.affected: affected do
+        for affected.ranges: span do
+            let upstream = str::lower(span.repo)
+            let is_upstream_range = span.type == "GIT" and (upstream == repository or upstream == "$repository.git")
+
+            if !is_upstream_range then
+                continue
+            end
+
+            for span.events: event do
+                if event.fixed != "" then
+                    array::append(commits, event.fixed)
+                end
+            end
+        end
+    end
+
+    return commits
+end
+
+pub func decode_osv_page(text: string) -> !OsvPage
+    let page = try json::decode[OsvPage](text)
+
+    if page.vulns == null and page.next_page_token == "" then
+        let fields = try json::decode[map[string, string]](text)
+
+        if map::len(fields) > 0 then
+            return AuditError.InvalidResponse
+        end
+    end
+
+    return page
+end

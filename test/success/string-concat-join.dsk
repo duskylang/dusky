@@ -1,30 +1,30 @@
 import "std/array": append
-import "std/string"
+import "std/str"
 import "std/io"
 
 let name = "Dusky"
 
 func main() -> void
-    let greeting = string::concat("Hello, ", name)
+    let greeting = str::concat("Hello, ", name)
     io::println("${greeting}")
     assert(greeting == "Hello, Dusky")
-    assert(string::concat("", "") == "")
-    assert(string::concat("a", "") == "a")
-    assert(string::concat("", "b") == "b")
-    assert(("ol" |> string::concat("á") |> string::concat(" 🌙")) == "olá 🌙")
-    assert(string::len(string::concat("ab", "cd")) == 4)
-    io::println("${string::join(["a", "b", "c"], ", ")}")
-    io::println("${string::join(["only"], ", ")}")
+    assert(str::concat("", "") == "")
+    assert(str::concat("a", "") == "a")
+    assert(str::concat("", "b") == "b")
+    assert(("ol" |> str::concat("á") |> str::concat(" 🌙")) == "olá 🌙")
+    assert(str::len(str::concat("ab", "cd")) == 4)
+    io::println("${str::join(["a", "b", "c"], ", ")}")
+    io::println("${str::join(["only"], ", ")}")
     let empty: []string = []
-    io::println("[${string::join(empty, ", ")}]")
-    io::println("${string::join(["", "", ""], "-")}")
-    io::println("${string::join(["x", "y"], "")}")
+    io::println("[${str::join(empty, ", ")}]")
+    io::println("${str::join(["", "", ""], "-")}")
+    io::println("${str::join(["x", "y"], "")}")
     let mut words: []string = []
     append(words, "grow")
     append(words, "the")
     append(words, "array")
-    io::println("${words |> string::join(" ")}")
-    io::println("${string::join(["a", "b", "c"])}")
-    io::println("${["x", "y"] |> string::join()}")
-    io::println("${string::join(parts = ["p", "q"], sep = "+")}")
+    io::println("${words |> str::join(" ")}")
+    io::println("${str::join(["a", "b", "c"])}")
+    io::println("${["x", "y"] |> str::join()}")
+    io::println("${str::join(parts = ["p", "q"], sep = "+")}")
 end

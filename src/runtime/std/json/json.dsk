@@ -1,7 +1,7 @@
 import "std/serialization"
 import "std/array"
 
-error JsonError
+pub error JsonError
     InvalidJson
     TypeMismatch
     MissingField
@@ -17,31 +17,31 @@ error JsonError
     InvalidValue
 end
 
-struct Diagnostic
+pub struct Diagnostic
     path: string = ""
     byte_offset: ?int = null
     line: ?int = null
     column: ?int = null
 end
 
-struct DecodeOptions
+pub struct DecodeOptions
     should_reject_unknown_fields: bool = false
     max_depth: int = 128
 end
 
-struct EncodeOptions
+pub struct EncodeOptions
     max_depth: int = 128
 end
 
-extern func ~encode_value[T](value: T, options: EncodeOptions, plan: int) -> JsonError!string
-extern func ~encode_with_proxy_sites[T](value: T, options: EncodeOptions, plan: int, roots: []func() -> void) -> JsonError!string
-extern func ~collect_proxy_sites[T](value: T, options: EncodeOptions, plan: int, mut roots: []func() -> void, mut queue: []func() -> void) -> JsonError!void
-extern func ~collect_nested(mut queue: []func() -> void, start: int, stop: int, options: EncodeOptions) -> JsonError!void
-extern func ~decode_value[T](text: string, mut diagnostic: ?Diagnostic, options: DecodeOptions, plan: int, mut steps: []func() -> bool) -> JsonError!T
-extern func ~decode_proxied[T](text: string, mut diagnostic: ?Diagnostic, options: DecodeOptions, plan: int, mut steps: []func() -> bool, mut result: []T) -> JsonError!void
-extern func ~describe_step(step: func() -> bool, text: string, mut diagnostic: ?Diagnostic, plan: int) -> void
+extern func encode_value[T](value: T, options: EncodeOptions, plan: int) -> JsonError!string
+extern func encode_with_proxy_sites[T](value: T, options: EncodeOptions, plan: int, roots: []func() -> void) -> JsonError!string
+extern func collect_proxy_sites[T](value: T, options: EncodeOptions, plan: int, mut roots: []func() -> void, mut queue: []func() -> void) -> JsonError!void
+extern func collect_nested(mut queue: []func() -> void, start: int, stop: int, options: EncodeOptions) -> JsonError!void
+extern func decode_value[T](text: string, mut diagnostic: ?Diagnostic, options: DecodeOptions, plan: int, mut steps: []func() -> bool) -> JsonError!T
+extern func decode_proxied[T](text: string, mut diagnostic: ?Diagnostic, options: DecodeOptions, plan: int, mut steps: []func() -> bool, mut result: []T) -> JsonError!void
+extern func describe_step(step: func() -> bool, text: string, mut diagnostic: ?Diagnostic, plan: int) -> void
 
-func encode[T, S: schema](value: T, options: EncodeOptions = @()) -> JsonError!string
+pub func encode[T, S: schema](value: T, options: EncodeOptions = @()) -> JsonError!string
     if serialization::has_proxies[T, S]() then
         let mut roots: []func() -> void = []
         let mut queue: []func() -> void = []
@@ -62,7 +62,7 @@ func encode[T, S: schema](value: T, options: EncodeOptions = @()) -> JsonError!s
     return try encode_value(value, options, serialization::plan_of[T, S]())
 end
 
-func decode[T, S: schema](text: string, mut diagnostic: ?Diagnostic = null, options: DecodeOptions = @()) -> JsonError!T
+pub func decode[T, S: schema](text: string, mut diagnostic: ?Diagnostic = null, options: DecodeOptions = @()) -> JsonError!T
     let mut steps: []func() -> bool = []
     let plan = serialization::plan_of[T, S]()
     if serialization::is_proxied[T, S]() then
@@ -78,7 +78,7 @@ func decode[T, S: schema](text: string, mut diagnostic: ?Diagnostic = null, opti
     return value
 end
 
-func ~run_steps(steps: []func() -> bool, text: string, mut diagnostic: ?Diagnostic, plan: int) -> JsonError!void
+func run_steps(steps: []func() -> bool, text: string, mut diagnostic: ?Diagnostic, plan: int) -> JsonError!void
     for steps: step do
         if !step() then
             describe_step(step, text, diagnostic, plan)

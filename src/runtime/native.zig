@@ -7,7 +7,14 @@ pub const BindingMap = std.StaticStringMap(Binding);
 pub const Binding = union(enum) {
     native: NativeFnPtr,
     intrinsic: Intrinsic,
+    compile_time: CompileTimeOperation,
+};
+
+/// Resolved by sema from the call's type arguments; never reaches codegen or the runtime.
+pub const CompileTimeOperation = union(enum) {
     serialization: SerializationOperation,
+    enum_conversion: EnumConversion,
+    format_of,
 };
 
 pub const SerializationOperation = enum {
@@ -18,6 +25,14 @@ pub const SerializationOperation = enum {
     plan_of,
     is_proxied,
     has_proxies,
+};
+
+pub const EnumConversion = enum {
+    to_int,
+    name,
+    from_int,
+    from_name,
+    unchecked_from_int,
 };
 
 pub const NativeFnPtr = *const fn (vm: *VM, args: []v.Value) anyerror!NativeResult;

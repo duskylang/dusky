@@ -31,4 +31,3 @@ zig build test -Doptimize=ReleaseFast --summary all
 ```
 
 Cross-builds check compilation and linking; runtime behavior, particularly system-local discovery, must also be tested on the target operating system.
-

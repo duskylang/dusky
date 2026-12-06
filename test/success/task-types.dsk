@@ -1,5 +1,5 @@
 import "std/array": len, append
-import "std/string"
+import "std/str"
 import "std/io"
 
 func make_counter() -> Task[int]
@@ -11,7 +11,7 @@ func main() -> void
     let b: Task[int] = a
     let c: Task[int, none] = make_counter()
 
-    let failing = spawn(func() -> return try string::to_int("4"))
+    let failing = spawn(func() -> return try str::to_int("4"))
     let declared: Task[int, ConversionError] = failing
 
     let quiet = spawn(func()
@@ -23,7 +23,7 @@ func main() -> void
     let lists: []Task[[]int] = [list]
 
     let mut later: []Task[int, ConversionError] = []
-    append(later, spawn(func() -> return try string::to_int("7")))
+    append(later, spawn(func() -> return try str::to_int("7")))
     append(later, declared)
     assert(len(later) == 2)
 

@@ -1,0 +1,5 @@
+import "@/lib"
+
+func main() -> void
+    let _ = lib::Registry.hidden
+end

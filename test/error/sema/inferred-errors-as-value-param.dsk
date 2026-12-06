@@ -1,0 +1,15 @@
+error ParseError
+    Bad
+end
+
+func eight() -> !int
+    return 8
+end
+
+func run(f: func() -> ParseError!int) -> int
+    return f() catch 0
+end
+
+func main() -> void
+    run(eight)
+end

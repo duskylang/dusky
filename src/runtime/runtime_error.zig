@@ -131,8 +131,13 @@ pub const RuntimeErrorReporter = struct {
         return report(RuntimeError.UnhandledTaskError, "unhandled error in task: {s}", .{error_name});
     }
 
-    pub noinline fn assertionFailed() RuntimeError {
+    pub noinline fn assertionFailed(message: ?[]const u8) RuntimeError {
         @branchHint(.cold);
+        if (message) |text| {
+            if (text.len > 0) {
+                return report(RuntimeError.AssertionFailed, "assertion failed: {s}", .{text});
+            }
+        }
         return report(RuntimeError.AssertionFailed, "assertion failed", .{});
     }
 

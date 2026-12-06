@@ -1,6 +1,6 @@
-import "std/string"
+import "std/str"
 
-func parse_or_fail(x: int = try string::to_int("bad")) -> !void
+func parse_or_fail(x: int = try str::to_int("bad")) -> !void
 end
 
 func main() -> !void

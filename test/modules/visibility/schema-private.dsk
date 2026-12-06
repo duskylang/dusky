@@ -1,0 +1,10 @@
+import "std/json"
+import "@/counter"
+
+struct Point
+    x_value: int
+end
+
+func main() -> !void
+    let text = try json::encode[Point, counter::Internal](Point(x_value = 1))
+end

@@ -1,4 +1,4 @@
-import "std/string"
+import "std/str"
 
 struct Counter
     count: int = 0

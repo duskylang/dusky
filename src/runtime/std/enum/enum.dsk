@@ -1,0 +1,5 @@
+pub extern func to_int[T](value: T) -> int
+pub extern func name[T](value: T) -> string
+pub extern func from_int[T](value: int) -> ConversionError!T
+pub extern func from_name[T](text: string) -> ConversionError!T
+extern func unchecked_from_int[T](value: int) -> T

@@ -1,5 +1,5 @@
-import std/io
-import std/sqlite
+import "std/io"
+import "std/sqlite"
 
 struct Account
     id: int

@@ -1,5 +1,5 @@
 import "std/time"
-import "std/string"
+import "std/str"
 import "std/array"
 
 func check(timestamp: time::Timestamp, pattern: string, expected: string, zone: time::TimeZone = time::utc_timezone()) -> !void
@@ -45,7 +45,7 @@ func check_tokens() -> !void
     for ["Y", "YY", "YYY", "YYYYY", "MMMM", "D", "DDD", "H", "hhh", "m", "mmmm", "s", "SS", "SSSS", "ZZ", "yyyy", "T", "hello", "YYYY-MM-DDTHH:mm:ss", "[", "]", "[text", "[a[b]", "[a]]", "[[]"]: pattern do
         check_error(timestamp, pattern, time::TimeError.InvalidFormat)
     end
-    check_error(timestamp, try string::repeat("Y", 10000), time::TimeError.InvalidFormat)
+    check_error(timestamp, try str::repeat("Y", 10000), time::TimeError.InvalidFormat)
 end
 
 func check_zones() -> !void
@@ -91,11 +91,11 @@ func check_gc() -> !void
     assert((try timestamp.format(zone = zone, pattern = "HH:mm")) == "20:00")
     let mut kept: []string = []
     for 0..19: i do
-        let pattern = try string::repeat("YYYY-MM-DD[T]HH:mm:ss.SSSZ|", 4096)
+        let pattern = try str::repeat("YYYY-MM-DD[T]HH:mm:ss.SSSZ|", 4096)
         let result = try timestamp.format(pattern, zone)
-        let expected = try string::repeat("2026-11-18T20:00:45.123+05:30|", 4096)
+        let expected = try str::repeat("2026-11-18T20:00:45.123+05:30|", 4096)
         assert(result == expected)
-        assert(string::starts_with(pattern, "YYYY-MM-DD[T]"))
+        assert(str::starts_with(pattern, "YYYY-MM-DD[T]"))
         if i % 5 == 0 then
             array::append(kept, result)
         end

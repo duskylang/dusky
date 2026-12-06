@@ -19,6 +19,7 @@ pub const VM = struct {
     const MAX_CALL_DEPTH = 100_000;
     const STACK_SLOTS = 4_000_000;
     const MAX_FRAME_REGISTERS = 256;
+    const MAX_RETAINED_SCRATCH_BYTES = 64 * 1024;
 
     program: *const bc.Program,
     running_task: ?*TaskState = null,
@@ -32,6 +33,7 @@ pub const VM = struct {
     exit_code: u8 = 0,
     random_engine: ?RandomEngine = null,
     stack: []v.Value,
+    globals: []v.Value = &.{},
     heap: Heap,
     scheduler: Scheduler,
     event_loop: EventLoop,
@@ -57,6 +59,9 @@ pub const VM = struct {
     }
 
     pub fn deinit(self: *Self) void {
+        if (self.globals.len > 0) {
+            self.allocator.free(self.globals);
+        }
         self.scratch.deinit();
         self.event_loop.deinit();
         self.scheduler.deinit();
@@ -65,6 +70,10 @@ pub const VM = struct {
     }
 
     pub noinline fn run(self: *Self) !void {
+        if (self.program.global_count > 0) {
+            self.globals = try self.allocator.alloc(v.Value, self.program.global_count);
+            @memset(self.globals, v.NULL_VALUE);
+        }
         const main_closure: *v.Closure = @constCast(&self.program.static_closures[self.program.main_func_index]);
         _ = try self.scheduler.spawn(main_closure, .null);
         RuntimeErrorReporter.stdout_to_flush_first = self.stdio.stdout.writer();
@@ -154,7 +163,7 @@ pub const VM = struct {
         return switch (payload) {
             .none => wake_result.value,
             .ints => |ints| try self.allocIntArray(ints),
-            .bytes => |bytes| try self.allocBytesValue(bytes, wake_result.kind),
+            .bytes, .secret_bytes => |bytes| try self.allocBytesValue(bytes, wake_result.kind),
             .names => |names| try self.allocStringArray(names),
         };
     }
@@ -224,17 +233,25 @@ pub const VM = struct {
 
                 .TO_STRING => {
                     current_frame.cur_inst = cur_instruction;
-                    stack[stack_base + inst.a] = try self.toString(stack[stack_base + inst.b], @enumFromInt(inst.c));
+                    stack[stack_base + inst.a] = try self.toString(stack[stack_base + inst.a], inst.bEx(), .{});
                 },
 
                 .STR_BUILD => {
                     current_frame.cur_inst = cur_instruction;
-                    const kinds = current_frame.function.kind.dusky.build_recipes[inst.bEx()];
-                    stack[stack_base + inst.a] = try self.buildString(stack[stack_base + inst.a + 1 ..][0..kinds.len], kinds);
+                    const format_ids = current_frame.function.kind.dusky.build_recipes[inst.bEx()];
+                    stack[stack_base + inst.a] = try self.buildString(stack[stack_base + inst.a + 1 ..][0..format_ids.len], format_ids);
                 },
 
                 .LOAD => {
                     stack[stack_base + inst.a] = stack[stack_base + inst.b];
+                },
+
+                .LOAD_GLOBAL => {
+                    stack[stack_base + inst.a] = self.globals[inst.bEx()];
+                },
+
+                .STORE_GLOBAL => {
+                    self.globals[inst.bEx()] = stack[stack_base + inst.a];
                 },
 
                 .ARRAY_INIT => {
@@ -792,12 +809,17 @@ pub const VM = struct {
         }
     }
 
-    noinline fn toString(self: *Self, value: v.Value, kind: v.ValueType) !v.Value {
+    pub noinline fn toString(self: *Self, value: v.Value, format_id: u16, options: format.Options) !v.Value {
         self.scratch.clearRetainingCapacity();
-        format.printValue(&self.scratch.writer, value, kind) catch return error.OutOfMemory;
+        format.printValue(&self.scratch.writer, self.program, value, format_id, options) catch return error.OutOfMemory;
+        return self.stringFromScratch();
+    }
+
+    pub fn stringFromScratch(self: *Self) !v.Value {
         const bytes = self.scratch.written();
         const result = try self.allocString(bytes.len);
         @memcpy(result.mutableSlice(), bytes);
+        self.releaseLargeScratch();
         return .{ .heap_obj = &result.obj };
     }
 
@@ -805,6 +827,14 @@ pub const VM = struct {
         const size = try v.Bytes.calcSizeChecked(len);
         try self.maybeCollectGarbage(size);
         const result = try v.Bytes.initUndefined(self.getCurrentHeapAllocator(), len, .string);
+        self.increaseHeapAllocationCount(size);
+        return result;
+    }
+
+    pub fn allocBuffer(self: *Self, len: usize) !*v.Bytes {
+        const size = try v.Bytes.calcSizeChecked(len);
+        try self.maybeCollectGarbage(size);
+        const result = try v.Bytes.initUndefined(self.getCurrentHeapAllocator(), len, .buffer);
         self.increaseHeapAllocationCount(size);
         return result;
     }
@@ -820,7 +850,7 @@ pub const VM = struct {
     pub fn maybeCollectGarbage(self: *Self, bytes: usize) !void {
         if (!self.heap.needsCollection(bytes)) return;
         self.saveCurrentTask();
-        try self.heap.collect(&self.scheduler, self.program);
+        try self.heap.collect(&self.scheduler, self.program, self.globals);
         self.closeDeadResources();
     }
 
@@ -846,19 +876,24 @@ pub const VM = struct {
         self.heap.countAllocation(bytes);
     }
 
-    noinline fn buildString(self: *Self, parts: []const v.Value, kinds: []const v.ValueType) !v.Value {
+    noinline fn buildString(self: *Self, parts: []const v.Value, format_ids: []const u16) !v.Value {
         self.scratch.clearRetainingCapacity();
-        for (parts, kinds) |part, kind| {
-            if (kind == .string) {
+        for (parts, format_ids) |part, format_id| {
+            const format_type = self.program.format_types[format_id];
+            const is_plain_string = format_type == .value and format_type.value == .string;
+            if (is_plain_string) {
                 self.scratch.writer.writeAll(v.HeapValue.getParentPtr(v.Bytes, part.heap_obj).slice()) catch return error.OutOfMemory;
                 continue;
             }
-            format.printValue(&self.scratch.writer, part, kind) catch return error.OutOfMemory;
+            format.printValue(&self.scratch.writer, self.program, part, format_id, .{}) catch return error.OutOfMemory;
         }
-        const bytes = self.scratch.written();
-        const result = try self.allocString(bytes.len);
-        @memcpy(result.mutableSlice(), bytes);
-        return .{ .heap_obj = &result.obj };
+        return self.stringFromScratch();
+    }
+
+    pub fn releaseLargeScratch(self: *Self) void {
+        if (self.scratch.writer.buffer.len <= MAX_RETAINED_SCRATCH_BYTES) return;
+        self.scratch.deinit();
+        self.scratch = .init(std.heap.page_allocator);
     }
 
     fn getArrayFromHeapValuePtr(stack: []v.Value, stack_base: usize, reg_idx: u8) *v.Array {
@@ -895,7 +930,9 @@ pub const VM = struct {
     fn readMapEntry(self: *Self, map_slot: *const v.Value, key_slot: *const v.Value) !v.Value {
         const map = mapInSlot(map_slot);
         const value = map.get(key_slot.*) orelse return v.NULL_VALUE;
-        if (map.value_type.isHeapType() or map.value_type == .null) return value;
+        if (map.value_type.isHeapType()) {
+            return value;
+        }
         return self.allocNullBox(value, map.value_type);
     }
 

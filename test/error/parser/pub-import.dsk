@@ -1,0 +1,4 @@
+pub import "std/io"
+
+func main() -> void
+end

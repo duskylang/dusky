@@ -1,0 +1,14 @@
+struct User
+    name: string
+
+    func greet(self: @) -> string
+        return self.name
+    end
+
+    schema Api
+        name: "full_name"
+    end
+end
+
+func main() -> void
+end

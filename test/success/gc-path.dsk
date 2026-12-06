@@ -1,10 +1,10 @@
 import "std/path"
-import "std/string"
+import "std/str"
 import "std/array"
 import "std/os"
 
 func main() -> !void
-    let prefix = try string::repeat("long", 256)
+    let prefix = try str::repeat("long", 256)
     let cwd = try os::cwd()
     let mut saved: []string = []
     for 0..4000: i do

@@ -1,0 +1,11 @@
+union Token
+    number: int
+    text: string
+end
+
+func same[T: Token | int](a: T, b: T) -> bool
+    return a == b
+end
+
+func main() -> void
+end

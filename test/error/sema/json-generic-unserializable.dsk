@@ -1,0 +1,17 @@
+import "std/json"
+
+struct ApiResponse[T]
+    data: T
+end
+
+struct Secret
+    ~token: string
+end
+
+func parse_wrapped[T](text: string) -> json::JsonError!ApiResponse[T]
+    return try json::decode[ApiResponse[T]](text)
+end
+
+func main() -> !void
+    let _ = try parse_wrapped[Secret]("{}")
+end

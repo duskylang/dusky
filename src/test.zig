@@ -21,6 +21,18 @@ fn runCaseOutput(src_file: []const u8, expected: []const u8) !void {
     try testing.expectEqualStrings(expected, output.written());
 }
 
+test "vendor security: dependency pins, advisory ranges and issue lifecycle" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    const cwd = std.Io.Dir.cwd();
+    const checker_path = "tools/vendor_security/main.dsk";
+    const checker = try cwd.readFileAlloc(testing.io, checker_path, allocator, .unlimited);
+    var dusky = Dusky{ .allocator = allocator, .io = testing.io };
+    _ = try dusky.compileEntry(checker, EntryFile.fromPath(checker_path));
+    try dusky.runFile("tools/vendor_security/test.dsk");
+}
+
 test "gc: else branches do not retain roots from the skipped then branch" {
     try runCase("gc-if-branches.dsk");
 }
@@ -69,6 +81,11 @@ test "string: from_codepoint encodes valid Unicode scalars and rejects invalid o
     try runCase("string-from-codepoint.dsk");
 }
 
+test "small helpers: str::from_byte, str::to_bool, math::sum and buffer?[i]" {
+    try runCase("small-helpers.dsk");
+    try runCaseRuntimeError("math-sum-overflow.dsk", error.IntegerOverflow);
+}
+
 test "sema: anonymous coercions preserve private-field visibility" {
     try runCase("anonymous-private-same-module.dsk");
     try runCaseError("sema/time-timestamp-anonymous-forge.dsk", error.NotVisible);
@@ -112,6 +129,7 @@ test "json: typed values, containers, enums, unions, defaults and recursion" {
     try runCase("json-errors.dsk");
     try runCase("json-syntax.dsk");
     try runCase("json-encode-numbers.dsk");
+    try runCase("json-generic.dsk");
     try runCase("gc-json.dsk");
     try runCaseOutput("json-defaults.dsk", "name\nitems\nname\nitems\nname\nitems\nname\nitems\n");
 }
@@ -173,6 +191,7 @@ test "json: unsupported types and context-free calls are compile errors" {
     try runCaseError("sema/json-map-key.dsk", error.InvalidType);
     try runCaseError("sema/json-private-field.dsk", error.InvalidType);
     try runCaseError("sema/json-nested-private-field.dsk", error.InvalidType);
+    try runCaseError("sema/json-generic-unserializable.dsk", error.InvalidType);
     try runCaseError("sema/json-untyped-decode.dsk", error.CantInferSlot);
 }
 
@@ -197,16 +216,21 @@ test "serialization: schemas rename, alias, skip and omit fields for each consum
     try runCaseError("sema/schema-as-type.dsk", error.InvalidType);
     try runCaseError("sema/schema-omit-null-not-nullable.dsk", error.InvalidSchema);
     try runCaseError("sema/schema-block-kind.dsk", error.InvalidSchema);
+    try runCase("schema-omit-null.dsk");
+    try runCaseError("sema/schema-omit-null-option-not-bool.dsk", error.InvalidSchema);
 }
 
 test "serialization: proxies convert values through two functions" {
     try runCase("serialization-proxies.dsk");
     try runCase("serialization-proxies-parity.dsk");
+    try runCase("serialization-proxies-generic.dsk");
     try runCase("json-proxies-native.dsk");
     try runCaseError("sema/schema-via-wrong-signature.dsk", error.InvalidSchema);
     try runCaseError("sema/schema-via-not-function.dsk", error.InvalidSchema);
     try runCaseError("sema/schema-via-cycle.dsk", error.InvalidSchema);
     try runCaseError("sema/schema-type-line-rule.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-via-generic-uninferrable.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-via-generic-wrong-return.dsk", error.InvalidSchema);
 }
 
 test "serialization: reference formats written in Dusky (JSON-like, record notation, rows)" {
@@ -1088,14 +1112,31 @@ test "io: print and println write to stdout, eprint and eprintln to stderr" {
         .io = testing.io,
     };
     try dusky.compileAndRun(source);
-    try testing.expectEqualStrings("hello\nno newline\nDusky\n42 1.5 true [1, 2, 3] null { 1, 2 }\n", stdout.written());
-    try testing.expectEqualStrings("this goes to stderr\nso does this", stderr.written());
+    try testing.expectEqualStrings(
+        \\hello
+        \\no newline
+        \\Dusky
+        \\42
+        \\1.5 true
+        \\[1, 2, 3]
+        \\null
+        \\plain
+        \\null
+        \\Point(x = 1, y = 2)
+        \\User(
+        \\    id = 1,
+        \\    name = "alice",
+        \\    roles = ["admin", "developer", "reviewer"],
+        \\    home = Point(x = 10, y = 20),
+        \\)
+        \\
+    , stdout.written());
+    try testing.expectEqualStrings("this goes to stderr\nPoint(x = 3, y = 4)\n99", stderr.written());
 }
 
-test "io: needs an import, only prints strings, and replaces echo" {
+test "io: needs an import and replaces echo" {
     try runCaseError("sema/echo-removed.dsk", error.NotDefined);
     try runCaseError("sema/io-without-import.dsk", error.ModuleNotImported);
-    try runCaseError("sema/io-print-not-string.dsk", error.InvalidType);
 }
 
 test "fs: exists and stat, errors after a park, other tasks keep running" {
@@ -1134,6 +1175,85 @@ test "net: a burst of connections is accepted in batches" {
 
 test "compression: compress and decompress gzip, zlib and raw deflate (levels, fixtures from other tools, gzip members, bad data, max, levels out of range, GC)" {
     try runCase("compression.dsk");
+}
+
+test "std/encoding: hex and base64 round trips, RFC 4648 vectors and strict decoding" {
+    try runCase("encoding.dsk");
+}
+
+test "std/crypto: MD5, SHA-1 and SHA-2 hashes, HMACs (RFC 2202 and RFC 4231 vectors) and constant-time equal" {
+    try runCase("crypto-hash.dsk");
+}
+
+test "sema error: std/crypto data that is not a string or buffer" {
+    try runCaseError("sema/crypto-hash-wrong-data-type.dsk", error.TypeDoesntFitSlot);
+}
+
+test "std/crypto: streaming Hasher and HMAC hasher (chunks match one-shot, digest keeps state, copies, GC moves)" {
+    try runCase("crypto-hasher.dsk");
+}
+
+test "sema error: a crypto::Hasher can't be built outside std/crypto" {
+    try runCaseError("sema/crypto-hasher-private-state.dsk", error.CantBuildOutsideModule);
+}
+
+test "std/crypto: encrypt and decrypt with AES-256-GCM and ChaCha20-Poly1305 (NIST and RFC 8439 vectors, aad, tampering, key and nonce checks)" {
+    try runCase("crypto-aead.dsk");
+}
+
+test "std/crypto: hkdf, pbkdf2 and scrypt (RFC 5869, RFC 6070 and RFC 7914 vectors, option checks, parallel jobs)" {
+    try runCase("crypto-kdf.dsk");
+}
+
+test "std/crypto: key pairs, PEM import and export, sign and verify (RFC 8032 vectors, keys and signatures made by openssl, JWK components, key mismatch, invalid keys)" {
+    try runCase("crypto-asymmetric.dsk");
+}
+
+test "sema error: crypto key handles keep their fields file-only" {
+    try runCaseError("sema/crypto-key-private-fields.dsk", error.NotVisible);
+}
+
+test "std/crypto: keys nobody holds are freed after a collection" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+    const source =
+        \\import "std/buffer"
+        \\import "std/crypto"
+        \\import "std/encoding"
+        \\func main() -> !void
+        \\    let bytes = try encoding::from_hex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+        \\    for 1..3000: i do
+        \\        let key = try crypto::public_key_from_ed25519(bytes)
+        \\        let padding = try buffer::new(1024)
+        \\    end
+        \\end
+    ;
+    const program = try dusky.compile(source);
+    var vm = @import("runtime/vm.zig").VM.init(&program, .{}, testing.io);
+    defer vm.deinit();
+    try vm.run();
+    try testing.expect(vm.event_loop.crypto.keys.liveCount() < 3000);
+    try testing.expect(vm.event_loop.resources.liveCount() < 3000);
+}
+
+test "std/crypto: hash_password and verify_password (argon2id, bcrypt, hashes from other programs, options, invalid hashes, parallel logins)" {
+    try runCase("crypto-password.dsk");
+}
+
+test "std/enum: to_int, name, from_int and from_name (values in order, explicit and shared values, generics, private enums, enum:: in statements and returns)" {
+    try runCase("enum-conversions.dsk");
+}
+
+test "std/enum: conversions on enums from another module and on a private enum inside its module" {
+    try runModuleCase("enum-conversions/main.dsk");
+}
+
+test "sema error: std/enum functions take a plain enum" {
+    try runCaseError("sema/enum-name-not-an-enum.dsk", error.NotAnEnum);
+    try runCaseError("sema/enum-from-int-not-an-enum.dsk", error.NotAnEnum);
+    try runCaseError("sema/enum-to-int-error-set.dsk", error.NotAnEnum);
+    try runCaseError("sema/enum-name-nullable.dsk", error.NotAnEnum);
 }
 
 test "compression: streamed Compressor and Decompressor (pieces of any size, flush, finish, gzip members, Finished, bad data, max across writes, slot reuse, many live streams)" {
@@ -1306,6 +1426,10 @@ test "http: ContentType names common types and content_type_of guesses one from 
 test "http server: response compression (gzip when accepted, q-values, compressible types, minimum size, Vary, HEAD, handler encodings, streams, files, flushed events, compress = false, levels)" {
     try runCase("http-server-compression.dsk");
     try runCaseRuntimeError("http-compression-level.dsk", error.HttpInvalidCompressionLevel);
+}
+
+test "http: test_request builds in-memory Request values for handler tests" {
+    try runCase("http-test-request.dsk");
 }
 
 test "http server: routing, helpers, headers, failures, HEAD, keep-alive, raw and malformed requests, request bodies, limits, 100-continue, timeouts, shutdown" {
@@ -1731,13 +1855,13 @@ test "fs: read reads big files and files that report size 0" {
     const template =
         \\import "std/io"
         \\import "std/fs"
-        \\import "std/string"
+        \\import "std/str"
         \\func main() -> !void
         \\    let big = try fs::read("DIR/big.txt")
-        \\    io::println("${string::len(big)} ${string::char_at(big, 26) orelse "missing"}")
+        \\    io::println("${str::len(big)} ${str::char_at(big, 26) orelse "missing"}")
         \\    if CHECK_PROC then
         \\        let proc = try fs::read("/proc/self/stat")
-        \\        io::println("${string::len(proc) > 0}")
+        \\        io::println("${str::len(proc) > 0}")
         \\    end
         \\end
     ;
@@ -2155,7 +2279,7 @@ test "io: stdin read_bytes over a pipe, in chunks, then null" {
     const source =
         \\import "std/io"
         \\import "std/buffer"
-        \\import "std/string"
+        \\import "std/str"
         \\func main() -> !void
         \\    let input = io::stdin()
         \\    io::println("${input.is_terminal()}")
@@ -2164,7 +2288,7 @@ test "io: stdin read_bytes over a pipe, in chunks, then null" {
         \\        let next = try input.read_bytes(4)
         \\        if next: chunk then
         \\            total = total + buffer::len(chunk)
-        \\            io::println(try string::from_bytes(chunk))
+        \\            io::println(try str::from_bytes(chunk))
         \\        else
         \\            break
         \\        end
@@ -2185,7 +2309,7 @@ test "io: a stdin read parks until data arrives while other tasks run" {
         \\import "std/io"
         \\import "std/task"
         \\import "std/time"
-        \\import "std/string"
+        \\import "std/str"
         \\func main() -> !void
         \\    let mut is_done = false
         \\    let mut ticks = 0
@@ -2198,7 +2322,7 @@ test "io: a stdin read parks until data arrives while other tasks run" {
         \\    let input = io::stdin()
         \\    let first = try input.read_bytes(16)
         \\    if first: data then
-        \\        io::println(try string::from_bytes(data))
+        \\        io::println(try str::from_bytes(data))
         \\    end
         \\    let second = try input.read_bytes(16)
         \\    io::println("${second == null}")
@@ -2220,12 +2344,12 @@ test "io: a second task reading stdin at the same time gets Busy" {
         \\import "std/io"
         \\import "std/task"
         \\import "std/time"
-        \\import "std/string"
+        \\import "std/str"
         \\func main() -> !void
         \\    let reader = spawn(func() -> !string
         \\        let next = try io::stdin().read_bytes(8)
         \\        if next: data then
-        \\            return try string::from_bytes(data)
+        \\            return try str::from_bytes(data)
         \\        end
         \\        return "none"
         \\    end)
@@ -2255,19 +2379,19 @@ test "io: read_exact on stdin waits for the count, fails with UnexpectedEnd part
     closeFd(fds[1]);
     const source =
         \\import "std/io"
-        \\import "std/string"
+        \\import "std/str"
         \\func main() -> !void
         \\    let input = io::stdin()
         \\    let first = try input.read_exact(5)
         \\    if first: data then
-        \\        io::println(try string::from_bytes(data))
+        \\        io::println(try str::from_bytes(data))
         \\    end
         \\    input.read_exact(10) catch e then
         \\        io::println(if e == io::IoError.UnexpectedEnd then "unexpected end" else "other" end)
         \\    end
         \\    let rest = try input.read_bytes(20)
         \\    if rest: data then
-        \\        io::println(try string::from_bytes(data))
+        \\        io::println(try str::from_bytes(data))
         \\    end
         \\    let after = try input.read_exact(1)
         \\    io::println("${after == null}")
@@ -2304,7 +2428,7 @@ test "io: read_line limits, invalid UTF-8, read_all and read_all_bytes" {
     if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
     const too_long =
         \\import "std/io"
-        \\import "std/string"
+        \\import "std/str"
         \\func main() -> !void
         \\    let input = io::stdin()
         \\    input.read_line(max = 3) catch e then
@@ -2312,7 +2436,7 @@ test "io: read_line limits, invalid UTF-8, read_all and read_all_bytes" {
         \\    end
         \\    let rest = try input.read_bytes(64)
         \\    if rest: data then
-        \\        io::print(try string::from_bytes(data))
+        \\        io::print(try str::from_bytes(data))
         \\    end
         \\    io::println("${try input.read_line(max = 3)}")
         \\end
@@ -2333,10 +2457,10 @@ test "io: read_line limits, invalid UTF-8, read_all and read_all_bytes" {
 
     const all =
         \\import "std/io"
-        \\import "std/string"
+        \\import "std/str"
         \\func main() -> !void
         \\    let text = try io::stdin().read_all()
-        \\    io::println("${string::char_count(text)} [$text]")
+        \\    io::println("${str::char_count(text)} [$text]")
         \\end
     ;
     try expectStdinOutput(all, (try pipeWithInput("olá\n🌙"))[0], "5 [olá\n🌙]\n");
@@ -2385,10 +2509,10 @@ test "io: read_all collects 10 MB written while the program waits" {
     defer thread.join();
     const source =
         \\import "std/io"
-        \\import "std/string"
+        \\import "std/str"
         \\func main() -> !void
         \\    let text = try io::stdin().read_all()
-        \\    io::println("${string::len(text)}")
+        \\    io::println("${str::len(text)}")
         \\end
     ;
     try expectStdinOutput(source, fds[0], "10485760\n");
@@ -2424,7 +2548,7 @@ test "io: stdin redirected from a file, across chunks, and from /dev/null" {
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "big.txt", .data = big });
     const count_lines =
         \\import "std/io"
-        \\import "std/string"
+        \\import "std/str"
         \\func main() -> !void
         \\    let input = io::stdin()
         \\    let mut count = 0
@@ -2433,7 +2557,7 @@ test "io: stdin redirected from a file, across chunks, and from /dev/null" {
         \\        let next = try input.read_line()
         \\        if next: line then
         \\            count = count + 1
-        \\            is_uniform = is_uniform and string::len(line) == 999
+        \\            is_uniform = is_uniform and str::len(line) == 999
         \\        else
         \\            break
         \\        end
@@ -2630,7 +2754,7 @@ test "io: copy works with std streams and with user structs fitting Reader and W
         \\    parts: []string
         \\    position: int = 0
         \\
-        \\    func read_bytes(mut self: @, max: int) -> io::IoError!?buffer
+        \\    pub func read_bytes(mut self: @, max: int) -> io::IoError!?buffer
         \\        if self.position >= len(self.parts) then
         \\            return null
         \\        end
@@ -2642,14 +2766,14 @@ test "io: copy works with std streams and with user structs fitting Reader and W
         \\    sizes: []int = []
         \\    flushes: int = 0
         \\
-        \\    func write(mut self: @, text: string) -> io::IoError!void
+        \\    pub func write(mut self: @, text: string) -> io::IoError!void
         \\    end
         \\
-        \\    func write_bytes(mut self: @, data: buffer) -> io::IoError!void
+        \\    pub func write_bytes(mut self: @, data: buffer) -> io::IoError!void
         \\        append(self.sizes, buffer::len(data))
         \\    end
         \\
-        \\    func flush(mut self: @) -> io::IoError!void
+        \\    pub func flush(mut self: @) -> io::IoError!void
         \\        self.flushes = self.flushes + 1
         \\    end
         \\end
@@ -2734,13 +2858,30 @@ test "string interpolation" {
         "Escaped: $name ${a + b} $name $ $5\n" ++
         "Backslash: \\Dusky; Unicode: 🌙 🌙\n#= } =#\n" ++
         "Controls: a\x00b\n\t\nold!\n1 2 3\n[1, 2] 7 [9, 2]\nHello, World!\ndefault\n" ++
-        "true 1.5 null 7 1.5 true text null\n3 26 [1, 2] { 9 }\n<union>\n");
+        "true 1.5 null 7 1.5 true text null\nRed Fault.Bad [1, 2] Pair(value = 9)\nChoice(number = 4)\n");
+}
+
+test "readable printing: names, quoted nested strings, cycles and depth" {
+    try runCase("readable-printing.dsk");
+}
+
+test "std/uuid: v4 and v7 shapes, v7 timestamps, RFC 9562 examples, byte round trips and strict parsing" {
+    try runCase("uuid.dsk");
+}
+
+test "fmt: inspect shortens values and breaks them across lines" {
+    try runCase("fmt-inspect.dsk");
+}
+
+test "fmt: fixed, scientific, base, grouped and size" {
+    try runCase("fmt-numbers.dsk");
 }
 
 test "string interpolation in batches" {
     try runCaseOutput("string-interpolation-large.dsk", "0=0 1=1 2=2 3=3 4=4 5=5 6=6 7=7 8=8 9=9 10=10 11=11 12=12 13=13 14=14 15=15 16=16 17=17 18=18 19=19 20=20 21=21 22=22 23=23 24=24 25=25 26=26 27=27 28=28 29=29 30=30 31=31 32=32 33=33 34=34 35=35 36=36 37=37 38=38 39=39\ntrue 1.5 [1, 2] 5 null done\n");
-    try runCaseOutput("string-interpolation-build-gc.dsk", "[item 5000: [5000, 5001] 5000 nested 5000 1.5 true, item 10000: [10000, 10001] 10000 nested 10000 1.5 true, " ++
-        "item 15000: [15000, 15001] 15000 nested 15000 1.5 true, item 20000: [20000, 20001] 20000 nested 20000 1.5 true]\n1034474\n");
+    try runCase("string-interpolation-large-scratch.dsk");
+    try runCaseOutput("string-interpolation-build-gc.dsk", "[\"item 5000: [5000, 5001] 5000 nested 5000 1.5 true\", \"item 10000: [10000, 10001] 10000 nested 10000 1.5 true\", " ++
+        "\"item 15000: [15000, 15001] 15000 nested 15000 1.5 true\", \"item 20000: [20000, 20001] 20000 nested 20000 1.5 true\"]\n1034474\n");
 }
 
 test "string interpolation compiles to one STR_BUILD" {
@@ -2785,8 +2926,21 @@ fn countOps(source: []const u8, function: []const u8, op: @import("runtime/bytec
     return count;
 }
 
+test "map reads compared or matched skip the null box" {
+    try runCase("map-unboxed-reads.dsk");
+    const null_check = "func f(m: map[string, int]) -> bool return m[\"a\"] == null end func main() -> void end";
+    const equality = "func f(m: map[string, int]) -> bool return m[\"a\"] != 3 end func main() -> void end";
+    const matched = "func f(m: map[string, int]) -> int when m[\"a\"] 1 then return 1 end null then return 0 end else then return 2 end end end func main() -> void end";
+    const nullable_values = "func f(m: map[string, ?int]) -> bool return m[\"a\"] == null end func main() -> void end";
+    for ([_][]const u8{ null_check, equality, matched }) |source| {
+        try testing.expectEqual(@as(usize, 1), try countOps(source, "f", .MAP_GET_UNBOXED));
+        try testing.expectEqual(@as(usize, 0), try countOps(source, "f", .MAP_GET));
+    }
+    try testing.expectEqual(@as(usize, 1), try countOps(nullable_values, "f", .MAP_GET));
+}
+
 test "when: dense cases compile to a jump table, sparse ones to compares" {
-    try runCaseOutput("when-jump-tables.dsk", "[10, 4, 21, 2, 1]\n[6, 9, 9, 0]\n[A, B, C, F, ?, ?]\n[0, 3, -2]\n[10, 40, 99, 99]\n[-1, 1, 2]\n[1, 2, 3, 4, 5]\n[110, 113, 199, 2, 4, 9]\n");
+    try runCaseOutput("when-jump-tables.dsk", "[10, 4, 21, 2, 1]\n[6, 9, 9, 0]\n[\"A\", \"B\", \"C\", \"F\", \"?\", \"?\"]\n[0, 3, -2]\n[10, 40, 99, 99]\n[-1, 1, 2]\n[1, 2, 3, 4, 5]\n[110, 113, 199, 2, 4, 9]\n");
     const dense = "func f(n: int) -> int let mut out = 0 when n 1 then out = 1 end 2 then out = 2 end 3 then out = 3 end 4 then out = 4 end else then out = 5 end end return out end func main() -> void end";
     const sparse = "func f(n: int) -> int let mut out = 0 when n 1 then out = 1 end 100 then out = 2 end 3 then out = 3 end 4 then out = 4 end else then out = 5 end end return out end func main() -> void end";
     const few = "func f(n: int) -> int let mut out = 0 when n 1 then out = 1 end 2 then out = 2 end else then out = 5 end end return out end func main() -> void end";
@@ -2821,7 +2975,7 @@ fn runLongWhen(step: usize, expected: []const u8) !void {
 }
 
 test "arrays print their items after growing, and a one-item array grows" {
-    try runCaseOutput("array-growth-printing.dsk", "[1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]\n[1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]\n[a, b, c]\n");
+    try runCaseOutput("array-growth-printing.dsk", "[1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]\n[1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]\n[\"a\", \"b\", \"c\"]\n");
 }
 
 test "tail calls: return try f(x) reuses the frame when the success types match" {
@@ -2838,7 +2992,7 @@ test "catch: a null fallback makes the result nullable when a nullable is expect
 }
 
 test "string interpolation GC" {
-    try runCaseOutput("string-interpolation-gc.dsk", "value=12000 / nested value=12001 / [first, second] / 42\n[first, second] 42\n");
+    try runCaseOutput("string-interpolation-gc.dsk", "value=12000 / nested value=12001 / [\"first\", \"second\"] / 42\n[\"first\", \"second\"] 42\n");
 }
 
 test "string interpolation control flow" {
@@ -2868,6 +3022,18 @@ test "string interpolation extra expression" {
 
 test "string interpolation unclosed" {
     try runCaseError("parser/string-interpolation-unclosed.dsk", error.LexerError);
+}
+
+test "number notations" {
+    try runCase("number-notations.dsk");
+    try runCaseError("parser/number-uppercase-prefix.dsk", error.LexerError);
+    try runCaseError("parser/number-double-underscore.dsk", error.LexerError);
+    try runCaseError("parser/number-trailing-underscore.dsk", error.LexerError);
+    try runCaseError("parser/number-underscore-after-prefix.dsk", error.LexerError);
+    try runCaseError("parser/number-invalid-digit.dsk", error.LexerError);
+    try runCaseError("parser/number-prefix-without-digits.dsk", error.LexerError);
+    try runCaseError("parser/number-letter-after.dsk", error.LexerError);
+    try runCaseError("parser/number-exponent-without-digits.dsk", error.LexerError);
 }
 
 test "string interpolation unknown name" {
@@ -3005,7 +3171,7 @@ test "string constants outlive compilation and source storage" {
 }
 
 test "maps: types and literals" {
-    try runCaseOutput("map-literals.dsk", "<map>\n<map> null\n");
+    try runCaseOutput("map-literals.dsk", "{\"ana\": 31, \"bob\": 27}\n{} null\n");
     try runCase("map-name-not-reserved.dsk");
     try runCaseError("sema/map-invalid-key.dsk", error.InvalidMapKey);
     try runCaseError("sema/map-nullable-key.dsk", error.InvalidMapKey);
@@ -3122,10 +3288,10 @@ test "string split limit" {
 }
 
 test "string transforms" {
-    try runCaseOutput("string-transform.dsk", "[hello world]\n[]\n[none]\n[x]\n[\u{A0}x\u{A0}]\n[a, b, , c]\n[abc]\n1\n[a, b, c]\n[ol\u{E1}, mundo]\n" ++
+    try runCaseOutput("string-transform.dsk", "[hello world]\n[]\n[none]\n[x]\n[\u{A0}x\u{A0}]\n[\"a\", \"b\", \"\", \"c\"]\n[\"abc\"]\n1\n[\"a\", \"b\", \"c\"]\n[\"ol\u{E1}\", \"mundo\"]\n" ++
         "a+b+c\nbbbbbb\nheo\nabc\nHELLO, A\u{C7}\u{C3}O! \u{DF} \u{FF} \u{D7} \u{F7} \u{3B1}\nhello, a\u{E7}\u{E3}o! \u{17D} \u{3A9}\n" ++
-        "ababab\n[]\n[]\n[o, l, \u{E1}]\n0\n[a, b]\nabc\nnegative count\nabab\n[a,  b , c]\n");
-    try runCaseOutput("string-transform-gc.dsk", "[KEY5000v5000,  extra, KEY10000v10000,  extra, KEY15000v15000,  extra, KEY20000v20000,  extra]\n317788\n");
+        "ababab\n[]\n[]\n[\"o\", \"l\", \"\u{E1}\"]\n0\n[\"a\", \"b\"]\nabc\nnegative count\nabab\n[\"a\", \" b \", \"c\"]\n");
+    try runCaseOutput("string-transform-gc.dsk", "[\"KEY5000v5000\", \" extra\", \"KEY10000v10000\", \" extra\", \"KEY15000v15000\", \" extra\", \"KEY20000v20000\", \" extra\"]\n317788\n");
     try runCaseError("sema/str-trim-int.dsk", error.InvalidType);
     try runCaseError("sema/str-repeat-string-count.dsk", error.InvalidType);
     try runCaseRuntimeError("str-repeat-unhandled.dsk", error.UnhandledError);
@@ -3148,7 +3314,7 @@ test "equality: only same types (or numbers) compare, unions can't" {
 }
 
 test "string literal pool" {
-    try runCaseOutput("string-literal-pool.dsk", "hello\nfield text\nstatic text\n[kept, kept, kept]\n");
+    try runCaseOutput("string-literal-pool.dsk", "hello\nfield text\nstatic text\n[\"kept\", \"kept\", \"kept\"]\n");
 }
 
 test "more than 65536 distinct string literals are rejected" {
@@ -3329,7 +3495,7 @@ test "definite assignment allows deferred initialization on all paths and reject
     try runCaseError("sema/definite-assignment-immutable-in-loop.dsk", error.NotMutable);
     try runCaseError("sema/definite-assignment-capture-before-init.dsk", error.VariableNotInitialized);
     try runCaseError("sema/definite-assignment-defer-before-init.dsk", error.VariableNotInitialized);
-    try runCaseError("sema/definite-assignment-top-level.dsk", error.TopLevelLetNotConstant);
+    try runCaseError("sema/definite-assignment-top-level.dsk", error.ParserError);
 }
 
 test "missing struct fields report the field name and untyped null literals are rejected" {
@@ -3412,6 +3578,10 @@ test "optional chaining" {
 
 test "union anonymous syntax" {
     try runCase("union-anonymous.dsk");
+}
+
+test "union payload-less variants" {
+    try runCase("union-unit-variants.dsk");
 }
 
 test "when" {
@@ -3503,6 +3673,14 @@ test "auto promotion" {
 
 test "break continue" {
     try runCase("break-continue.dsk");
+}
+
+test "endless loop returns" {
+    try runCase("endless-loop-returns.dsk");
+}
+
+test "inferred errors fill error slots" {
+    try runCase("inferred-errors-fill-error-slots.dsk");
 }
 
 test "sema error: type mismatch" {
@@ -3632,10 +3810,6 @@ test "sema error: array assign type mismatch" {
 
 test "sema error: struct field assign type mismatch" {
     try runCaseError("sema/struct-field-assign-type-mismatch.dsk", error.InvalidType);
-}
-
-test "sema error: static field can't be mut" {
-    try runCaseError("sema/static-field-cant-be-mut.dsk", error.StaticFieldCantBeMutable);
 }
 
 test "sema error: call non function" {
@@ -3794,6 +3968,22 @@ test "sema error: union init with multiple arguments" {
     try runCaseError("sema/union-init-multiple-args.dsk", error.InvalidType);
 }
 
+test "sema error: payload-less union variant with payload" {
+    try runCaseError("sema/union-unit-with-payload.dsk", error.InvalidType);
+}
+
+test "sema error: payload union variant without value" {
+    try runCaseError("sema/union-payload-without-value.dsk", error.InvalidType);
+}
+
+test "sema error: when payload-less union variant with capture" {
+    try runCaseError("sema/when-unit-variant-with-capture.dsk", error.WhenInvalidCase);
+}
+
+test "sema error: when payload-less union variant duplicate" {
+    try runCaseError("sema/when-unit-variant-duplicate.dsk", error.WhenDuplicateCase);
+}
+
 test "sema error: assign to union variant" {
     try runCaseError("sema/union-assign-variant.dsk", error.NotMutable);
 }
@@ -3908,6 +4098,26 @@ test "parser error: when case missing end" {
 
 test "parser error: when case missing then" {
     try runCaseError("parser/when-case-missing-then.dsk", error.ParserError);
+}
+
+test "parser error: member order struct field after method" {
+    try runCaseError("parser/member-order-struct-field-after-method.dsk", error.ParserError);
+}
+
+test "parser error: member order struct static after field" {
+    try runCaseError("parser/member-order-struct-static-after-field.dsk", error.ParserError);
+}
+
+test "parser error: member order struct schema after method" {
+    try runCaseError("parser/member-order-struct-schema-after-method.dsk", error.ParserError);
+}
+
+test "parser error: member order enum variant after method" {
+    try runCaseError("parser/member-order-enum-variant-after-method.dsk", error.ParserError);
+}
+
+test "parser error: member order union static after variant" {
+    try runCaseError("parser/member-order-union-static-after-variant.dsk", error.ParserError);
 }
 
 test "parser error: float literal with two dots" {
@@ -4099,6 +4309,16 @@ test "default values allow catch and failing lambdas using try" {
     try runCase("default-catch-and-lambda-try.dsk");
 }
 
+test "function values fit function types whose error set holds theirs" {
+    try runCase("func-type-error-set-subset.dsk");
+}
+
+test "sema error: function value's error set doesn't fit the function type" {
+    try runCaseError("sema/func-type-error-set-not-subset.dsk", error.InvalidType);
+    try runCaseError("sema/func-type-error-set-payload-differs.dsk", error.InvalidType);
+    try runCaseError("sema/func-type-error-set-lambda-not-subset.dsk", error.ErrorNotInSet);
+}
+
 test "sema error: try inside struct field or parameter default" {
     try runCaseError("sema/default-try-struct-failing-caller.dsk", error.TryInsideDefault);
     try runCaseError("sema/default-try-struct-non-failing-caller.dsk", error.TryInsideDefault);
@@ -4128,14 +4348,6 @@ test "sema error: try on non-call" {
 
 test "codegen error: too many variables in a function" {
     try runCaseError("codegen/too-many-variables.dsk", error.TooManyRegisters);
-}
-
-test "sema error: top-level let mut" {
-    try runCaseError("sema/top-level-let-mut.dsk", error.TopLevelLetNotConstant);
-}
-
-test "sema error: top-level let not constant" {
-    try runCaseError("sema/top-level-let-not-constant.dsk", error.TopLevelLetNotConstant);
 }
 
 test "sema error: statement outside main" {
@@ -4170,17 +4382,8 @@ test "sema error: constant assign" {
     try runCaseError("sema/constant-assign.dsk", error.NotMutable);
 }
 
-test "sema error: method as a constant" {
-    try runCaseError("sema/method-as-value-constant.dsk", error.InvalidConstantType);
-    try runCaseError("sema/enum-method-as-value-constant.dsk", error.InvalidConstantType);
-}
-
 test "sema error: static field not constant" {
-    try runCaseError("sema/static-field-not-constant.dsk", error.StaticFieldNotConstant);
-}
-
-test "sema error: static field array not constant" {
-    try runCaseError("sema/static-field-array-not-constant.dsk", error.StaticFieldNotConstant);
+    try runCaseError("sema/static-field-not-constant.dsk", error.GlobalInitNotAllowed);
 }
 
 test "sema error: success type is the error set" {
@@ -4411,6 +4614,50 @@ test "conditional break is not a function return" {
     try runCaseError("sema/conditional-break-is-not-return.dsk", error.InvalidReturnType);
 }
 
+test "endless loop with break is not a function return" {
+    try runCaseError("sema/endless-loop-with-break-is-not-return.dsk", error.InvalidReturnType);
+}
+
+test "sema error: unreachable code after return" {
+    try runCaseError("sema/unreachable-after-return.dsk", error.UnreachableCode);
+}
+
+test "sema error: unreachable code after if else returns" {
+    try runCaseError("sema/unreachable-after-if-else-returns.dsk", error.UnreachableCode);
+}
+
+test "sema error: unreachable code after break" {
+    try runCaseError("sema/unreachable-after-break.dsk", error.UnreachableCode);
+}
+
+test "sema error: unreachable code after endless loop" {
+    try runCaseError("sema/unreachable-after-endless-loop.dsk", error.UnreachableCode);
+}
+
+test "sema error: unreachable code in conditional expression" {
+    try runCaseError("sema/unreachable-in-conditional-expression.dsk", error.UnreachableCode);
+}
+
+test "sema error: inferred errors as value let" {
+    try runCaseError("sema/inferred-errors-as-value-let.dsk", error.InferredErrorsAsValue);
+}
+
+test "sema error: inferred errors as value param" {
+    try runCaseError("sema/inferred-errors-as-value-param.dsk", error.InferredErrorsAsValue);
+}
+
+test "sema error: inferred errors as value method" {
+    try runCaseError("sema/inferred-errors-as-value-method.dsk", error.InferredErrorsAsValue);
+}
+
+test "sema error: inferred errors as value explicit slot" {
+    try runCaseError("sema/inferred-errors-as-value-explicit-slot.dsk", error.InferredErrorsAsValue);
+}
+
+test "sema error: lambda with inferred errors doesn't fit a function type that can't fail" {
+    try runCaseError("sema/lambda-inferred-errors-func-type-mismatch.dsk", error.InvalidType);
+}
+
 test "for-capture" {
     try runCase("for-capture.dsk");
 }
@@ -4576,6 +4823,7 @@ test "runtime error: call depth exceeded" {
 
 test "runtime error: a failed assert" {
     try runCaseRuntimeError("assert-failed.dsk", error.AssertionFailed);
+    try runCaseRuntimeError("assert-failed-message.dsk", error.AssertionFailed);
 }
 
 test "min" {
@@ -4895,16 +5143,14 @@ test "orelse-keyword" {
     try runCaseError("parser/orelse-keyword.dsk", error.ParserError);
 }
 
-test "orelse-direct-return" {
-    try runCaseError("parser/orelse-direct-return.dsk", error.ParserError);
-}
-
-test "orelse-direct-break" {
-    try runCaseError("parser/orelse-direct-break.dsk", error.ParserError);
-}
-
-test "orelse-direct-continue" {
-    try runCaseError("parser/orelse-direct-continue.dsk", error.ParserError);
+test "orelse and catch with return, break and continue" {
+    try runCase("orelse-catch-exit.dsk");
+    try runCaseError("parser/orelse-break-outside-loop.dsk", error.ParserError);
+    try runCaseError("parser/orelse-continue-outside-loop.dsk", error.ParserError);
+    try runCaseError("parser/catch-break-outside-loop.dsk", error.ParserError);
+    try runCaseError("sema/orelse-return-missing-value.dsk", error.InvalidReturnType);
+    try runCaseError("sema/orelse-return-wrong-type.dsk", error.InvalidReturnType);
+    try runCaseError("sema/catch-return-value-in-void.dsk", error.InvalidReturnType);
 }
 
 test "int to float promotion" {
@@ -4973,7 +5219,6 @@ test "function values: named functions as values, function types and calls throu
     try runCaseError("sema/function-value-mut-arg.dsk", error.NotMutable);
     try runCaseError("sema/unbound-method-mut-arg.dsk", error.NotMutable);
     try runCaseError("sema/unbound-generic-method-no-type.dsk", error.GenericNeedsCall);
-    try runCaseError("sema/function-value-top-level.dsk", error.TopLevelLetNotConstant);
     try runCaseError("sema/method-as-value.dsk", error.MethodAsValue);
     try runCaseError("sema/enum-method-as-value.dsk", error.MethodAsValue);
     try runCaseError("sema/union-method-as-value.dsk", error.MethodAsValue);
@@ -5108,11 +5353,13 @@ test "modules: name errors across files" {
     try runModuleCaseError("name-errors/wrong-type.dsk", error.InvalidType);
 }
 
-test "modules: '~' declarations and members stay in their file" {
+test "modules: declarations without 'pub' and '~' fields stay in their file" {
     try runModuleCase("visibility/main.dsk");
     try runModuleCase("visibility/private-ok.dsk");
     try runModuleCaseError("visibility/qualified-function.dsk", error.NotVisible);
     try runModuleCaseError("visibility/qualified-constant.dsk", error.NotVisible);
+    try runModuleCaseError("visibility/static-private.dsk", error.NotVisible);
+    try runModuleCaseError("visibility/schema-private.dsk", error.NotVisible);
     try runModuleCaseError("visibility/selected.dsk", error.NotVisible);
     try runModuleCaseError("visibility/field-read.dsk", error.NotVisible);
     try runModuleCaseError("visibility/field-write.dsk", error.NotVisible);
@@ -5123,7 +5370,7 @@ test "modules: '~' declarations and members stay in their file" {
     try runModuleCaseError("visibility/trait-fit.dsk", error.DoesntFitTrait);
 }
 
-test "modules: public declarations can't mention '~' types" {
+test "modules: public declarations can't mention private types" {
     try runModuleCaseError("visibility/private-param.dsk", error.PrivateTypeInPublicSignature);
     try runModuleCaseError("visibility/private-return.dsk", error.PrivateTypeInPublicSignature);
     try runModuleCaseError("visibility/private-field.dsk", error.PrivateTypeInPublicSignature);
@@ -5161,7 +5408,7 @@ test "std: sleep lives in std/task" {
     try runCaseError("sema/sleep-needs-import.dsk", error.NotDefined);
 }
 
-test "std: string and buffer functions live in std/string and std/buffer" {
+test "std: string and buffer functions live in std/str and std/buffer" {
     try runCase("std-string-names.dsk");
     try runCaseError("sema/std-name-clashes-prelude.dsk", error.AlreadyDefined);
 }
@@ -5193,12 +5440,50 @@ test "modules: string import path rules" {
     try runCaseError("parser/import-path-traversal.dsk", error.ParserError);
 }
 
-test "visibility: ~ marks top-level declarations, fields and methods as file-only" {
-    try runCase("file-only.dsk");
-    try runCaseError("parser/file-only-local-variable.dsk", error.ParserError);
-    try runCaseError("parser/file-only-static-field.dsk", error.ParserError);
-    try runCaseError("parser/file-only-enum-variant.dsk", error.ParserError);
-    try runCaseError("parser/file-only-param.dsk", error.ParserError);
+test "visibility: declarations are private unless 'pub', struct fields are public unless '~'" {
+    try runCase("visibility.dsk");
+    try runCaseError("parser/pub-local-variable.dsk", error.ParserError);
+    try runCaseError("parser/pub-nested-block.dsk", error.ParserError);
+    try runCaseError("parser/pub-instance-field.dsk", error.ParserError);
+    try runCaseError("parser/pub-enum-variant.dsk", error.ParserError);
+    try runCaseError("parser/pub-union-variant.dsk", error.ParserError);
+    try runCaseError("parser/pub-schema-section.dsk", error.ParserError);
+    try runCaseError("parser/pub-import.dsk", error.ParserError);
+    try runCaseError("parser/pub-statement.dsk", error.ParserError);
+    try runCaseError("parser/pub-trait-method.dsk", error.ParserError);
+    try runCaseError("parser/tilde-function.dsk", error.ParserError);
+    try runCaseError("parser/tilde-top-level-let.dsk", error.ParserError);
+    try runCaseError("parser/tilde-top-level-let-mut.dsk", error.ParserError);
+    try runCaseError("parser/tilde-static-field.dsk", error.ParserError);
+    try runCaseError("parser/tilde-struct.dsk", error.ParserError);
+    try runCaseError("parser/tilde-method.dsk", error.ParserError);
+    try runCaseError("parser/tilde-local-variable.dsk", error.ParserError);
+    try runCaseError("parser/tilde-enum-variant.dsk", error.ParserError);
+    try runCaseError("parser/tilde-param.dsk", error.ParserError);
+    try runCaseError("sema/std-private-selected.dsk", error.NotVisible);
+    try runCaseError("sema/trait-fit-std-private-method.dsk", error.DoesntFitTrait);
+}
+
+test "globals: module-level globals and static type variables" {
+    try runModuleCase("globals/main.dsk");
+    try runCaseError("sema/global-init-call.dsk", error.GlobalInitNotAllowed);
+    try runCaseError("sema/global-init-default-call.dsk", error.GlobalInitNotAllowed);
+    try runCaseError("sema/global-init-anon-default-call.dsk", error.GlobalInitNotAllowed);
+    try runCaseError("sema/global-init-reads-global.dsk", error.GlobalInitNotAllowed);
+    try runCaseError("sema/global-init-reads-static.dsk", error.GlobalInitNotAllowed);
+    try runCaseError("sema/global-not-mutable.dsk", error.NotMutable);
+    try runCaseError("sema/global-mut-param.dsk", error.NotMutable);
+    try runCaseError("sema/global-readonly-into-mut.dsk", error.ReadOnlyIntoMutable);
+    try runCaseError("sema/static-readonly-into-mut.dsk", error.ReadOnlyIntoMutable);
+    try runCaseError("sema/static-generic-readonly-mutate.dsk", error.NotMutable);
+    try runCaseError("sema/static-generic-readonly-into-mut.dsk", error.ReadOnlyIntoMutable);
+    try runCaseError("sema/static-generic-named-arg-readonly-mutate.dsk", error.NotMutable);
+    try runCaseError("sema/global-private-type.dsk", error.PrivateTypeInPublicSignature);
+    try runCaseError("sema/static-private-type.dsk", error.PrivateTypeInPublicSignature);
+    try runCaseError("sema/static-generic-slot-type.dsk", error.StaticFieldUsesSlot);
+    try runCaseError("sema/static-generic-slot-init.dsk", error.StaticFieldUsesSlot);
+    try runCaseError("parser/top-level-let-mut-no-init.dsk", error.ParserError);
+    try runModuleCaseError("globals-private/main.dsk", error.NotVisible);
 }
 
 test "and / or skip the right side when the left side decides" {
@@ -5249,15 +5534,16 @@ test "generics: methods with their own type slots on generic types" {
 
 test "generics: error slots take the errors of failing callbacks" {
     try runCase("error-slots.dsk");
+    try runCase("error-slot-widening.dsk");
     try runCaseError("sema/error-slot-not-marked.dsk", error.SlotNotMarkedError);
     try runCaseError("sema/error-slot-not-error-set.dsk", error.SlotNeedsErrorSet);
     try runCaseError("sema/error-slot-struct-not-error-set.dsk", error.SlotNeedsErrorSet);
     try runCaseError("sema/error-slot-when.dsk", error.CantMatchSlotErrors);
-    try runCaseError("sema/error-slot-conflict.dsk", error.InvalidType);
+    try runCaseError("sema/error-slot-conflict.dsk", error.ConflictingSlotTypes);
     try runCaseError("sema/error-slot-none-conflict.dsk", error.InvalidType);
+    try runCaseError("sema/error-slot-pinned-no-widen.dsk", error.InvalidType);
     try runCaseError("sema/error-slot-other-error.dsk", error.ErrorNotInSet);
     try runCaseError("sema/slot-none.dsk", error.InvalidSlotType);
-    try runCaseError("sema/error-slot-cant-infer.dsk", error.CantInferSlot);
     try runCaseError("sema/error-slot-try-none.dsk", error.NotAFailingCall);
 }
 
@@ -5273,7 +5559,10 @@ test "generics: calls fill the slots from the arguments and compile one copy per
     try runCaseError("sema/generic-cant-infer.dsk", error.CantInferSlot);
     try runCaseError("sema/generic-cant-infer-empty-array.dsk", error.CantInferSlot);
     try runCaseError("sema/generic-copy-too-deep.dsk", error.GenericCopyTooDeep);
-    try runCaseError("sema/generic-void-argument.dsk", error.InvalidSlotType);
+}
+
+test "generics: a type-list slot nothing fills takes the list's first type" {
+    try runCase("generic-type-list-slot-default.dsk");
 }
 
 test "generics: explicit call types and indexed function calls" {
@@ -5290,7 +5579,6 @@ test "generics: explicit call types and indexed function calls" {
     try runCaseError("sema/generic-call-plain-function-named-type.dsk", error.WrongSlotCount);
     try runCaseError("sema/generic-call-wrong-argument.dsk", error.InvalidType);
     try runCaseError("sema/generic-call-constraint.dsk", error.TypeDoesntFitSlot);
-    try runCaseError("sema/generic-call-void-type.dsk", error.InvalidSlotType);
     try runCaseError("sema/generic-call-error-slot-type.dsk", error.SlotNeedsErrorSet);
     try runCaseError("sema/generic-call-copy-wrong-type.dsk", error.InvalidType);
     try runCaseError("sema/generic-call-copy-too-many-types.dsk", error.WrongSlotCount);
@@ -5316,7 +5604,6 @@ test "generics: generic structs and unions" {
     try runCaseError("sema/generic-args-on-plain-struct.dsk", error.WrongSlotCount);
     try runCaseError("sema/generic-union-cant-infer.dsk", error.CantInferSlot);
     try runCaseError("sema/generic-struct-cant-infer.dsk", error.CantInferSlot);
-    try runCaseError("sema/generic-type-void-arg.dsk", error.InvalidSlotType);
     try runCaseError("sema/generic-struct-method-arithmetic.dsk", error.SlotOperatorNotAllowed);
     try runCaseError("sema/generic-type-duplicate-slot.dsk", error.AlreadyDefined);
 }
@@ -5330,8 +5617,9 @@ test "generics: append and copy are generic prelude functions" {
     try runCaseError("sema/len-not-array.dsk", error.InvalidType);
 }
 
-test "generics: type lists constrain a slot to primitives" {
+test "generics: type lists constrain a slot to listed types" {
     try runCase("generics-type-lists.dsk");
+    try runCase("generics-type-list-any.dsk");
     try runCaseError("parser/generic-list-trailing-bar.dsk", error.ParserError);
     try runCaseError("parser/trait-missing-eq.dsk", error.ParserError);
     try runCaseError("sema/generic-list-doesnt-fit.dsk", error.TypeDoesntFitSlot);
@@ -5340,8 +5628,9 @@ test "generics: type lists constrain a slot to primitives" {
     try runCaseError("sema/generic-list-operator-member.dsk", error.SlotOperatorNotAllowed);
     try runCaseError("sema/generic-list-result-differs.dsk", error.SlotResultDiffers);
     try runCaseError("sema/generic-list-literal-doesnt-fit.dsk", error.InvalidType);
-    try runCaseError("sema/generic-list-not-primitive.dsk", error.TypeListNotPrimitive);
-    try runCaseError("sema/generic-list-nullable-member.dsk", error.TypeListNotPrimitive);
+    try runCaseError("sema/generic-list-nullable-member.dsk", error.InvalidTypeListMember);
+    try runCaseError("sema/generic-list-union-eq.dsk", error.CantCompare);
+    try runCaseError("sema/generic-list-enum-int-eq.dsk", error.CantCompare);
     try runCaseError("sema/trait-list-cycle.dsk", error.TraitRefersToItself);
     try runCaseError("sema/trait-used-as-type.dsk", error.TraitUsedAsType);
     try runCaseError("sema/trait-used-as-value.dsk", error.TraitUsedAsType);
@@ -5384,7 +5673,7 @@ test "builtins: insert, remove and clear change arrays in place" {
 
 test "builtins: reverse, slice, index_of and contains" {
     try runCase("array-search-reverse-slice.dsk");
-    try runCaseError("sema/contains-struct.dsk", error.TypeDoesntFitSlot);
+    try runCaseError("sema/contains-union.dsk", error.CantCompare);
 }
 
 test "sema error: unknown return type is reported, not a crash" {
@@ -5419,7 +5708,7 @@ test "builtins: each native error enum matches its error set, names and order" {
     try expectErrorEnumsMatchSets(stdSource("os"), @import("runtime/std/os/os_bindings.zig").error_sets);
     try expectErrorEnumsMatchSets(stdSource("math"), @import("runtime/std/math/math_bindings.zig").error_sets);
     try expectErrorEnumsMatchSets(stdSource("array"), @import("runtime/std/array/array_bindings.zig").error_sets);
-    try expectErrorEnumsMatchSets(stdSource("string"), @import("runtime/std/string/string_bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(stdSource("str"), @import("runtime/std/str/str_bindings.zig").error_sets);
     try expectErrorEnumsMatchSets(stdSource("fs"), @import("runtime/std/fs/fs_bindings.zig").error_sets);
     try expectErrorEnumsMatchSets(stdSource("url"), @import("runtime/std/url/url_bindings.zig").error_sets);
     try expectErrorEnumsMatchSets(stdSource("http"), @import("runtime/std/http/http_bindings.zig").error_sets);
@@ -5427,6 +5716,10 @@ test "builtins: each native error enum matches its error set, names and order" {
     try expectErrorEnumsMatchSets(stdSource("time"), @import("runtime/std/time/time_bindings.zig").error_sets);
     try expectErrorEnumsMatchSets(stdSource("buffer"), @import("runtime/std/buffer/buffer_bindings.zig").error_sets);
     try expectErrorEnumsMatchSets(stdSource("compression"), @import("runtime/std/compression/compression_bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(stdSource("encoding"), @import("runtime/std/encoding/encoding_bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(stdSource("crypto"), @import("runtime/std/crypto/crypto_bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(stdSource("fmt"), @import("runtime/std/fmt/fmt_bindings.zig").error_sets);
+    try expectErrorEnumsMatchSets(stdSource("uuid"), @import("runtime/std/uuid/uuid_bindings.zig").error_sets);
 }
 
 fn stdSource(path: []const u8) []const u8 {
@@ -6006,4 +6299,31 @@ test "http reader: decodeBody clamps output room to limit" {
     reader.dropTakenBody();
     try reader.decodeBody(250);
     try testing.expectEqual(@as(usize, 250), reader.pendingBody().len);
+}
+
+test "generics: instance methods with own type params bind self and infer from function args" {
+    try runCase("generics-instance-methods.dsk");
+}
+
+test "generics: static methods on generic structs with explicit or inferred type args" {
+    try runCase("generics-static-methods.dsk");
+    try runCaseError("sema/generic-static-method-uninferrable.dsk", error.CantInferSlot);
+}
+
+test "generics: first-class void unit type and value" {
+    try runCase("void-unit.dsk");
+}
+
+test "generics: unconstrained error slots default to none" {
+    try runCase("generic-error-slot-default-none.dsk");
+}
+
+test "generics: already-bound error slot accepts subset errors during method inference" {
+    try runCase("generic-method-subset-error.dsk");
+    try runCaseError("sema/generic-method-unrelated-error.dsk", error.ConflictingSlotTypes);
+}
+
+test "func-type: non-failing and none!T functions coerce to E!T function types" {
+    try runCase("func-type-nonfailing-coercion.dsk");
+    try runCaseError("sema/func-type-failing-to-nonfailing.dsk", error.InvalidType);
 }

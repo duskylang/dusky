@@ -1,0 +1,5 @@
+import "std/crypto"
+
+func main() -> void
+    let hasher = crypto::Hasher(algorithm = crypto::Hash.Sha256, is_hmac = false, state = buffer::from_string("x"))
+end

@@ -1,0 +1,145 @@
+import "std/array": append
+import "std/buffer"
+import "std/crypto"
+import "std/encoding"
+import "std/fmt"
+import "std/str"
+
+func sample(size: int) -> !buffer
+    let mut data = try buffer::new(size)
+    let mut i = 0
+    for i < size do
+        data[i] = try to_byte((i * 31 + 7) % 256)
+        i = i + 1
+    end
+    return data
+end
+
+func feed_in_chunks(mut hasher: crypto::Hasher, data: buffer) -> !void
+    let sizes = [1, 7, 64, 1000, 3]
+    let mut offset = 0
+    let mut turn = 0
+    for offset < buffer::len(data) do
+        let size = sizes[turn % 5]
+        let stop = if offset + size > buffer::len(data) then buffer::len(data) else offset + size end
+        hasher.update(try buffer::slice(data, offset, stop))
+        offset = stop
+        turn = turn + 1
+    end
+end
+
+func check_streaming_matches_one_shot() -> !void
+    let data = try sample(10000)
+    let key = try sample(200)
+    for [crypto::Hash.Md5, crypto::Hash.Sha1, crypto::Hash.Sha256, crypto::Hash.Sha384, crypto::Hash.Sha512]: algorithm do
+        let mut plain = crypto::hasher(algorithm)
+        try feed_in_chunks(plain, data)
+        assert(buffer::equal(plain.digest(), crypto::hash(data, algorithm)))
+
+        let mut keyed = crypto::hmac_hasher(key, algorithm)
+        try feed_in_chunks(keyed, data)
+        assert(buffer::equal(keyed.digest(), crypto::hmac(data, key, algorithm)))
+
+        assert(buffer::equal(crypto::hasher(algorithm).digest(), crypto::hash("", algorithm)))
+        assert(buffer::equal(crypto::hmac_hasher("k", algorithm).digest(), crypto::hmac("", "k", algorithm)))
+    end
+end
+
+func check_digest_keeps_state() -> !void
+    let mut hasher = crypto::hasher(crypto::Hash.Sha256)
+    hasher.update("ab")
+    assert(encoding::to_hex(hasher.digest()) == encoding::to_hex(crypto::hash("ab", crypto::Hash.Sha256)))
+    assert(buffer::equal(hasher.digest(), hasher.digest()))
+    hasher.update(buffer::from_string("c"))
+    assert(encoding::to_hex(hasher.digest()) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+
+    let mut signer = crypto::hmac_hasher("Jefe", crypto::Hash.Sha256)
+    signer.update("what do ya want ")
+    let partial = signer.digest()
+    signer.update("for nothing?")
+    assert(encoding::to_hex(signer.digest()) == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843")
+    assert(buffer::equal(partial, crypto::hmac("what do ya want ", "Jefe", crypto::Hash.Sha256)))
+end
+
+func check_copies_are_independent() -> !void
+    let mut original = crypto::hasher(crypto::Hash.Sha512)
+    original.update("shared prefix ")
+    let mut branch = copy(original)
+    original.update("left")
+    branch.update("right")
+    assert(buffer::equal(original.digest(), crypto::hash("shared prefix left", crypto::Hash.Sha512)))
+    assert(buffer::equal(branch.digest(), crypto::hash("shared prefix right", crypto::Hash.Sha512)))
+
+    let mut alias = original
+    alias.update("!")
+    assert(buffer::equal(original.digest(), crypto::hash("shared prefix left!", crypto::Hash.Sha512)))
+end
+
+func check_state_survives_collections() -> !void
+    let mut hashers: []crypto::Hasher = []
+    let mut i = 0
+    for i < 50 do
+        hashers = append(hashers, crypto::hmac_hasher("key ${i}", crypto::Hash.Sha256))
+        i = i + 1
+    end
+    let mut round = 0
+    for round < 20 do
+        let garbage = try buffer::new(2000000)
+        let mut j = 0
+        for j < 50 do
+            hashers[j].update("round ${round};")
+            j = j + 1
+        end
+        round = round + 1
+    end
+    let mut k = 0
+    for k < 50 do
+        let mut expected = ""
+        let mut r = 0
+        for r < 20 do
+            expected = "${expected}round ${r};"
+            r = r + 1
+        end
+        assert(buffer::equal(hashers[k].digest(), crypto::hmac(expected, "key ${k}", crypto::Hash.Sha256)))
+        k = k + 1
+    end
+end
+
+struct HasherHolder
+    label: string
+    hasher: crypto::Hasher
+    optional: ?crypto::Hasher
+end
+
+func check_formatting_is_opaque() -> void
+    let mut plain = crypto::hasher(crypto::Hash.Sha256)
+    plain.update("secret-plaintext-chunk")
+    let mut keyed = crypto::hmac_hasher("top-secret-hmac-key", crypto::Hash.Sha256)
+    keyed.update("unprocessed-message")
+
+    assert("${plain}" == "<Hasher>")
+    assert("${keyed}" == "<Hasher>")
+    assert(fmt::inspect(plain) == "<Hasher>")
+    assert(fmt::inspect(keyed) == "<Hasher>")
+    assert(fmt::inspect(keyed, depth = -1, max_items = -1, max_string = -1) == "<Hasher>")
+
+    let holder = HasherHolder(label = "a", hasher = keyed, optional = plain)
+    assert("${holder}" == "HasherHolder(label = \"a\", hasher = <Hasher>, optional = <Hasher>)")
+    assert(fmt::inspect(holder, depth = -1, max_items = -1, max_string = -1) == "HasherHolder(label = \"a\", hasher = <Hasher>, optional = <Hasher>)")
+
+    let list = [plain, keyed]
+    assert("${list}" == "[<Hasher>, <Hasher>]")
+    assert(fmt::inspect(list, max_items = -1) == "[<Hasher>, <Hasher>]")
+
+    let missing: ?crypto::Hasher = null
+    assert("${missing}" == "null")
+    assert(fmt::inspect(missing) == "null")
+end
+
+func main() -> !void
+    try check_streaming_matches_one_shot()
+    try check_digest_keeps_state()
+    try check_copies_are_independent()
+    try check_state_survives_collections()
+    check_formatting_is_opaque()
+end

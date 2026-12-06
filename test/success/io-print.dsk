@@ -5,6 +5,13 @@ struct Point
     y: int
 end
 
+struct User
+    id: int
+    name: string
+    roles: []string
+    home: Point
+end
+
 func main() -> void
     io::println("hello")
     io::print("no ")
@@ -14,7 +21,20 @@ func main() -> void
     io::println(name)
     let numbers = [1, 2, 3]
     let maybe: ?int = null
-    io::println("${42} ${1.5} ${true} ${numbers} ${maybe} ${Point(x = 1, y = 2)}")
+    let present_text: ?string = "plain"
+    let missing_text: ?string = null
+    io::println(42)
+    io::print(1.5)
+    io::print(" ")
+    io::println(true)
+    io::println(numbers)
+    io::println(maybe)
+    io::println(present_text)
+    io::println(missing_text)
+    io::println(Point(x = 1, y = 2))
+    let user = User(id = 1, name = "alice", roles = ["admin", "developer", "reviewer"], home = Point(x = 10, y = 20))
+    io::println(user)
     io::eprintln("this goes to stderr")
-    io::eprint("so does this")
+    io::eprintln(Point(x = 3, y = 4))
+    io::eprint(99)
 end

@@ -1,0 +1,6 @@
+enum Color
+    pub Red
+end
+
+func main() -> void
+end

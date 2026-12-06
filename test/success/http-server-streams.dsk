@@ -4,7 +4,7 @@ import "std/fs"
 import "std/http"
 import "std/io"
 import "std/net"
-import "std/string"
+import "std/str"
 import "std/task"
 import "std/time"
 
@@ -16,7 +16,7 @@ func pieces(mut writer: http::BodyWriter, words: []string) -> io::IoError!void
 end
 
 func big_body(mut writer: http::BodyWriter) -> io::IoError!void
-    let piece = string::repeat("x", 1000) catch ""
+    let piece = str::repeat("x", 1000) catch ""
     let mut i = 0
     for i < 100 do
         try writer.write(piece)
@@ -119,7 +119,7 @@ func main() -> !void
     assert(try again.text() == "abbccc")
 
     let framing = try raw_exchange(port, "GET /chunks HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
-    assert(string::ends_with(framing, "\r\n\r\n1\r\na\r\n2\r\nbb\r\n3\r\nccc\r\n0\r\n\r\n"))
+    assert(str::ends_with(framing, "\r\n\r\n1\r\na\r\n2\r\nbb\r\n3\r\nccc\r\n0\r\n\r\n"))
 
     let sized = try http::request("$base/sized")
     assert(try sized.text() == "hello")
@@ -136,10 +136,10 @@ func main() -> !void
     let served = try http::request("$base/file")
     assert(try served.text() == rows)
     assert(served.headers.get("content-type") == "text/csv")
-    assert(served.headers.get("content-length") == "${string::len(rows)}")
+    assert(served.headers.get("content-length") == "${str::len(rows)}")
     let head = try http::request("$base/file", method = "HEAD")
     assert(head.status == 200)
-    assert(head.headers.get("content-length") == "${string::len(rows)}")
+    assert(head.headers.get("content-length") == "${str::len(rows)}")
     assert(buffer::len(head.body) == 0)
     let missing = try http::request("$base/missing")
     assert(missing.status == 404)

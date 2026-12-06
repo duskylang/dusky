@@ -1,0 +1,11 @@
+error ParseError
+    Empty
+end
+
+func parse() -> ParseError!byte
+    return ParseError.Empty
+end
+
+func main() -> void
+    let f: func() -> ParseError!int = parse
+end

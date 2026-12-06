@@ -1,5 +1,5 @@
 import "std/time"
-import "std/string"
+import "std/str"
 
 func check(text: string, milliseconds: int) -> !void
     let timestamp = try time::from_iso_string(text)
@@ -38,7 +38,7 @@ func main() -> !void
     try check("+292278994-08-17T07:12:55.807Z", 9223372036854775807)
     try check("-292275055-05-16T15:47:04.192-01:00", -9223372036854775807 - 1)
     try check("+292278994-08-17T08:12:55.807+01:00", 9223372036854775807)
-    let long_digits = try string::repeat("9", 10000)
+    let long_digits = try str::repeat("9", 10000)
     try check("1970-01-01T00:00:00.123${long_digits}+01:00", -3599877)
     check_error("1970-01-01T00:00:00.123${long_digits}xZ", time::TimeError.InvalidTimestamp)
     check_error("+${long_digits}-01-01T00:00:00Z", time::TimeError.Overflow)
@@ -75,7 +75,7 @@ func main() -> !void
         check_error(text, time::TimeError.InvalidTimestamp)
     end
     let complete = "-292275055-05-16T15:47:04.192-01:00"
-    for 0..string::len(complete) - 1: length do
-        check_error(try string::slice(complete, 0, length), time::TimeError.InvalidTimestamp)
+    for 0..str::len(complete) - 1: length do
+        check_error(try str::slice(complete, 0, length), time::TimeError.InvalidTimestamp)
     end
 end

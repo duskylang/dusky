@@ -183,7 +183,24 @@ func check_gc() -> !void
     assert(timestamps[0].is_equal(timestamps[3]))
 end
 
+func check_duration_text() -> void
+    assert(time::nanoseconds(0).to_string() == "0s")
+    assert(time::nanoseconds(40).to_string() == "40ns")
+    assert(time::microseconds(250).to_string() == "250us")
+    assert(time::nanoseconds(1500).to_string() == "1.5us")
+    assert(time::milliseconds(300).to_string() == "300ms")
+    assert(time::microseconds(1500).to_string() == "1.5ms")
+    assert(time::milliseconds(1500).to_string() == "1.5s")
+    assert(time::seconds(61).to_string() == "1m1s")
+    assert(time::hours(1).to_string() == "1h0m0s")
+    assert(time::nanoseconds(3723500000000).to_string() == "1h2m3.5s")
+    assert(time::nanoseconds(1000000001).to_string() == "1.000000001s")
+    assert(time::milliseconds(-1500).to_string() == "-1.5s")
+    assert(time::nanoseconds(-9223372036854775807 - 1).to_string() == "-2562047h47m16.854775808s")
+end
+
 func main() -> !void
+    check_duration_text()
     check_factories()
     try check_durations()
     try check_timestamps()

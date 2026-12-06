@@ -1,5 +1,5 @@
 import "std/buffer"
-import "std/string"
+import "std/str"
 
 func put_error(mut data: buffer, at: int, text: string) -> ?buffer::BufferError
     let next = buffer::put(data, at, text) catch e then
@@ -21,7 +21,7 @@ func main() -> !void
     at = try buffer::put(frame, at, "${-42}")
     at = try buffer::put(frame, at, " olá")
     assert(at == 10)
-    assert((try string::from_bytes(try buffer::slice(frame, 0, at))) == "x=-42 olá")
+    assert((try str::from_bytes(try buffer::slice(frame, 0, at))) == "x=-42 olá")
     at = try buffer::put(frame, at, "${0}")
     assert(at == 11 and frame[10] == '0')
 
@@ -30,7 +30,7 @@ func main() -> !void
     tail[1] = '?'
     at = try buffer::put_bytes(frame, at, tail)
     assert(at == 13)
-    assert((try string::from_bytes(try buffer::slice(frame, 10, 13))) == "0!?")
+    assert((try str::from_bytes(try buffer::slice(frame, 10, 13))) == "0!?")
 
     assert(put_error(frame, 30, "abc") == buffer::BufferError.OutOfRange)
     assert(frame[30] == 0 and frame[31] == 0)
@@ -40,7 +40,7 @@ func main() -> !void
     assert(put_error(frame, 25, "${-9223372036854775807 - 1}") == buffer::BufferError.OutOfRange)
     assert(frame[25] == 0)
     assert((try buffer::put(frame, 12, "${-9223372036854775807 - 1}")) == 32)
-    assert((try string::from_bytes(try buffer::slice(frame, 12, 32))) == "-9223372036854775808")
+    assert((try str::from_bytes(try buffer::slice(frame, 12, 32))) == "-9223372036854775808")
 
     assert(slice_error(frame, 5, 2) == buffer::BufferError.OutOfRange)
     assert(slice_error(frame, 0, 33) == buffer::BufferError.OutOfRange)
@@ -50,7 +50,7 @@ func main() -> !void
     let mut parts: []buffer = []
     let mut scratch = try buffer::new(64)
     for 0..1999: i do
-        let label = try string::repeat("y", 40)
+        let label = try str::repeat("y", 40)
         let mut stop = try buffer::put(scratch, 0, label)
         stop = try buffer::put(scratch, stop, "$i")
         let mut part = try buffer::slice(scratch, 0, stop)
@@ -58,5 +58,5 @@ func main() -> !void
             parts = [part]
         end
     end
-    assert((try string::from_bytes(parts[0])) == "${try string::repeat("y", 40)}1500")
+    assert((try str::from_bytes(parts[0])) == "${try str::repeat("y", 40)}1500")
 end

@@ -39,7 +39,7 @@ pub const Heap = struct {
         for (&self.arenas) |*arena| arena.deinit();
     }
 
-    pub noinline fn collect(self: *Self, scheduler: *Scheduler, program: *const bc.Program) !void {
+    pub noinline fn collect(self: *Self, scheduler: *Scheduler, program: *const bc.Program, globals: []v.Value) !void {
         const inactive: u1 = self.active ^ 1;
         _ = self.arenas[inactive].reset(.retain_capacity);
 
@@ -52,6 +52,14 @@ pub const Heap = struct {
         for (self.temporary_roots.items) |*root| {
             if (root.kind.isHeapType()) {
                 try collector.copyHeapValue(&root.value);
+            }
+        }
+        for (program.global_heap_bitmap, 0..) |word_bits, word_idx| {
+            var word = word_bits;
+            while (word != 0) {
+                const bit: usize = @ctz(word);
+                try collector.copyHeapValue(&globals[(word_idx << 6) + bit]);
+                word &= word - 1;
             }
         }
         scheduler.clearReachable();

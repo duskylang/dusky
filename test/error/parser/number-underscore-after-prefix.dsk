@@ -1,0 +1,3 @@
+func main() -> void
+    let a = 0x_FF
+end

@@ -1,6 +1,6 @@
 import "std/fs"
 import "std/io"
-import "std/string"
+import "std/str"
 import "std/array"
 import "std/buffer"
 
@@ -23,7 +23,7 @@ func main() -> !void
     try log.flush()
     try log.close()
     let text = try fs::read("DIR/log.txt")
-    let lines = string::split(text, "\n")
+    let lines = str::split(text, "\n")
     assert(array::len(lines) == 100001)
     assert(lines[0] == "first" and lines[100000] == "line 100000")
 
@@ -64,11 +64,11 @@ func main() -> !void
         try await(task)
     end
     try shared.close()
-    let task_lines = string::split(try fs::read("DIR/tasks.txt"), "\n")
+    let task_lines = str::split(try fs::read("DIR/tasks.txt"), "\n")
     assert(array::len(task_lines) == 4001)
     for task_lines: line, i do
         if i < 4000 then
-            assert(string::starts_with(line, "worker "))
+            assert(str::starts_with(line, "worker "))
         end
     end
 

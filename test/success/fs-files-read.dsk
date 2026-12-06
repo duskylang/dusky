@@ -1,21 +1,21 @@
 import "std/fs"
 import "std/io"
-import "std/string"
+import "std/str"
 import "std/array"
 import "std/buffer"
 
 struct Collector
     total: int = 0
 
-    func write(mut self: @, text: string) -> io::IoError!void
-        self.total = self.total + string::len(text)
+    pub func write(mut self: @, text: string) -> io::IoError!void
+        self.total = self.total + str::len(text)
     end
 
-    func write_bytes(mut self: @, data: buffer) -> io::IoError!void
+    pub func write_bytes(mut self: @, data: buffer) -> io::IoError!void
         self.total = self.total + buffer::len(data)
     end
 
-    func flush(mut self: @) -> io::IoError!void
+    pub func flush(mut self: @) -> io::IoError!void
     end
 end
 
@@ -46,7 +46,7 @@ func main() -> !void
     for 1..20000: i do
         array::append(lines, "line ${i}")
     end
-    let text = string::join(lines, "\n")
+    let text = str::join(lines, "\n")
     try fs::write("DIR/lines.txt", "${text}\n")
 
     let file = try fs::open("DIR/lines.txt")
@@ -77,19 +77,19 @@ func main() -> !void
         end
     end
     try chunks.close()
-    assert(total == string::len(text) + 1)
+    assert(total == str::len(text) + 1)
 
     let whole = try fs::open("DIR/lines.txt")
     let first = try whole.read_exact(6)
     assert(first != null)
-    let rest = try string::slice(text, 6, string::len(text))
+    let rest = try str::slice(text, 6, str::len(text))
     assert((try whole.read_all()) == "${rest}\n")
     try whole.close()
 
     let mut copied = try fs::open("DIR/lines.txt")
     let mut collector = Collector()
     let bytes = try io::copy(copied, collector)
-    assert(bytes == string::len(text) + 1 and collector.total == bytes)
+    assert(bytes == str::len(text) + 1 and collector.total == bytes)
     try copied.close()
 
     let closed = try fs::open("DIR/lines.txt")

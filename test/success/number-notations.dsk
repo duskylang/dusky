@@ -1,0 +1,51 @@
+enum Flag
+    Read = 0b001
+    Write = 0b010
+    Exec = 0x4
+end
+
+let MASK = 0xFF80_0000
+
+func main() -> void
+    assert(0xff == 255)
+    assert(0xFF == 255)
+    assert(0xDead_Beef == 3735928559)
+    assert(0b1010_0110 == 166)
+    assert(0o755 == 493)
+    assert(0o7_5_5 == 493)
+    assert(1_000_000 == 1000000)
+    assert(MASK == 4286578688)
+    assert(-0x10 == -16)
+    assert(0x7FFF_FFFF_FFFF_FFFF == 9223372036854775807)
+    assert(0755 == 755)
+    assert(3.141_592 == 3.141592)
+    assert(1_000.5 == 1000.5)
+    assert(1e9 == 1000000000.0)
+    assert(2.5e-3 == 0.0025)
+    assert(6.022E23 == 602200000000000000000000.0)
+    assert(1_000e3 == 1000000.0)
+    assert(1e+2 == 100.0)
+    let scaled: float = 1e3
+    assert(scaled == 1000.0)
+    assert(0x1e3 == 483)
+    assert(Flag.Exec != Flag.Read)
+
+    let b: byte = 0xFF
+    assert(b == 255)
+
+    let mut total = 0
+    for 0x1..0b11: i do
+        total = total + i
+    end
+    assert(total == 6)
+
+    let items = [10, 20, 30]
+    assert(items[0b10] == 30)
+
+    let code = 0x41
+    when code
+        0x41 then assert(true) end
+        0o100..0x40 then assert(false) end
+        else then assert(false) end
+    end
+end

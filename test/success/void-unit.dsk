@@ -1,0 +1,120 @@
+import "std/array": len, append
+import "std/map"
+
+struct Box[S]
+    val: S
+
+    func init(val: S) -> Box[S]
+        return Box[S](val = val)
+    end
+end
+
+union Outcome[T]
+    ok: T
+    err: string
+end
+
+func nothing() -> void
+end
+
+func side_effect(mut counter: []int) -> void
+    append(counter, 1)
+end
+
+func id[T](x: T) -> T
+    return x
+end
+
+func empty[T]() -> []T
+    return []
+end
+
+func take_named_void(x: void) -> void
+    return x
+end
+
+func ignore_two(_: void, _: void) -> int
+    return 7
+end
+
+func main() -> void
+    let u = void
+    let u2: void = void
+    assert(u == u2)
+    assert(take_named_void(void) == void)
+    assert(id(nothing()) == void)
+    assert(len(empty[void]()) == 0)
+
+    let b = Box.init(void)
+    assert(b.val == void)
+    let b_copy = copy(b)
+    assert(b_copy.val == void)
+    assert(copy(void) == void)
+
+    let mut seen: map[string, void] = {}
+    seen["user:42"] = void
+    assert(map::has(seen, "user:42"))
+    assert(!map::has(seen, "user:99"))
+    assert(seen["user:42"] != null)
+    assert(seen["user:99"] == null)
+
+    let mut found = false
+    if seen["user:42"]: _ then
+        found = true
+    end
+    assert(found)
+
+    let mut missing = false
+    if seen["user:99"]: _ then
+        missing = true
+    end
+    assert(!missing)
+
+    let seen_copy = copy(seen)
+    assert(map::has(seen_copy, "user:42"))
+
+    let literal_set: map[string, void] = {"a": void, "b": void}
+    assert(map::len(literal_set) == 2)
+    assert(map::has(literal_set, "a"))
+    assert(map::has(literal_set, "b"))
+
+    let mut key_count = 0
+    for literal_set: _, _ do
+        key_count = key_count + 1
+    end
+    assert(key_count == 2)
+
+    let arr = [void, void]
+    assert(len(arr) == 2)
+    let arr_copy = copy(arr)
+    assert(len(arr_copy) == 2)
+
+    let opt_some: ?void = void
+    let opt_none: ?void = null
+    assert(opt_some != null)
+    assert(opt_some == void)
+    assert(opt_none == null)
+
+    let res = Outcome[void](ok = void)
+    let mut is_ok = false
+    when res
+        ok: _ then
+            is_ok = true
+        end
+        err: _ then
+            is_ok = false
+        end
+    end
+    assert(is_ok)
+
+    let f: func(int, void) -> int = func(x, _)
+        return x + 1
+    end
+    assert(f(41, void) == 42)
+    assert(ignore_two(void, void) == 7)
+
+    let mut counter: []int = []
+    side_effect(counter)
+    side_effect(counter)
+    assert(len(counter) == 2)
+end

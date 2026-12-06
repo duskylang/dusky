@@ -14,7 +14,7 @@ pub const modules = [_]Module{
     .{ .path = "os", .source = @embedFile("os/os.dsk"), .bindings = &@import("os/os_bindings.zig").bindings },
     .{ .path = "math", .source = @embedFile("math/math.dsk"), .bindings = &@import("math/math_bindings.zig").bindings },
     .{ .path = "buffer", .source = @embedFile("buffer/buffer.dsk"), .bindings = &@import("buffer/buffer_bindings.zig").bindings },
-    .{ .path = "string", .source = @embedFile("string/string.dsk"), .bindings = &@import("string/string_bindings.zig").bindings },
+    .{ .path = "str", .source = @embedFile("str/str.dsk"), .bindings = &@import("str/str_bindings.zig").bindings },
     .{ .path = "array", .source = @embedFile("array/array.dsk"), .bindings = &@import("array/array_bindings.zig").bindings },
     .{ .path = "task", .source = @embedFile("task/task.dsk"), .bindings = &@import("task/task_bindings.zig").bindings },
     .{ .path = "map", .source = @embedFile("map/map.dsk"), .bindings = &@import("map/map_bindings.zig").bindings },
@@ -28,6 +28,11 @@ pub const modules = [_]Module{
     .{ .path = "serialization", .source = @embedFile("serialization/serialization.dsk"), .bindings = &@import("serialization/serialization_bindings.zig").bindings },
     .{ .path = "sqlite", .source = @embedFile("sqlite/sqlite.dsk"), .bindings = &@import("sqlite/sqlite_bindings.zig").bindings },
     .{ .path = "compression", .source = @embedFile("compression/compression.dsk"), .bindings = &@import("compression/compression_bindings.zig").bindings },
+    .{ .path = "encoding", .source = @embedFile("encoding/encoding.dsk"), .bindings = &@import("encoding/encoding_bindings.zig").bindings },
+    .{ .path = "crypto", .source = @embedFile("crypto/crypto.dsk"), .bindings = &@import("crypto/crypto_bindings.zig").bindings },
+    .{ .path = "enum", .source = @embedFile("enum/enum.dsk"), .bindings = &@import("enum/enum_bindings.zig").bindings },
+    .{ .path = "uuid", .source = @embedFile("uuid/uuid.dsk"), .bindings = &@import("uuid/uuid_bindings.zig").bindings },
+    .{ .path = "fmt", .source = @embedFile("fmt/fmt.dsk"), .bindings = &@import("fmt/fmt_bindings.zig").bindings },
 };
 
 pub fn find(path: []const u8) ?*const Module {

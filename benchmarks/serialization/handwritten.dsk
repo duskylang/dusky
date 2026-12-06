@@ -1,7 +1,7 @@
-import @/format
-import std/serialization
-import std/array
-import std/io
+import "@/format"
+import "std/serialization"
+import "std/array"
+import "std/io"
 
 func decode_strings(mut reader: format::JsonReader) -> serialization::SerializationError![]string
     let mut items: []string = []

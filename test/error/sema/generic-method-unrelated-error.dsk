@@ -1,0 +1,45 @@
+error AuthError
+    Unauthorized
+end
+
+error OtherError
+    Wrong
+end
+
+error AppError = AuthError
+
+struct Context
+    token: string
+end
+
+struct AuthedCtx
+    user: string
+end
+
+struct Group[S, E: error]
+    run: func(mut Context) -> E!S
+end
+
+struct App[S, E: error]
+    state: S
+
+    func init(state: S) -> App[S, E]
+        return App[S, E](state = state)
+    end
+
+    func with[NextS](self: App[S, E], transform: func(mut Context, S) -> E!NextS) -> Group[NextS, E]
+        let state = self.state
+        return Group[NextS, E](run = func(mut ctx: Context) -> E!NextS
+            return try transform(ctx, state)
+        end)
+    end
+end
+
+func bad_transform(_: Context, _: void) -> OtherError!AuthedCtx
+    return OtherError.Wrong
+end
+
+func main() -> void
+    let app: App[void, AppError] = App.init(void)
+    let g = app.with(bad_transform)
+end

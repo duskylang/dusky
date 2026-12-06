@@ -1,7 +1,7 @@
 import "std/buffer"
 import "std/io"
 
-error CompressionError
+pub error CompressionError
     InvalidData
     TooLarge
     InvalidLevel
@@ -9,56 +9,56 @@ error CompressionError
     Other
 end
 
-enum Format
+pub enum Format
     Gzip
     Zlib
     Deflate
 end
 
-extern func compress(data: buffer, format: Format, level: int = 6) -> CompressionError!buffer
-extern func decompress(data: buffer, format: Format, max: int = -1) -> CompressionError!buffer
-extern func ~compressor_new(format: Format, level: int) -> CompressionError!int
-extern func ~decompressor_new(format: Format, max: int) -> CompressionError!int
-extern func ~compress_part(compression_id: int, data: buffer, mode: int) -> CompressionError!buffer
-extern func ~decompress_part(compression_id: int, data: buffer) -> CompressionError!buffer
-extern func ~decompress_chunk(compression_id: int, data: buffer, max_out: int) -> CompressionError!buffer
-extern func ~decompress_finish(compression_id: int) -> CompressionError!void
-extern func ~is_stream_at_end(compression_id: int) -> bool
-extern func ~has_buffered_input(compression_id: int) -> bool
-extern func ~close_stream(compression_id: int) -> void
-extern func ~own(kind: int, id: int) -> resource
-extern func ~release(owner: ?resource) -> void
+pub extern func compress(data: buffer, format: Format, level: int = 6) -> CompressionError!buffer
+pub extern func decompress(data: buffer, format: Format, max: int = -1) -> CompressionError!buffer
+extern func compressor_new(format: Format, level: int) -> CompressionError!int
+extern func decompressor_new(format: Format, max: int) -> CompressionError!int
+extern func compress_part(compression_id: int, data: buffer, mode: int) -> CompressionError!buffer
+extern func decompress_part(compression_id: int, data: buffer) -> CompressionError!buffer
+extern func decompress_chunk(compression_id: int, data: buffer, max_out: int) -> CompressionError!buffer
+extern func decompress_finish(compression_id: int) -> CompressionError!void
+extern func is_stream_at_end(compression_id: int) -> bool
+extern func has_buffered_input(compression_id: int) -> bool
+extern func close_stream(compression_id: int) -> void
+extern func own(kind: int, id: int) -> resource
+extern func release(owner: ?resource) -> void
 
-struct Compressor
+pub struct Compressor
     format: Format
     level: int = 6
     ~compression_id: int = -1
     ~owner: ?resource = null
 
-    func write_bytes(mut self: @, data: buffer) -> CompressionError!buffer
+    pub func write_bytes(mut self: @, data: buffer) -> CompressionError!buffer
         try self.start()
         return try compress_part(self.compression_id, data, 0)
     end
 
-    func flush(mut self: @) -> CompressionError!buffer
+    pub func flush(mut self: @) -> CompressionError!buffer
         try self.start()
         return try compress_part(self.compression_id, buffer::from_string(""), 1)
     end
 
-    func finish(mut self: @) -> CompressionError!buffer
+    pub func finish(mut self: @) -> CompressionError!buffer
         try self.start()
         let tail = try compress_part(self.compression_id, buffer::from_string(""), 2)
         release(self.owner)
         return tail
     end
 
-    func close(mut self: @) -> void
+    pub func close(mut self: @) -> void
         close_stream(self.compression_id)
         release(self.owner)
         self.compression_id = -2
     end
 
-    func ~start(mut self: @) -> CompressionError!void
+    func start(mut self: @) -> CompressionError!void
         if self.compression_id != -1 then
             return
         end
@@ -67,36 +67,36 @@ struct Compressor
     end
 end
 
-struct Decompressor
+pub struct Decompressor
     format: Format
     max: int = -1
     ~compression_id: int = -1
     ~owner: ?resource = null
     ~is_finished: bool = false
 
-    func write_bytes(mut self: @, data: buffer) -> CompressionError!buffer
+    pub func write_bytes(mut self: @, data: buffer) -> CompressionError!buffer
         try self.start()
         return try decompress_part(self.compression_id, data)
     end
 
-    func finish(mut self: @) -> CompressionError!void
+    pub func finish(mut self: @) -> CompressionError!void
         try self.start()
         release(self.owner)
         try decompress_finish(self.compression_id)
         self.is_finished = true
     end
 
-    func is_done(self: @) -> bool
+    pub func is_done(self: @) -> bool
         return self.is_finished or is_stream_at_end(self.compression_id)
     end
 
-    func close(mut self: @) -> void
+    pub func close(mut self: @) -> void
         close_stream(self.compression_id)
         release(self.owner)
         self.compression_id = -2
     end
 
-    func ~start(mut self: @) -> CompressionError!void
+    func start(mut self: @) -> CompressionError!void
         if self.compression_id != -1 then
             return
         end
@@ -105,22 +105,22 @@ struct Decompressor
     end
 end
 
-struct Writer[W: io::Writer]
+pub struct Writer[W: io::Writer]
     ~inner: W
     ~compressor: Compressor
 
-    func write(mut self: @, text: string) -> io::IoError!void
+    pub func write(mut self: @, text: string) -> io::IoError!void
         try self.write_bytes(buffer::from_string(text))
     end
 
-    func write_bytes(mut self: @, data: buffer) -> io::IoError!void
+    pub func write_bytes(mut self: @, data: buffer) -> io::IoError!void
         let packed = self.compressor.write_bytes(data) catch e then
             return io_error_of(e)
         end
         try self.send(packed)
     end
 
-    func flush(mut self: @) -> io::IoError!void
+    pub func flush(mut self: @) -> io::IoError!void
         let packed = self.compressor.flush() catch e then
             return io_error_of(e)
         end
@@ -128,7 +128,7 @@ struct Writer[W: io::Writer]
         try self.inner.flush()
     end
 
-    func finish(mut self: @) -> io::IoError!void
+    pub func finish(mut self: @) -> io::IoError!void
         let packed = self.compressor.finish() catch e then
             return io_error_of(e)
         end
@@ -136,7 +136,7 @@ struct Writer[W: io::Writer]
         try self.inner.flush()
     end
 
-    func ~send(mut self: @, packed: buffer) -> io::IoError!void
+    func send(mut self: @, packed: buffer) -> io::IoError!void
         if buffer::len(packed) == 0 then
             return
         end
@@ -144,14 +144,14 @@ struct Writer[W: io::Writer]
     end
 end
 
-struct Reader[R: io::Reader]
+pub struct Reader[R: io::Reader]
     ~inner: R
     ~decompressor: Decompressor
     ~held: buffer
     ~held_at: int = 0
     ~is_ended: bool = false
 
-    func read_bytes(mut self: @, max: int) -> io::IoError!?buffer
+    pub func read_bytes(mut self: @, max: int) -> io::IoError!?buffer
         if max < 1 then
             return io::IoError.Other
         end
@@ -189,13 +189,13 @@ struct Reader[R: io::Reader]
         return part
     end
 
-    func close(mut self: @) -> void
+    pub func close(mut self: @) -> void
         self.decompressor.close()
         self.held_at = buffer::len(self.held)
         self.is_ended = true
     end
 
-    func ~refill(mut self: @) -> io::IoError!int
+    func refill(mut self: @) -> io::IoError!int
         if has_buffered_input(self.decompressor.compression_id) then
             self.held = decompress_chunk(self.decompressor.compression_id, buffer::from_string(""), 65536) catch e then
                 return io_error_of(e)
@@ -219,19 +219,19 @@ struct Reader[R: io::Reader]
     end
 end
 
-func writer[W: io::Writer](mut inner: W, format: Format, level: int = 6) -> CompressionError!Writer[W]
+pub func writer[W: io::Writer](mut inner: W, format: Format, level: int = 6) -> CompressionError!Writer[W]
     let mut compressor = Compressor(format, level = level)
     try compressor.start()
     return Writer(inner = inner, compressor = compressor)
 end
 
-func reader[R: io::Reader](mut inner: R, format: Format, max: int = -1) -> CompressionError!Reader[R]
+pub func reader[R: io::Reader](mut inner: R, format: Format, max: int = -1) -> CompressionError!Reader[R]
     let mut decompressor = Decompressor(format, max = max)
     try decompressor.start()
     return Reader(inner = inner, decompressor = decompressor, held = buffer::from_string(""))
 end
 
-func ~io_error_of(e: CompressionError) -> io::IoError
+func io_error_of(e: CompressionError) -> io::IoError
     return when e
         CompressionError.Finished then io::IoError.Closed end
         else then io::IoError.Other end

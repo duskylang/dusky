@@ -1,5 +1,5 @@
 import "std/array": len
-import "std/string"
+import "std/str"
 import "std/io"
 
 let name = "dusk"
@@ -8,9 +8,9 @@ func main() -> void
     let mut total = 0
     for 0..999999: i do
         let line = "item $i: value=${i * 3} tag=$name"
-        let fields = string::split(line, " ")
-        let joined = string::join(fields, ",")
-        total = total + (string::len(line) + len(fields) + string::len(joined))
+        let fields = str::split(line, " ")
+        let joined = str::join(fields, ",")
+        total = total + (str::len(line) + len(fields) + str::len(joined))
     end
     io::println("${total}")
 end

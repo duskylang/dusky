@@ -1,12 +1,12 @@
 import "std/time"
-import "std/string"
+import "std/str"
 
 func read_local() -> time::TimeError!time::TimeZone
     return try time::local_timezone()
 end
 
 func main() -> !void
-    assert((try string::to_int("42")) == 42)
+    assert((try str::to_int("42")) == 42)
     for 0..19: i do
         let zone = time::local_timezone() catch e then
             assert(e == time::TimeError.LocalTimeUnavailable)

@@ -12,6 +12,11 @@ pub const Program = struct {
     error_names: []const []const u8,
     cell_var_uids: std.AutoHashMapUnmanaged(usize, void) = .empty,
     serialization_plans: []const Plan = &.{},
+    globals: []const Global = &.{},
+};
+
+pub const Global = struct {
+    type_id: TypeId,
 };
 
 pub const Plan = struct {
@@ -84,6 +89,7 @@ pub const Block = []const Instruction;
 
 pub const Instruction = union(enum) {
     store_var: StoreVar,
+    store_global: StoreGlobal,
     branch_if: BranchIf,
     when: When,
     block: Block,
@@ -129,7 +135,7 @@ pub const Union = struct {
     type_id: TypeId,
     identifier: []const u8,
 
-    variants: std.StringHashMap(TypeId),
+    variants: std.StringHashMap(?TypeId),
     funcs: []const Func,
 };
 
@@ -206,6 +212,12 @@ pub const StoreVar = struct {
     value: *Value,
 };
 
+pub const StoreGlobal = struct {
+    global_index: u16,
+    type_id: TypeId,
+    value: *Value,
+};
+
 pub const BranchIf = struct {
     condition: *Value,
     then_block: Block,
@@ -235,6 +247,7 @@ pub const Loop = struct {
     advancement: Block = &.{},
     condition: ?*Value,
     do_block: Block,
+    is_endless: bool = false,
 };
 
 pub const ReturnStmt = struct {
@@ -285,12 +298,14 @@ pub const Value = struct {
         i_bool: bool,
         i_string: []const u8,
         string_interpolation: []const *Value,
+        format_of: TypeId,
         i_void: void,
         i_null: void,
         i_array: Array,
         map_init: MapInit,
 
         identifier: struct { uid: usize, name: []const u8 },
+        global_var: u16,
         indexed: IndexedValue,
 
         binary_op: BinaryOp,

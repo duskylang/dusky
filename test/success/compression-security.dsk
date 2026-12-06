@@ -11,7 +11,7 @@ struct SingleChunkReader
     chunk: buffer
     is_sent: bool = false
 
-    func read_bytes(mut self: @, max: int) -> io::IoError!?buffer
+    pub func read_bytes(mut self: @, max: int) -> io::IoError!?buffer
         if self.is_sent then
             return null
         end
@@ -24,7 +24,7 @@ struct RepeatingReader
     chunk: buffer
     reads: int = 0
 
-    func read_bytes(mut self: @, max: int) -> io::IoError!?buffer
+    pub func read_bytes(mut self: @, max: int) -> io::IoError!?buffer
         self.reads = self.reads + 1
         return self.chunk
     end

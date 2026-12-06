@@ -1,0 +1,5 @@
+import "std/crypto"
+
+func main() -> void
+    let digest = crypto::hash(42, crypto::Hash.Sha256)
+end

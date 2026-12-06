@@ -19,8 +19,10 @@ pub const bindings = native.BindingMap.initComptime(.{
 });
 
 pub fn assert(_: *VM, args: []v.Value) anyerror!NativeResult {
-    if (!args[0].bool) return RuntimeErrorReporter.assertionFailed();
-    return ok(.{ .null = {} });
+    if (args[0].bool) {
+        return ok(.{ .null = {} });
+    }
+    return RuntimeErrorReporter.assertionFailed(native.optionalBytesArg(args, 1));
 }
 
 pub fn taskAwait(vm: *VM, args: []v.Value) anyerror!NativeResult {

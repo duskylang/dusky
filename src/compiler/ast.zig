@@ -95,6 +95,7 @@ pub const ErrorSetStmt = struct {
 
 pub const SchemaStmt = struct {
     identifier: []const u8,
+    is_file_only: bool = false,
     options: []const SchemaOption,
     type_rules: []const SchemaTypeRule,
     blocks: []const SchemaBlock,
@@ -325,6 +326,7 @@ pub const Exp = union(enum) {
     array_literal: ArrayLiteral,
     map_literal: MapLiteral,
     null_literal: void,
+    void_literal: void,
     fn_call: FnCall,
     type_application: TypeApplication,
     indexed: IndexedExp,
@@ -351,7 +353,10 @@ pub const TryExp = struct {
 
 pub const OrelseExp = struct {
     operand: *ExpNode,
-    fallback: *ExpNode,
+    fallback: union(enum) {
+        value: *ExpNode,
+        exit: *StatementNode,
+    },
 };
 
 pub const CatchExp = struct {
@@ -359,6 +364,7 @@ pub const CatchExp = struct {
     fallback: union(enum) {
         value: *ExpNode,
         block: struct { capture: []const u8, body: Block },
+        exit: *StatementNode,
     },
 };
 
@@ -496,7 +502,7 @@ pub const UnionDef = struct {
 
 pub const UnionVariant = struct {
     identifier: []const u8,
-    type: *TypeAnnotation,
+    type: ?*TypeAnnotation,
 };
 
 pub const UnaryOp = enum {

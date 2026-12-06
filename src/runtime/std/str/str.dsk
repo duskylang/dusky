@@ -1,0 +1,34 @@
+pub error StringError
+    OutOfRange
+    NegativeCount
+    InvalidUtf8
+end
+
+pub extern func len(text: string) -> int
+pub extern func from_bytes(data: buffer) -> StringError!string
+pub extern func from_byte(value: byte) -> StringError!string
+pub extern func from_codepoint(codepoint: int) -> StringError!string
+pub extern func char_count(text: string) -> int
+pub extern func concat(a: string, b: string) -> string
+pub extern func join(parts: []string, sep: string = "") -> string
+pub extern func to_int(text: string) -> ConversionError!int
+pub extern func to_float(text: string) -> ConversionError!float
+pub extern func to_bool(text: string) -> ConversionError!bool
+pub extern func find(text: string, needle: string, start: int = 0) -> ?int
+pub extern func find_reverse(text: string, needle: string, start: ?int = null) -> ?int
+pub extern func compare(a: string, b: string) -> int
+pub extern func contains(text: string, needle: string) -> bool
+pub extern func starts_with(text: string, prefix: string) -> bool
+pub extern func ends_with(text: string, suffix: string) -> bool
+pub extern func count(text: string, needle: string) -> int
+pub extern func byte_at(text: string, index: int) -> ?byte
+pub extern func char_at(text: string, index: int) -> ?string
+pub extern func trim(text: string) -> string
+pub extern func trim_start(text: string) -> string
+pub extern func trim_end(text: string) -> string
+pub extern func split(text: string, separator: string, limit: int = -1) -> []string
+pub extern func replace(text: string, old: string, new: string) -> string
+pub extern func upper(text: string) -> string
+pub extern func lower(text: string) -> string
+pub extern func slice(text: string, start: int, stop: int) -> StringError!string
+pub extern func repeat(text: string, count: int) -> StringError!string

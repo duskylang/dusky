@@ -1,19 +1,19 @@
-error ParseError
+pub error ParseError
     Empty
 end
 
-func double(x: int) -> int
+pub func double(x: int) -> int
     return x * 2
 end
 
-func first[T](items: []T) -> T
+pub func first[T](items: []T) -> T
     return items[0]
 end
 
-func fail_empty() -> ParseError!int
+pub func fail_empty() -> ParseError!int
     return ParseError.Empty
 end
 
-func divide(a: int, b: int) -> int
+pub func divide(a: int, b: int) -> int
     return a // b
 end

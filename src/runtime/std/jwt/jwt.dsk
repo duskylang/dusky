@@ -2,6 +2,7 @@ import "std/array"
 import "std/buffer"
 import "std/crypto"
 import "std/encoding"
+import "std/enum"
 import "std/http"
 import "std/json"
 import "std/math"
@@ -230,7 +231,7 @@ pub func sign[T, S: schema](claims: T, key: SigningKey, options: SignOptions) ->
     end
     let payload_json = try merge_registered_claims(claims_json, options)
     let encoded_header = EncodedHeader(
-        alg = algorithm_name(options.algorithm),
+        alg = enum::name(options.algorithm),
         typ = options.typ,
         kid = options.kid,
         cty = options.cty,
@@ -542,7 +543,7 @@ func parse_header_segment(header_b64: string) -> JwtError!Header
         return JwtError.InvalidToken
     end
     let alg_name = raw.alg orelse return JwtError.UnsupportedAlgorithm
-    let algorithm = parse_algorithm(alg_name) orelse return JwtError.UnsupportedAlgorithm
+    let algorithm = enum::from_name[Algorithm](alg_name) catch return JwtError.UnsupportedAlgorithm
     return Header(algorithm = algorithm, typ = raw.typ, kid = raw.kid, cty = raw.cty)
 end
 
@@ -857,7 +858,7 @@ func convert_raw_jwk(raw: RawJwk) -> JwtError!Jwk
     let kty = raw.kty orelse return JwtError.InvalidKey
     let mut parsed_alg: ?Algorithm = null
     if raw.alg: alg_text then
-        parsed_alg = parse_algorithm(alg_text) orelse return JwtError.InvalidKey
+        parsed_alg = enum::from_name[Algorithm](alg_text) catch return JwtError.InvalidKey
     end
     let key_ops = raw.key_ops orelse []
     if kty == "OKP" then
@@ -937,41 +938,6 @@ func is_algorithm_allowed(algorithm: Algorithm, allowed: []Algorithm) -> bool
         end
     end
     return false
-end
-
-func algorithm_name(algorithm: Algorithm) -> string
-    return when algorithm
-        Algorithm.HS256 then "HS256" end
-        Algorithm.HS384 then "HS384" end
-        Algorithm.HS512 then "HS512" end
-        Algorithm.RS256 then "RS256" end
-        Algorithm.RS384 then "RS384" end
-        Algorithm.RS512 then "RS512" end
-        Algorithm.PS256 then "PS256" end
-        Algorithm.PS384 then "PS384" end
-        Algorithm.PS512 then "PS512" end
-        Algorithm.ES256 then "ES256" end
-        Algorithm.ES384 then "ES384" end
-        Algorithm.EdDSA then "EdDSA" end
-    end
-end
-
-func parse_algorithm(name: string) -> ?Algorithm
-    return when name
-        "HS256" then Algorithm.HS256 end
-        "HS384" then Algorithm.HS384 end
-        "HS512" then Algorithm.HS512 end
-        "RS256" then Algorithm.RS256 end
-        "RS384" then Algorithm.RS384 end
-        "RS512" then Algorithm.RS512 end
-        "PS256" then Algorithm.PS256 end
-        "PS384" then Algorithm.PS384 end
-        "PS512" then Algorithm.PS512 end
-        "ES256" then Algorithm.ES256 end
-        "ES384" then Algorithm.ES384 end
-        "EdDSA" then Algorithm.EdDSA end
-        else then null end
-    end
 end
 
 func hmac_hash(algorithm: Algorithm) -> ?crypto::Hash

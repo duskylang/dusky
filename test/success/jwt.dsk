@@ -209,6 +209,9 @@ func test_security_and_malformed_tokens() -> !void
     let unknown_alg_tok = "${b64url_text("{\"alg\":\"ES512\"}")}.${b64url_text("{}")}.${b64url_text("sig")}"
     assert(verify_err[jwt::Empty](unknown_alg_tok, @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.UnsupportedAlgorithm)
 
+    let lowercase_alg_tok = "${b64url_text("{\"alg\":\"hs256\"}")}.${b64url_text("{}")}.${b64url_text("sig")}"
+    assert(verify_err[jwt::Empty](lowercase_alg_tok, @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.UnsupportedAlgorithm)
+
     let valid_tok = try jwt::sign(jwt::Empty(), @(secret = "s"), @(algorithm = jwt::Algorithm.HS256))
     assert(verify_err[jwt::Empty](valid_tok, @(secret = "s"), @(algorithms = [])) == jwt::JwtError.InvalidOptions)
     assert(verify_err[jwt::Empty](valid_tok, @(secret = "s"), @(algorithms = [jwt::Algorithm.HS384])) == jwt::JwtError.UnsupportedAlgorithm)

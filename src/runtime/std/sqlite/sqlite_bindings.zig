@@ -297,7 +297,7 @@ fn itemsOf(value: v.Value) []v.Value {
 }
 
 fn textOf(value: v.Value) []const u8 {
-    return v.bytesOf(value.heap_obj.followRelocated());
+    return v.Bytes.of(value.heap_obj.followRelocated());
 }
 
 fn dbClose(vm: *VM, args: []v.Value) anyerror!NativeResult {

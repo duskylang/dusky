@@ -58,7 +58,7 @@ fn put(_: *VM, args: []v.Value) anyerror!NativeResult {
 }
 
 fn putBytes(args: []v.Value, source: []const u8) NativeResult {
-    const target = v.mutableBytesOf(args[0].heap_obj);
+    const target = v.Bytes.mutableOf(args[0].heap_obj);
     const at = args[1].int64;
     const fits = at >= 0 and at <= target.len and source.len <= target.len - @as(usize, @intCast(at));
     if (!fits) {
@@ -99,7 +99,7 @@ fn readNumber(comptime T: type) NativeFn {
 fn writeNumber(comptime T: type) NativeFn {
     return struct {
         fn write(_: *VM, args: []v.Value) anyerror!NativeResult {
-            const target = v.mutableBytesOf(args[0].heap_obj);
+            const target = v.Bytes.mutableOf(args[0].heap_obj);
             const start = numberStart(target.len, args[1].int64, @sizeOf(T)) orelse return native.fail(BufferError.OutOfRange);
             const number = numberToWrite(T, args[2]) orelse return native.fail(BufferError.ValueOutOfRange);
             const Bits = std.meta.Int(.unsigned, @bitSizeOf(T));
@@ -161,7 +161,7 @@ fn indexOf(vm: *VM, args: []v.Value) anyerror!NativeResult {
 }
 
 fn fill(_: *VM, args: []v.Value) anyerror!NativeResult {
-    const target = v.mutableBytesOf(args[0].heap_obj);
+    const target = v.Bytes.mutableOf(args[0].heap_obj);
     const start = args[2].int64;
     const stop = args[3].int64;
     const is_in_range = start >= 0 and start <= stop and stop <= target.len;
@@ -173,7 +173,7 @@ fn fill(_: *VM, args: []v.Value) anyerror!NativeResult {
 }
 
 fn copyWithin(_: *VM, args: []v.Value) anyerror!NativeResult {
-    const target = v.mutableBytesOf(args[0].heap_obj);
+    const target = v.Bytes.mutableOf(args[0].heap_obj);
     const from = args[1].int64;
     const to = args[2].int64;
     const count = args[3].int64;

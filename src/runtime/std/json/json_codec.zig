@@ -44,7 +44,7 @@ pub fn isValidDepth(depth: i64) bool {
 }
 
 pub fn bytes(value: v.Value) []const u8 {
-    return v.bytesOf(value.heap_obj);
+    return v.Bytes.of(value.heap_obj);
 }
 
 pub fn arrayOf(value: v.Value) *v.Array {

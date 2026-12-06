@@ -73,7 +73,7 @@ const Printer = struct {
                     try w.writeAll("null");
                     return;
                 }
-                const text = v.bytesOf(value.heap_obj);
+                const text = v.Bytes.of(value.heap_obj);
                 if (!is_nested) {
                     try w.writeAll(text);
                     return;
@@ -85,7 +85,7 @@ const Printer = struct {
                     try w.writeAll("null");
                     return;
                 }
-                try self.printBuffer(v.bytesOf(value.heap_obj));
+                try self.printBuffer(v.Bytes.of(value.heap_obj));
             },
             .resource => try w.writeAll(if (isNull(value)) "null" else "<resource>"),
             .task => {

@@ -107,7 +107,7 @@ fn strJoin(vm: *VM, args: []v.Value) anyerror!NativeResult {
     var total: usize = 0;
     for (parts, 0..) |part, i| {
         if (i > 0) total += separator_len;
-        total += v.bytesOf(part.heap_obj).len;
+        total += v.Bytes.of(part.heap_obj).len;
     }
     const result = try vm.allocString(total);
     parts = joinParts(&args[0]);
@@ -119,7 +119,7 @@ fn strJoin(vm: *VM, args: []v.Value) anyerror!NativeResult {
             @memcpy(data[offset..][0..separator_bytes.len], separator_bytes);
             offset += separator_bytes.len;
         }
-        const part_bytes = v.bytesOf(part.heap_obj);
+        const part_bytes = v.Bytes.of(part.heap_obj);
         @memcpy(data[offset..][0..part_bytes.len], part_bytes);
         offset += part_bytes.len;
     }

@@ -337,7 +337,7 @@ pub const VM = struct {
                 },
 
                 .BYTES_LEN => {
-                    stack[stack_base + inst.a] = .{ .int64 = @intCast(v.bytesLen(stack[stack_base + inst.b].heap_obj)) };
+                    stack[stack_base + inst.a] = .{ .int64 = @intCast(v.Bytes.lenOf(stack[stack_base + inst.b].heap_obj)) };
                 },
 
                 .STR_EQ => {
@@ -354,24 +354,24 @@ pub const VM = struct {
 
                 .BYTES_GET => {
                     const obj = stack[stack_base + inst.b].heap_obj;
-                    const len = v.bytesLen(obj);
+                    const len = v.Bytes.lenOf(obj);
                     const index = stack[stack_base + inst.c].int64;
                     const is_out_of_bounds = index < 0 or index >= len;
                     if (is_out_of_bounds) {
                         return RuntimeErrorReporter.indexOutOfBounds(index, len);
                     }
-                    stack[stack_base + inst.a] = .{ .int64 = v.bytesStart(obj)[@intCast(index)] };
+                    stack[stack_base + inst.a] = .{ .int64 = v.Bytes.startOf(obj)[@intCast(index)] };
                 },
 
                 .BYTES_SET => {
                     const obj = stack[stack_base + inst.a].heap_obj;
-                    const len = v.bytesLen(obj);
+                    const len = v.Bytes.lenOf(obj);
                     const index = stack[stack_base + inst.b].int64;
                     const is_out_of_bounds = index < 0 or index >= len;
                     if (is_out_of_bounds) {
                         return RuntimeErrorReporter.indexOutOfBounds(index, len);
                     }
-                    v.bytesStart(obj)[@intCast(index)] = @intCast(stack[stack_base + inst.c].int64);
+                    v.Bytes.startOf(obj)[@intCast(index)] = @intCast(stack[stack_base + inst.c].int64);
                 },
 
                 .DEEP_COPY => {
@@ -898,7 +898,7 @@ pub const VM = struct {
             const format_type = self.program.format_types[format_id];
             const is_plain_string = format_type == .value and format_type.value == .string;
             if (is_plain_string) {
-                self.scratch.writer.writeAll(v.bytesOf(part.heap_obj)) catch return error.OutOfMemory;
+                self.scratch.writer.writeAll(v.Bytes.of(part.heap_obj)) catch return error.OutOfMemory;
                 continue;
             }
             format.printValue(&self.scratch.writer, self.program, part, format_id, .{}) catch return error.OutOfMemory;
@@ -1001,7 +1001,7 @@ pub const VM = struct {
         if (left_bits == right_bits) return true;
         const is_either_null = left_bits == 0 or right_bits == 0;
         if (is_either_null) return false;
-        return std.mem.eql(u8, v.bytesOf(left.heap_obj), v.bytesOf(right.heap_obj));
+        return std.mem.eql(u8, v.Bytes.of(left.heap_obj), v.Bytes.of(right.heap_obj));
     }
 
     fn areArraysEqual(left: v.Value, right: v.Value) bool {

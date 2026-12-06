@@ -329,7 +329,7 @@ pub const Map = extern struct {
         const raw: u64 = switch (self.key_type) {
             .int64 => @bitCast(key.int64),
             .bool => @intFromBool(key.bool),
-            .string => std.hash.Wyhash.hash(self.seed, bytesOf(key.heap_obj)),
+            .string => std.hash.Wyhash.hash(self.seed, Bytes.of(key.heap_obj)),
             .@"struct" => HeapValue.getParentPtr(Struct, key.heap_obj).ensureIdentity(),
             else => unreachable,
         };
@@ -442,7 +442,7 @@ pub const MapStorage = extern struct {
         return switch (self.key_type) {
             .int64 => a.int64 == b.int64,
             .bool => a.bool == b.bool,
-            .string => a.heap_obj == b.heap_obj or std.mem.eql(u8, bytesOf(a.heap_obj), bytesOf(b.heap_obj)),
+            .string => a.heap_obj == b.heap_obj or std.mem.eql(u8, Bytes.of(a.heap_obj), Bytes.of(b.heap_obj)),
             .@"struct" => a.heap_obj == b.heap_obj,
             else => unreachable,
         };
@@ -575,6 +575,34 @@ pub const Bytes = extern struct {
 
         return new_obj;
     }
+
+    pub fn plain(obj: *HeapValue) *Self {
+        std.debug.assert(obj.kind == .string or obj.kind == .buffer);
+        return HeapValue.getParentPtr(Self, obj);
+    }
+
+    pub inline fn of(obj: *HeapValue) []const u8 {
+        return mutableOf(obj);
+    }
+
+    pub inline fn mutableOf(obj: *HeapValue) []u8 {
+        if (obj.kind == .bytes_view) {
+            return HeapValue.getParentPtr(BytesView, obj).mutableSlice();
+        }
+        return HeapValue.getParentPtr(Self, obj).mutableSlice();
+    }
+
+    pub inline fn lenOf(obj: *HeapValue) usize {
+        return HeapValue.getParentPtr(Self, obj).len;
+    }
+
+    pub inline fn startOf(obj: *HeapValue) [*]u8 {
+        if (obj.kind == .bytes_view) {
+            const view = HeapValue.getParentPtr(BytesView, obj);
+            return view.parentBytes().getDataPtr() + view.offset;
+        }
+        return HeapValue.getParentPtr(Self, obj).getDataPtr();
+    }
 };
 
 pub const BytesView = extern struct {
@@ -623,34 +651,6 @@ pub const BytesView = extern struct {
         return @sizeOf(Self);
     }
 };
-
-pub fn plainBytes(obj: *HeapValue) *Bytes {
-    std.debug.assert(obj.kind == .string or obj.kind == .buffer);
-    return HeapValue.getParentPtr(Bytes, obj);
-}
-
-pub inline fn bytesOf(obj: *HeapValue) []const u8 {
-    return mutableBytesOf(obj);
-}
-
-pub inline fn mutableBytesOf(obj: *HeapValue) []u8 {
-    if (obj.kind == .bytes_view) {
-        return HeapValue.getParentPtr(BytesView, obj).mutableSlice();
-    }
-    return HeapValue.getParentPtr(Bytes, obj).mutableSlice();
-}
-
-pub inline fn bytesLen(obj: *HeapValue) usize {
-    return HeapValue.getParentPtr(Bytes, obj).len;
-}
-
-pub inline fn bytesStart(obj: *HeapValue) [*]u8 {
-    if (obj.kind == .bytes_view) {
-        const view = HeapValue.getParentPtr(BytesView, obj);
-        return view.parentBytes().getDataPtr() + view.offset;
-    }
-    return HeapValue.getParentPtr(Bytes, obj).getDataPtr();
-}
 
 pub const NullBox = extern struct {
     const Self = @This();

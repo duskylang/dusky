@@ -27,7 +27,7 @@ fn join(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const parts = try vm.allocator.alloc([]const u8, array.len);
     defer vm.allocator.free(parts);
     for (parts, array.getDataPtr()[0..array.len]) |*part, item| {
-        part.* = v.bytesOf(item.heap_obj);
+        part.* = v.Bytes.of(item.heap_obj);
     }
     const result = try std.fs.path.join(vm.allocator, parts);
     defer vm.allocator.free(result);

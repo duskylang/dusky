@@ -107,7 +107,7 @@ fn prepareLaunch(vm: *VM, args: []v.Value, allocator: std.mem.Allocator) !Prepar
     }
     const argv = try allocator.allocSentinel(?[*:0]const u8, array.len, null);
     for (array.getDataPtr()[0..array.len], argv) |item, *arg| {
-        const text = v.bytesOf(item.heap_obj);
+        const text = v.Bytes.of(item.heap_obj);
         try validateText(text);
         arg.* = (try allocator.dupeZ(u8, text)).ptr;
     }
@@ -134,8 +134,8 @@ fn prepareLaunch(vm: *VM, args: []v.Value, allocator: std.mem.Allocator) !Prepar
         if (map.getStorage()) |storage| {
             for (storage.usedEntries()) |entry| {
                 if (entry.isRemoved()) continue;
-                const name = v.bytesOf(entry.key.heap_obj);
-                const value = v.bytesOf(entry.value.heap_obj);
+                const name = v.Bytes.of(entry.key.heap_obj);
+                const value = v.Bytes.of(entry.value.heap_obj);
                 try addEnvironment(allocator, &entries, name, value);
             }
         }

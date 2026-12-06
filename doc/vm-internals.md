@@ -622,7 +622,7 @@ Then `Scheduler.freeUnreachableTasks` frees every done task that no `Task` handl
 - **Identity.** A map from original to copy ensures shared objects stay shared once, and cycles end.
 - **Order.** A worklist processes objects in the same order as GC tracing.
 - **What is shared instead of cloned.** Strings, null boxes, closures, cells, tasks and resources are treated as immutable or shared by design, so copies point to the same object. Map keys are shared too: the copy clones the `Map` and its `MapStorage` and deep-copies only the values, so a struct key still finds its entry. Struct copies get `identity = 0`.
-- **Slices are detached.** A `BytesView` is never shared or cloned as a view: `detachView` replaces it with a new `Bytes` of the parent's kind holding only the viewed bytes, so the copy doesn't share writes with the parent or keep it alive. This includes views used as map keys (the one case where a key is replaced; equal bytes hash the same). For a root view, the initial GC check uses the size of the detached bytes.
+- **Slices are detached.** A `BytesView` is never shared or cloned as a view: `copyViewedBytes` replaces it with a new `Bytes` of the parent's kind holding only the viewed bytes, so the copy doesn't share writes with the parent or keep it alive. This includes views used as map keys (the one case where a key is replaced; equal bytes hash the same). For a root view, the initial GC check uses the size of the detached bytes.
 - **GC check.** `maybeCollectGarbage` runs once, at the start, for the size of the root object. The copies after that are allocated without checks, because the objects still waiting in the worklist aren't GC roots, so a collection in the middle would lose them.
 
 ## 11. Tasks

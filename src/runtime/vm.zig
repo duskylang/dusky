@@ -1067,7 +1067,7 @@ pub const VM = struct {
                     for (storage.usedEntries()) |*entry| {
                         const is_view_key = has_heap_keys and @as(u64, @bitCast(entry.key)) != 0 and entry.key.heap_obj.kind == .bytes_view;
                         if (is_view_key) {
-                            try self.detachView(&entry.key, entry.key.heap_obj, &copies);
+                            try self.copyViewedBytes(&entry.key, entry.key.heap_obj, &copies);
                         }
                         if (has_heap_values) {
                             try self.deepCopySlot(&entry.value, &copies, &pending);
@@ -1084,7 +1084,7 @@ pub const VM = struct {
         if (@as(u64, @bitCast(slot.*)) == 0) return;
         const current = slot.heap_obj.followRelocated();
         if (current.kind == .bytes_view) {
-            try self.detachView(slot, current, copies);
+            try self.copyViewedBytes(slot, current, copies);
             return;
         }
         const is_immutable = switch (current.kind) {
@@ -1111,7 +1111,7 @@ pub const VM = struct {
         slot.heap_obj = copy;
     }
 
-    fn detachView(self: *Self, slot: *v.Value, view_obj: *v.HeapValue, copies: *std.AutoHashMapUnmanaged(*v.HeapValue, *v.HeapValue)) !void {
+    fn copyViewedBytes(self: *Self, slot: *v.Value, view_obj: *v.HeapValue, copies: *std.AutoHashMapUnmanaged(*v.HeapValue, *v.HeapValue)) !void {
         if (copies.get(view_obj)) |copy| {
             slot.heap_obj = copy;
             return;

@@ -6,6 +6,7 @@ const Stdio = dusky.Stdio;
 
 const build_zon = @import("build_zon");
 const CliErrorReporter = @import("cli_error.zig").CliErrorReporter;
+const watch = @import("watch.zig");
 const CompileErrorReporter = @import("compiler/compile_error.zig").CompileErrorReporter;
 const RuntimeErrorReporter = @import("runtime/runtime_error.zig").RuntimeErrorReporter;
 
@@ -34,6 +35,11 @@ pub fn main(init: std.process.Init) !u8 {
             std.process.exit(1);
         };
         return 0;
+    }
+
+    const is_watch_request = args.len >= 2 and std.mem.eql(u8, args[1], "--watch");
+    if (is_watch_request) {
+        return runWatch(init, args);
     }
 
     if (args.len < 2) {
@@ -70,6 +76,23 @@ fn exitAfterBrokenPipe() noreturn {
         std.posix.raise(.PIPE) catch {};
     }
     std.process.exit(1);
+}
+
+fn runWatch(init: std.process.Init, args: []const [:0]const u8) u8 {
+    if (args.len < 3) {
+        CliErrorReporter.usage();
+        std.process.exit(1);
+    }
+    return watch.run(.{
+        .gpa = std.heap.smp_allocator,
+        .io = init.io,
+        .argv0 = args[0],
+        .file_name = args[2],
+        .program_args = args[3..],
+    }) catch |failure| {
+        reportUnreportedFailure(failure);
+        std.process.exit(1);
+    };
 }
 
 fn reportUnreportedFailure(failure: anyerror) void {

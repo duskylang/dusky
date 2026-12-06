@@ -1,6 +1,6 @@
 # Standard library internals
 
-How the standard library's modules work inside the runtime: fs jobs on libuv's thread pool, streams (stdin, TCP connections and opened files), TCP, TLS, the HTTP client and server, compression, time and time zones, the OS context and signals, random numbers, child processes, serialization, SQLite, crypto and formatting. It describes the code as of v0.18. The VM underneath (values, the interpreter, natives, the garbage collector, tasks and the event loop) is in [vm-internals.md](vm-internals.md), and the modules' Dusky API is in [std-ref.md](std-ref.md).
+How the standard library's modules work inside the runtime: fs jobs on libuv's thread pool, streams (stdin, TCP connections and opened files), TCP, TLS, the HTTP client and server, compression, time and time zones, the OS context and signals, random numbers, child processes, serialization, SQLite, crypto and formatting. It describes the code as of v0.19 (in development). The VM underneath (values, the interpreter, natives, the garbage collector, tasks and the event loop) is in [vm-internals.md](vm-internals.md), and the modules' Dusky API is in [std-ref.md](std-ref.md).
 
 ## 1. Source files
 

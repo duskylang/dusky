@@ -603,8 +603,6 @@ test "terminal CLI: raw input, size, resize events and the terminal restored at 
     try expectTerminalRun(&cli, program, "crash", 1);
 }
 
-/// A `dusky --watch` process whose stdout and stderr go to files in the test
-/// folder, so the test can poll them with a deadline instead of blocking on a pipe.
 const Watcher = struct {
     cli: *Cli,
     child: std.process.Child,
@@ -621,7 +619,6 @@ const Watcher = struct {
         return .{ .cli = cli, .child = child };
     }
 
-    /// Waits until the stream ("watch.out" or "watch.err") contains `count` copies of `text`.
     fn expectOutput(self: *Watcher, stream: []const u8, text: []const u8, count: usize) !void {
         for (0..200) |_| {
             const output = try self.cli.temporary.dir.readFileAlloc(testing.io, stream, self.cli.arena.allocator(), .unlimited);
@@ -634,12 +631,11 @@ const Watcher = struct {
         return error.TestUnexpectedResult;
     }
 
-    /// Stops the watcher with SIGTERM and checks it exited the way a shell expects (128 + 15).
     fn stop(self: *Watcher) !void {
         try std.posix.kill(self.child.id.?, .TERM);
         const term = try self.child.wait(testing.io);
-        const has_exited = term == .exited and term.exited == 143;
-        if (!has_exited) {
+        const has_exited_as_terminated = term == .exited and term.exited == 143;
+        if (!has_exited_as_terminated) {
             std.debug.print("expected the watcher to exit with 143, got {any}\n", .{term});
             return error.TestUnexpectedResult;
         }
@@ -651,7 +647,9 @@ const Watcher = struct {
 };
 
 test "watch CLI: restarts the program when a source changes, passing its arguments each time" {
-    if (!is_posix) return error.SkipZigTest;
+    if (!is_posix) {
+        return error.SkipZigTest;
+    }
     var cli: Cli = undefined;
     try cli.init();
     defer cli.deinit();
@@ -686,7 +684,9 @@ test "watch CLI: restarts the program when a source changes, passing its argumen
 }
 
 test "watch CLI: survives a compile error and runs the program again once it's fixed" {
-    if (!is_posix) return error.SkipZigTest;
+    if (!is_posix) {
+        return error.SkipZigTest;
+    }
     var cli: Cli = undefined;
     try cli.init();
     defer cli.deinit();
@@ -710,7 +710,9 @@ test "watch CLI: survives a compile error and runs the program again once it's f
 }
 
 test "watch CLI: stopping the watcher stops a program that is still running" {
-    if (!is_posix) return error.SkipZigTest;
+    if (!is_posix) {
+        return error.SkipZigTest;
+    }
     var cli: Cli = undefined;
     try cli.init();
     defer cli.deinit();
@@ -726,7 +728,6 @@ test "watch CLI: stopping the watcher stops a program that is still running" {
     var watcher = try Watcher.start(&cli, program, &.{});
     defer watcher.deinit();
     try watcher.expectOutput("watch.out", "running\n", 1);
-    // The folder is unique to this test, so only the watcher and its program match.
     const running = try std.process.run(cli.arena.allocator(), testing.io, .{ .argv = &.{ "pgrep", "-f", program } });
     try testing.expectEqual(@as(usize, 2), std.mem.count(u8, running.stdout, "\n"));
     try watcher.stop();
@@ -741,4 +742,105 @@ test "watch CLI: --watch without a file prints the usage" {
     const result = try std.process.run(cli.arena.allocator(), testing.io, .{ .argv = &.{ cli.dusky, "--watch" } });
     try expectExit(result, 1);
     try testing.expect(std.mem.indexOf(u8, result.stderr, "dusky --watch <file.dsk> [args...]") != null);
+}
+
+test "watch CLI: restarts when a source is removed and ignores hidden and build folders" {
+    if (!is_posix) {
+        return error.SkipZigTest;
+    }
+    var cli: Cli = undefined;
+    try cli.init();
+    defer cli.deinit();
+    const program = try cli.write("main.dsk",
+        \\import "std/io"
+        \\func main() -> !void
+        \\    io::println("run")
+        \\end
+    );
+    _ = try cli.write("old.dsk", "func old() -> int\n    return 1\nend\n");
+    var watcher = try Watcher.start(&cli, program, &.{});
+    defer watcher.deinit();
+    try watcher.expectOutput("watch.err", "[watch] watching", 1);
+    try watcher.expectOutput("watch.out", "run\n", 1);
+
+    try cli.temporary.dir.createDirPath(testing.io, ".hidden");
+    _ = try cli.write(".hidden/skip.dsk", "func skip() -> int\n    return 1\nend\n");
+    try cli.temporary.dir.createDirPath(testing.io, "zig-out");
+    _ = try cli.write("zig-out/skip.dsk", "func skip() -> int\n    return 1\nend\n");
+    try cli.temporary.dir.deleteFile(testing.io, "old.dsk");
+    try watcher.expectOutput("watch.err", "[watch] old.dsk changed, restarting", 1);
+    try watcher.expectOutput("watch.out", "run\n", 2);
+
+    _ = try cli.write("main.dsk",
+        \\import "std/io"
+        \\func main() -> !void
+        \\    io::println("run")
+        \\    io::println("again")
+        \\end
+    );
+    try watcher.expectOutput("watch.out", "again\n", 1);
+    try watcher.stop();
+    const stderr = try cli.temporary.dir.readFileAlloc(testing.io, "watch.err", cli.arena.allocator(), .unlimited);
+    try testing.expectEqual(@as(usize, 2), std.mem.count(u8, stderr, "changed, restarting"));
+    try testing.expect(std.mem.indexOf(u8, stderr, "skip.dsk") == null);
+}
+
+test "watch CLI: picks up sources in a folder created after it started" {
+    if (!is_posix) {
+        return error.SkipZigTest;
+    }
+    var cli: Cli = undefined;
+    try cli.init();
+    defer cli.deinit();
+    const program = try cli.write("main.dsk",
+        \\import "std/io"
+        \\func main() -> !void
+        \\    io::println("run")
+        \\end
+    );
+    var watcher = try Watcher.start(&cli, program, &.{});
+    defer watcher.deinit();
+    try watcher.expectOutput("watch.out", "run\n", 1);
+
+    try cli.temporary.dir.createDirPath(testing.io, "lib/nested");
+    try testing.io.sleep(std.Io.Duration.fromMilliseconds(300), .awake);
+    _ = try cli.write("lib/nested/deep.dsk", "func deep() -> int\n    return 1\nend\n");
+    try watcher.expectOutput("watch.out", "run\n", 2);
+    _ = try cli.write("lib/nested/deep.dsk", "func deep() -> int\n    return 22\nend\n");
+    try watcher.expectOutput("watch.out", "run\n", 3);
+    try watcher.stop();
+}
+
+test "watch CLI: kills a program that ignores the stop signal after the grace period" {
+    if (!is_posix) {
+        return error.SkipZigTest;
+    }
+    var cli: Cli = undefined;
+    try cli.init();
+    defer cli.deinit();
+    const program = try cli.write("main.dsk",
+        \\import "std/io"
+        \\import "std/os"
+        \\func main() -> !void
+        \\    let terminate = try os::watch_signal(os::Signal.Terminate)
+        \\    io::println("ready")
+        \\    for true do
+        \\        try terminate.wait()
+        \\        io::println("ignored terminate")
+        \\    end
+        \\end
+    );
+    var watcher = try Watcher.start(&cli, program, &.{});
+    defer watcher.deinit();
+    try watcher.expectOutput("watch.out", "ready\n", 1);
+
+    _ = try cli.write("main.dsk",
+        \\import "std/io"
+        \\func main() -> !void
+        \\    io::println("replaced")
+        \\end
+    );
+    try watcher.expectOutput("watch.out", "ignored terminate\n", 1);
+    try watcher.expectOutput("watch.out", "replaced\n", 1);
+    try watcher.stop();
 }

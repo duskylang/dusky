@@ -60,30 +60,6 @@ pub fn main(init: std.process.Init) !u8 {
     return dusky_c.exit_code;
 }
 
-fn runWatch(init: std.process.Init, args: []const [:0]const u8) u8 {
-    if (comptime builtin.os.tag == .windows) {
-        CliErrorReporter.watchUnsupported();
-        std.process.exit(1);
-    }
-    if (args.len < 3) {
-        CliErrorReporter.usage();
-        std.process.exit(1);
-    }
-    const program_args = init.arena.allocator().alloc([]const u8, args.len - 3) catch std.process.exit(1);
-    for (program_args, args[3..]) |*program_arg, arg| program_arg.* = arg;
-    return watch.run(.{
-        .gpa = std.heap.smp_allocator,
-        .io = init.io,
-        .environ_map = init.environ_map,
-        .argv0 = args[0],
-        .file_name = args[2],
-        .program_args = program_args,
-    }) catch |failure| {
-        reportUnreportedFailure(failure);
-        std.process.exit(1);
-    };
-}
-
 fn writeVersion(stdio: *Stdio) !void {
     try stdio.writeLine(.stdout, build_zon.version);
     try stdio.flushStdout();
@@ -100,6 +76,23 @@ fn exitAfterBrokenPipe() noreturn {
         std.posix.raise(.PIPE) catch {};
     }
     std.process.exit(1);
+}
+
+fn runWatch(init: std.process.Init, args: []const [:0]const u8) u8 {
+    if (args.len < 3) {
+        CliErrorReporter.usage();
+        std.process.exit(1);
+    }
+    return watch.run(.{
+        .gpa = std.heap.smp_allocator,
+        .io = init.io,
+        .argv0 = args[0],
+        .file_name = args[2],
+        .program_args = args[3..],
+    }) catch |failure| {
+        reportUnreportedFailure(failure);
+        std.process.exit(1);
+    };
 }
 
 fn reportUnreportedFailure(failure: anyerror) void {

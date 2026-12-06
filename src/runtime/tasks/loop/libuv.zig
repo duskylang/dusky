@@ -12,7 +12,7 @@ pub const Handle = opaque {};
 pub const Request = opaque {};
 
 pub const RunMode = enum(c_int) { default = 0, once = 1, nowait = 2 };
-pub const HandleType = enum(c_int) { unknown = 0, async = 1, named_pipe = 7, process = 10, tcp = 12, timer = 13, tty = 14, signal = 16, file = 17, _ };
+pub const HandleType = enum(c_int) { unknown = 0, async = 1, fs_event = 3, named_pipe = 7, process = 10, tcp = 12, timer = 13, tty = 14, signal = 16, file = 17, _ };
 pub const RequestType = enum(c_int) { connect = 2, write = 3, fs = 6, work = 7, getaddrinfo = 8 };
 pub const DirEntryType = enum(c_int) { unknown = 0, file = 1, dir = 2, link = 3, _ };
 pub const OsFile = if (builtin.os.tag == .windows) ?*anyopaque else c_int;
@@ -92,6 +92,7 @@ pub const WriteCallback = *const fn (request: *Request, status: c_int) callconv(
 pub const ConnectCallback = *const fn (request: *Request, status: c_int) callconv(.c) void;
 pub const LookupCallback = *const fn (request: *Request, status: c_int, result: ?*AddressInfo) callconv(.c) void;
 pub const ConnectionCallback = *const fn (server: *Handle, status: c_int) callconv(.c) void;
+pub const FsEventCallback = *const fn (handle: *Handle, file_name: ?[*:0]const u8, events: c_int, status: c_int) callconv(.c) void;
 
 // ---- Loop ----
 
@@ -117,8 +118,9 @@ pub extern fn uv_unref(handle: *Handle) void;
 
 // ---- Processes ----
 
-pub extern fn dusky_process_spawn(loop: *Loop, process: *Handle, file: [*:0]const u8, args: [*:null]const ?[*:0]const u8, env: [*:null]const ?[*:0]const u8, cwd: [*:0]const u8, pipes: *const [3]?*Handle, modes: *const [3]c_int, callback: *const fn (*Handle, i64, c_int) callconv(.c) void) c_int;
+pub extern fn dusky_process_spawn(loop: *Loop, process: *Handle, file: [*:0]const u8, args: [*:null]const ?[*:0]const u8, env: ?[*:null]const ?[*:0]const u8, cwd: ?[*:0]const u8, pipes: *const [3]?*Handle, modes: *const [3]c_int, callback: *const fn (*Handle, i64, c_int) callconv(.c) void) c_int;
 pub extern fn dusky_process_kill(process: *Handle) c_int;
+pub extern fn dusky_process_stop(process: *Handle) c_int;
 
 // ---- Signals ----
 
@@ -228,6 +230,11 @@ pub extern fn uv_fs_realpath(loop: *Loop, request: *Request, path: [*:0]const u8
 pub extern fn uv_fs_opendir(loop: *Loop, request: *Request, path: [*:0]const u8, callback: ?FsCallback) c_int;
 pub extern fn uv_fs_readdir(loop: *Loop, request: *Request, dir: *DirEntries, callback: ?FsCallback) c_int;
 pub extern fn uv_fs_closedir(loop: *Loop, request: *Request, dir: *DirEntries, callback: ?FsCallback) c_int;
+
+// ---- File system: change events ----
+
+pub extern fn uv_fs_event_init(loop: *Loop, handle: *Handle) c_int;
+pub extern fn uv_fs_event_start(handle: *Handle, callback: FsEventCallback, path: [*:0]const u8, flags: c_uint) c_int;
 
 // ---- File system: request results ----
 

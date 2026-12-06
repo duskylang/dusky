@@ -30,9 +30,4 @@ pub const CliErrorReporter = struct {
         std.debug.print("error: can't watch '{s}': {s}\n", .{ path, reason });
         return failure;
     }
-
-    pub fn watchUnsupported() void {
-        has_reported_error = true;
-        std.debug.print("error: watch mode is not supported on this platform yet\n", .{});
-    }
 };

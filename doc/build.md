@@ -25,11 +25,11 @@ After cloning the project you can also run a file directly:
 
 `dusky --watch <file.dsk> [args...]` runs the program, then runs it again each time a `.dsk` file under the entry file's folder is added, removed or saved. Arguments after the file go to the program on every run, and flags go before the file.
 
-- Folders whose names start with `.` (`.git`, `.zig-cache`) and `zig-out` are not watched.
-- A program that is still running when a file changes, such as a server, is stopped first: `SIGTERM`, then `SIGKILL` if it hasn't exited after a second.
+- Folders whose names start with `.` (`.git`, `.zig-cache`) and `zig-out` are not watched, and neither are files outside the entry file's folder.
+- Changes are picked up through the system's file change notifications. When those can't be used (for example, when the system's limit on watched folders is reached), the watcher says so and checks the folder every 200 ms instead.
+- A program that is still running when a file changes, such as a server, is stopped first: `SIGTERM`, then `SIGKILL` if it hasn't exited after a second. On Windows the program is stopped right away, without the grace period.
 - A compile error or a failed run doesn't stop the watcher: it reports the exit code and waits for the next change.
-- Messages from the watcher go to stderr and start with `[watch]`. Stop it with Ctrl-C; the program stops with it, and the watcher exits with `130` (or `143` for `SIGTERM`).
-- Watch mode is built for Linux and other POSIX systems. Windows is not supported yet: `dusky --watch` there prints `error: watch mode is not supported on this platform yet` and exits with `1`.
+- Messages from the watcher go to stderr and start with `[watch]`. Stop it with Ctrl-C; the program stops with it, and the watcher exits with `128` plus the signal number (`130` for Ctrl-C, `143` for `SIGTERM`, `129` for `SIGHUP`). A watcher started with `SIGINT` or `SIGHUP` ignored (`nohup`) keeps ignoring them.
 
 From a checkout: `zig build run -- --watch <file.dsk>`.
 

@@ -1,0 +1,31 @@
+import "std/json"
+
+struct Nothing
+end
+
+struct Settings
+    retries: int = 3
+end
+
+func accept(value: Nothing) -> bool
+    return true
+end
+
+func pass_through[T](value: T) -> T
+    return value
+end
+
+func main() -> !void
+    let empty = @()
+    assert(accept(empty))
+    assert(accept(@()))
+
+    let same = pass_through(@())
+    assert(accept(same))
+
+    assert(try json::encode(@()) == "{}")
+    assert(try json::encode(empty) == "{}")
+
+    let settings: Settings = @()
+    assert(settings.retries == 3)
+end

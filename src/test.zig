@@ -3639,6 +3639,8 @@ test "simple tree" {
 
 test "anonymous structs fit a named struct only with the same layout" {
     try runCase("anonymous-struct-reuse.dsk");
+    try runCase("anonymous-empty-struct.dsk");
+    try runCaseError("sema/anonymous-struct-positional.dsk", error.CantInferAnonymousStruct);
     try runCaseError("sema/anonymous-null-field-into-int.dsk", error.InvalidType);
     try runCaseError("sema/anonymous-null-field-write.dsk", error.InvalidType);
     try runCaseError("sema/anonymous-empty-array-field.dsk", error.CantInferArrayLiteralType);

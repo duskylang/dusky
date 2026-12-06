@@ -3638,6 +3638,8 @@ test "simple tree" {
 
 test "anonymous structs fit a named struct only with the same layout" {
     try runCase("anonymous-struct-reuse.dsk");
+    try runCase("anonymous-empty-struct.dsk");
+    try runCaseError("sema/anonymous-struct-positional.dsk", error.CantInferAnonymousStruct);
     try runCaseError("sema/anonymous-null-field-into-int.dsk", error.InvalidType);
     try runCaseError("sema/anonymous-null-field-write.dsk", error.InvalidType);
     try runCaseError("sema/anonymous-empty-array-field.dsk", error.CantInferArrayLiteralType);
@@ -6354,4 +6356,8 @@ test "generics: already-bound error slot accepts subset errors during method inf
 test "func-type: non-failing and none!T functions coerce to E!T function types" {
     try runCase("func-type-nonfailing-coercion.dsk");
     try runCaseError("sema/func-type-failing-to-nonfailing.dsk", error.InvalidType);
+}
+
+test "jwt: JWS algorithms, claims validation, JWK/KeySet and RemoteKeySet" {
+    try runCase("jwt.dsk");
 }

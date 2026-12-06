@@ -139,21 +139,21 @@ func test_hmac_algorithms() -> !void
     end
 
     let token_from_bytes = try jwt::sign(
-        jwt::Empty(),
+        jwt::NoClaims(),
         @(secret_bytes = buffer::from_string("binary-key")),
         @(algorithm = jwt::Algorithm.HS256, issued_at = false),
     )
-    let verified_empty = try jwt::verify[jwt::Empty](
+    let verified_empty = try jwt::verify[jwt::NoClaims](
         token_from_bytes,
         @(secret = "binary-key"),
         @(algorithms = [jwt::Algorithm.HS256]),
     )
     assert(verified_empty.issued_at == null)
 
-    assert(sign_err(jwt::Empty(), @(secret = ""), @(algorithm = jwt::Algorithm.HS256)) == jwt::JwtError.InvalidKey)
-    assert(sign_err(jwt::Empty(), @(secret_bytes = buffer::from_string("")), @(algorithm = jwt::Algorithm.HS256)) == jwt::JwtError.InvalidKey)
-    assert(verify_err[jwt::Empty](token_from_bytes, @(secret = ""), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.InvalidKey)
-    assert(verify_err[jwt::Empty](token_from_bytes, @(secret_bytes = buffer::from_string("")), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.InvalidKey)
+    assert(sign_err(@(), @(secret = ""), @(algorithm = jwt::Algorithm.HS256)) == jwt::JwtError.InvalidKey)
+    assert(sign_err(@(), @(secret_bytes = buffer::from_string("")), @(algorithm = jwt::Algorithm.HS256)) == jwt::JwtError.InvalidKey)
+    assert(verify_err[jwt::NoClaims](token_from_bytes, @(secret = ""), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.InvalidKey)
+    assert(verify_err[jwt::NoClaims](token_from_bytes, @(secret_bytes = buffer::from_string("")), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.InvalidKey)
 end
 
 func test_asymmetric_algorithms() -> !void
@@ -196,52 +196,52 @@ func test_asymmetric_algorithms() -> !void
     let ed_ok = try jwt::verify[UserClaims](ed_tok, @(public_key = ed_pub), @(algorithms = [jwt::Algorithm.EdDSA]))
     assert(ed_ok.claims.role == "ed")
 
-    assert(sign_err(jwt::Empty(), @(private_key = ed_priv), @(algorithm = jwt::Algorithm.HS256)) == jwt::JwtError.KeyMismatch)
-    assert(sign_err(jwt::Empty(), @(secret = "secret"), @(algorithm = jwt::Algorithm.EdDSA)) == jwt::JwtError.KeyMismatch)
-    assert(sign_err(jwt::Empty(), @(private_key = ed_priv), @(algorithm = jwt::Algorithm.ES256)) == jwt::JwtError.KeyMismatch)
-    assert(verify_err[jwt::Empty](ed_tok, @(public_key = ed_pub), @(algorithms = [jwt::Algorithm.RS256])) == jwt::JwtError.UnsupportedAlgorithm)
+    assert(sign_err(@(), @(private_key = ed_priv), @(algorithm = jwt::Algorithm.HS256)) == jwt::JwtError.KeyMismatch)
+    assert(sign_err(@(), @(secret = "secret"), @(algorithm = jwt::Algorithm.EdDSA)) == jwt::JwtError.KeyMismatch)
+    assert(sign_err(@(), @(private_key = ed_priv), @(algorithm = jwt::Algorithm.ES256)) == jwt::JwtError.KeyMismatch)
+    assert(verify_err[jwt::NoClaims](ed_tok, @(public_key = ed_pub), @(algorithms = [jwt::Algorithm.RS256])) == jwt::JwtError.UnsupportedAlgorithm)
 end
 
 func test_security_and_malformed_tokens() -> !void
     let none_tok = "${b64url_text("{\"alg\":\"none\",\"typ\":\"JWT\"}")}.${b64url_text("{\"sub\":\"u\"}")}.${b64url_text("sig")}"
-    assert(verify_err[jwt::Empty](none_tok, @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.UnsupportedAlgorithm)
+    assert(verify_err[jwt::NoClaims](none_tok, @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.UnsupportedAlgorithm)
 
     let unknown_alg_tok = "${b64url_text("{\"alg\":\"ES512\"}")}.${b64url_text("{}")}.${b64url_text("sig")}"
-    assert(verify_err[jwt::Empty](unknown_alg_tok, @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.UnsupportedAlgorithm)
+    assert(verify_err[jwt::NoClaims](unknown_alg_tok, @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.UnsupportedAlgorithm)
 
     let lowercase_alg_tok = "${b64url_text("{\"alg\":\"hs256\"}")}.${b64url_text("{}")}.${b64url_text("sig")}"
-    assert(verify_err[jwt::Empty](lowercase_alg_tok, @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.UnsupportedAlgorithm)
+    assert(verify_err[jwt::NoClaims](lowercase_alg_tok, @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.UnsupportedAlgorithm)
 
-    let valid_tok = try jwt::sign(jwt::Empty(), @(secret = "s"), @(algorithm = jwt::Algorithm.HS256))
-    assert(verify_err[jwt::Empty](valid_tok, @(secret = "s"), @(algorithms = [])) == jwt::JwtError.InvalidOptions)
-    assert(verify_err[jwt::Empty](valid_tok, @(secret = "s"), @(algorithms = [jwt::Algorithm.HS384])) == jwt::JwtError.UnsupportedAlgorithm)
+    let valid_tok = try jwt::sign(@(), @(secret = "s"), @(algorithm = jwt::Algorithm.HS256))
+    assert(verify_err[jwt::NoClaims](valid_tok, @(secret = "s"), @(algorithms = [])) == jwt::JwtError.InvalidOptions)
+    assert(verify_err[jwt::NoClaims](valid_tok, @(secret = "s"), @(algorithms = [jwt::Algorithm.HS384])) == jwt::JwtError.UnsupportedAlgorithm)
 
     let padded = "${b64url_text("{\"alg\":\"HS256\"}")}=.${b64url_text("{}")}.${b64url_text("sig")}"
-    assert(verify_err[jwt::Empty](padded, @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.InvalidToken)
-    assert(verify_err[jwt::Empty]("only.two", @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.InvalidToken)
-    assert(verify_err[jwt::Empty]("a.b.c.d", @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.InvalidToken)
-    assert(verify_err[jwt::Empty]("a..c", @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.InvalidToken)
+    assert(verify_err[jwt::NoClaims](padded, @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.InvalidToken)
+    assert(verify_err[jwt::NoClaims]("only.two", @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.InvalidToken)
+    assert(verify_err[jwt::NoClaims]("a.b.c.d", @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.InvalidToken)
+    assert(verify_err[jwt::NoClaims]("a..c", @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.InvalidToken)
 
     let array_header = b64url_text("{\"alg\":\"HS256\"}")
     let array_payload = b64url_text("[1,2,3]")
     let array_sig = b64url(crypto::hmac("${array_header}.${array_payload}", "s", crypto::Hash.Sha256))
-    assert(verify_err[jwt::Empty]("${array_header}.${array_payload}.${array_sig}", @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.InvalidToken)
+    assert(verify_err[jwt::NoClaims]("${array_header}.${array_payload}.${array_sig}", @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.InvalidToken)
 
     let crit_header = b64url_text("{\"alg\":\"HS256\",\"crit\":[\"b64\"],\"b64\":false}")
     let crit_payload = b64url_text("{}")
     let crit_sig = b64url(crypto::hmac("${crit_header}.${crit_payload}", "s", crypto::Hash.Sha256))
-    assert(verify_err[jwt::Empty]("${crit_header}.${crit_payload}.${crit_sig}", @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.InvalidToken)
+    assert(verify_err[jwt::NoClaims]("${crit_header}.${crit_payload}.${crit_sig}", @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.InvalidToken)
     let crit_null_header = b64url_text("{\"alg\":\"HS256\",\"crit\":null}")
     let crit_null_sig = b64url(crypto::hmac("${crit_null_header}.${crit_payload}", "s", crypto::Hash.Sha256))
-    assert(verify_err[jwt::Empty]("${crit_null_header}.${crit_payload}.${crit_null_sig}", @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.InvalidToken)
+    assert(verify_err[jwt::NoClaims]("${crit_null_header}.${crit_payload}.${crit_null_sig}", @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.InvalidToken)
 
     let null_exp_payload = b64url_text("{\"exp\":null,\"role\":\"viewer\"}")
     let null_exp_sig = b64url(crypto::hmac("${array_header}.${null_exp_payload}", "s", crypto::Hash.Sha256))
-    assert(verify_err[jwt::Empty]("${array_header}.${null_exp_payload}.${null_exp_sig}", @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256], required_claims = ["exp"])) == jwt::JwtError.MissingClaim)
+    assert(verify_err[jwt::NoClaims]("${array_header}.${null_exp_payload}.${null_exp_sig}", @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256], required_claims = ["exp"])) == jwt::JwtError.MissingClaim)
 
     assert(sign_err(42, @(secret = "s"), @(algorithm = jwt::Algorithm.HS256)) == jwt::JwtError.InvalidClaims)
     assert(sign_err(CollidingClaims(sub = "a", role = "b"), @(secret = "s"), @(algorithm = jwt::Algorithm.HS256, subject = "c")) == jwt::JwtError.InvalidClaims)
-    assert(sign_err(jwt::Empty(), @(secret = "s"), @(algorithm = jwt::Algorithm.HS256, expires_in = time::seconds(10), expires_at = time::from_unix_ms(1700000010000))) == jwt::JwtError.InvalidOptions)
+    assert(sign_err(@(), @(secret = "s"), @(algorithm = jwt::Algorithm.HS256, expires_in = time::seconds(10), expires_at = time::from_unix_ms(1700000010000))) == jwt::JwtError.InvalidOptions)
 end
 
 func test_claims_validation_and_schemas() -> !void
@@ -287,14 +287,14 @@ func test_claims_validation_and_schemas() -> !void
     assert(verify_err[UserClaims](token, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], max_age = time::seconds(15), now = time::from_unix_ms(1700000020000))) == jwt::JwtError.Expired)
     assert(verify_err[UserClaims](token, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], max_age = time::seconds(30), now = time::from_unix_ms(1699999990000))) == jwt::JwtError.NotYetValid)
 
-    let no_nbf_tok = try jwt::sign(jwt::Empty(), @(secret = "key"), @(algorithm = jwt::Algorithm.HS256, now = t0))
-    assert(verify_err[jwt::Empty](no_nbf_tok, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], max_age = time::seconds(30), now = time::from_unix_ms(1699999990000))) == jwt::JwtError.IssuedInFuture)
-    let no_iat_tok = try jwt::sign(jwt::Empty(), @(secret = "key"), @(algorithm = jwt::Algorithm.HS256, issued_at = false))
-    assert(verify_err[jwt::Empty](no_iat_tok, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], max_age = time::seconds(30), now = t0)) == jwt::JwtError.MissingClaim)
+    let no_nbf_tok = try jwt::sign(@(), @(secret = "key"), @(algorithm = jwt::Algorithm.HS256, now = t0))
+    assert(verify_err[jwt::NoClaims](no_nbf_tok, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], max_age = time::seconds(30), now = time::from_unix_ms(1699999990000))) == jwt::JwtError.IssuedInFuture)
+    let no_iat_tok = try jwt::sign(@(), @(secret = "key"), @(algorithm = jwt::Algorithm.HS256, issued_at = false))
+    assert(verify_err[jwt::NoClaims](no_iat_tok, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], max_age = time::seconds(30), now = t0)) == jwt::JwtError.MissingClaim)
 
-    assert(verify_err[jwt::Empty](no_iat_tok, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], leeway = time::seconds(-1))) == jwt::JwtError.InvalidOptions)
-    assert(verify_err[jwt::Empty](no_iat_tok, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], issuer = "a", issuers = ["b"])) == jwt::JwtError.InvalidOptions)
-    assert(verify_err[jwt::Empty](no_iat_tok, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], audience = "a", audiences = ["b"])) == jwt::JwtError.InvalidOptions)
+    assert(verify_err[jwt::NoClaims](no_iat_tok, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], leeway = time::seconds(-1))) == jwt::JwtError.InvalidOptions)
+    assert(verify_err[jwt::NoClaims](no_iat_tok, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], issuer = "a", issuers = ["b"])) == jwt::JwtError.InvalidOptions)
+    assert(verify_err[jwt::NoClaims](no_iat_tok, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], audience = "a", audiences = ["b"])) == jwt::JwtError.InvalidOptions)
 
     let schema_tok = try jwt::sign[SnakeClaims, ApiSchema](SnakeClaims(user_id = 7, is_admin = true), @(secret = "key"), @(algorithm = jwt::Algorithm.HS256, typ = null))
     let header_only = try jwt::decode_header(schema_tok)

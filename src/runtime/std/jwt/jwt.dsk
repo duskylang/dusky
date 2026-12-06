@@ -80,7 +80,7 @@ pub struct Token[T]
     id: ?string = null
 end
 
-pub struct Empty
+pub struct NoClaims
 end
 
 pub struct SignOptions

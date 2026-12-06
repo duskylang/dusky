@@ -1,0 +1,59 @@
+import "std/json"
+import "@/core"
+import "@/chain"
+import "@/facade": Box as FacadeBox, build_box
+
+struct Payload
+    name: ?string = null
+
+    schema facade::Api
+    end
+end
+
+func main() -> !void
+    assert(facade::VERSION == 1)
+    assert(chain::VERSION == 1)
+
+    facade::counter = 25
+    assert(core::counter == 25)
+
+    let from_core: core::Box = core::make_box(7)
+    let as_facade: facade::Box = from_core
+    let as_chain: chain::Box = as_facade
+    let as_selected: FacadeBox = as_chain
+    assert(as_selected.value == 7)
+
+    let built = build_box(12)
+    let chained = chain::chained_build_box(12)
+    let local = facade::local_uses_reexport(12)
+    assert(built.value == 12)
+    assert(chained.value == 12)
+    assert(local.value == 12)
+
+    assert(facade::identity[int](99) == 99)
+    assert(facade::Color.Red == core::Color.Red)
+    assert(chain::Color.Blue == core::Color.Blue)
+
+    let item: facade::Item = facade::Item(num = 5)
+    when item
+        num: n then assert(n == 5) end
+        none_item then assert(false) end
+    end
+
+    let tag = facade::Tag(label = "ok")
+    assert(facade::describe_named(tag) == "ok")
+
+    let mut saw_bad = false
+    facade::fail_bad() catch e then
+        when e
+            facade::CoreError.Bad then saw_bad = true end
+        end
+    end
+    assert(saw_bad)
+
+    assert(facade::clean_text("  hi  ") == "hi")
+    assert(chain::clean_text("  yo  ") == "yo")
+
+    let encoded = try json::encode[Payload, facade::Api](Payload())
+    assert(encoded == "{}")
+end

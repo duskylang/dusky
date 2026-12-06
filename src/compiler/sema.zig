@@ -265,7 +265,14 @@ pub const SemaAnalyzer = struct {
                 if (self.module.root.get(selected.name) != null) {
                     return self.err_reporter.alreadyDefined(selected.name, selected.loc);
                 }
-                try self.module.selected.put(self.allocator, selected.name, symbol);
+                if (import.stmt.is_public) {
+                    var exported = symbol;
+                    exported.identifier = selected.name;
+                    exported.is_file_only = false;
+                    try self.module.root.symbols.put(selected.name, exported);
+                } else {
+                    try self.module.selected.put(self.allocator, selected.name, symbol);
+                }
             }
         }
         self.err_reporter.imported_modules = self.module.imports.keys();

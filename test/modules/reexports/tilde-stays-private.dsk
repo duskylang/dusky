@@ -1,0 +1,6 @@
+import "@/facade"
+
+func main() -> void
+    let b = facade::build_box(5)
+    let _ = b.secret
+end

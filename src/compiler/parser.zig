@@ -37,7 +37,7 @@ pub const Parser = struct {
 
     pub fn parse(self: *Self) !ast.Root {
         var statements: std.ArrayList(ast.StatementNode) = .empty;
-        while (self.peekCurrent().tag == .import_kw) {
+        while (self.isAtImport()) {
             try statements.append(self.allocator, try self.parseImportStmt());
         }
         const root = try self.parseBlock(&.{});
@@ -49,9 +49,15 @@ pub const Parser = struct {
         return .{ .statements = statements };
     }
 
+    fn isAtImport(self: *Self) bool {
+        const tag = self.peekCurrent().tag;
+        return tag == .import_kw or (tag == .pub_kw and self.peekNext().tag == .import_kw);
+    }
+
     fn parseImportStmt(self: *Self) CompileError!ast.StatementNode {
-        const import_tk = self.peekCurrent();
-        self.walk();
+        const start_tk = self.peekCurrent();
+        const is_public = self.match(.pub_kw);
+        _ = try self.expect(.import_kw);
 
         const path_tk = self.peekCurrent();
         if (path_tk.tag != .string_literal) {
@@ -67,7 +73,11 @@ pub const Parser = struct {
         const parsed_path = try self.parseImportPath(raw_path, path_tk.loc);
 
         var name: ?[]const u8 = null;
-        if (self.match(.as_kw)) {
+        if (is_public) {
+            if (self.peekCurrent().tag == .as_kw) {
+                return self.err_reporter.publicImportAlias(self.peekCurrent().loc);
+            }
+        } else if (self.match(.as_kw)) {
             name = (try self.expect(.identifier)).value(self.src);
         } else if (lexer.Lexer.isValidModuleName(parsed_path.last_segment)) {
             name = parsed_path.last_segment;
@@ -83,9 +93,11 @@ pub const Parser = struct {
                 if (!self.match(.comma)) break;
                 if (self.peekCurrent().tag != .identifier) break;
             }
+        } else if (is_public) {
+            return self.err_reporter.publicImportNeedsNames(path_tk.loc);
         }
 
-        if (name == null and selected.items.len == 0) {
+        if (!is_public and name == null and selected.items.len == 0) {
             return self.err_reporter.importNeedsAlias(parsed_path.last_segment, path_tk.loc);
         }
 
@@ -96,8 +108,9 @@ pub const Parser = struct {
                 .path_loc = path_tk.loc,
                 .name = name,
                 .selected = try selected.toOwnedSlice(self.allocator),
+                .is_public = is_public,
             } },
-            .loc = .{ .start = import_tk.loc.start, .end = self.tokens[self.cur_index - 1].loc.end },
+            .loc = .{ .start = start_tk.loc.start, .end = self.tokens[self.cur_index - 1].loc.end },
         };
     }
 
@@ -297,6 +310,9 @@ pub const Parser = struct {
 
     fn parsePublicDeclaration(self: *Self, pub_token: Token) CompileError!ast.StatementNode {
         const tk = self.peekCurrent();
+        if (tk.tag == .import_kw) {
+            return self.err_reporter.importNotAtTop(pub_token.loc);
+        }
         const is_declaration = switch (tk.tag) {
             .let_kw, .func_kw, .extern_kw, .struct_kw, .enum_kw, .union_kw, .error_kw, .trait_kw, .schema_kw => true,
             else => false,

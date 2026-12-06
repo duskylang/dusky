@@ -140,6 +140,16 @@ pub const CompileErrorReporter = struct {
         return CompileError.ParserError;
     }
 
+    pub fn publicImportNeedsNames(self: *Self, loc: Loc) CompileError {
+        self.log("'pub import' must list the names to re-export with ': ...'", loc);
+        return CompileError.ParserError;
+    }
+
+    pub fn publicImportAlias(self: *Self, loc: Loc) CompileError {
+        self.log("'pub import' can't bind a module alias with 'as': list the names to re-export with ': ...'", loc);
+        return CompileError.ParserError;
+    }
+
     pub fn fileOnlyNotAllowed(self: *Self, reason: MarkerRefusal, loc: Loc) CompileError {
         self.log(try allocPrint(self.allocator, "'~' can't be used here: {s}", .{reason.message()}), loc);
         return CompileError.ParserError;

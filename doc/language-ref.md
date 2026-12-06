@@ -1931,7 +1931,22 @@ The name before `::` is the name after `as`, or otherwise the last `/`-separated
 
 In a file, a name means one thing: a declaration, a selected name and a prelude builtin can't share a name, and two imports can't use the same module name (`AlreadyDefined`). Use `as` to rename one of them.
 
-`physics::x` only reaches what `physics.dsk` declares itself, not what it imported.
+`physics::x` reaches what `physics.dsk` declares itself with `pub` or re-exports with `pub import`, not its plain imports.
+
+### Re-exports
+
+`pub import` re-exports specific `pub` names from another module so importers of this file can reach them through `::` or selective imports:
+
+```nim
+pub import "@/client": Client, Request, get
+pub import "@/client": send as send_request
+pub import "std/str": trim as clean_text
+```
+
+- `pub import` must come at the top of the file with other imports and must list names with `: ...` (it can't omit `: ...` or bind a module alias with `as`).
+- The listed names are also available locally in the re-exporting file. Because `pub import` doesn't bind a module name, the same file can also write a regular `import "@/client"` without clashing.
+- Re-exporting preserves the original declaration's identity and visibility rules: a re-exported struct is the same type as the original, its `~` fields remain private to its defining module, and re-exports can chain across modules.
+- Re-exporting a private name is a `NotVisible` error, and colliding with another import, local declaration or prelude name is `AlreadyDefined`.
 
 ### Visibility
 

@@ -1,0 +1,26 @@
+import "@/core"
+pub import "@/core":
+    VERSION,
+    counter,
+    CoreError,
+    Color,
+    Box,
+    Item,
+    Named,
+    Tag,
+    Api,
+    make_box as build_box,
+    identity,
+    fail_bad
+pub import "std/str": trim as clean_text
+
+pub func local_uses_reexport(v: int) -> Box
+    let from_reexport = build_box(v)
+    let from_module = core::make_box(v)
+    assert(from_reexport.value == from_module.value)
+    return from_reexport
+end
+
+pub func describe_named[T: Named](item: T) -> string
+    return item.name()
+end

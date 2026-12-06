@@ -2,6 +2,10 @@
 
 ## v0.19 - Kageyama
 
+### Features
+
+- Module re-exports: `pub import "@/path": Name, Other as Alias` re-exports `pub` declarations (functions, types, error sets, traits, schemas, constants and globals) from another module while preserving their identity and privacy rules; `pub import` must list names with `: ...` and doesn't bind a module alias
+
 ## v0.18 - Toji
 
 ### Features

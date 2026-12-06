@@ -63,6 +63,13 @@ BENCHMARKS = SHARED_BENCHMARKS + [
         "expected": "4700000",
         "numeric": False,
     },
+    {
+        "key": "slices",
+        "title": "Slices",
+        "desc": "Walk a 7 MB text line by line with str::slice and a 1 MB buffer in 4 KB frames with buffer::slice.",
+        "expected": "67576200",
+        "numeric": False,
+    },
 ]
 
 RESULTS_DIR = BENCH_DIR / "results"

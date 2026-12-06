@@ -373,7 +373,7 @@ fn hmacState(vm: *VM, args: []v.Value) anyerror!NativeResult {
 fn hasherUpdate(_: *VM, args: []v.Value) anyerror!NativeResult {
     const algorithm: crypto.Hash = @enumFromInt(args[0].int64);
     const is_hmac = args[1].bool;
-    const state = v.HeapValue.getParentPtr(v.Bytes, args[2].heap_obj).mutableSlice();
+    const state = v.Bytes.mutableOf(args[2].heap_obj);
     if (state.len != crypto.stateLength(algorithm, is_hmac)) {
         return error.InvalidHasherState;
     }

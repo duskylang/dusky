@@ -30,6 +30,7 @@ Each module is imported with `import "std/<name>"` and used through its name (`i
 - [std/http](#stdhttp)
 - [std/serialization](#stdserialization)
 - [std/json](#stdjson)
+- [std/toml](#stdtoml)
 - [std/sqlite](#stdsqlite)
 - [Shared error sets](#shared-error-sets)
 - [Known limitations](#known-limitations)
@@ -2235,6 +2236,59 @@ end
 Paths use forms such as `users[2].age`; map keys and field names containing punctuation are quoted, as in `["a.b"][0]`. The root path is empty. Byte offsets start at zero; lines and byte columns start at one. Missing fields point to the closing object; lexical errors report where the invalid input was detected.
 
 `JsonError` contains `InvalidJson`, `TypeMismatch`, `MissingField`, `UnknownField`, `DuplicateKey`, `NumberOutOfRange`, `UnknownVariant`, `InvalidUnion`, `NonFiniteNumber`, `DepthExceeded`, `CycleDetected`, `InvalidOptions` and `InvalidValue`. Errors have no payload; diagnostics are separate. Pretty printing and streaming are not supported.
+
+## std/toml
+
+`toml::encode[T, S: schema](value: T, options: EncodeOptions = @()) -> TomlError!string` writes a TOML v1.0.0 document. `toml::decode[T, S: schema](text: string, mut diagnostic: ?Diagnostic = null, options: DecodeOptions = @()) -> TomlError!T` reads one complete TOML v1.0.0 document. Built on `std/serialization`, the target type can be explicit or come from the expected result type, and the schema is optional (see [Schemas](#schemas)):
+
+```dusky
+import "std/toml"
+
+struct Server
+    host: string
+    port: int = 8080
+end
+
+struct Config
+    title: string
+    nickname: ?string = null
+    server: Server
+end
+
+func main() -> !void
+    let text = "title = \"App\"\n\n[server]\nhost = \"127.0.0.1\"\n"
+    let cfg: Config = try toml::decode(text)
+    assert(cfg.server.port == 8080)
+    assert(cfg.nickname == null)
+    let encoded = try toml::encode(cfg)
+    assert((try toml::decode[Config](encoded)).title == "App")
+end
+```
+
+Supported types are the ones `std/serialization` supports, with the TOML requirement that the root value is a table (a struct, `map[string, T]`, or a payload-bearing union variant):
+
+| Dusky type | TOML representation |
+| :--- | :--- |
+| `int`, `byte` | Integer (decimal, `0x`, `0o`, `0b`, `_` separators) |
+| `float` | Float (decimal, exponent, `inf`, `-inf`, `nan`; integers also decode as floats) |
+| `bool` | Boolean (`true`, `false`) |
+| `string` | String (basic, multiline basic, literal, multiline literal); also decodes TOML date-time values as canonical ISO-8601 text |
+| `?T` | Absent key when `null` on encode; decodes `T` when present |
+| `[]T` | Array, or `[[array_of_tables]]` when non-empty and all elements are tables |
+| `map[string, T]` | Table (`[section]` or inline `{ ... }`) |
+| Struct | Table with the field names (or the schema's names) |
+| Enum | Variant name as a string |
+| Union | Single-key table `{ variant = payload }` (or section), or variant name as a string when payload-less |
+
+**Nulls and root values.** TOML has no null value. When encoding, `null` struct fields and map entries are omitted automatically, while `null` inside an array, as a union payload, or at the root fails with `NullNotSupported`. Encoding a non-table value (a scalar, array, enum, or payload-less union variant) at the root fails with `InvalidRoot`. When decoding, absent nullable fields use their declared default (or fail with `MissingField` if they have none).
+
+**Tables, keys and numbers.** Standard `[table]` headers, `[[array_of_tables]]` headers, dotted keys, inline tables, and out-of-order super-tables follow TOML v1.0.0 rules, rejecting duplicate keys, reopening dotted or explicit tables, and mutating inline tables or static arrays (`DuplicateKey`). Unknown fields are ignored by default (while still validated for TOML syntax); set `should_reject_unknown_fields = true` to fail with `UnknownField`. Integers accept signed 64-bit values (`NumberOutOfRange` on overflow; `byte` is checked against `0..255`). Encoding orders scalar and inline keys before `[subtable]` and `[[array_of_tables]]` sections, using inline tables inside nested arrays of tables.
+
+**Dates and times.** Offset date-time, local date-time, local date, and local time literals are parsed and calendar-validated. Decoding them into a `string` (or a `time::Timestamp` via a schema `via(time::to_utc_iso_string, time::from_iso_string)` proxy) yields canonical ISO-8601 text (`T` separator and uppercase `Z`).
+
+**Options and diagnostics.** `DecodeOptions` has `should_reject_unknown_fields: bool = false` and `max_depth: int = 128`. `EncodeOptions` has `max_depth: int = 128`. Depth limits must be between 1 and 512 (`InvalidOptions`). Pass a mutable `toml::Diagnostic()` as the second argument to `decode` to inspect `path`, `byte_offset`, `line`, and `column` on failure; it is cleared at the start of every call.
+
+`TomlError` contains `InvalidToml`, `TypeMismatch`, `MissingField`, `UnknownField`, `DuplicateKey`, `NumberOutOfRange`, `UnknownVariant`, `InvalidUnion`, `DepthExceeded`, `CycleDetected`, `InvalidOptions`, `InvalidValue`, `InvalidRoot` and `NullNotSupported`.
 
 ## std/sqlite
 

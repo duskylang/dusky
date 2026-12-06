@@ -1,6 +1,6 @@
 # Standard Library Reference
 
-This is the reference for the standard library of **v0.18 - Toji** (in development). The language itself, including the prelude (the builtins every program has without an import), is in [language-ref.md](language-ref.md).
+This is the reference for the standard library of **v0.19 - Kageyama** (in development). The language itself, including the prelude (the builtins every program has without an import), is in [language-ref.md](language-ref.md).
 
 Each module is imported with `import "std/<name>"` and used through its name (`io::println`, `fs::read`), or with the names it exports listed in the import (`import "std/array": append, len`). See [Modules](language-ref.md#14-modules).
 
@@ -30,6 +30,7 @@ Each module is imported with `import "std/<name>"` and used through its name (`i
 - [std/http](#stdhttp)
 - [std/serialization](#stdserialization)
 - [std/json](#stdjson)
+- [std/toml](#stdtoml)
 - [std/sqlite](#stdsqlite)
 - [Shared error sets](#shared-error-sets)
 - [Known limitations](#known-limitations)
@@ -114,7 +115,7 @@ end
 
 ## std/str
 
-String functions never change their argument: a function that produces text returns a new string. They work with pipes: `line |> str::trim()`. The module declares the error set `StringError` (`OutOfRange`, `NegativeCount`, `InvalidUtf8`). Strings compare with `==` (see [Comparison and logic](language-ref.md#comparison-and-logic)).
+String functions never change their argument: a function that produces text returns a new string (`str::slice` returns a view of the original bytes instead; see [Slices are views](#slices-are-views)). They work with pipes: `line |> str::trim()`. The module declares the error set `StringError` (`OutOfRange`, `NegativeCount`, `InvalidUtf8`). Strings compare with `==` (see [Comparison and logic](language-ref.md#comparison-and-logic)).
 
 Positions are **byte offsets**, the same unit as `str::len(s)` and `str::byte_at`, so a position from `str::find` can be passed straight to `str::slice`. `char_count` and `char_at` are the only functions that count characters. The `start` argument of `find` is inclusive; a byte offset inside a multi-byte character searches forward from that byte. `find_reverse` searches backward from an inclusive starting byte offset and returns a match start usable with `slice`. A match may extend beyond the starting offset: `find_reverse("abcdef", "bcd", 1)` returns `1`.
 
@@ -140,7 +141,7 @@ Positions are **byte offsets**, the same unit as `str::len(s)` and `str::byte_at
 | `split(text: string, separator: string, limit: int = -1)` | `[]string` | The pieces between separators, keeping empty ones: `"a,,b"` gives `["a", "", "b"]`. An empty `separator` splits into characters: `"olá"` gives `["o", "l", "á"]`. A positive `limit` caps the number of parts, preserving the remainder in the last part: `split("a=b=c", "=", 2)` gives `["a", "b=c"]`. A negative limit means unlimited; `0` returns an empty array. |
 | `replace(text: string, old: string, new: string)` | `string` | Replaces every non-overlapping `old`, left to right. An empty `new` deletes; an empty `old` returns `text` unchanged. |
 | `repeat(text: string, count: int)` | `StringError!string` | `text` repeated `count` times; `0` gives `""`. |
-| `slice(text: string, start: int, stop: int)` | `StringError!string` | The bytes from `start` up to, not including, `stop`: `str::slice(s, 0, str::len(s))` is all of `s`. |
+| `slice(text: string, start: int, stop: int)` | `StringError!string` | The bytes from `start` up to, not including, `stop`: `str::slice(s, 0, str::len(s))` is all of `s`. The result is a zero-copy view of `text`'s bytes (see [Slices are views](#slices-are-views)). |
 | `to_int(text: string)` | `ConversionError!int` | Reads an int written like a Dusky literal. |
 | `to_float(text: string)` | `ConversionError!float` | Reads a float (or int) written like a Dusky literal. |
 | `to_bool(text: string)` | `ConversionError!bool` | `true` for `"true"`, `false` for `"false"`; anything else (`"True"`, `"1"`, `" true"`) fails with `ConversionError.Invalid`. |
@@ -186,7 +187,7 @@ end
 | `from_string(text: string)` | `buffer` | Copies a string's bytes into a new buffer. |
 | `put(mut data: buffer, at: int, text: string)` | `BufferError!int` | Writes the text's bytes into `data` starting at `at` and returns the position after them. |
 | `put_bytes(mut data: buffer, at: int, source: buffer)` | `BufferError!int` | Same, copying another buffer. |
-| `slice(data: buffer, start: int, stop: int)` | `BufferError!buffer` | A new buffer with a copy of bytes `start` to `stop` (not included). |
+| `slice(data: buffer, start: int, stop: int)` | `BufferError!buffer` | A view of bytes `start` to `stop` (not included) that shares them with `data`: writing through either one changes both. `copy(buffer::slice(...))` gives an independent buffer (see [Slices are views](#slices-are-views)). |
 | `equal(a: buffer, b: buffer)` | `bool` | Whether both buffers hold the same bytes. |
 | `starts_with(data: buffer, prefix: buffer)` | `bool` | Whether `data` begins with the bytes of `prefix`. |
 | `index_of(data: buffer, needle: buffer, from: int = 0)` | `?int` | Position of the first copy of `needle` at or after `from`, or `null` for no match, an empty needle, or a `from` outside the buffer. |
@@ -203,6 +204,8 @@ used = try buffer::put(frame, used, "$done%\n")
 try out.write_bytes(try buffer::slice(frame, 0, used))
 ```
 
+The slice sent above is a view, so nothing is copied; once `write_bytes` returns, `frame` can be reused.
+
 `==` on buffers checks whether both sides are the same buffer; `buffer::equal` compares their bytes. `copy_within` moves bytes inside one buffer, for example to drop the part of a reused buffer that was already handled:
 
 ```nim
@@ -211,6 +214,31 @@ used = used - handled
 ```
 
 `parse_int` takes an optional `-` followed by digits, nothing else (no `+`, spaces or `_`). Other text fails with `InvalidNumber`, and a number outside the `int` range with `ValueOutOfRange`.
+
+### Slices are views
+
+`str::slice` and `buffer::slice` don't copy: the result is a view that points into the original string or buffer, so slicing a large text or buffer costs the same whatever the size of the part. A slice of a slice points into the original too. Views work everywhere a `string` or `buffer` does: indexing, `for`, `len`, interpolation, `==`, map keys, and every standard library function.
+
+- **Buffer slices share their bytes.** A write through the slice (`part[0] = 'x'`, `buffer::put`, `buffer::fill`, `buffer::write_u32`, ...) changes the original buffer, and a write into the original shows up in the slice. Indexing and writes are bounded by the slice: `part[i]` past `buffer::len(part)` fails with an index error even when the original buffer is longer.
+- **String slices** can't be changed, so a view behaves exactly like a copy. Short slices (under 32 bytes) are copied anyway, which is cheaper than a view.
+- **A slice keeps its original alive.** A 40-byte slice of a 10 MB text holds on to the whole 10 MB for as long as the slice is reachable.
+
+**When you need an independent copy, use `copy(slice)`**, for example `copy(str::slice(text, a, b))` or `copy(buffer::slice(data, a, b))`. `copy` of a slice returns a new string or buffer holding only that range. Use it to:
+
+- keep a buffer slice that must not change when the original buffer is reused or written to later,
+- change a buffer slice without touching the original,
+- keep a small slice of a large text or buffer without keeping the whole original in memory.
+
+```nim
+let mut frame = try buffer::new(4096)
+let used = try buffer::put(frame, 0, "first message")
+let view = try buffer::slice(frame, 0, used)          # shares frame's bytes
+let saved = copy(try buffer::slice(frame, 0, used))   # independent copy
+try buffer::put(frame, 0, "second")
+# view now starts with "second"; saved still holds "first message"
+```
+
+`copy` of a struct, array or map also turns the slices inside it into independent copies.
 
 ### Binary numbers
 
@@ -2209,6 +2237,59 @@ Paths use forms such as `users[2].age`; map keys and field names containing punc
 
 `JsonError` contains `InvalidJson`, `TypeMismatch`, `MissingField`, `UnknownField`, `DuplicateKey`, `NumberOutOfRange`, `UnknownVariant`, `InvalidUnion`, `NonFiniteNumber`, `DepthExceeded`, `CycleDetected`, `InvalidOptions` and `InvalidValue`. Errors have no payload; diagnostics are separate. Pretty printing and streaming are not supported.
 
+## std/toml
+
+`toml::encode[T, S: schema](value: T, options: EncodeOptions = @()) -> TomlError!string` writes a TOML v1.0.0 document. `toml::decode[T, S: schema](text: string, mut diagnostic: ?Diagnostic = null, options: DecodeOptions = @()) -> TomlError!T` reads one complete TOML v1.0.0 document. Built on `std/serialization`, the target type can be explicit or come from the expected result type, and the schema is optional (see [Schemas](#schemas)):
+
+```dusky
+import "std/toml"
+
+struct Server
+    host: string
+    port: int = 8080
+end
+
+struct Config
+    title: string
+    nickname: ?string = null
+    server: Server
+end
+
+func main() -> !void
+    let text = "title = \"App\"\n\n[server]\nhost = \"127.0.0.1\"\n"
+    let cfg: Config = try toml::decode(text)
+    assert(cfg.server.port == 8080)
+    assert(cfg.nickname == null)
+    let encoded = try toml::encode(cfg)
+    assert((try toml::decode[Config](encoded)).title == "App")
+end
+```
+
+Supported types are the ones `std/serialization` supports, with the TOML requirement that the root value is a table (a struct, `map[string, T]`, or a payload-bearing union variant):
+
+| Dusky type | TOML representation |
+| :--- | :--- |
+| `int`, `byte` | Integer (decimal, `0x`, `0o`, `0b`, `_` separators) |
+| `float` | Float (decimal, exponent, `inf`, `-inf`, `nan`; integers also decode as floats) |
+| `bool` | Boolean (`true`, `false`) |
+| `string` | String (basic, multiline basic, literal, multiline literal); also decodes TOML date-time values as canonical ISO-8601 text |
+| `?T` | Absent key when `null` on encode; decodes `T` when present |
+| `[]T` | Array, or `[[array_of_tables]]` when non-empty and all elements are tables |
+| `map[string, T]` | Table (`[section]` or inline `{ ... }`) |
+| Struct | Table with the field names (or the schema's names) |
+| Enum | Variant name as a string |
+| Union | Single-key table `{ variant = payload }` (or section), or variant name as a string when payload-less |
+
+**Nulls and root values.** TOML has no null value. When encoding, `null` struct fields and map entries are omitted automatically, while `null` inside an array, as a union payload, or at the root fails with `NullNotSupported`. Encoding a non-table value (a scalar, array, enum, or payload-less union variant) at the root fails with `InvalidRoot`. When decoding, absent nullable fields use their declared default (or fail with `MissingField` if they have none).
+
+**Tables, keys and numbers.** Standard `[table]` headers, `[[array_of_tables]]` headers, dotted keys, inline tables, and out-of-order super-tables follow TOML v1.0.0 rules, rejecting duplicate keys, reopening dotted or explicit tables, and mutating inline tables or static arrays (`DuplicateKey`). Unknown fields are ignored by default (while still validated for TOML syntax); set `should_reject_unknown_fields = true` to fail with `UnknownField`. Integers accept signed 64-bit values (`NumberOutOfRange` on overflow; `byte` is checked against `0..255`). Encoding orders scalar and inline keys before `[subtable]` and `[[array_of_tables]]` sections, using inline tables inside nested arrays of tables.
+
+**Dates and times.** Offset date-time, local date-time, local date, and local time literals are parsed and calendar-validated. Decoding them into a `string` (or a `time::Timestamp` via a schema `via(time::to_utc_iso_string, time::from_iso_string)` proxy) yields canonical ISO-8601 text (`T` separator and uppercase `Z`).
+
+**Options and diagnostics.** `DecodeOptions` has `should_reject_unknown_fields: bool = false` and `max_depth: int = 128`. `EncodeOptions` has `max_depth: int = 128`. Depth limits must be between 1 and 512 (`InvalidOptions`). Pass a mutable `toml::Diagnostic()` as the second argument to `decode` to inspect `path`, `byte_offset`, `line`, and `column` on failure; it is cleared at the start of every call.
+
+`TomlError` contains `InvalidToml`, `TypeMismatch`, `MissingField`, `UnknownField`, `DuplicateKey`, `NumberOutOfRange`, `UnknownVariant`, `InvalidUnion`, `DepthExceeded`, `CycleDetected`, `InvalidOptions`, `InvalidValue`, `InvalidRoot` and `NullNotSupported`.
+
 ## std/sqlite
 
 Embedded SQL databases using a bundled SQLite. Import with `import "std/sqlite"`. Database work runs on a dedicated worker pool so a slow query or busy wait pauses only the calling task, while other tasks keep running.
@@ -2353,9 +2434,10 @@ Functions that can fail return an error union, handled with `try` or `catch` lik
 
 ## Known limitations
 
-These are known gaps in v0.18. Most are planned in the [roadmap](roadmap.md).
+These are known gaps in v0.19. Most are planned in the [roadmap](https://github.com/orgs/duskylang/projects/4).
 
 - **Strings**: Positions are byte offsets; only `str::char_count` and `str::char_at` count characters (`char_at` scans from the start), and case changes cover ASCII and Latin-1 letters only. There's no case-insensitive comparison: compare `str::lower(a) == str::lower(b)`.
+- **Slices keep their original alive**: a slice from `str::slice` or `buffer::slice` holds on to the whole original string or buffer. Use `copy(str::slice(...))` / `copy(buffer::slice(...))` to keep a small part of a large value without the rest. `str::split` and `str::trim` copy their results.
 - **Building strings in a loop**: `s = str::concat(s, x)` copies the whole string every time. To build a long string, collect the pieces in an array and call `str::join` once.
 - **Network**: TCP and TLS only: no UDP, no half-closing a connection and no socket options other than `reuse_port` on listeners. Only one task at a time can wait in `accept` on a listener. TLS has no client certificates, no choosing a server certificate by host name, and no revocation checks.
 - **HTTP**: HTTP/1.1 only: no HTTP/2 and no WebSocket. The client uses only `http://` and `https://` proxies (no SOCKS, and `HTTP_PROXY` and similar variables aren't read on their own), doesn't store cookies between requests, has no client certificates, and decompresses only gzip and deflate (not `br` or `zstd`). The server has no router (handlers match `req.path` themselves) and compresses only with gzip.

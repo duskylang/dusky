@@ -265,7 +265,14 @@ pub const SemaAnalyzer = struct {
                 if (self.module.root.get(selected.name) != null) {
                     return self.err_reporter.alreadyDefined(selected.name, selected.loc);
                 }
-                try self.module.selected.put(self.allocator, selected.name, symbol);
+                if (import.stmt.is_public) {
+                    var exported = symbol;
+                    exported.identifier = selected.name;
+                    exported.is_file_only = false;
+                    try self.module.root.symbols.put(selected.name, exported);
+                } else {
+                    try self.module.selected.put(self.allocator, selected.name, symbol);
+                }
             }
         }
         self.err_reporter.imported_modules = self.module.imports.keys();
@@ -283,21 +290,21 @@ pub const SemaAnalyzer = struct {
             if (binding == .intrinsic) {
                 try self.intrinsic_by_uid.put(self.allocator, symbol.uid, binding.intrinsic);
             }
-            if (binding == .serialization) {
-                try self.serialization_operation_by_uid.put(self.allocator, symbol.uid, binding.serialization);
-                if (symbol.kind == .generic_function) {
-                    try self.serialization_operation_by_generic.put(self.allocator, symbol.kind.generic_function, binding.serialization);
-                }
-                continue;
-            }
-            if (binding == .format_of) {
-                try self.format_of_uids.put(self.allocator, symbol.uid, {});
-                continue;
-            }
-            if (binding == .enum_conversion) {
-                try self.enum_conversion_by_uid.put(self.allocator, symbol.uid, binding.enum_conversion);
-                if (symbol.kind == .generic_function) {
-                    try self.enum_conversion_by_generic.put(self.allocator, symbol.kind.generic_function, binding.enum_conversion);
+            if (binding == .compile_time) {
+                switch (binding.compile_time) {
+                    .serialization => |op| {
+                        try self.serialization_operation_by_uid.put(self.allocator, symbol.uid, op);
+                        if (symbol.kind == .generic_function) {
+                            try self.serialization_operation_by_generic.put(self.allocator, symbol.kind.generic_function, op);
+                        }
+                    },
+                    .format_of => try self.format_of_uids.put(self.allocator, symbol.uid, {}),
+                    .enum_conversion => |op| {
+                        try self.enum_conversion_by_uid.put(self.allocator, symbol.uid, op);
+                        if (symbol.kind == .generic_function) {
+                            try self.enum_conversion_by_generic.put(self.allocator, symbol.kind.generic_function, op);
+                        }
+                    },
                 }
                 continue;
             }

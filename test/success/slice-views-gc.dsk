@@ -1,0 +1,46 @@
+import "std/array": len, append
+import "std/buffer"
+import "std/io"
+import "std/str"
+
+struct Window
+    label: string
+    bytes: buffer
+end
+
+func window_of(i: int) -> !Window
+    let text = "window number $i ${try str::repeat("=", 64)} end"
+    let mut data = try buffer::new(128)
+    data[100] = try to_byte(i % 256)
+    return Window(label = try str::slice(text, 0, 50), bytes = try buffer::slice(data, 96, 104))
+end
+
+func main() -> !void
+    let mut kept: []Window = []
+    let mut by_label: map[string, buffer] = {}
+    let mut closures: []func() -> string = []
+    let mut total = 0
+    for 1..20000: i do
+        let mut window = try window_of(i)
+        total = total + str::len(window.label) + buffer::len(window.bytes)
+        if i % 1000 == 0 then
+            append(kept, window)
+            by_label[window.label] = window.bytes
+            let label = try str::slice(window.label, 7, 50)
+            append(closures, func() -> string
+                return label
+            end)
+        end
+    end
+    assert(len(kept) == 20)
+    for kept: window, index do
+        let i = (index + 1) * 1000
+        let expected = try str::slice("window number $i ${try str::repeat("=", 64)} end", 0, 50)
+        assert(window.label == expected)
+        assert(window.bytes[4] == try to_byte(i % 256))
+        assert(buffer::len(window.bytes) == 8)
+        assert(by_label[expected]?[4] == try to_byte(i % 256))
+        assert(closures[index]() == (try str::slice(expected, 7, 50)))
+    end
+    io::println("${total}")
+end

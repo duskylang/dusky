@@ -1,0 +1,6 @@
+pub import "@/core": VERSION
+
+let VERSION = 2
+
+func main() -> void
+end

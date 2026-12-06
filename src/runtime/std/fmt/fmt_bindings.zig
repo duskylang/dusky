@@ -19,7 +19,7 @@ pub const FmtError = enum { OutOfRange };
 pub const error_sets = .{FmtError};
 
 pub const bindings = native.BindingMap.initComptime(.{
-    .{ "format_of", Binding.format_of },
+    .{ "format_of", Binding{ .compile_time = .format_of } },
     .{ "inspect_text", Binding{ .native = &inspectText } },
     .{ "fixed_text", Binding{ .native = &fixedText } },
     .{ "scientific_text", Binding{ .native = &scientificText } },

@@ -16,16 +16,16 @@ pub const bindings = native.BindingMap.initComptime(.{
     .{ "variant_has_payload", Binding{ .native = &variantHasPayload } },
     .{ "find_variant", Binding{ .native = &findVariant } },
     .{ "find_variant_in", Binding{ .native = &findVariantIn } },
-    .{ "plan_of", Binding{ .serialization = .plan_of } },
-    .{ "is_proxied", Binding{ .serialization = .is_proxied } },
-    .{ "has_proxies", Binding{ .serialization = .has_proxies } },
+    .{ "plan_of", Binding{ .compile_time = .{ .serialization = .plan_of } } },
+    .{ "is_proxied", Binding{ .compile_time = .{ .serialization = .is_proxied } } },
+    .{ "has_proxies", Binding{ .compile_time = .{ .serialization = .has_proxies } } },
     .{ "set_payload", Binding{ .native = &setPayload } },
     .{ "push_active", Binding{ .native = &pushActive } },
     .{ "pop_active", Binding{ .native = &popActive } },
-    .{ "derive_decode", Binding{ .serialization = .derive_decode } },
-    .{ "derive_encode", Binding{ .serialization = .derive_encode } },
-    .{ "blank", Binding{ .serialization = .blank } },
-    .{ "field_default", Binding{ .serialization = .field_default } },
+    .{ "derive_decode", Binding{ .compile_time = .{ .serialization = .derive_decode } } },
+    .{ "derive_encode", Binding{ .compile_time = .{ .serialization = .derive_encode } } },
+    .{ "blank", Binding{ .compile_time = .{ .serialization = .blank } } },
+    .{ "field_default", Binding{ .compile_time = .{ .serialization = .field_default } } },
 });
 
 fn fieldCount(vm: *VM, args: []v.Value) anyerror!NativeResult {

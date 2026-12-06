@@ -1,10 +1,18 @@
 # Changelogs
 
+## v0.19 - Kageyama
+
+### Features
+
+- Breaking: zero-copy slices. `str::slice(text, start, stop)` and `buffer::slice(data, start, stop)` now return views into the original bytes instead of copies, so slicing costs the same whatever the size of the part, and a slice of a slice points into the original too. Signatures, bounds checks and errors (`StringError.OutOfRange`, `BufferError.OutOfRange`) are unchanged, and views work everywhere a `string` or `buffer` does. A buffer slice shares its bytes with the original: writing through either one changes both (`part[0] = 'x'`, `buffer::put`, `buffer::fill`...), and indexing is bounded by the slice. Code that relied on `buffer::slice` copying, for example keeping a slice of a buffer that is reused afterwards, should use `copy(buffer::slice(...))`, which now returns an independent buffer holding only the range. `copy(str::slice(...))` does the same for strings, so a small part of a large text doesn't keep the whole text alive. `copy` of a struct, array or map detaches the slices inside it as well
+- Module re-exports: `pub import "@/path": Name, Other as Alias` re-exports `pub` declarations (functions, types, error sets, traits, schemas, constants and globals) from another module while preserving their identity and privacy rules; `pub import` must list names with `: ...` and doesn't bind a module alias
+- Watch mode: `dusky --watch <file.dsk> [args...]` runs the program and runs it again whenever a `.dsk` file under the entry file's folder is added, removed or changed (hidden folders and `zig-out` are skipped), using the system's file change notifications and checking every 200 ms when they're unavailable. A program that's still running is stopped first (`SIGTERM`, then `SIGKILL` after a second; right away on Windows), compile errors and failed runs leave the watcher waiting for the next change, and stopping the watcher stops the program too
+- `std/toml`: pure-Dusky TOML v1.0.0 encoder and decoder built on `std/serialization`. `toml::decode[T, S: schema](text, diagnostic, options)` and `toml::encode[T, S: schema](value, options)` support structs, string-keyed maps, arrays, `[[array_of_tables]]`, enums, unions, schemas, proxies, defaults, special floats (`inf`, `-inf`, `nan`), all four TOML date-time forms (decoded as canonical ISO-8601 text, usable with `time::Timestamp` via `via`), automatic omission of `null` struct/map fields on encode, depth limits, and `toml::Diagnostic` (`path`, `byte_offset`, `line`, `column`), failing with `TomlError`
+
 ## v0.18 - Toji
 
 ### Features
 
-- Vendor security audit: checks pinned libraries for known CVEs twice daily, with one tracking issue per affected library and comments for new CVEs and verified fixes. Findings include advisory links and verification details, and CVEs with no verified fixed release remain open for investigation
 - Type lists in generic slots and `trait Name = ...` accept any non-nullable concrete type (enums, structs, unions, arrays, maps, buffers, functions and tasks, in addition to primitives), checking operators and `==`/`!=` against every member; `array::index_of` and `array::contains` now accept any comparable type (including enums, structs, arrays, buffers and nullables) and reject uncomparable types (`CantCompare`)
 - Payload-less union variants (`union Token eof; number: int end`): construct with `Token(eof)` or `@(eof)`, check with `tok.eof` (returns `bool`; `?bool` through `?.`) or `when` (`eof then`, `plus, minus then`), serialize in `std/json` as JSON strings (`"eof"`), and inspect with `serialization::variant_has_payload(variants, index)`
 - Int literals can be written in hex (`0xFF`), octal (`0o755`) or binary (`0b1010`), float literals can take an exponent (`1e9`, `2.5e-3`), and number literals can group digits with `_` (`1_000_000`, `0xFF80_0000`, `3.141_592`)
@@ -40,6 +48,7 @@
 
 ### Fixes
 
+- The bundled Mbed TLS is upgraded to 4.1.2 for CVE-2026-93842
 - Interpolating a very large value (a long array, a big string) no longer keeps the memory used to format it until the program ends
 - A TLS connection that ends in the middle of a record fails the read with `UnexpectedEnd` instead of returning the data before it as if it were complete
 - HTTP server handlers returning an informational status (`100–199`) are now rejected as invalid responses (`500`) instead of being sent as final responses on a kept-alive connection, and the default failure logger replaces control characters in `request.path` with `?`

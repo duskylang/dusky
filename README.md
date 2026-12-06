@@ -14,7 +14,7 @@ A general-purpose, statically typed language with its own runtime: a bytecode VM
 
 [Building & Running](doc/build.md)
 
-[Roadmap](doc/roadmap.md)
+[Roadmap](https://github.com/orgs/duskylang/projects/4)
 
 [Changelogs](doc/changelogs.md)
 

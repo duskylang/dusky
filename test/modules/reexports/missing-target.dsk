@@ -1,0 +1,4 @@
+pub import "@/core": does_not_exist
+
+func main() -> void
+end

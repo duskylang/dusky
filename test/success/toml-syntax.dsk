@@ -1,0 +1,286 @@
+import "std/toml"
+import "std/array"
+import "std/math"
+import "std/str"
+
+struct StringsDoc
+    basic: string
+    escapes: string
+    unicode: string
+    ml_basic: string
+    ml_trim: string
+    ml_quotes: string
+    lit: string
+    ml_lit: string
+    ml_lit_quotes: string
+end
+
+struct NumbersDoc
+    pos: int
+    neg: int
+    zero: int
+    pos_zero: int
+    neg_zero: int
+    underscored: int
+    hex_val: int
+    oct_val: int
+    bin_val: int
+    max_i64: int
+    min_i64: int
+    f_pos: float
+    f_neg: float
+    f_exp: float
+    f_exp_neg: float
+    f_under: float
+    f_inf: float
+    f_pinf: float
+    f_ninf: float
+    f_nan: float
+    f_pnan: float
+    f_nnan: float
+end
+
+struct DatesDoc
+    odt_z: string
+    odt_offset: string
+    odt_frac: string
+    odt_space: string
+    odt_leap: string
+    ldt: string
+    ldt_space: string
+    ld: string
+    ld_leap: string
+    lt: string
+    lt_frac: string
+end
+
+struct DottedInner
+    c: int
+    d: int
+end
+
+struct DottedDoc
+    a: DottedMid
+    inline_tbl: map[string, map[string, int]]
+end
+
+struct DottedMid
+    b: DottedInner
+    e: int
+end
+
+struct ProductTag
+    label: string
+end
+
+struct ProductMeta
+    sku: string
+end
+
+struct Product
+    name: string
+    meta: ProductMeta
+    tags: []ProductTag = []
+end
+
+struct Catalog
+    products: []Product
+end
+
+struct EmptyDoc
+end
+
+func main() -> !void
+    try test_strings()
+    try test_numbers()
+    try test_datetimes()
+    try test_dotted_and_inline()
+    try test_nested_array_of_tables()
+    try test_crlf_comments_and_empty()
+    try test_control_char_escape_roundtrip()
+end
+
+func test_strings() -> !void
+    let doc = str::join([
+        "basic = \"hello world\"\n",
+        "escapes = \"a\\bb\\tc\\nd\\fe\\rf\\\"g\\\\h\"\n",
+        "unicode = \"\\u0041\\U0001F600\"\n",
+        "ml_basic = \"\"\"\nline1\nline2\"\"\"\n",
+        "ml_trim = \"\"\"\nThe quick brown \\\n   fox jumps\"\"\"\n",
+        "ml_quotes = \"\"\"here are \"one\" and \"\"two\"\" and trailing \"\"\"\"\"\n",
+        "lit = 'C:\\Users\\name\\t'\n",
+        "ml_lit = '''\nfirst\\nline\nsecond'''\n",
+        "ml_lit_quotes = '''has 'one' and ''two'' end'''''\n"
+    ])
+    let parsed: StringsDoc = try toml::decode(doc)
+    assert(parsed.basic == "hello world")
+    assert(str::len(parsed.escapes) == 15)
+    let emoji = try str::from_codepoint(0x1F600)
+    assert(parsed.unicode == "A${emoji}")
+    assert(parsed.ml_basic == "line1\nline2")
+    assert(parsed.ml_trim == "The quick brown fox jumps")
+    assert(parsed.ml_quotes == "here are \"one\" and \"\"two\"\" and trailing \"\"")
+    assert(parsed.lit == "C:\\Users\\name\\t")
+    assert(parsed.ml_lit == "first\\nline\nsecond")
+    assert(parsed.ml_lit_quotes == "has 'one' and ''two'' end''")
+end
+
+func test_numbers() -> !void
+    let doc = """
+pos = +99
+neg = -17
+zero = 0
+pos_zero = +0
+neg_zero = -0
+underscored = 1_000_000
+hex_val = 0xdead_beef
+oct_val = 0o755
+bin_val = 0b1101_0110
+max_i64 = 9223372036854775807
+min_i64 = -9223372036854775808
+f_pos = +1.0
+f_neg = -0.01
+f_exp = 5e+22
+f_exp_neg = -2E-2
+f_under = 224_617.445_991_228
+f_inf = inf
+f_pinf = +inf
+f_ninf = -inf
+f_nan = nan
+f_pnan = +nan
+f_nnan = -nan
+"""
+    let n: NumbersDoc = try toml::decode(doc)
+    assert(n.pos == 99)
+    assert(n.neg == -17)
+    assert(n.zero == 0)
+    assert(n.pos_zero == 0)
+    assert(n.neg_zero == 0)
+    assert(n.underscored == 1000000)
+    assert(n.hex_val == 0xdeadbeef)
+    assert(n.oct_val == 0o755)
+    assert(n.bin_val == 0b11010110)
+    assert(n.max_i64 == 9223372036854775807)
+    assert(n.min_i64 == -9223372036854775807 - 1)
+    assert(n.f_pos == 1.0)
+    assert(n.f_neg == -0.01)
+    assert(n.f_exp == 5e22)
+    assert(n.f_exp_neg == -0.02)
+    assert(n.f_under == 224617.445991228)
+    assert(math::is_inf(n.f_inf) and n.f_inf > 0.0)
+    assert(math::is_inf(n.f_pinf) and n.f_pinf > 0.0)
+    assert(math::is_inf(n.f_ninf) and n.f_ninf < 0.0)
+    assert(math::is_nan(n.f_nan))
+    assert(math::is_nan(n.f_pnan))
+    assert(math::is_nan(n.f_nnan))
+end
+
+func test_datetimes() -> !void
+    let doc = """
+odt_z = 1979-05-27T07:32:00Z
+odt_offset = 1979-05-27T00:32:00-07:00
+odt_frac = 1979-05-27T00:32:00.999999+02:30
+odt_space = 1979-05-27 07:32:00z
+odt_leap = 2024-02-29t12:00:00Z
+ldt = 1979-05-27T07:32:00
+ldt_space = 1979-05-27 00:32:00.123
+ld = 1979-05-27 # comment after date
+ld_leap = 2000-02-29
+lt = 07:32:00
+lt_frac = 00:32:00.999999
+"""
+    let d: DatesDoc = try toml::decode(doc)
+    assert(d.odt_z == "1979-05-27T07:32:00Z")
+    assert(d.odt_offset == "1979-05-27T00:32:00-07:00")
+    assert(d.odt_frac == "1979-05-27T00:32:00.999999+02:30")
+    assert(d.odt_space == "1979-05-27T07:32:00Z")
+    assert(d.odt_leap == "2024-02-29T12:00:00Z")
+    assert(d.ldt == "1979-05-27T07:32:00")
+    assert(d.ldt_space == "1979-05-27T00:32:00.123")
+    assert(d.ld == "1979-05-27")
+    assert(d.ld_leap == "2000-02-29")
+    assert(d.lt == "07:32:00")
+    assert(d.lt_frac == "00:32:00.999999")
+end
+
+func test_dotted_and_inline() -> !void
+    let doc = """
+inline_tbl = { x.p = 1, x.q = 2 }
+
+[a.b]
+c = 10
+d = 20
+
+[a]
+e = 30
+"""
+    let parsed: DottedDoc = try toml::decode(doc)
+    assert(parsed.a.b.c == 10)
+    assert(parsed.a.b.d == 20)
+    assert(parsed.a.e == 30)
+    if parsed.inline_tbl["x"]: sub then
+        assert(sub["p"] == 1)
+        assert(sub["q"] == 2)
+    else
+        assert(false, "expected inline_tbl.x")
+    end
+end
+
+func test_nested_array_of_tables() -> !void
+    let doc = """
+[[products]]
+name = "Hammer"
+
+[products.meta]
+sku = "H-1"
+
+[[products.tags]]
+label = "tool"
+
+[[products.tags]]
+label = "heavy"
+
+[[products]]
+name = "Nail"
+meta = { sku = "N-1" }
+"""
+    let c: Catalog = try toml::decode(doc)
+    assert(array::len(c.products) == 2)
+    assert(c.products[0].name == "Hammer")
+    assert(c.products[0].meta.sku == "H-1")
+    assert(array::len(c.products[0].tags) == 2)
+    assert(c.products[0].tags[0].label == "tool")
+    assert(c.products[0].tags[1].label == "heavy")
+    assert(c.products[1].name == "Nail")
+    assert(c.products[1].meta.sku == "N-1")
+    assert(array::len(c.products[1].tags) == 0)
+end
+
+struct ListDoc
+    items: []int
+end
+
+func test_crlf_comments_and_empty() -> !void
+    let empty: EmptyDoc = try toml::decode("# just a comment")
+    let empty2: EmptyDoc = try toml::decode("")
+    let crlf_doc = "items = [\r\n  1, # one\r\n  2,\r\n  3, # trailing comma\r\n] # eof"
+    let list: ListDoc = try toml::decode(crlf_doc)
+    assert(array::len(list.items) == 3)
+    assert(list.items[0] == 1)
+    assert(list.items[2] == 3)
+end
+
+struct ControlDoc
+    text: string
+end
+
+func test_control_char_escape_roundtrip() -> !void
+    let ctrl = str::join([try str::from_byte(1), try str::from_byte(8), try str::from_byte(12), "\t\n\r\"\\", try str::from_byte(127)])
+    let encoded = try toml::encode(ControlDoc(text = ctrl))
+    assert(str::contains(encoded, "\\u0001"))
+    assert(str::contains(encoded, "\\u007f"))
+    assert(str::contains(encoded, "\\b"))
+    assert(str::contains(encoded, "\\f"))
+    let decoded: ControlDoc = try toml::decode(encoded)
+    assert(decoded.text == ctrl)
+end

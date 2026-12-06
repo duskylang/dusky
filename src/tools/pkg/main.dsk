@@ -71,6 +71,10 @@ func cmd_init(args: []string) -> bool
     end
 
     let pkg_name = custom_name orelse path::basename(cwd)
+    if manifest::package_name_error(pkg_name): reason then
+        io::eprintln("error: invalid package name: ${reason} (pass --name <name>)")
+        return false
+    end
     let mut exports: map[string, string] = {}
     let mut entry: ?string = null
     if is_lib then
@@ -217,6 +221,10 @@ func cmd_add(args: []string) -> bool
 
     if str::len(alias) == 0 then
         io::eprintln("error: could not infer dependency alias; pass --as <name>")
+        return false
+    end
+    if manifest::package_name_error(alias): reason then
+        io::eprintln("error: invalid dependency alias: ${reason} (pass --as <name>)")
         return false
     end
 

@@ -320,6 +320,7 @@ fn parseManifest(allocator: std.mem.Allocator, manifest_path: []const u8, conten
     const package_table = package_val.table;
 
     const name = try requireStringField(package_table, "name", manifest_path, "[package]");
+    try validatePackageOrAliasName(name, manifest_path, "[package].name");
     const version = try optionalStringField(package_table, "version", manifest_path, "[package]") orelse "0.0.0";
     const dusky_min = try optionalStringField(package_table, "dusky", manifest_path, "[package]");
     const entry = try optionalStringField(package_table, "entry", manifest_path, "[package]");
@@ -363,6 +364,7 @@ fn parseManifest(allocator: std.mem.Allocator, manifest_path: []const u8, conten
         var dep_it = deps_val.table.iterator();
         while (dep_it.next()) |item| {
             const alias = item.key_ptr.*;
+            try validatePackageOrAliasName(alias, manifest_path, "dependency alias");
             if (item.value_ptr.* != .table) {
                 return reportProjectError(error.InvalidManifest, "'{s}': dependency '{s}' must be a table", .{ manifest_path, alias });
             }
@@ -549,6 +551,20 @@ fn isVersionLess(a: VersionTriple, b: VersionTriple) bool {
     if (a.major != b.major) return a.major < b.major;
     if (a.minor != b.minor) return a.minor < b.minor;
     return a.patch < b.patch;
+}
+
+fn validatePackageOrAliasName(name: []const u8, manifest_path: []const u8, role: []const u8) !void {
+    if (name.len == 0) {
+        return reportProjectError(error.InvalidManifest, "'{s}': {s} cannot be empty", .{ manifest_path, role });
+    }
+    const is_reserved = std.mem.eql(u8, name, "std") or std.mem.eql(u8, name, "@");
+    if (is_reserved) {
+        return reportProjectError(error.InvalidManifest, "'{s}': {s} '{s}' is reserved", .{ manifest_path, role, name });
+    }
+    const is_dot_segment = std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..");
+    if (is_dot_segment or std.mem.indexOfAny(u8, name, "/\\") != null) {
+        return reportProjectError(error.InvalidManifest, "'{s}': {s} '{s}' is not a valid package name", .{ manifest_path, role, name });
+    }
 }
 
 fn normalizeRelativeDir(allocator: std.mem.Allocator, raw: ?[]const u8) ![]const u8 {

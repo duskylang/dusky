@@ -50,6 +50,20 @@ pub struct LockfileDoc
     package: []LockedPackage = []
 end
 
+pub func package_name_error(name: string) -> ?string
+    if str::len(name) == 0 then
+        return "cannot be empty"
+    end
+    if name == "std" or name == "@" then
+        return "'${name}' is reserved"
+    end
+    let has_slash = str::contains(name, "/") or str::contains(name, "\\")
+    if name == "." or name == ".." or has_slash then
+        return "'${name}' is not a valid package name"
+    end
+    return null
+end
+
 pub func find_project_dir(start_dir: string) -> ?string
     let mut current = fs::real_path(start_dir) catch start_dir
     for true do

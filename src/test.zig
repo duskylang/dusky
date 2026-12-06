@@ -6645,3 +6645,89 @@ test "packages: [package].root customizes @/ resolution and preserves export typ
     );
     try testing.expectError(error.InvalidManifest, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, "bad_empty", "main.dsk" })));
 }
+
+test "packages: reserved and invalid package names and dependency aliases are rejected" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const cwd = try std.process.currentPathAlloc(testing.io, alloc);
+    const base = try std.fs.path.resolve(alloc, &.{ cwd, ".zig-cache", "tmp", &tmp.sub_path });
+
+    const cases = [_]struct {
+        dir: []const u8,
+        toml: []const u8,
+    }{
+        .{
+            .dir = "pkg_std",
+            .toml =
+            \\[package]
+            \\name = "std"
+            \\version = "0.1.0"
+            ,
+        },
+        .{
+            .dir = "pkg_at",
+            .toml =
+            \\[package]
+            \\name = "@"
+            \\version = "0.1.0"
+            ,
+        },
+        .{
+            .dir = "pkg_slash",
+            .toml =
+            \\[package]
+            \\name = "a/b"
+            \\version = "0.1.0"
+            ,
+        },
+        .{
+            .dir = "dep_std",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\std = { path = "../other" }
+            ,
+        },
+        .{
+            .dir = "dep_at",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\"@" = { path = "../other" }
+            ,
+        },
+        .{
+            .dir = "dep_slash",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\"a/b" = { path = "../other" }
+            ,
+        },
+    };
+
+    var dusky = Dusky{ .allocator = alloc, .io = testing.io };
+    for (cases) |case| {
+        const toml_rel = try std.fmt.allocPrint(alloc, "{s}/dusky.toml", .{case.dir});
+        const main_rel = try std.fmt.allocPrint(alloc, "{s}/main.dsk", .{case.dir});
+        try writeTmpFile(tmp.dir, toml_rel, case.toml);
+        try writeTmpFile(tmp.dir, main_rel,
+            \\func main() -> void
+            \\end
+        );
+        try testing.expectError(error.InvalidManifest, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, case.dir, "main.dsk" })));
+    }
+}

@@ -1,6 +1,6 @@
 # Language Reference
 
-This is the reference for **v0.18 - Toji** (in development). Planned features are listed in the [roadmap](roadmap.md).
+This is the reference for **v0.18 - Toji**. Planned features are listed in the [roadmap](roadmap.md).
 
 Code blocks use Nim highlighting, which is close enough to Dusky's syntax.
 

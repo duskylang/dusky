@@ -40,6 +40,7 @@
 
 ### Fixes
 
+- The bundled Mbed TLS is upgraded to 4.1.2 for CVE-2026-93842
 - Interpolating a very large value (a long array, a big string) no longer keeps the memory used to format it until the program ends
 - A TLS connection that ends in the middle of a record fails the read with `UnexpectedEnd` instead of returning the data before it as if it were complete
 - HTTP server handlers returning an informational status (`100–199`) are now rejected as invalid responses (`500`) instead of being sent as final responses on a kept-alive connection, and the default failure logger replaces control characters in `request.path` with `?`

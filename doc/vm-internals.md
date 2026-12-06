@@ -1,6 +1,6 @@
 # VM internals
 
-How Dusky programs run: the compiled program format, values and heap objects, the register machine, calls and errors, the garbage collector and tasks. It describes the code as of v0.18 (in development). The language itself is described in [language-ref.md](language-ref.md); how the standard library's modules work inside the runtime (files, streams, TCP, TLS, HTTP, compression) is in [std-internals.md](std-internals.md).
+How Dusky programs run: the compiled program format, values and heap objects, the register machine, calls and errors, the garbage collector and tasks. It describes the code as of v0.18. The language itself is described in [language-ref.md](language-ref.md); how the standard library's modules work inside the runtime (files, streams, TCP, TLS, HTTP, compression) is in [std-internals.md](std-internals.md).
 
 The source files involved:
 
@@ -472,6 +472,8 @@ if (result.has_failed) {
 `array::pop`, `array::insert` and `array::remove` are checked natives. They return `ArrayError.Empty` or `ArrayError.OutOfRange` through the native error path; `array::pop_or_null` is a Dusky wrapper over `pop`.
 
 **Intrinsics** never run as calls. Codegen evaluates the arguments into `R[a+1 ..]` as usual, then emits the instruction for that intrinsic (`genIntrinsicCall`), for example `len` → `ARRAY_LEN`, `append` → `ARRAY_APPEND` + `LOAD` (returning the array after any growth), `copy` → `DEEP_COPY`, `to_float` → `LOAD` + `I_TO_F`. `==` and `!=` on strings are lowered by sema to the hidden prelude intrinsic `strings_equal`, which becomes `STR_EQ` (`!=` adds a `B_NOT`).
+
+**Compile-time externs** (`Binding.compile_time`) aren't calls either: they need the call's type arguments, which don't exist at runtime. Sema replaces each call while it analyses the program, so they never reach codegen (`bindExtern` panics on one). They are `std/serialization`'s `derive_decode`, `derive_encode`, `blank`, `field_default`, `plan_of`, `is_proxied` and `has_proxies` (`.serialization`, [std-internals](std-internals.md) 13), `std/enum`'s conversions (`.enum_conversion`) and `format_of` in `std/fmt` and `std/io` (`.format_of`, section 6.4).
 
 ### 7.4 Tail calls
 

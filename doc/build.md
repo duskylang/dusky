@@ -11,7 +11,7 @@
 - If you want the latest stable version, check out the `release` branch
 - Run the build command: `zig build -Doptimize=ReleaseFast`
 - A binary file should be generated at `./zig-out/bin`
-- Execute a Dusky file using the generated binary: `./zig-out/bin/dusky <your-file.dsk>`
+- Execute a Dusky file using the generated binary: `./zig-out/bin/dusky run <your-file.dsk>`
 
 Named timezone rules are fetched from [`duskylang/dusky-timezone-data`](https://github.com/duskylang/dusky-timezone-data) through `build.zig.zon`. Normal builds embed the pre-built data directly without regenerating it.
 
@@ -19,7 +19,7 @@ Named timezone rules are fetched from [`duskylang/dusky-timezone-data`](https://
 
 After cloning the project you can also run a file directly:
 
-- Run the command: `zig build run -- <file.dsk>`
+- Run the command: `zig build run -- run <file.dsk>`
 
 ### Watch mode
 

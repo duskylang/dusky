@@ -49,10 +49,17 @@ pub fn run(options: Options) !u8 {
 
 fn buildChildArgv(arena: Allocator, options: Options) ![:null]?[*:0]const u8 {
     const executable = std.process.executablePathAlloc(options.io, arena) catch options.argv0;
-    const argv = try arena.allocSentinel(?[*:0]const u8, options.program_args.len + 2, null);
+    const extra_sep: usize = if (options.program_args.len > 0) 1 else 0;
+    const argv = try arena.allocSentinel(?[*:0]const u8, options.program_args.len + 3 + extra_sep, null);
     argv[0] = executable;
-    argv[1] = options.file_name;
-    for (argv[2..], options.program_args) |*slot, arg| {
+    argv[1] = "run";
+    argv[2] = options.file_name;
+    var offset: usize = 3;
+    if (options.program_args.len > 0) {
+        argv[offset] = "--";
+        offset += 1;
+    }
+    for (argv[offset..], options.program_args) |*slot, arg| {
         slot.* = arg;
     }
     return argv;

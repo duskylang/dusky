@@ -52,8 +52,11 @@ const Cli = struct {
     fn run(self: *Cli, source: []const u8, args: []const []const u8, map: ?*std.process.Environ.Map) !std.process.RunResult {
         const program = try self.write("main.dsk", source);
         var argv: std.ArrayList([]const u8) = .empty;
-        try argv.appendSlice(self.arena.allocator(), &.{ self.dusky, program });
-        try argv.appendSlice(self.arena.allocator(), args);
+        try argv.appendSlice(self.arena.allocator(), &.{ self.dusky, "run", program });
+        if (args.len > 0) {
+            try argv.append(self.arena.allocator(), "--");
+            try argv.appendSlice(self.arena.allocator(), args);
+        }
         return std.process.run(self.arena.allocator(), testing.io, .{ .argv = argv.items, .environ_map = map, .timeout = .{ .duration = .{ .raw = .fromSeconds(30), .clock = .awake } } });
     }
 };
@@ -158,7 +161,7 @@ test "os CLI: signal streams receive signals, and closing them restores the defa
             \\end
         , "NAME", case[0]);
         const program = try cli.write("signals.dsk", source);
-        var child = try std.process.spawn(testing.io, .{ .argv = &.{ cli.dusky, program }, .stdout = .pipe, .stderr = .ignore });
+        var child = try std.process.spawn(testing.io, .{ .argv = &.{ cli.dusky, "run", program }, .stdout = .pipe, .stderr = .ignore });
         defer child.kill(testing.io);
         const pid = child.id.?;
         try expectLine(child.stdout.?, "READY");
@@ -279,7 +282,7 @@ test "process CLI: a child that inherits stdin gets the input that arrives after
         \\    let term = try child.wait()
         \\end
     );
-    var child = try std.process.spawn(testing.io, .{ .argv = &.{ cli.dusky, program }, .stdin = .pipe, .stdout = .pipe, .stderr = .ignore });
+    var child = try std.process.spawn(testing.io, .{ .argv = &.{ cli.dusky, "run", program }, .stdin = .pipe, .stdout = .pipe, .stderr = .ignore });
     defer child.kill(testing.io);
     try child.stdin.?.writeStreamingAll(testing.io, "first\n");
     try expectLine(child.stdout.?, "ready first");
@@ -577,7 +580,7 @@ const terminal_source =
 fn expectTerminalRun(cli: *Cli, program: []const u8, ending: []const u8, code: u8) !void {
     var terminal = try Terminal.open(100, 30);
     defer terminal.close();
-    var child = try std.process.spawn(testing.io, .{ .argv = &.{ cli.dusky, program, ending }, .stdin = .{ .file = terminal.file() }, .stdout = .{ .file = terminal.file() }, .stderr = .{ .file = terminal.file() } });
+    var child = try std.process.spawn(testing.io, .{ .argv = &.{ cli.dusky, "run", program, "--", ending }, .stdin = .{ .file = terminal.file() }, .stdout = .{ .file = terminal.file() }, .stderr = .{ .file = terminal.file() } });
     defer child.kill(testing.io);
     try terminal.expectOutput("size 100x30");
     try terminal.expectOutput("raw");
@@ -898,7 +901,7 @@ test "pkg CLI: tarball url dependency with wrapper dir stripping and content has
     const server_file = try cli.write("server.dsk", server_src);
 
     var server_child = try std.process.spawn(testing.io, .{
-        .argv = &.{ cli.dusky, server_file },
+        .argv = &.{ cli.dusky, "run", server_file },
         .stdout = .pipe,
         .stderr = .inherit,
     });

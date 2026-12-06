@@ -56,12 +56,6 @@ pub fn main(init: std.process.Init) !u8 {
         .is_stdout_terminal = std.Io.File.stdout().isTty(init.io) catch false,
     };
 
-    if (args.len >= 2 and !isCliSubcommandOrFlag(args[1])) {
-        const exit_code = runScriptFile(allocator, stdio, init.io, init.environ_map, args[1], args[2..]);
-        try stderr_file_writer.interface.flush();
-        return exit_code;
-    }
-
     cli_state.allocator = allocator;
     cli_state.stdio = stdio;
     cli_state.io = init.io;
@@ -78,7 +72,6 @@ pub fn main(init: std.process.Init) !u8 {
             .name = "dusky",
             .description = .{
                 .one_line = "Dusky language runtime and package manager",
-                .detailed = "Run a script directly with 'dusky <file.dsk> [args...]' or use a subcommand below.",
             },
             .target = .{
                 .subcommands = try runner.allocCommands(&.{
@@ -189,25 +182,6 @@ pub fn main(init: std.process.Init) !u8 {
     };
     try stderr_file_writer.interface.flush();
     return cli_state.exit_code;
-}
-
-fn isCliSubcommandOrFlag(arg: []const u8) bool {
-    const names = [_][]const u8{
-        "init",
-        "run",
-        "add",
-        "remove",
-        "fetch",
-        "update",
-        "version",
-        "-h",
-        "--help",
-        "--color",
-    };
-    for (names) |name| {
-        if (std.mem.eql(u8, arg, name)) return true;
-    }
-    return false;
 }
 
 fn runScriptFile(

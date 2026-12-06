@@ -12,6 +12,7 @@ import "std/url"
 
 let max_numeric_date_seconds = 8640000000000.0
 let min_numeric_date_seconds = -8640000000000.0
+let max_key_set_size = 128
 
 pub error JwtError
     InvalidToken
@@ -119,7 +120,7 @@ pub struct Jwk
     kid: ?string = null
     alg: ?Algorithm = null
     use: ?string = null
-    key_ops: []string = []
+    key_ops: ?[]string = null
     ~curve: ?string = null
 end
 
@@ -146,6 +147,7 @@ pub struct RemoteKeySetOptions
     timeout: ?time::Duration = time::seconds(5)
     max_body: int = 1048576
     client: ?http::Client = null
+    should_allow_http: bool = false
 end
 
 pub struct RemoteKeySet
@@ -154,6 +156,7 @@ pub struct RemoteKeySet
     ~cached: ?KeySet = null
     ~fetched_at: ?time::Instant = null
     ~last_refresh_attempt: ?time::Instant = null
+    ~pending_refresh: ?Task[void, JwtError] = null
 
     pub func verify[T, S: schema](mut self: @, token: string, options: VerifyOptions) -> JwtError!Token[T]
         try validate_verify_options(options)
@@ -171,14 +174,20 @@ pub struct RemoteKeySet
             end
         end
         if self.needs_cache_refresh() then
-            try self.refresh()
+            self.refresh_once() catch e then
+                if self.cached == null then
+                    return e
+                end
+            end
         end
         let current_keys = self.cached orelse return JwtError.FetchFailed
         return verify_parsed[T, S](parts, header, @(key_set = current_keys), options) catch e then
-            if e != JwtError.KeyNotFound or !self.can_refresh_now() then
+            if e != JwtError.KeyNotFound then
                 return e
             end
-            try self.refresh()
+            self.refresh_once() catch refresh_error then
+                return e
+            end
             let updated_keys = self.cached orelse return JwtError.FetchFailed
             return try verify_parsed[T, S](parts, header, @(key_set = updated_keys), options)
         end
@@ -188,6 +197,9 @@ pub struct RemoteKeySet
         self.last_refresh_attempt = time::instant()
         let response = try fetch_jwks_response(self.url, self.options)
         if !response.is_success() then
+            return JwtError.FetchFailed
+        end
+        if !is_allowed_jwks_url(response.url, self.options) then
             return JwtError.FetchFailed
         end
         let body = response.text() catch e then
@@ -213,6 +225,24 @@ pub struct RemoteKeySet
             return true
         end
         return !elapsed.is_less_than(self.options.cache_max_age)
+    end
+
+    func refresh_once(mut self: @) -> JwtError!void
+        if self.pending_refresh: running then
+            return try await(running)
+        end
+        if !self.can_refresh_now() then
+            return JwtError.FetchFailed
+        end
+        let started = spawn(func() -> JwtError!void
+            return try self.refresh()
+        end)
+        self.pending_refresh = started
+        await(started) catch e then
+            self.pending_refresh = null
+            return e
+        end
+        self.pending_refresh = null
     end
 
     func can_refresh_now(self: @) -> bool
@@ -322,6 +352,9 @@ pub func parse_key_set(json_text: string) -> JwtError!KeySet
     let raw_set = json::decode[RawKeySet](json_text) catch e then
         return JwtError.InvalidKey
     end
+    if array::len(raw_set.keys) > max_key_set_size then
+        return JwtError.InvalidKey
+    end
     let mut keys: []Jwk = []
     for raw_set.keys: raw do
         if !is_supported_key_set_entry(raw) then
@@ -343,8 +376,7 @@ pub func remote_key_set(url_text: string, options: RemoteKeySetOptions = @()) ->
     let parsed = url::parse(url_text) catch e then
         return JwtError.InvalidOptions
     end
-    let is_http_scheme = parsed.scheme == "http" or parsed.scheme == "https"
-    if !is_http_scheme or parsed.host == "" then
+    if !is_allowed_jwks_url(url_text, options) or parsed.host == "" then
         return JwtError.InvalidOptions
     end
     let has_negative_duration = options.cache_max_age.nanoseconds() < 0 or options.cooldown.nanoseconds() < 0
@@ -780,23 +812,33 @@ func verify_signature(signing_input: string, signature: buffer, key: VerifyKey, 
 end
 
 func verify_with_key_set(signing_input: string, signature: buffer, set: KeySet, header: Header, sig_alg: crypto::SignatureAlgorithm) -> JwtError!void
-    let mut has_match = false
-    for set.keys: jwk do
+    let jwk = try select_key(set, header)
+    let is_valid = crypto::verify(signing_input, signature, jwk.public_key, sig_alg) catch e then
+        return JwtError.InvalidSignature
+    end
+    if !is_valid then
+        return JwtError.InvalidSignature
+    end
+end
+
+func select_key(set: KeySet, header: Header) -> JwtError!Jwk
+    let mut selected_index = -1
+    for set.keys: jwk, i do
         if !jwk_matches_header(jwk, header) then
             continue
         end
-        has_match = true
-        let is_valid = crypto::verify(signing_input, signature, jwk.public_key, sig_alg) catch e then
-            continue
+        if header.kid != null then
+            return jwk
         end
-        if is_valid then
-            return
+        if selected_index >= 0 then
+            return JwtError.InvalidToken
         end
+        selected_index = i
     end
-    if !has_match then
+    if selected_index < 0 then
         return JwtError.KeyNotFound
     end
-    return JwtError.InvalidSignature
+    return set.keys[selected_index]
 end
 
 func jwk_matches_header(jwk: Jwk, header: Header) -> bool
@@ -805,8 +847,8 @@ func jwk_matches_header(jwk: Jwk, header: Header) -> bool
             return false
         end
     end
-    if array::len(jwk.key_ops) > 0 then
-        if !array::contains(jwk.key_ops, "verify") then
+    if jwk.key_ops: ops then
+        if !array::contains(ops, "verify") then
             return false
         end
     end
@@ -860,7 +902,6 @@ func convert_raw_jwk(raw: RawJwk) -> JwtError!Jwk
     if raw.alg: alg_text then
         parsed_alg = enum::from_name[Algorithm](alg_text) catch return JwtError.InvalidKey
     end
-    let key_ops = raw.key_ops orelse []
     if kty == "OKP" then
         if raw.crv != "Ed25519" then
             return JwtError.InvalidKey
@@ -872,7 +913,7 @@ func convert_raw_jwk(raw: RawJwk) -> JwtError!Jwk
         let pub_key = crypto::public_key_from_ed25519(x_bytes) catch e then
             return JwtError.InvalidKey
         end
-        return try validated_jwk(Jwk(public_key = pub_key, kty = kty, kid = raw.kid, alg = parsed_alg, use = raw.use, key_ops = key_ops, curve = "Ed25519"))
+        return try validated_jwk(Jwk(public_key = pub_key, kty = kty, kid = raw.kid, alg = parsed_alg, use = raw.use, key_ops = raw.key_ops, curve = "Ed25519"))
     end
     if kty == "EC" then
         let crv_name = raw.crv orelse return JwtError.InvalidKey
@@ -892,7 +933,7 @@ func convert_raw_jwk(raw: RawJwk) -> JwtError!Jwk
         let pub_key = crypto::public_key_from_ec(curve, x_bytes, y_bytes) catch e then
             return JwtError.InvalidKey
         end
-        return try validated_jwk(Jwk(public_key = pub_key, kty = kty, kid = raw.kid, alg = parsed_alg, use = raw.use, key_ops = key_ops, curve = crv_name))
+        return try validated_jwk(Jwk(public_key = pub_key, kty = kty, kid = raw.kid, alg = parsed_alg, use = raw.use, key_ops = raw.key_ops, curve = crv_name))
     end
     if kty == "RSA" then
         let n_b64 = raw.n orelse return JwtError.InvalidKey
@@ -906,7 +947,7 @@ func convert_raw_jwk(raw: RawJwk) -> JwtError!Jwk
         let pub_key = crypto::public_key_from_rsa(n_bytes, e_bytes) catch e then
             return JwtError.InvalidKey
         end
-        return try validated_jwk(Jwk(public_key = pub_key, kty = kty, kid = raw.kid, alg = parsed_alg, use = raw.use, key_ops = key_ops, curve = null))
+        return try validated_jwk(Jwk(public_key = pub_key, kty = kty, kid = raw.kid, alg = parsed_alg, use = raw.use, key_ops = raw.key_ops, curve = null))
     end
     return JwtError.InvalidKey
 end
@@ -929,6 +970,16 @@ func fetch_jwks_response(url_text: string, options: RemoteKeySetOptions) -> JwtE
     return http::request(url_text, timeout = options.timeout, max_body = options.max_body) catch e then
         return JwtError.FetchFailed
     end
+end
+
+func is_allowed_jwks_url(url_text: string, options: RemoteKeySetOptions) -> bool
+    let parsed = url::parse(url_text) catch e then
+        return false
+    end
+    if parsed.scheme == "https" then
+        return true
+    end
+    return parsed.scheme == "http" and options.should_allow_http
 end
 
 func is_algorithm_allowed(algorithm: Algorithm, allowed: []Algorithm) -> bool

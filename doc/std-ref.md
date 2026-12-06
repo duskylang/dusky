@@ -515,13 +515,13 @@ Signing, verifying, and inspecting JSON Web Tokens (JWS) with symmetric secrets,
 | `verify[T, S: schema](token: string, key: VerifyKey, options: VerifyOptions)` | `JwtError!Token[T]` | Verifies the signature and registered claims, then decodes custom claims into `T`. |
 | `decode_header(token: string)` | `JwtError!Header` | Parses the token header without verifying the signature. |
 | `decode_unverified[T, S: schema](token: string)` | `JwtError!Token[T]` | Parses header, registered claims, and custom claims `T` without verifying the signature or validating claims. |
-| `parse_jwk(json_text: string)` | `JwtError!Jwk` | Parses a public JSON Web Key (`OKP` Ed25519, `EC` P-256/P-384, or `RSA`). |
-| `parse_key_set(json_text: string)` | `JwtError!KeySet` | Parses a JWKS document (`{"keys": [...]}`), skipping non-signing and unsupported entries. |
+| `parse_jwk(json_text: string)` | `JwtError!Jwk` | Parses a public JSON Web Key (`OKP` Ed25519, `EC` P-256/P-384, or `RSA`) into a `Jwk` (`public_key`, `kty`, `kid: ?string`, `alg: ?Algorithm`, `use: ?string`, `key_ops: ?[]string`). |
+| `parse_key_set(json_text: string)` | `JwtError!KeySet` | Parses a JWKS document (`{"keys": [...]}`), skipping non-signing and unsupported entries. A document with more than 128 entries fails with `InvalidKey`. |
 | `key_set(keys: []Jwk)` | `KeySet` | Builds a `KeySet` from an array of `Jwk` values. |
 | `KeySet.len()` | `int` | Number of keys in the set. |
 | `KeySet.find(kid: string)` | `?Jwk` | First key in the set with the given `kid`, or `null`. |
-| `remote_key_set(url: string, options: RemoteKeySetOptions = @())` | `JwtError!RemoteKeySet` | Creates a cached remote JWKS verifier for an `http://` or `https://` URL. |
-| `RemoteKeySet.verify[T, S: schema](token: string, options: VerifyOptions)` | `JwtError!Token[T]` | Verifies `token` against cached keys, refreshing when expired or once after `KeyNotFound` once `cooldown` has elapsed. |
+| `remote_key_set(url: string, options: RemoteKeySetOptions = @())` | `JwtError!RemoteKeySet` | Creates a cached remote JWKS verifier for an `https://` URL (`http://` only with `should_allow_http`, otherwise `InvalidOptions`). |
+| `RemoteKeySet.verify[T, S: schema](token: string, options: VerifyOptions)` | `JwtError!Token[T]` | Verifies `token` against the cached keys, refreshing them when they are older than `cache_max_age` or when no key matches the token (see Remote key sets). |
 | `RemoteKeySet.refresh()` | `JwtError!void` | Fetches and parses the remote JWKS document immediately. |
 | `RemoteKeySet.keys()` | `?KeySet` | Returns the currently cached `KeySet`, or `null` before the first fetch. |
 
@@ -529,13 +529,15 @@ Supported algorithms (`Algorithm`): `HS256`, `HS384`, `HS512`, `RS256`, `RS384`,
 
 Keys are passed as `SigningKey` (`secret: string`, `secret_bytes: buffer`, or `private_key: crypto::PrivateKey`) and `VerifyKey` (`secret: string`, `secret_bytes: buffer`, `public_key: crypto::PublicKey`, or `key_set: KeySet`). Symmetric algorithms reject empty keys with `InvalidKey` (RFC 7518 recommends at least 32, 48, and 64 bytes for `HS256`, `HS384`, and `HS512` respectively). Using a key whose kind or curve doesn't fit the algorithm fails with `KeyMismatch`.
 
+With a `KeySet`, each token is checked against one key at most. A key is a candidate when its `use` (if set) is `sig`, its `key_ops` (if set, even empty) contain `verify`, its `alg` (if set) is the token's algorithm, and its kind and curve fit that algorithm. With a `kid` in the header, the first candidate with that `kid` is used. Without one, the token is accepted only when exactly one candidate exists, and fails with `InvalidToken` when several do. No candidate fails with `KeyNotFound`.
+
 `SignOptions` takes `algorithm: Algorithm`, `issuer: ?string = null`, `subject: ?string = null`, `audience: []string = []`, `expires_in: ?time::Duration = null`, `expires_at: ?time::Timestamp = null`, `not_before: ?time::Timestamp = null`, `issued_at: bool = true`, `id: ?string = null`, `kid: ?string = null`, `typ: ?string = "JWT"`, `cty: ?string = null`, and `now: ?time::Timestamp = null`. Setting both `expires_in` and `expires_at` fails with `InvalidOptions`. If `claims` already contains a registered claim key that `SignOptions` also sets, `sign` fails with `InvalidClaims` (pass `issued_at = false` when supplying `iat` in `claims`). When a token has no custom claims, sign `@()` (or `jwt::NoClaims()`) and verify or decode it as `jwt::NoClaims`, an empty struct: the registered claims are still read into `Token[T]`.
 
 `VerifyOptions` requires a non-empty `algorithms: []Algorithm` allowlist, and accepts `issuer: ?string = null`, `issuers: []string = []`, `subject: ?string = null`, `audience: ?string = null`, `audiences: []string = []`, `leeway: time::Duration = time::seconds(0)`, `max_age: ?time::Duration = null`, `typ: ?string = null`, `required_claims: []string = []`, and `now: ?time::Timestamp = null`. Signatures are verified before payload claims are decoded or checked. `exp` and `nbf` are enforced automatically whenever present; `aud` accepts either a single JSON string or an array of strings and is returned as `[]string` on `Token[T]`.
 
 `Token[T]` holds `header: Header` (`algorithm`, `typ`, `kid`, `cty`), `claims: T`, `issuer: ?string`, `subject: ?string`, `audience: []string`, `expires_at: ?time::Timestamp`, `not_before: ?time::Timestamp`, `issued_at: ?time::Timestamp`, and `id: ?string`.
 
-`RemoteKeySetOptions` takes `cache_max_age: time::Duration = time::minutes(10)`, `cooldown: time::Duration = time::seconds(30)`, `timeout: ?time::Duration = time::seconds(5)`, `max_body: int = 1048576`, and `client: ?http::Client = null`.
+**Remote key sets.** `RemoteKeySetOptions` takes `cache_max_age: time::Duration = time::minutes(10)`, `cooldown: time::Duration = time::seconds(30)`, `timeout: ?time::Duration = time::seconds(5)`, `max_body: int = 1048576`, `client: ?http::Client = null`, and `should_allow_http: bool = false`. Keys are fetched over `https` only: a fetch redirected to an `http` URL fails with `FetchFailed`, unless `should_allow_http` is set (for local servers). `verify` fetches the keys when none are cached, when they are older than `cache_max_age`, and again when no cached key matches the token. Fetches start at most once per `cooldown`, and tasks that need keys while a fetch is running wait for that one. When a fetch fails, `verify` keeps using the keys it has, so it fails with `FetchFailed` only when it has none yet; a token whose key is missing stays `KeyNotFound`. `refresh()` fetches right away, ignoring `cooldown`.
 
 ```nim
 import "std/jwt"

@@ -6,6 +6,7 @@ import "std/fs"
 import "std/http"
 import "std/json"
 import "std/jwt"
+import "std/net"
 import "std/str"
 import "std/task"
 import "std/time"
@@ -32,6 +33,10 @@ func fixture(name: string) -> !buffer
     return try fs::read_bytes("test/fixtures/crypto/${name}")
 end
 
+func tls_fixture(name: string) -> !string
+    return try fs::read("test/fixtures/tls/${name}")
+end
+
 func b64url(bytes: buffer) -> string
     return encoding::to_base64(bytes, url_safe = true, padding = false)
 end
@@ -56,6 +61,13 @@ end
 
 func parse_jwk_err(json_text: string) -> ?jwt::JwtError
     let _ = jwt::parse_jwk(json_text) catch e then
+        return e
+    end
+    return null
+end
+
+func parse_key_set_err(json_text: string) -> ?jwt::JwtError
+    let _ = jwt::parse_key_set(json_text) catch e then
         return e
     end
     return null
@@ -353,6 +365,35 @@ func test_jwk_and_key_set() -> !void
     assert((try jwt::verify[UserClaims](rsa_tok, @(key_set = set), @(algorithms = algs))).claims.role == "rsa")
     assert((try jwt::verify[UserClaims](no_kid_tok, @(key_set = set), @(algorithms = algs))).claims.role == "nokid")
     assert(verify_err[UserClaims](missing_kid_tok, @(key_set = set), @(algorithms = algs)) == jwt::JwtError.KeyNotFound)
+
+    let p256_a = "{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"${p256_x}\",\"y\":\"${p256_y}\",\"kid\":\"a\"}"
+    let p256_b = "{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"${p256_x}\",\"y\":\"${p256_y}\",\"kid\":\"b\"}"
+    let ambiguous_set = try jwt::parse_key_set("{\"keys\":[${p256_a},${p256_b}]}")
+    assert(verify_err[UserClaims](no_kid_tok, @(key_set = ambiguous_set), @(algorithms = algs)) == jwt::JwtError.InvalidToken)
+    let kid_b_tok = try jwt::sign(UserClaims(role = "b", level = 6), @(private_key = p256_priv), @(algorithm = jwt::Algorithm.ES256, kid = "b"))
+    assert((try jwt::verify[UserClaims](kid_b_tok, @(key_set = ambiguous_set), @(algorithms = algs))).claims.role == "b")
+
+    let rsa_dup = "{\"kty\":\"RSA\",\"n\":\"${rsa_n}\",\"e\":\"${rsa_e}\",\"kid\":\"dup\"}"
+    let p256_dup = "{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"${p256_x}\",\"y\":\"${p256_y}\",\"kid\":\"dup\"}"
+    let dup_set = try jwt::parse_key_set("{\"keys\":[${rsa_dup},${p256_dup}]}")
+    let dup_tok = try jwt::sign(UserClaims(role = "dup", level = 7), @(private_key = p256_priv), @(algorithm = jwt::Algorithm.ES256, kid = "dup"))
+    assert((try jwt::verify[UserClaims](dup_tok, @(key_set = dup_set), @(algorithms = algs))).claims.role == "dup")
+
+    let mut entries: []string = []
+    for 1..128: _ do
+        array::append(entries, p256_a)
+    end
+    assert((try jwt::parse_key_set("{\"keys\":[${str::join(entries, ",")}]}")).len() == 128)
+    array::append(entries, p256_a)
+    assert(parse_key_set_err("{\"keys\":[${str::join(entries, ",")}]}") == jwt::JwtError.InvalidKey)
+
+    let no_ops_jwk = try jwt::parse_jwk("{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"${p256_x}\",\"y\":\"${p256_y}\",\"key_ops\":[]}")
+    assert(no_ops_jwk.key_ops != null)
+    assert(verify_err[UserClaims](no_kid_tok, @(key_set = jwt::key_set([no_ops_jwk])), @(algorithms = algs)) == jwt::JwtError.KeyNotFound)
+    let verify_ops_jwk = try jwt::parse_jwk("{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"${p256_x}\",\"y\":\"${p256_y}\",\"key_ops\":[\"verify\"]}")
+    assert((try jwt::verify[UserClaims](no_kid_tok, @(key_set = jwt::key_set([verify_ops_jwk])), @(algorithms = algs))).claims.role == "nokid")
+    let unrestricted_jwk = try jwt::parse_jwk("{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"${p256_x}\",\"y\":\"${p256_y}\"}")
+    assert(unrestricted_jwk.key_ops == null)
 end
 
 func test_remote_key_set() -> !void
@@ -383,7 +424,7 @@ func test_remote_key_set() -> !void
     end)
 
     let url = "http://127.0.0.1:${port}/jwks.json"
-    let mut remote = try jwt::remote_key_set(url, @(cache_max_age = time::minutes(5), cooldown = time::milliseconds(50)))
+    let mut remote = try jwt::remote_key_set(url, @(cache_max_age = time::minutes(5), cooldown = time::milliseconds(50), should_allow_http = true))
     assert(remote.keys() == null)
 
     let tok1 = try jwt::sign(UserClaims(role = "one", level = 1), @(private_key = ed_priv), @(algorithm = jwt::Algorithm.EdDSA, kid = "k1"))
@@ -423,7 +464,53 @@ func test_remote_key_set() -> !void
     assert(fetch_count == 3)
 
     assert(remote_key_set_err("ftp://example.com/jwks.json") == jwt::JwtError.InvalidOptions)
+    assert(remote_key_set_err("http://example.com/jwks.json") == jwt::JwtError.InvalidOptions)
 
+    fail_http = false
+    let mut stale = try jwt::remote_key_set(url, @(cache_max_age = time::milliseconds(20), cooldown = time::seconds(0), should_allow_http = true))
+    let before_stale = fetch_count
+    assert((try stale.verify[UserClaims](tok1, @(algorithms = algs))).claims.role == "one")
+    assert(fetch_count == before_stale + 1)
+    fail_http = true
+    task::sleep(time::milliseconds(30))
+    assert((try stale.verify[UserClaims](tok1, @(algorithms = algs))).claims.role == "one")
+    assert(fetch_count == before_stale + 2)
+
+    let mut cold = try jwt::remote_key_set(url, @(cooldown = time::seconds(10), should_allow_http = true))
+    let before_cold = fetch_count
+    assert(remote_verify_err[UserClaims](cold, tok1, @(algorithms = algs)) == jwt::JwtError.FetchFailed)
+    assert(remote_verify_err[UserClaims](cold, tok1, @(algorithms = algs)) == jwt::JwtError.FetchFailed)
+    assert(fetch_count == before_cold + 1)
+
+    fail_http = false
+    let mut shared = try jwt::remote_key_set(url, @(should_allow_http = true))
+    let before_shared = fetch_count
+    let mut verifiers: []Task[string, jwt::JwtError] = []
+    for 1..3: _ do
+        array::append(verifiers, spawn(func() -> jwt::JwtError!string
+            let verified = try shared.verify[UserClaims](tok1, @(algorithms = algs))
+            return verified.claims.role
+        end))
+    end
+    for verifiers: verifier do
+        assert(try await(verifier) == "one")
+    end
+    assert(fetch_count == before_shared + 1)
+
+    let cert = try net::certificate(try tls_fixture("server.pem"), try tls_fixture("server.key"))
+    let secure = try http::listen("127.0.0.1", 0, cert = cert, stop_on_signal = false)
+    spawn(func() -> void
+        secure.serve(func(req: http::Request) -> http::Response
+            return http::redirect(url)
+        end)
+    end)
+    let ca = try tls_fixture("ca.pem")
+    let mut downgraded = try jwt::remote_key_set("https://localhost:${secure.port()}/jwks.json", @(client = http::Client(ca = ca)))
+    let before_downgrade = fetch_count
+    assert(remote_verify_err[UserClaims](downgraded, tok1, @(algorithms = algs)) == jwt::JwtError.FetchFailed)
+    assert(fetch_count == before_downgrade + 1)
+
+    secure.close()
     server.close()
 end
 

@@ -6,9 +6,6 @@ const Token = lexer.Token;
 const Tag = lexer.Tag;
 const CompileError = err.CompileError;
 
-const declaration_tilde_refusal = "declarations are private unless marked 'pub', and '~' only marks a struct's instance fields";
-const variant_marker_refusal = "variants are as visible as their type";
-
 pub const Parser = struct {
     const Self = @This();
 
@@ -40,7 +37,7 @@ pub const Parser = struct {
 
     pub fn parse(self: *Self) !ast.Root {
         var statements: std.ArrayList(ast.StatementNode) = .empty;
-        while (self.peekCurrent().tag == .import_kw) {
+        while (self.isAtImport()) {
             try statements.append(self.allocator, try self.parseImportStmt());
         }
         const root = try self.parseBlock(&.{});
@@ -52,9 +49,15 @@ pub const Parser = struct {
         return .{ .statements = statements };
     }
 
+    fn isAtImport(self: *Self) bool {
+        const tag = self.peekCurrent().tag;
+        return tag == .import_kw or (tag == .pub_kw and self.peekNext().tag == .import_kw);
+    }
+
     fn parseImportStmt(self: *Self) CompileError!ast.StatementNode {
-        const import_tk = self.peekCurrent();
-        self.walk();
+        const start_tk = self.peekCurrent();
+        const is_public = self.match(.pub_kw);
+        _ = try self.expect(.import_kw);
 
         const path_tk = self.peekCurrent();
         if (path_tk.tag != .string_literal) {
@@ -70,7 +73,11 @@ pub const Parser = struct {
         const parsed_path = try self.parseImportPath(raw_path, path_tk.loc);
 
         var name: ?[]const u8 = null;
-        if (self.match(.as_kw)) {
+        if (is_public) {
+            if (self.peekCurrent().tag == .as_kw) {
+                return self.err_reporter.publicImportAlias(self.peekCurrent().loc);
+            }
+        } else if (self.match(.as_kw)) {
             name = (try self.expect(.identifier)).value(self.src);
         } else if (lexer.Lexer.isValidModuleName(parsed_path.last_segment)) {
             name = parsed_path.last_segment;
@@ -86,9 +93,11 @@ pub const Parser = struct {
                 if (!self.match(.comma)) break;
                 if (self.peekCurrent().tag != .identifier) break;
             }
+        } else if (is_public) {
+            return self.err_reporter.publicImportNeedsNames(path_tk.loc);
         }
 
-        if (name == null and selected.items.len == 0) {
+        if (!is_public and name == null and selected.items.len == 0) {
             return self.err_reporter.importNeedsAlias(parsed_path.last_segment, path_tk.loc);
         }
 
@@ -99,8 +108,9 @@ pub const Parser = struct {
                 .path_loc = path_tk.loc,
                 .name = name,
                 .selected = try selected.toOwnedSlice(self.allocator),
+                .is_public = is_public,
             } },
-            .loc = .{ .start = import_tk.loc.start, .end = self.tokens[self.cur_index - 1].loc.end },
+            .loc = .{ .start = start_tk.loc.start, .end = self.tokens[self.cur_index - 1].loc.end },
         };
     }
 
@@ -210,7 +220,7 @@ pub const Parser = struct {
             },
             .pub_kw => {
                 if (self.block_depth != 1) {
-                    return self.err_reporter.pubNotAllowed("only declarations at the top of a file and members of a type can be 'pub'", tk.loc);
+                    return self.err_reporter.pubNotAllowed(.nested_declaration, tk.loc);
                 }
                 self.walk();
                 return self.parsePublicDeclaration(tk);
@@ -300,6 +310,9 @@ pub const Parser = struct {
 
     fn parsePublicDeclaration(self: *Self, pub_token: Token) CompileError!ast.StatementNode {
         const tk = self.peekCurrent();
+        if (tk.tag == .import_kw) {
+            return self.err_reporter.importNotAtTop(pub_token.loc);
+        }
         const is_declaration = switch (tk.tag) {
             .let_kw, .func_kw, .extern_kw, .struct_kw, .enum_kw, .union_kw, .error_kw, .trait_kw, .schema_kw => true,
             else => false,
@@ -335,7 +348,7 @@ pub const Parser = struct {
     fn parseLetStmt(self: *Self, is_file_only: bool, must_have_value: bool) !ast.LetStmt {
         self.walk();
         const is_mutable = self.match(.mut_kw);
-        const tilde_refusal = if (self.block_depth == 1) declaration_tilde_refusal else "local variables already exist only inside their function";
+        const tilde_refusal: err.MarkerRefusal = if (self.block_depth == 1) .declaration else .local_variable;
         try self.refuseFileOnlyMarker(tilde_refusal);
         const identifier_token = try self.expect(.identifier);
         var type_annotation: ?*ast.TypeAnnotation = null;
@@ -364,7 +377,7 @@ pub const Parser = struct {
 
     fn parseFuncStmt(self: *Self, is_file_only: bool) !ast.FuncStmt {
         self.walk();
-        try self.refuseFileOnlyMarker(declaration_tilde_refusal);
+        try self.refuseFileOnlyMarker(.declaration);
         const identifier_token = try self.expect(.identifier);
         const slots = try self.parseSlots();
         const fn_def = try self.parseFnDef();
@@ -377,7 +390,7 @@ pub const Parser = struct {
         };
     }
 
-    fn refuseFileOnlyMarker(self: *Self, reason: []const u8) CompileError!void {
+    fn refuseFileOnlyMarker(self: *Self, reason: err.MarkerRefusal) CompileError!void {
         const tk = self.peekCurrent();
         if (tk.tag != .tilde) return;
         return self.err_reporter.fileOnlyNotAllowed(reason, tk.loc);
@@ -429,7 +442,7 @@ pub const Parser = struct {
 
     fn parseTraitStmt(self: *Self, is_file_only: bool) !ast.TraitStmt {
         self.walk();
-        try self.refuseFileOnlyMarker(declaration_tilde_refusal);
+        try self.refuseFileOnlyMarker(.declaration);
         const identifier_token = try self.expect(.identifier);
         const identifier = identifier_token.value(self.src);
         if (self.match(.eq)) {
@@ -448,7 +461,7 @@ pub const Parser = struct {
         while (!self.match(.end_kw)) {
             const start = self.peekCurrent();
             if (start.tag == .pub_kw) {
-                return self.err_reporter.pubNotAllowed("a trait's methods are part of the trait, which is as visible as its own declaration", start.loc);
+                return self.err_reporter.pubNotAllowed(.trait_method, start.loc);
             }
             if (start.tag != .func_kw) return self.err_reporter.invalidSyntax("func or end", start);
             self.walk();
@@ -469,7 +482,7 @@ pub const Parser = struct {
 
     fn parseStructStmt(self: *Self, is_file_only: bool) !ast.StructStmt {
         self.walk();
-        try self.refuseFileOnlyMarker(declaration_tilde_refusal);
+        try self.refuseFileOnlyMarker(.declaration);
         const identifier_token = try self.expect(.identifier);
         const slots = try self.parseSlots();
         const struct_def = try self.parseStructDef();
@@ -484,7 +497,7 @@ pub const Parser = struct {
 
     fn parseEnumStmt(self: *Self, is_file_only: bool) !ast.EnumStmt {
         self.walk();
-        try self.refuseFileOnlyMarker(declaration_tilde_refusal);
+        try self.refuseFileOnlyMarker(.declaration);
         const identifier_token = try self.expect(.identifier);
         const enum_def = try self.parseEnumDef();
 
@@ -497,7 +510,7 @@ pub const Parser = struct {
 
     fn parseUnionStmt(self: *Self, is_file_only: bool) !ast.UnionStmt {
         self.walk();
-        try self.refuseFileOnlyMarker(declaration_tilde_refusal);
+        try self.refuseFileOnlyMarker(.declaration);
         const identifier_token = try self.expect(.identifier);
         const slots = try self.parseSlots();
         const union_def = try self.parseUnionDef();
@@ -512,7 +525,7 @@ pub const Parser = struct {
 
     fn parseSchemaStmt(self: *Self, is_file_only: bool) !ast.SchemaStmt {
         _ = try self.expect(.schema_kw);
-        try self.refuseFileOnlyMarker(declaration_tilde_refusal);
+        try self.refuseFileOnlyMarker(.declaration);
         const identifier = (try self.expect(.identifier)).value(self.src);
         var options: std.ArrayList(ast.SchemaOption) = .empty;
         if (self.match(.l_paren)) {
@@ -627,7 +640,7 @@ pub const Parser = struct {
 
     fn parseErrorSetStmt(self: *Self, is_file_only: bool) !ast.ErrorSetStmt {
         self.walk();
-        try self.refuseFileOnlyMarker(declaration_tilde_refusal);
+        try self.refuseFileOnlyMarker(.declaration);
         const identifier_token = try self.expect(.identifier);
         const identifier = identifier_token.value(self.src);
         if (self.match(.eq)) {
@@ -896,7 +909,7 @@ pub const Parser = struct {
                 .schema_kw => try schema_sections.append(self.allocator, try self.parseSchemaSection()),
                 .let_kw => try static_fields.append(self.allocator, try self.parseStaticField(true)),
                 .func_kw => try funcs.append(self.allocator, try self.parseMethod(true)),
-                .pub_kw => switch (try self.parsePublicMember("a struct's instance fields are public unless marked '~'")) {
+                .pub_kw => switch (try self.parsePublicMember(.instance_field)) {
                     .static_field => |field| try static_fields.append(self.allocator, field),
                     .method => |method| try funcs.append(self.allocator, method),
                 },
@@ -959,7 +972,7 @@ pub const Parser = struct {
         };
     }
 
-    fn parsePublicMember(self: *Self, instance_member_refusal: []const u8) CompileError!PublicMember {
+    fn parsePublicMember(self: *Self, instance_member_refusal: err.MarkerRefusal) CompileError!PublicMember {
         const pub_token = self.peekCurrent();
         self.walk();
         const tk = self.peekCurrent();
@@ -971,7 +984,7 @@ pub const Parser = struct {
                 return .{ .method = method };
             },
             .identifier, .tilde => return self.err_reporter.pubNotAllowed(instance_member_refusal, pub_token.loc),
-            .schema_kw => return self.err_reporter.pubNotAllowed("a schema section is as visible as its type", pub_token.loc),
+            .schema_kw => return self.err_reporter.pubNotAllowed(.schema, pub_token.loc),
             else => return self.err_reporter.invalidSyntax("let or func after 'pub'", tk),
         }
     }
@@ -990,7 +1003,7 @@ pub const Parser = struct {
     fn parseMethod(self: *Self, is_file_only: bool) CompileError!ast.StatementNode {
         const start = self.peekCurrent();
         self.walk();
-        try self.refuseFileOnlyMarker(declaration_tilde_refusal);
+        try self.refuseFileOnlyMarker(.declaration);
         const identifier_token = try self.expect(.identifier);
         const slots = try self.parseSlots();
         const fn_def = try self.parseFnDef();
@@ -1073,11 +1086,11 @@ pub const Parser = struct {
                     }
                 },
                 .func_kw => try funcs.append(self.allocator, try self.parseMethod(true)),
-                .pub_kw => switch (try self.parsePublicMember(variant_marker_refusal)) {
+                .pub_kw => switch (try self.parsePublicMember(.variant)) {
                     .static_field => |field| try static_fields.append(self.allocator, field),
                     .method => |method| try funcs.append(self.allocator, method),
                 },
-                .tilde => return self.err_reporter.fileOnlyNotAllowed(variant_marker_refusal, tk.loc),
+                .tilde => return self.err_reporter.fileOnlyNotAllowed(.variant, tk.loc),
                 .let_kw => try static_fields.append(self.allocator, try self.parseStaticField(true)),
                 .end_kw => {
                     self.walk();
@@ -1118,11 +1131,11 @@ pub const Parser = struct {
                     try variants.append(self.allocator, .{ .identifier = identifier, .type = @"type" });
                 },
                 .func_kw => try funcs.append(self.allocator, try self.parseMethod(true)),
-                .pub_kw => switch (try self.parsePublicMember(variant_marker_refusal)) {
+                .pub_kw => switch (try self.parsePublicMember(.variant)) {
                     .static_field => |field| try static_fields.append(self.allocator, field),
                     .method => |method| try funcs.append(self.allocator, method),
                 },
-                .tilde => return self.err_reporter.fileOnlyNotAllowed(variant_marker_refusal, tk.loc),
+                .tilde => return self.err_reporter.fileOnlyNotAllowed(.variant, tk.loc),
                 .let_kw => try static_fields.append(self.allocator, try self.parseStaticField(true)),
                 .end_kw => {
                     self.walk();
@@ -1197,7 +1210,7 @@ pub const Parser = struct {
     fn parseExternFuncStmt(self: *Self, is_file_only: bool) CompileError!ast.FuncStmt {
         self.walk();
         _ = try self.expect(.func_kw);
-        try self.refuseFileOnlyMarker(declaration_tilde_refusal);
+        try self.refuseFileOnlyMarker(.declaration);
         var func_stmt = try self.parseFuncSignature(true);
         func_stmt.is_extern = true;
         func_stmt.is_file_only = is_file_only;

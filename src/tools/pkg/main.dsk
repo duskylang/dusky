@@ -1,0 +1,7 @@
+import "std/io"
+import "std/os"
+
+func main() -> void
+    io::eprintln("package manager not yet implemented")
+    os::set_exit_code(1) catch return
+end

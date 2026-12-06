@@ -24,6 +24,7 @@ pub const Dusky = struct {
         project_root: []const u8 = ".",
         module_path: []const u8 = "",
         packages: []const project.Package = &.{},
+        embedded_files: []const modules.EmbeddedFile = &.{},
 
         pub fn fromPath(file_path: []const u8) EntryFile {
             return .{
@@ -90,6 +91,7 @@ pub const Dusky = struct {
             modules.ModuleLoader.initWithPackages(allocator, self.io, entry.packages)
         else
             modules.ModuleLoader.init(allocator, self.io, entry.project_root);
+        module_loader.embedded_files = entry.embedded_files;
         const loaded_modules = try module_loader.load(entry.module_path, src);
 
         var sema_analyzer = try SemaAnalyzer.init(allocator);

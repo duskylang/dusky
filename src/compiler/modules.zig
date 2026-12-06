@@ -16,6 +16,7 @@ pub const ModuleLoader = struct {
     io: std.Io,
     project_root: []const u8,
     packages: []const project.Package = &.{},
+    embedded_files: []const EmbeddedFile = &.{},
     modules: std.ArrayList(Module) = .empty,
     loaded_paths: std.StringHashMapUnmanaged(usize) = .empty,
     loading_paths: std.ArrayList([]const u8) = .empty,
@@ -137,6 +138,9 @@ pub const ModuleLoader = struct {
             return reporter.importCycle(try self.describeCycle(path), import.path_loc);
         }
 
+        if (self.findEmbeddedFile(import.path)) |embedded_src| {
+            return self.loadModule(path, embedded_src, rel_file, null, package_index);
+        }
         const base_dir = if (package_index) |idx| self.packages[idx].root_dir else self.project_root;
         const file_path = try std.fs.path.join(self.allocator, &.{ base_dir, normalized_rel });
         const src = try self.readProjectFile(path, file_path, import.path_loc, reporter);
@@ -200,6 +204,15 @@ pub const ModuleLoader = struct {
         return chain.toOwnedSlice(self.allocator);
     }
 
+    fn findEmbeddedFile(self: *Self, import_path: []const u8) ?[]const u8 {
+        for (self.embedded_files) |file| {
+            if (std.mem.eql(u8, file.path, import_path)) {
+                return file.src;
+            }
+        }
+        return null;
+    }
+
     fn readProjectFile(self: *Self, path: []const u8, file_path: []const u8, loc: compile_error.Loc, reporter: *CompileErrorReporter) CompileError![]const u8 {
         return std.Io.Dir.cwd().readFileAlloc(self.io, file_path, self.allocator, .unlimited) catch |failure| {
             if (failure == error.FileNotFound) {
@@ -217,6 +230,11 @@ fn normalizeRelativeFile(path: []const u8) []const u8 {
     }
     return trimmed;
 }
+
+pub const EmbeddedFile = struct {
+    path: []const u8,
+    src: []const u8,
+};
 
 pub const Module = struct {
     path: []const u8,

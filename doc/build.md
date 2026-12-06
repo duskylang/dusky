@@ -23,7 +23,7 @@ After cloning the project you can also run a file directly:
 
 ### Watch mode
 
-`dusky --watch <file.dsk> [args...]` runs the program, then runs it again each time a `.dsk` file under the entry file's folder is added, removed or saved. Arguments after the file go to the program on every run, and flags go before the file.
+`dusky run --watch [file.dsk] [-- args...]` (or `-w`) runs the program, then runs it again each time a `.dsk` file under the project root (or the entry file's folder) is added, removed or saved. When `file.dsk` is omitted, it uses `entry` from `dusky.toml`. Arguments after `--` go to the program on every run.
 
 - Folders whose names start with `.` (`.git`, `.zig-cache`) and `zig-out` are not watched, and neither are files outside the entry file's folder.
 - Changes are picked up through the system's file change notifications. When those can't be used (for example, when the system's limit on watched folders is reached), the watcher says so and checks the folder every 200 ms instead.
@@ -31,7 +31,7 @@ After cloning the project you can also run a file directly:
 - A compile error or a failed run doesn't stop the watcher: it reports the exit code and waits for the next change.
 - Messages from the watcher go to stderr and start with `[watch]`. Stop it with Ctrl-C; the program stops with it, and the watcher exits with `128` plus the signal number (`130` for Ctrl-C, `143` for `SIGTERM`, `129` for `SIGHUP`). A watcher started with `SIGINT` or `SIGHUP` ignored (`nohup`) keeps ignoring them.
 
-From a checkout: `zig build run -- --watch <file.dsk>`.
+From a checkout: `zig build run -- run --watch <file.dsk>`.
 
 ## Tests
 

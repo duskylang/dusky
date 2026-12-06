@@ -942,8 +942,11 @@ const Watcher = struct {
 
     fn start(cli: *Cli, program: []const u8, args: []const []const u8) !Watcher {
         var argv: std.ArrayList([]const u8) = .empty;
-        try argv.appendSlice(cli.arena.allocator(), &.{ cli.dusky, "--watch", program });
-        try argv.appendSlice(cli.arena.allocator(), args);
+        try argv.appendSlice(cli.arena.allocator(), &.{ cli.dusky, "run", "--watch", program });
+        if (args.len > 0) {
+            try argv.append(cli.arena.allocator(), "--");
+            try argv.appendSlice(cli.arena.allocator(), args);
+        }
         const stdout = try cli.temporary.dir.createFile(testing.io, "watch.out", .{});
         defer stdout.close(testing.io);
         const stderr = try cli.temporary.dir.createFile(testing.io, "watch.err", .{});
@@ -1068,13 +1071,22 @@ test "watch CLI: stopping the watcher stops a program that is still running" {
     try expectExit(stopped, 1);
 }
 
-test "watch CLI: --watch without a file prints the usage" {
+test "watch CLI: run --watch without a file or dusky.toml reports missing manifest" {
     var cli: Cli = undefined;
     try cli.init();
     defer cli.deinit();
-    const result = try std.process.run(cli.arena.allocator(), testing.io, .{ .argv = &.{ cli.dusky, "--watch" } });
+    const result = try runInDir(cli.arena.allocator(), cli.folder, &.{ cli.dusky, "run", "--watch" }, null);
     try expectExit(result, 1);
-    try testing.expect(std.mem.indexOf(u8, result.stderr, "dusky --watch <file.dsk> [args...]") != null);
+    try testing.expect(std.mem.indexOf(u8, result.stderr, "no dusky.toml found") != null);
+}
+
+test "version CLI: dusky version prints the current version" {
+    var cli: Cli = undefined;
+    try cli.init();
+    defer cli.deinit();
+    const result = try std.process.run(cli.arena.allocator(), testing.io, .{ .argv = &.{ cli.dusky, "version" } });
+    try expectExit(result, 0);
+    try testing.expect(result.stdout.len > 0);
 }
 
 test "watch CLI: restarts when a source is removed and ignores hidden and build folders" {

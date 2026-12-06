@@ -18,6 +18,7 @@ var cli_state = struct {
     stdio: Stdio = .{},
     io: std.Io = undefined,
     environment: ?*const std.process.Environ.Map = null,
+    argv0: [:0]const u8 = "",
     exit_code: u8 = 0,
 
     init_is_lib: bool = false,
@@ -25,8 +26,8 @@ var cli_state = struct {
     init_name: ?[]const u8 = null,
 
     run_file: ?[]const u8 = null,
+    run_args: []const []const u8 = &.{},
     run_is_watch: bool = false,
-    argv0: [:0]const u8 = "",
 
     add_source: []const u8 = "",
     add_alias: ?[]const u8 = null,
@@ -49,36 +50,14 @@ pub fn main(init: std.process.Init) !u8 {
     var stderr_buffer: [1024]u8 = undefined;
     var stderr_file_writer = std.Io.File.stderr().writerStreaming(init.io, &stderr_buffer);
 
-    var stdio = Stdio{
+    const stdio = Stdio{
         .stdout = .{ .file = &stdout_file_writer },
         .stderr = .{ .file = &stderr_file_writer },
         .is_stdout_terminal = std.Io.File.stdout().isTty(init.io) catch false,
     };
 
-    const is_version_request = args.len >= 2 and std.mem.eql(u8, args[1], "--version");
-    if (is_version_request) {
-        writeVersion(&stdio) catch |failure| {
-            if (failure == error.BrokenPipe) {
-                exitAfterBrokenPipe();
-            }
-            std.process.exit(1);
-        };
-        return 0;
-    }
-
-    const is_watch_request = args.len >= 2 and (std.mem.eql(u8, args[1], "--watch") or std.mem.eql(u8, args[1], "-w"));
-    if (is_watch_request) {
-        return runWatchDirect(allocator, init.io, args[0], args[2..]);
-    }
-
     if (args.len >= 2 and !isCliSubcommandOrFlag(args[1])) {
         const exit_code = runScriptFile(allocator, stdio, init.io, init.environ_map, args[1], args[2..]);
-        try stderr_file_writer.interface.flush();
-        return exit_code;
-    }
-
-    if (args.len >= 2 and std.mem.eql(u8, args[1], "run") and !isHelpArg(args)) {
-        const exit_code = runSubcommandDirect(allocator, stdio, init.io, init.environ_map, args[0], args[2..]);
         try stderr_file_writer.interface.flush();
         return exit_code;
     }
@@ -92,6 +71,7 @@ pub fn main(init: std.process.Init) !u8 {
 
     var runner = cli.AppRunner.init(&init);
     defer runner.deinit();
+
     const app = cli.App{
         .version = build_zon.version,
         .command = cli.Command{
@@ -128,6 +108,7 @@ pub fn main(init: std.process.Init) !u8 {
                                 .positional_args = .{
                                     .optional = try runner.allocPositionalArgs(&.{
                                         .{ .name = "FILE", .help = "Optional .dsk file to run", .value_ref = runner.mkRef(&cli_state.run_file) },
+                                        .{ .name = "ARGS", .help = "Arguments forwarded to the program (use -- before flags)", .value_ref = runner.mkRef(&cli_state.run_args) },
                                     }),
                                 },
                                 .exec = execRun,
@@ -189,6 +170,11 @@ pub fn main(init: std.process.Init) !u8 {
                             },
                         },
                     },
+                    .{
+                        .name = "version",
+                        .description = .{ .one_line = "Print the Dusky version" },
+                        .target = .{ .action = .{ .exec = execVersion } },
+                    },
                 }),
             },
         },
@@ -213,24 +199,13 @@ fn isCliSubcommandOrFlag(arg: []const u8) bool {
         "remove",
         "fetch",
         "update",
-        "-w",
-        "--watch",
+        "version",
         "-h",
         "--help",
-        "-v",
-        "--version",
+        "--color",
     };
     for (names) |name| {
         if (std.mem.eql(u8, arg, name)) return true;
-    }
-    return false;
-}
-
-fn isHelpArg(args: []const []const u8) bool {
-    for (args[2..]) |arg| {
-        if (std.mem.eql(u8, arg, "--")) return false;
-        const is_help = std.mem.eql(u8, arg, "-h") or std.mem.eql(u8, arg, "--help");
-        if (is_help) return true;
     }
     return false;
 }
@@ -261,87 +236,37 @@ fn runScriptFile(
     return dusky_c.exit_code;
 }
 
-fn runWatchDirect(
-    allocator: std.mem.Allocator,
-    io: std.Io,
-    argv0: [:0]const u8,
-    rest: []const [:0]const u8,
-) u8 {
-    if (rest.len == 0) {
-        CliErrorReporter.usage();
-        std.process.exit(1);
-    }
-    return runWatchFile(allocator, io, argv0, rest[0], rest[1..]);
-}
-
 fn runWatchFile(
     allocator: std.mem.Allocator,
     io: std.Io,
     argv0: [:0]const u8,
     file_name: []const u8,
-    program_args: []const [:0]const u8,
+    program_args: []const []const u8,
 ) u8 {
     const file_z = allocator.dupeZ(u8, file_name) catch |failure| {
         reportUnreportedFailure(failure);
         std.process.exit(1);
     };
+    const args_z = allocator.alloc([:0]const u8, program_args.len) catch |failure| {
+        reportUnreportedFailure(failure);
+        std.process.exit(1);
+    };
+    for (args_z, program_args) |*slot, arg| {
+        slot.* = allocator.dupeZ(u8, arg) catch |failure| {
+            reportUnreportedFailure(failure);
+            std.process.exit(1);
+        };
+    }
     return watch.run(.{
         .gpa = std.heap.smp_allocator,
         .io = io,
         .argv0 = argv0,
         .file_name = file_z,
-        .program_args = program_args,
+        .program_args = args_z,
     }) catch |failure| {
         reportUnreportedFailure(failure);
         std.process.exit(1);
     };
-}
-
-fn runSubcommandDirect(
-    allocator: std.mem.Allocator,
-    stdio: Stdio,
-    io: std.Io,
-    environment: ?*const std.process.Environ.Map,
-    argv0: [:0]const u8,
-    rest: []const [:0]const u8,
-) u8 {
-    var is_watch = false;
-    var index: usize = 0;
-    while (index < rest.len) : (index += 1) {
-        const arg = rest[index];
-        const is_watch_flag = std.mem.eql(u8, arg, "--watch") or std.mem.eql(u8, arg, "-w");
-        if (is_watch_flag) {
-            is_watch = true;
-            continue;
-        }
-        break;
-    }
-
-    const remaining = rest[index..];
-    var file_override: ?[]const u8 = null;
-    var program_args: []const [:0]const u8 = &.{};
-
-    if (remaining.len > 0) {
-        if (std.mem.eql(u8, remaining[0], "--")) {
-            program_args = remaining[1..];
-        } else {
-            file_override = remaining[0];
-            if (remaining.len > 1 and std.mem.eql(u8, remaining[1], "--")) {
-                program_args = remaining[2..];
-            } else {
-                program_args = remaining[1..];
-            }
-        }
-    }
-
-    const target_file = file_override orelse resolveProjectEntry(allocator, io) catch |failure| {
-        reportUnreportedFailure(failure);
-        std.process.exit(1);
-    };
-    if (is_watch) {
-        return runWatchFile(allocator, io, argv0, target_file, program_args);
-    }
-    return runScriptFile(allocator, stdio, io, environment, target_file, program_args);
 }
 
 fn resolveProjectEntry(allocator: std.mem.Allocator, io: std.Io) ![]const u8 {
@@ -378,10 +303,10 @@ fn execInit() !void {
 fn execRun() !void {
     const target_file = cli_state.run_file orelse try resolveProjectEntry(cli_state.allocator, cli_state.io);
     if (cli_state.run_is_watch) {
-        cli_state.exit_code = runWatchFile(cli_state.allocator, cli_state.io, cli_state.argv0, target_file, &.{});
+        cli_state.exit_code = runWatchFile(cli_state.allocator, cli_state.io, cli_state.argv0, target_file, cli_state.run_args);
         return;
     }
-    cli_state.exit_code = runScriptFile(cli_state.allocator, cli_state.stdio, cli_state.io, cli_state.environment, target_file, &.{});
+    cli_state.exit_code = runScriptFile(cli_state.allocator, cli_state.stdio, cli_state.io, cli_state.environment, target_file, cli_state.run_args);
 }
 
 fn execAdd() !void {
@@ -425,9 +350,9 @@ fn execUpdate() !void {
     cli_state.exit_code = try pkg_tool.run(cli_state.allocator, cli_state.stdio, cli_state.io, cli_state.environment, tool_args.items);
 }
 
-fn writeVersion(stdio: *Stdio) !void {
-    try stdio.writeLine(.stdout, build_zon.version);
-    try stdio.flushStdout();
+fn execVersion() !void {
+    try cli_state.stdio.writeLine(.stdout, build_zon.version);
+    try cli_state.stdio.flushStdout();
 }
 
 fn exitAfterBrokenPipe() noreturn {

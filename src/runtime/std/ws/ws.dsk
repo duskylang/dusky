@@ -252,7 +252,7 @@ pub func connect(target: string, headers: ?map[string, string] = null, protocols
         conn.close()
         return WsError.InvalidHandshake
     end
-    let accept_value = str::trim(resp_headers.get("sec-websocket-accept") orelse "")
+    let accept_value = single_header(resp_headers, "sec-websocket-accept") orelse ""
     if accept_value != expected_accept then
         conn.close()
         return WsError.InvalidHandshake
@@ -279,22 +279,25 @@ pub func upgrade(request: http::Request, on_open: func(Conn) -> void, protocols:
     if request.method != "GET" then
         return http::status(405)
     end
+    if has_request_body(request.headers) then
+        return http::status(400)
+    end
     let is_upgrade = has_header_token(request.headers, "upgrade", "websocket") and has_header_token(request.headers, "connection", "upgrade")
     if !is_upgrade then
         return http::status(400)
     end
-    let version = str::trim(request.headers.get("sec-websocket-version") orelse "")
+    let version = single_header(request.headers, "sec-websocket-version") orelse ""
     if version != "13" then
         let mut bad_version = http::status(426)
         bad_version.headers.set("Sec-WebSocket-Version", "13")
         return bad_version
     end
-    let key = str::trim(request.headers.get("sec-websocket-key") orelse "")
+    let key = single_header(request.headers, "sec-websocket-key") orelse ""
     if !is_valid_ws_key(key) then
         return http::status(400)
     end
     if origins: allowed then
-        let origin = str::trim(request.headers.get("origin") orelse "")
+        let origin = single_header(request.headers, "origin") orelse ""
         if !matches_origin(origin, allowed) then
             return http::status(403)
         end
@@ -368,6 +371,11 @@ func build_client_request(parsed: url::Url, port: int, is_tls: bool, key: string
     ]
     if protocols: list then
         if len(list) > 0 then
+            for list: proto do
+                if !is_header_name(proto) then
+                    return WsError.InvalidHandshake
+                end
+            end
             append(lines, "Sec-WebSocket-Protocol: ${str::join(list, ", ")}")
         end
     end
@@ -405,6 +413,26 @@ func is_valid_ws_key(key: string) -> bool
     return buffer::len(decoded) == 16
 end
 
+func single_header(headers: http::Headers, name: string) -> ?string
+    let values = headers.get_all(name)
+    if len(values) != 1 then
+        return null
+    end
+    return str::trim(values[0])
+end
+
+func has_request_body(headers: http::Headers) -> bool
+    if headers.has("transfer-encoding") then
+        return true
+    end
+    for headers.get_all("content-length"): value do
+        if str::trim(value) != "0" then
+            return true
+        end
+    end
+    return false
+end
+
 func has_header_token(headers: http::Headers, name: string, wanted: string) -> bool
     for headers.get_all(name): value do
         for str::split(value, ","): entry do
@@ -430,9 +458,16 @@ func matches_origin(origin: string, allowed: []string) -> bool
 end
 
 func validate_client_protocol(headers: http::Headers, offered: ?[]string) -> WsError!string
-    let chosen = str::trim(headers.get("sec-websocket-protocol") orelse "")
-    if chosen == "" then
+    let values = headers.get_all("sec-websocket-protocol")
+    if len(values) == 0 then
         return ""
+    end
+    if len(values) > 1 then
+        return WsError.InvalidHandshake
+    end
+    let chosen = str::trim(values[0])
+    if chosen == "" then
+        return WsError.InvalidHandshake
     end
     if offered: list then
         for list: candidate do
@@ -479,7 +514,13 @@ func parse_client_deflate_response(headers: http::Headers, requested: Compressio
     if len(elements) != 1 then
         return WsError.InvalidHandshake
     end
-    let offer = parse_deflate_element(elements[0], true) orelse return WsError.InvalidHandshake
+    let mut offer = parse_deflate_element(elements[0], true) orelse return WsError.InvalidHandshake
+    if requested == Compression.NoContextTakeover then
+        if !offer.server_no_context_takeover or offer.has_client_window_bits then
+            return WsError.InvalidHandshake
+        end
+        offer.client_no_context_takeover = true
+    end
     return offer
 end
 

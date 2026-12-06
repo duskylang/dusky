@@ -13,6 +13,7 @@ const min_compress_size: usize = 512;
 const wire_overhead_margin: usize = 64 * 1024;
 const inflate_chunk_size: usize = 16 * 1024;
 const default_deflate_level: c_int = 6;
+const max_empty_fragments_per_message: u32 = 128;
 
 pub const WsConfig = struct {
     is_client: bool,
@@ -42,6 +43,7 @@ pub const WsReader = struct {
     is_in_fragment: bool = false,
     fragment_opcode: Opcode = .text,
     is_message_compressed: bool = false,
+    empty_fragment_count: u32 = 0,
     message_buf: std.ArrayList(u8) = .empty,
     decoded_buf: std.ArrayList(u8) = .empty,
     is_last_text: bool = false,
@@ -164,9 +166,17 @@ pub const WsReader = struct {
                 self.fragment_opcode = header.opcode;
                 self.is_message_compressed = header.has_rsv1;
                 self.is_in_fragment = !header.is_fin;
+                self.empty_fragment_count = 0;
                 self.message_buf.clearRetainingCapacity();
             } else if (header.is_fin) {
                 self.is_in_fragment = false;
+            }
+
+            if (payload_len == 0 and !header.is_fin) {
+                self.empty_fragment_count += 1;
+                if (self.empty_fragment_count > max_empty_fragments_per_message) {
+                    return self.failProtocol(stream, ws.close_protocol_error, .ProtocolError);
+                }
             }
 
             const start = self.message_buf.items.len;

@@ -47,9 +47,13 @@ pub const bindings = native.BindingMap.initComptime(.{
 
 fn wsAttach(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const stream = vm.event_loop.streamAt(args[0].int64) orelse return fail(WsError.Closed);
+    const is_client = args[1].bool;
+    if (is_client and vm.io == null) {
+        return fail(WsError.Other);
+    }
     const max_size: usize = if (args[2].int64 < 0) std.math.maxInt(usize) else @intCast(args[2].int64);
     const config: WsConfig = .{
-        .is_client = args[1].bool,
+        .is_client = is_client,
         .max_message_size = max_size,
         .is_deflate_enabled = args[3].bool,
         .peer_no_context_takeover = args[4].bool,

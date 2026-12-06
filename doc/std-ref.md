@@ -2436,13 +2436,13 @@ server.serve(func(req: http::Request) -> http::Response
 end)
 ```
 
-- `ws::upgrade(request, on_open, protocols = null, origins = null, headers = null, max_message_size = 1048576, compression = Compression.NoContextTakeover) -> http::Response` validates the upgrade request (returning `405`, `400`, `426`, or `403` when invalid or rejected by `origins`), negotiates subprotocols and `permessage-deflate`, writes `101 Switching Protocols`, and runs `on_open(conn)` inside the connection task. When `origins` is `null`, any `Origin` is accepted; when a list is provided, the request's `Origin` header must match an entry (case-insensitive, or `"*"`).
+- `ws::upgrade(request, on_open, protocols = null, origins = null, headers = null, max_message_size = 1048576, compression = Compression.NoContextTakeover) -> http::Response` validates the upgrade request (returning `405`, `400`, `426`, or `403` when invalid or rejected by `origins`), negotiates subprotocols and `permessage-deflate`, writes `101 Switching Protocols`, and runs `on_open(conn)` inside the connection task. When `origins` is `null`, any `Origin` is accepted; when a list is provided, the request's `Origin` header must appear once and match an entry (case-insensitive, or `"*"`). Servers that authenticate browser clients with cookies or ambient credentials should always pass an explicit `origins` allowlist.
 - `http::upgrade(headers, on_upgrade)` in `std/http` is the underlying `101 Switching Protocols` response builder that hands the detached `net::TcpConn` (with any pipelined bytes preserved) to `on_upgrade`.
 
 ### Connection methods and types
 
 - `Message`: union with `text: string` and `binary: buffer`.
-- `Compression`: `Disabled`, `NoContextTakeover` (default, resets deflate context per message), `ContextTakeover`.
+- `Compression`: `Disabled`, `NoContextTakeover` (default, resets deflate context per message), `ContextTakeover`. Use `Compression.Disabled` over `wss://` if a single message of 512 bytes or more can combine secrets with untrusted input.
 - `conn.recv(timeout = null) -> WsError!Message`: reads the next complete message (reassembling fragments, inflating compressed messages, validating UTF-8 on text frames, and automatically replying `Pong` to incoming `Ping` frames). Fails with `WsError.Closed` when the peer sends a `Close` frame (echoing a `Close` reply automatically), or `WsError.ConnectionReset` on an abrupt disconnect.
 - `conn.send_text(text) -> WsError!void` / `conn.send_bytes(data) -> WsError!void`: sends a text or binary message (compressing messages of 512 bytes or more when `permessage-deflate` was negotiated). Multiple tasks may send concurrently on the same connection while one task reads.
 - `conn.ping(data = null)` / `conn.pong(data = null)`: sends a Ping or Pong control frame (payload up to 125 bytes).

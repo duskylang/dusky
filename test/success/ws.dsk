@@ -1,5 +1,6 @@
 import "std/array": len
 import "std/buffer"
+import "std/crypto"
 import "std/encoding"
 import "std/fs"
 import "std/http"
@@ -567,6 +568,133 @@ func test_http_upgrade_pipelined() -> !void
     await(serving)
 end
 
+func connect_error(target: string, protocols: ?[]string = null, compression: ws::Compression = ws::Compression.NoContextTakeover) -> ?ws::WsError
+    let conn = ws::connect(target, protocols = protocols, compression = compression) catch e then
+        return e
+    end
+    conn.close_now()
+    return null
+end
+
+func test_security_hardening() -> !void
+    assert(connect_error("ws://127.0.0.1:1/ws", protocols = ["chat\r\nX-Injected: yes"]) == ws::WsError.InvalidHandshake)
+
+    let server = try http::listen("127.0.0.1", 0, stop_on_signal = false)
+    let port = server.port()
+
+    let serving = spawn(func() -> void
+        server.serve(func(req: http::Request) -> http::Response
+            return ws::upgrade(
+                req,
+                func(conn: ws::Conn) -> void
+                    conn.recv() catch return
+                end,
+                origins = ["https://good.example"],
+                compression = ws::Compression.Disabled
+            )
+        end)
+    end)
+
+    let raw_dup_origin = try net::tcp_connect("127.0.0.1", port)
+    try raw_dup_origin.write("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nOrigin: https://good.example\r\nOrigin: https://evil.example\r\n\r\n")
+    let dup_origin_status = (try raw_dup_origin.read_line()) orelse ""
+    assert(str::starts_with(dup_origin_status, "HTTP/1.1 403"))
+    raw_dup_origin.close()
+
+    let raw_dup_key = try net::tcp_connect("127.0.0.1", port)
+    try raw_dup_key.write("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nOrigin: https://good.example\r\n\r\n")
+    let dup_key_status = (try raw_dup_key.read_line()) orelse ""
+    assert(str::starts_with(dup_key_status, "HTTP/1.1 400"))
+    raw_dup_key.close()
+
+    let raw_body = try net::tcp_connect("127.0.0.1", port)
+    try raw_body.write("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nOrigin: https://good.example\r\nContent-Length: 5\r\n\r\nhello")
+    let body_status = (try raw_body.read_line()) orelse ""
+    assert(str::starts_with(body_status, "HTTP/1.1 400"))
+    raw_body.close()
+
+    let raw_nonmin = try net::tcp_connect("127.0.0.1", port)
+    try raw_nonmin.write("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nOrigin: https://good.example\r\n\r\n")
+    for true do
+        let line = try raw_nonmin.read_line()
+        if line == null or line == "" then
+            break
+        end
+    end
+    let mut nonmin = buffer::new(10) catch return
+    nonmin[0] = try to_byte(0x81)
+    nonmin[1] = try to_byte(0xFE)
+    nonmin[2] = try to_byte(0)
+    nonmin[3] = try to_byte(2)
+    nonmin[4] = try to_byte(0)
+    nonmin[5] = try to_byte(0)
+    nonmin[6] = try to_byte(0)
+    nonmin[7] = try to_byte(0)
+    nonmin[8] = 'h'
+    nonmin[9] = 'i'
+    try raw_nonmin.write_bytes(nonmin)
+    let close_nonmin = (try raw_nonmin.read_exact(4)) orelse return
+    assert(close_nonmin[0] == 0x88)
+    assert(close_nonmin[1] == 2)
+    assert(close_nonmin[2] == 0x03)
+    assert(close_nonmin[3] == 0xEA)
+    raw_nonmin.close()
+
+    let raw_frag = try net::tcp_connect("127.0.0.1", port)
+    try raw_frag.write("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nOrigin: https://good.example\r\n\r\n")
+    for true do
+        let line = try raw_frag.read_line()
+        if line == null or line == "" then
+            break
+        end
+    end
+    let mut first_empty = buffer::new(6) catch return
+    first_empty[0] = try to_byte(0x01)
+    first_empty[1] = try to_byte(0x80)
+    try raw_frag.write_bytes(first_empty)
+    let mut cont_empty = buffer::new(6) catch return
+    cont_empty[0] = try to_byte(0x00)
+    cont_empty[1] = try to_byte(0x80)
+    let mut k = 0
+    for k < 130 do
+        raw_frag.write_bytes(cont_empty) catch break
+        k = k + 1
+    end
+    let close_frag = (try raw_frag.read_exact(4)) orelse return
+    assert(close_frag[0] == 0x88)
+    assert(close_frag[1] == 2)
+    assert(close_frag[2] == 0x03)
+    assert(close_frag[3] == 0xEA)
+    raw_frag.close()
+
+    server.close()
+    await(serving)
+
+    let downgrade_listener = try net::tcp_listen("127.0.0.1", 0)
+    let downgrade_port = downgrade_listener.port()
+    let downgrade_server = spawn(func() -> void
+        let peer = downgrade_listener.accept() catch return
+        let mut key = ""
+        for true do
+            let line = (peer.read_line() catch break) orelse break
+            if line == "" then
+                break
+            end
+            if str::starts_with(str::lower(line), "sec-websocket-key:") then
+                key = str::trim(str::slice(line, 18, str::len(line)) catch "")
+            end
+        end
+        let digest = crypto::hash("${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11", crypto::Hash.Sha1)
+        let accept = encoding::to_base64(digest)
+        peer.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\nSec-WebSocket-Extensions: permessage-deflate\r\n\r\n") catch return
+        peer.close()
+    end)
+
+    assert(connect_error("ws://127.0.0.1:$downgrade_port/ws", compression = ws::Compression.NoContextTakeover) == ws::WsError.InvalidHandshake)
+    await(downgrade_server)
+    downgrade_listener.close()
+end
+
 func main() -> !void
     try test_basic_echo_and_protocols()
     try test_origins_and_rejection()
@@ -577,4 +705,5 @@ func main() -> !void
     try test_protocol_violations()
     try test_http_upgrade_pipelined()
     try test_wss_tls()
+    try test_security_hardening()
 end

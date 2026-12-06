@@ -41,13 +41,17 @@ pub fn parseHeader(bytes: []const u8) ParseHeaderResult {
             return .incomplete;
         }
         payload_len = std.mem.readInt(u16, bytes[offset..][0..2], .big);
+        if (payload_len < 126) {
+            return .invalid;
+        }
         offset += 2;
     } else if (len_tag == 127) {
         if (bytes.len < offset + 8) {
             return .incomplete;
         }
         payload_len = std.mem.readInt(u64, bytes[offset..][0..8], .big);
-        if ((payload_len & (@as(u64, 1) << 63)) != 0) {
+        const has_high_bit = (payload_len & (@as(u64, 1) << 63)) != 0;
+        if (has_high_bit or payload_len <= 65535) {
             return .invalid;
         }
         offset += 8;

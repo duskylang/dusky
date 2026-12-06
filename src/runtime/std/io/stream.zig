@@ -29,6 +29,7 @@ pub const max_uv_chunk: usize = 1 << 30;
 
 const read_chunk_size = 64 * 1024;
 const high_water_mark = 1024 * 1024;
+const max_fire_and_forget_writes = 16;
 
 pub const Stream = struct {
     const Self = @This();
@@ -427,7 +428,8 @@ pub const Stream = struct {
     }
 
     pub fn writeFireAndForget(self: *Self, data: []const u8) void {
-        if (data.len == 0 or self.is_closed or self.handle_memory.len == 0) return;
+        const is_unwritable = data.len == 0 or self.is_closed or self.handle_memory.len == 0 or self.queued_writes >= max_fire_and_forget_writes;
+        if (is_unwritable) return;
         if (self.tls_layer) |layer| {
             stream_tls.writeFireAndForget(self, layer, data);
             return;

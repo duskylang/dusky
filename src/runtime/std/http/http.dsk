@@ -1651,6 +1651,9 @@ end
 
 func finish[E: error](server: Server, conn: net::TcpConn, request: Request, response: Response, report: func(Request, Failure[E]) -> void) -> bool
     if response.upgrade: on_upgrade then
+        if has_request_body(request.headers) then
+            return write_response(server, request, status(400), report, false) and false
+        end
         let checked = checked_response(request, response, report)
         if checked.upgrade == null then
             return write_response(server, request, checked, report, false) and false
@@ -1672,6 +1675,18 @@ func finish[E: error](server: Server, conn: net::TcpConn, request: Request, resp
     let wants_close = has_connection_token(response.headers, "close")
     let keeps_alive = request.keeps_alive and !wants_close and !server_is_closing(server.server_id)
     return write_response(server, request, checked_response(request, response, report), report, keeps_alive) and keeps_alive
+end
+
+func has_request_body(headers: Headers) -> bool
+    if headers.has("transfer-encoding") then
+        return true
+    end
+    for headers.get_all("content-length"): value do
+        if str::trim(value) != "0" then
+            return true
+        end
+    end
+    return false
 end
 
 func write_upgrade_response(request: Request, response: Response) -> bool

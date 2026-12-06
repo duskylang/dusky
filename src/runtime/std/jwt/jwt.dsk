@@ -1,0 +1,1098 @@
+import "std/array"
+import "std/buffer"
+import "std/crypto"
+import "std/encoding"
+import "std/http"
+import "std/json"
+import "std/math"
+import "std/str"
+import "std/time"
+import "std/url"
+
+let max_numeric_date_seconds = 8640000000000.0
+let min_numeric_date_seconds = -8640000000000.0
+
+pub error JwtError
+    InvalidToken
+    InvalidClaims
+    UnsupportedAlgorithm
+    InvalidSignature
+    InvalidKey
+    KeyMismatch
+    KeyNotFound
+    Expired
+    NotYetValid
+    IssuedInFuture
+    InvalidIssuer
+    InvalidSubject
+    InvalidAudience
+    InvalidType
+    MissingClaim
+    InvalidOptions
+    FetchFailed
+end
+
+pub enum Algorithm
+    HS256
+    HS384
+    HS512
+    RS256
+    RS384
+    RS512
+    PS256
+    PS384
+    PS512
+    ES256
+    ES384
+    EdDSA
+end
+
+pub union SigningKey
+    secret: string
+    secret_bytes: buffer
+    private_key: crypto::PrivateKey
+end
+
+pub union VerifyKey
+    secret: string
+    secret_bytes: buffer
+    public_key: crypto::PublicKey
+    key_set: KeySet
+end
+
+pub struct Header
+    algorithm: Algorithm
+    typ: ?string = null
+    kid: ?string = null
+    cty: ?string = null
+end
+
+pub struct Token[T]
+    header: Header
+    claims: T
+    issuer: ?string = null
+    subject: ?string = null
+    audience: []string = []
+    expires_at: ?time::Timestamp = null
+    not_before: ?time::Timestamp = null
+    issued_at: ?time::Timestamp = null
+    id: ?string = null
+end
+
+pub struct Empty
+end
+
+pub struct SignOptions
+    algorithm: Algorithm
+    issuer: ?string = null
+    subject: ?string = null
+    audience: []string = []
+    expires_in: ?time::Duration = null
+    expires_at: ?time::Timestamp = null
+    not_before: ?time::Timestamp = null
+    issued_at: bool = true
+    id: ?string = null
+    kid: ?string = null
+    typ: ?string = "JWT"
+    cty: ?string = null
+    now: ?time::Timestamp = null
+end
+
+pub struct VerifyOptions
+    algorithms: []Algorithm
+    issuer: ?string = null
+    issuers: []string = []
+    subject: ?string = null
+    audience: ?string = null
+    audiences: []string = []
+    leeway: time::Duration = time::seconds(0)
+    max_age: ?time::Duration = null
+    typ: ?string = null
+    required_claims: []string = []
+    now: ?time::Timestamp = null
+end
+
+pub struct Jwk
+    public_key: crypto::PublicKey
+    kty: string
+    kid: ?string = null
+    alg: ?Algorithm = null
+    use: ?string = null
+    key_ops: []string = []
+    ~curve: ?string = null
+end
+
+pub struct KeySet
+    ~keys: []Jwk
+
+    pub func len(self: @) -> int
+        return array::len(self.keys)
+    end
+
+    pub func find(self: @, kid: string) -> ?Jwk
+        for self.keys: jwk do
+            if jwk.kid == kid then
+                return jwk
+            end
+        end
+        return null
+    end
+end
+
+pub struct RemoteKeySetOptions
+    cache_max_age: time::Duration = time::minutes(10)
+    cooldown: time::Duration = time::seconds(30)
+    timeout: ?time::Duration = time::seconds(5)
+    max_body: int = 1048576
+    client: ?http::Client = null
+end
+
+pub struct RemoteKeySet
+    ~url: string
+    ~options: RemoteKeySetOptions
+    ~cached: ?KeySet = null
+    ~fetched_at: ?time::Instant = null
+    ~last_refresh_attempt: ?time::Instant = null
+
+    pub func verify[T, S: schema](mut self: @, token: string, options: VerifyOptions) -> JwtError!Token[T]
+        if self.needs_cache_refresh() then
+            try self.refresh()
+        end
+        let current_keys = self.cached orelse return JwtError.FetchFailed
+        return verify[T, S](token, @(key_set = current_keys), options) catch e then
+            if e != JwtError.KeyNotFound or !self.can_refresh_now() then
+                return e
+            end
+            try self.refresh()
+            let updated_keys = self.cached orelse return JwtError.FetchFailed
+            return try verify[T, S](token, @(key_set = updated_keys), options)
+        end
+    end
+
+    pub func refresh(mut self: @) -> JwtError!void
+        self.last_refresh_attempt = time::instant()
+        let response = try fetch_jwks_response(self.url, self.options)
+        if !response.is_success() then
+            return JwtError.FetchFailed
+        end
+        let body = response.text() catch e then
+            return JwtError.FetchFailed
+        end
+        let mut parsed = parse_key_set(body) catch e then
+            return JwtError.FetchFailed
+        end
+        self.cached = parsed
+        self.fetched_at = time::instant()
+    end
+
+    pub func keys(self: @) -> ?KeySet
+        return self.cached
+    end
+
+    func needs_cache_refresh(self: @) -> bool
+        if self.cached == null then
+            return true
+        end
+        let fetched = self.fetched_at orelse return true
+        let elapsed = fetched.elapsed() catch e then
+            return true
+        end
+        return !elapsed.is_less_than(self.options.cache_max_age)
+    end
+
+    func can_refresh_now(self: @) -> bool
+        let last = self.last_refresh_attempt orelse return true
+        let elapsed = last.elapsed() catch e then
+            return true
+        end
+        return !elapsed.is_less_than(self.options.cooldown)
+    end
+end
+
+pub func sign[T, S: schema](claims: T, key: SigningKey, options: SignOptions) -> JwtError!string
+    try validate_sign_options(options)
+    let claims_json = json::encode[T, S](claims) catch e then
+        return JwtError.InvalidClaims
+    end
+    let payload_json = try merge_registered_claims(claims_json, options)
+    let encoded_header = EncodedHeader(
+        alg = algorithm_name(options.algorithm),
+        typ = options.typ,
+        kid = options.kid,
+        cty = options.cty,
+    )
+    let header_json = json::encode[EncodedHeader, OmitNull](encoded_header) catch e then
+        return JwtError.InvalidOptions
+    end
+    let header_b64 = encode_base64url(header_json)
+    let payload_b64 = encode_base64url(payload_json)
+    let signing_input = "${header_b64}.${payload_b64}"
+    let signature = try compute_signature(signing_input, key, options.algorithm)
+    let signature_b64 = encode_base64url_bytes(signature)
+    return "${signing_input}.${signature_b64}"
+end
+
+pub func verify[T, S: schema](token: string, key: VerifyKey, options: VerifyOptions) -> JwtError!Token[T]
+    try validate_verify_options(options)
+    let parts = try split_token(token)
+    let header = try parse_header_segment(parts.header_b64)
+    if !is_algorithm_allowed(header.algorithm, options.algorithms) then
+        return JwtError.UnsupportedAlgorithm
+    end
+    if options.typ: expected_typ then
+        if header.typ != expected_typ then
+            return JwtError.InvalidType
+        end
+    end
+    let signature = try decode_base64url(parts.signature_b64)
+    let signing_input = "${parts.header_b64}.${parts.payload_b64}"
+    try verify_signature(signing_input, signature, key, header)
+    let payload_json = try decode_json_segment(parts.payload_b64)
+    let registered = try decode_registered_claims(payload_json)
+    try validate_registered_claims(registered, payload_json, options)
+    let custom_claims = json::decode[T, S](payload_json) catch e then
+        return JwtError.InvalidClaims
+    end
+    return Token[T](
+        header = header,
+        claims = custom_claims,
+        issuer = registered.issuer,
+        subject = registered.subject,
+        audience = registered.audience,
+        expires_at = registered.expires_at,
+        not_before = registered.not_before,
+        issued_at = registered.issued_at,
+        id = registered.id,
+    )
+end
+
+pub func decode_header(token: string) -> JwtError!Header
+    let parts = try split_token(token)
+    return try parse_header_segment(parts.header_b64)
+end
+
+pub func decode_unverified[T, S: schema](token: string) -> JwtError!Token[T]
+    let parts = try split_token(token)
+    let header = try parse_header_segment(parts.header_b64)
+    let payload_json = try decode_json_segment(parts.payload_b64)
+    let registered = try decode_registered_claims(payload_json)
+    let custom_claims = json::decode[T, S](payload_json) catch e then
+        return JwtError.InvalidClaims
+    end
+    return Token[T](
+        header = header,
+        claims = custom_claims,
+        issuer = registered.issuer,
+        subject = registered.subject,
+        audience = registered.audience,
+        expires_at = registered.expires_at,
+        not_before = registered.not_before,
+        issued_at = registered.issued_at,
+        id = registered.id,
+    )
+end
+
+pub func parse_jwk(json_text: string) -> JwtError!Jwk
+    let raw = json::decode[RawJwk](json_text) catch e then
+        return JwtError.InvalidKey
+    end
+    return try convert_raw_jwk(raw)
+end
+
+pub func parse_key_set(json_text: string) -> JwtError!KeySet
+    let raw_set = json::decode[RawKeySet](json_text) catch e then
+        return JwtError.InvalidKey
+    end
+    let mut keys: []Jwk = []
+    for raw_set.keys: raw do
+        if !is_supported_key_set_entry(raw) then
+            continue
+        end
+        let mut parsed = convert_raw_jwk(raw) catch e then
+            continue
+        end
+        array::append(keys, parsed)
+    end
+    return KeySet(keys = keys)
+end
+
+pub func key_set(keys: []Jwk) -> KeySet
+    return KeySet(keys = copy(keys))
+end
+
+pub func remote_key_set(url_text: string, options: RemoteKeySetOptions = @()) -> JwtError!RemoteKeySet
+    let parsed = url::parse(url_text) catch e then
+        return JwtError.InvalidOptions
+    end
+    let is_http_scheme = parsed.scheme == "http" or parsed.scheme == "https"
+    if !is_http_scheme or parsed.host == "" then
+        return JwtError.InvalidOptions
+    end
+    let has_negative_duration = options.cache_max_age.nanoseconds() < 0 or options.cooldown.nanoseconds() < 0
+    if has_negative_duration or options.max_body <= 0 then
+        return JwtError.InvalidOptions
+    end
+    return RemoteKeySet(url = url_text, options = options)
+end
+
+schema OmitNull(omit_null = true)
+end
+
+struct EncodedHeader
+    alg: string
+    typ: ?string = null
+    kid: ?string = null
+    cty: ?string = null
+end
+
+struct RawHeader
+    alg: ?string = null
+    typ: ?string = null
+    kid: ?string = null
+    cty: ?string = null
+end
+
+struct TokenParts
+    header_b64: string
+    payload_b64: string
+    signature_b64: string
+end
+
+struct RawRegisteredClaims
+    iss: ?string = null
+    sub: ?string = null
+    exp: ?float = null
+    nbf: ?float = null
+    iat: ?float = null
+    jti: ?string = null
+end
+
+struct AudString
+    aud: ?string = null
+end
+
+struct AudArray
+    aud: ?[]string = null
+end
+
+struct RegisteredClaims
+    issuer: ?string = null
+    subject: ?string = null
+    audience: []string = []
+    expires_at: ?time::Timestamp = null
+    not_before: ?time::Timestamp = null
+    issued_at: ?time::Timestamp = null
+    id: ?string = null
+end
+
+struct RawJwk
+    kty: ?string = null
+    kid: ?string = null
+    alg: ?string = null
+    use: ?string = null
+    key_ops: ?[]string = null
+    crv: ?string = null
+    x: ?string = null
+    y: ?string = null
+    n: ?string = null
+    e: ?string = null
+end
+
+struct RawKeySet
+    keys: []RawJwk
+end
+
+func validate_sign_options(options: SignOptions) -> JwtError!void
+    let has_both_expirations = options.expires_in != null and options.expires_at != null
+    if has_both_expirations then
+        return JwtError.InvalidOptions
+    end
+end
+
+func validate_verify_options(options: VerifyOptions) -> JwtError!void
+    if array::len(options.algorithms) == 0 then
+        return JwtError.InvalidOptions
+    end
+    if options.leeway.nanoseconds() < 0 then
+        return JwtError.InvalidOptions
+    end
+    if options.max_age: max_age then
+        if max_age.nanoseconds() < 0 then
+            return JwtError.InvalidOptions
+        end
+    end
+    let has_both_issuers = options.issuer != null and array::len(options.issuers) > 0
+    let has_both_audiences = options.audience != null and array::len(options.audiences) > 0
+    if has_both_issuers or has_both_audiences then
+        return JwtError.InvalidOptions
+    end
+end
+
+func merge_registered_claims(claims_json: string, options: SignOptions) -> JwtError!string
+    let trimmed = str::trim(claims_json)
+    let is_json_object = str::starts_with(trimmed, "{") and str::ends_with(trimmed, "}")
+    if !is_json_object then
+        return JwtError.InvalidClaims
+    end
+    let existing_keys = try top_level_json_keys(trimmed)
+    let current = options.now orelse time::now()
+    let mut extras: []string = []
+    if options.issuer: iss then
+        try append_encoded_claim(extras, existing_keys, "iss", try encode_json_string(iss))
+    end
+    if options.subject: sub then
+        try append_encoded_claim(extras, existing_keys, "sub", try encode_json_string(sub))
+    end
+    if array::len(options.audience) == 1 then
+        try append_encoded_claim(extras, existing_keys, "aud", try encode_json_string(options.audience[0]))
+    elif array::len(options.audience) > 1 then
+        let aud_json = json::encode(options.audience) catch e then
+            return JwtError.InvalidClaims
+        end
+        try append_encoded_claim(extras, existing_keys, "aud", aud_json)
+    end
+    if options.expires_in: duration then
+        let exp_ts = current.add(duration) catch e then
+            return JwtError.InvalidOptions
+        end
+        try append_encoded_claim(extras, existing_keys, "exp", "${timestamp_to_unix_seconds(exp_ts)}")
+    end
+    if options.expires_at: exp_ts then
+        try append_encoded_claim(extras, existing_keys, "exp", "${timestamp_to_unix_seconds(exp_ts)}")
+    end
+    if options.not_before: nbf_ts then
+        try append_encoded_claim(extras, existing_keys, "nbf", "${timestamp_to_unix_seconds(nbf_ts)}")
+    end
+    if options.issued_at then
+        try append_encoded_claim(extras, existing_keys, "iat", "${timestamp_to_unix_seconds(current)}")
+    end
+    if options.id: jti then
+        try append_encoded_claim(extras, existing_keys, "jti", try encode_json_string(jti))
+    end
+    if array::len(extras) == 0 then
+        return trimmed
+    end
+    let inner_raw = str::slice(trimmed, 1, str::len(trimmed) - 1) catch e then
+        return JwtError.InvalidClaims
+    end
+    let inner = str::trim(inner_raw)
+    let joined_extras = str::join(extras, ",")
+    if inner == "" then
+        return "{${joined_extras}}"
+    end
+    return "{${inner},${joined_extras}}"
+end
+
+func append_encoded_claim(mut extras: []string, existing_keys: []string, name: string, value_json: string) -> JwtError!void
+    if array::contains(existing_keys, name) then
+        return JwtError.InvalidClaims
+    end
+    array::append(extras, "\"${name}\":${value_json}")
+end
+
+func encode_json_string(value: string) -> JwtError!string
+    return json::encode(value) catch e then
+        return JwtError.InvalidClaims
+    end
+end
+
+func timestamp_to_unix_seconds(ts: time::Timestamp) -> int
+    return time::to_unix_ms(ts) // 1000
+end
+
+func split_token(token: string) -> JwtError!TokenParts
+    let parts = str::split(token, ".")
+    if array::len(parts) != 3 then
+        return JwtError.InvalidToken
+    end
+    let has_empty_part = parts[0] == "" or parts[1] == "" or parts[2] == ""
+    if has_empty_part then
+        return JwtError.InvalidToken
+    end
+    return TokenParts(header_b64 = parts[0], payload_b64 = parts[1], signature_b64 = parts[2])
+end
+
+func parse_header_segment(header_b64: string) -> JwtError!Header
+    let header_json = try decode_json_segment(header_b64)
+    let raw = json::decode[RawHeader](header_json) catch e then
+        return JwtError.InvalidToken
+    end
+    let alg_name = raw.alg orelse return JwtError.UnsupportedAlgorithm
+    let algorithm = parse_algorithm(alg_name) orelse return JwtError.UnsupportedAlgorithm
+    return Header(algorithm = algorithm, typ = raw.typ, kid = raw.kid, cty = raw.cty)
+end
+
+func decode_json_segment(segment_b64: string) -> JwtError!string
+    let bytes = try decode_base64url(segment_b64)
+    let text = str::from_bytes(bytes) catch e then
+        return JwtError.InvalidToken
+    end
+    let trimmed = str::trim(text)
+    let is_json_object = str::starts_with(trimmed, "{") and str::ends_with(trimmed, "}")
+    if !is_json_object then
+        return JwtError.InvalidToken
+    end
+    return trimmed
+end
+
+func decode_registered_claims(payload_json: string) -> JwtError!RegisteredClaims
+    let raw = json::decode[RawRegisteredClaims](payload_json) catch e then
+        return JwtError.InvalidClaims
+    end
+    let audience = try decode_audience_claim(payload_json)
+    let expires_at = try decode_optional_numeric_date(raw.exp)
+    let not_before = try decode_optional_numeric_date(raw.nbf)
+    let issued_at = try decode_optional_numeric_date(raw.iat)
+    return RegisteredClaims(
+        issuer = raw.iss,
+        subject = raw.sub,
+        audience = audience,
+        expires_at = expires_at,
+        not_before = not_before,
+        issued_at = issued_at,
+        id = raw.jti,
+    )
+end
+
+func decode_audience_claim(payload_json: string) -> JwtError![]string
+    let single = json::decode[AudString](payload_json) catch e then
+        if e != json::JsonError.TypeMismatch then
+            return JwtError.InvalidClaims
+        end
+        let list = json::decode[AudArray](payload_json) catch e2 then
+            return JwtError.InvalidClaims
+        end
+        return list.aud orelse []
+    end
+    if single.aud: aud_value then
+        return [aud_value]
+    end
+    return []
+end
+
+func decode_optional_numeric_date(value: ?float) -> JwtError!?time::Timestamp
+    let seconds = value orelse return null
+    let is_valid = math::is_finite(seconds) and seconds >= min_numeric_date_seconds and seconds <= max_numeric_date_seconds
+    if !is_valid then
+        return JwtError.InvalidClaims
+    end
+    return time::from_unix_ms(math::floor(seconds * 1000.0))
+end
+
+func validate_registered_claims(registered: RegisteredClaims, payload_json: string, options: VerifyOptions) -> JwtError!void
+    let current = options.now orelse time::now()
+    let earliest_valid = current.subtract(options.leeway) catch e then
+        return JwtError.Expired
+    end
+    let latest_valid = current.add(options.leeway) catch e then
+        return JwtError.NotYetValid
+    end
+    if registered.expires_at: exp then
+        if !earliest_valid.is_before(exp) then
+            return JwtError.Expired
+        end
+    end
+    if registered.not_before: nbf then
+        if latest_valid.is_before(nbf) then
+            return JwtError.NotYetValid
+        end
+    end
+    if options.max_age: max_age then
+        let iat = registered.issued_at orelse return JwtError.MissingClaim
+        if latest_valid.is_before(iat) then
+            return JwtError.IssuedInFuture
+        end
+        let max_allowed = iat.add(max_age) catch e then
+            return JwtError.Expired
+        end
+        let deadline = max_allowed.add(options.leeway) catch e then
+            return JwtError.Expired
+        end
+        if current.is_after(deadline) then
+            return JwtError.Expired
+        end
+    end
+    if options.issuer: expected_iss then
+        if registered.issuer != expected_iss then
+            return JwtError.InvalidIssuer
+        end
+    end
+    if array::len(options.issuers) > 0 then
+        let actual_iss = registered.issuer orelse return JwtError.InvalidIssuer
+        if !array::contains(options.issuers, actual_iss) then
+            return JwtError.InvalidIssuer
+        end
+    end
+    if options.subject: expected_sub then
+        if registered.subject != expected_sub then
+            return JwtError.InvalidSubject
+        end
+    end
+    if options.audience: expected_aud then
+        if !array::contains(registered.audience, expected_aud) then
+            return JwtError.InvalidAudience
+        end
+    end
+    if array::len(options.audiences) > 0 then
+        if !has_any_overlap(registered.audience, options.audiences) then
+            return JwtError.InvalidAudience
+        end
+    end
+    if array::len(options.required_claims) > 0 then
+        let present_keys = try top_level_json_keys(payload_json)
+        for options.required_claims: required do
+            if !array::contains(present_keys, required) then
+                return JwtError.MissingClaim
+            end
+        end
+    end
+end
+
+func has_any_overlap(left: []string, right: []string) -> bool
+    for left: item do
+        if array::contains(right, item) then
+            return true
+        end
+    end
+    return false
+end
+
+func compute_signature(signing_input: string, key: SigningKey, algorithm: Algorithm) -> JwtError!buffer
+    if hmac_hash(algorithm): hash_alg then
+        when key
+            secret: secret_text then
+                if str::len(secret_text) == 0 then
+                    return JwtError.InvalidKey
+                end
+                return crypto::hmac(signing_input, secret_text, hash_alg)
+            end
+            secret_bytes: secret_buf then
+                if buffer::len(secret_buf) == 0 then
+                    return JwtError.InvalidKey
+                end
+                return crypto::hmac(signing_input, secret_buf, hash_alg)
+            end
+            private_key: _ then
+                return JwtError.KeyMismatch
+            end
+        end
+    end
+    let sig_alg = signature_algorithm(algorithm) orelse return JwtError.UnsupportedAlgorithm
+    when key
+        private_key: priv_key then
+            return crypto::sign(signing_input, priv_key, sig_alg) catch e then
+                if e == crypto::CryptoError.KeyMismatch then
+                    return JwtError.KeyMismatch
+                end
+                return JwtError.InvalidKey
+            end
+        end
+        secret: _ then
+            return JwtError.KeyMismatch
+        end
+        secret_bytes: _ then
+            return JwtError.KeyMismatch
+        end
+    end
+end
+
+func verify_signature(signing_input: string, signature: buffer, key: VerifyKey, header: Header) -> JwtError!void
+    if hmac_hash(header.algorithm): hash_alg then
+        when key
+            secret: secret_text then
+                if str::len(secret_text) == 0 then
+                    return JwtError.InvalidKey
+                end
+                let expected = crypto::hmac(signing_input, secret_text, hash_alg)
+                if !crypto::equal(signature, expected) then
+                    return JwtError.InvalidSignature
+                end
+                return
+            end
+            secret_bytes: secret_buf then
+                if buffer::len(secret_buf) == 0 then
+                    return JwtError.InvalidKey
+                end
+                let expected = crypto::hmac(signing_input, secret_buf, hash_alg)
+                if !crypto::equal(signature, expected) then
+                    return JwtError.InvalidSignature
+                end
+                return
+            end
+            public_key: _ then
+                return JwtError.KeyMismatch
+            end
+            key_set: _ then
+                return JwtError.KeyMismatch
+            end
+        end
+    end
+    let sig_alg = signature_algorithm(header.algorithm) orelse return JwtError.UnsupportedAlgorithm
+    when key
+        public_key: pub_key then
+            let is_valid = crypto::verify(signing_input, signature, pub_key, sig_alg) catch e then
+                if e == crypto::CryptoError.KeyMismatch then
+                    return JwtError.KeyMismatch
+                end
+                return JwtError.InvalidSignature
+            end
+            if !is_valid then
+                return JwtError.InvalidSignature
+            end
+            return
+        end
+        key_set: set then
+            try verify_with_key_set(signing_input, signature, set, header, sig_alg)
+            return
+        end
+        secret: _ then
+            return JwtError.KeyMismatch
+        end
+        secret_bytes: _ then
+            return JwtError.KeyMismatch
+        end
+    end
+end
+
+func verify_with_key_set(signing_input: string, signature: buffer, set: KeySet, header: Header, sig_alg: crypto::SignatureAlgorithm) -> JwtError!void
+    let mut has_match = false
+    for set.keys: jwk do
+        if !jwk_matches_header(jwk, header) then
+            continue
+        end
+        has_match = true
+        let is_valid = crypto::verify(signing_input, signature, jwk.public_key, sig_alg) catch e then
+            continue
+        end
+        if is_valid then
+            return
+        end
+    end
+    if !has_match then
+        return JwtError.KeyNotFound
+    end
+    return JwtError.InvalidSignature
+end
+
+func jwk_matches_header(jwk: Jwk, header: Header) -> bool
+    if jwk.use: use_value then
+        if use_value != "sig" then
+            return false
+        end
+    end
+    if array::len(jwk.key_ops) > 0 then
+        if !array::contains(jwk.key_ops, "verify") then
+            return false
+        end
+    end
+    if jwk.alg: jwk_alg then
+        if jwk_alg != header.algorithm then
+            return false
+        end
+    end
+    if header.kid: wanted_kid then
+        if jwk.kid != wanted_kid then
+            return false
+        end
+    end
+    return jwk_fits_algorithm(jwk, header.algorithm)
+end
+
+func jwk_fits_algorithm(jwk: Jwk, algorithm: Algorithm) -> bool
+    return when algorithm
+        Algorithm.EdDSA then jwk.kty == "OKP" and jwk.curve == "Ed25519" end
+        Algorithm.ES256 then jwk.kty == "EC" and jwk.curve == "P-256" end
+        Algorithm.ES384 then jwk.kty == "EC" and jwk.curve == "P-384" end
+        Algorithm.RS256, Algorithm.RS384, Algorithm.RS512, Algorithm.PS256, Algorithm.PS384, Algorithm.PS512 then jwk.kty == "RSA" end
+        Algorithm.HS256, Algorithm.HS384, Algorithm.HS512 then false end
+    end
+end
+
+func is_supported_key_set_entry(raw: RawJwk) -> bool
+    if raw.use: use_value then
+        if use_value != "sig" then
+            return false
+        end
+    end
+    if raw.key_ops: ops then
+        if !array::contains(ops, "verify") then
+            return false
+        end
+    end
+    let kty = raw.kty orelse return false
+    if kty == "OKP" then
+        return raw.crv == "Ed25519"
+    end
+    if kty == "EC" then
+        return raw.crv == "P-256" or raw.crv == "P-384"
+    end
+    return kty == "RSA"
+end
+
+func convert_raw_jwk(raw: RawJwk) -> JwtError!Jwk
+    let kty = raw.kty orelse return JwtError.InvalidKey
+    let mut parsed_alg: ?Algorithm = null
+    if raw.alg: alg_text then
+        parsed_alg = parse_algorithm(alg_text) orelse return JwtError.InvalidKey
+    end
+    let key_ops = raw.key_ops orelse []
+    if kty == "OKP" then
+        if raw.crv != "Ed25519" then
+            return JwtError.InvalidKey
+        end
+        let x_b64 = raw.x orelse return JwtError.InvalidKey
+        let x_bytes = decode_base64url(x_b64) catch e then
+            return JwtError.InvalidKey
+        end
+        let pub_key = crypto::public_key_from_ed25519(x_bytes) catch e then
+            return JwtError.InvalidKey
+        end
+        return Jwk(public_key = pub_key, kty = kty, kid = raw.kid, alg = parsed_alg, use = raw.use, key_ops = key_ops, curve = "Ed25519")
+    end
+    if kty == "EC" then
+        let crv_name = raw.crv orelse return JwtError.InvalidKey
+        let curve = when crv_name
+            "P-256" then crypto::Curve.P256 end
+            "P-384" then crypto::Curve.P384 end
+            else then return JwtError.InvalidKey end
+        end
+        let x_b64 = raw.x orelse return JwtError.InvalidKey
+        let y_b64 = raw.y orelse return JwtError.InvalidKey
+        let x_bytes = decode_base64url(x_b64) catch e then
+            return JwtError.InvalidKey
+        end
+        let y_bytes = decode_base64url(y_b64) catch e then
+            return JwtError.InvalidKey
+        end
+        let pub_key = crypto::public_key_from_ec(curve, x_bytes, y_bytes) catch e then
+            return JwtError.InvalidKey
+        end
+        return Jwk(public_key = pub_key, kty = kty, kid = raw.kid, alg = parsed_alg, use = raw.use, key_ops = key_ops, curve = crv_name)
+    end
+    if kty == "RSA" then
+        let n_b64 = raw.n orelse return JwtError.InvalidKey
+        let e_b64 = raw.e orelse return JwtError.InvalidKey
+        let n_bytes = decode_base64url(n_b64) catch e then
+            return JwtError.InvalidKey
+        end
+        let e_bytes = decode_base64url(e_b64) catch e then
+            return JwtError.InvalidKey
+        end
+        let pub_key = crypto::public_key_from_rsa(n_bytes, e_bytes) catch e then
+            return JwtError.InvalidKey
+        end
+        return Jwk(public_key = pub_key, kty = kty, kid = raw.kid, alg = parsed_alg, use = raw.use, key_ops = key_ops, curve = null)
+    end
+    return JwtError.InvalidKey
+end
+
+func fetch_jwks_response(url_text: string, options: RemoteKeySetOptions) -> JwtError!http::Response
+    if options.client: client then
+        return client.request(url_text, timeout = options.timeout, max_body = options.max_body) catch e then
+            return JwtError.FetchFailed
+        end
+    end
+    return http::request(url_text, timeout = options.timeout, max_body = options.max_body) catch e then
+        return JwtError.FetchFailed
+    end
+end
+
+func is_algorithm_allowed(algorithm: Algorithm, allowed: []Algorithm) -> bool
+    for allowed: candidate do
+        if candidate == algorithm then
+            return true
+        end
+    end
+    return false
+end
+
+func algorithm_name(algorithm: Algorithm) -> string
+    return when algorithm
+        Algorithm.HS256 then "HS256" end
+        Algorithm.HS384 then "HS384" end
+        Algorithm.HS512 then "HS512" end
+        Algorithm.RS256 then "RS256" end
+        Algorithm.RS384 then "RS384" end
+        Algorithm.RS512 then "RS512" end
+        Algorithm.PS256 then "PS256" end
+        Algorithm.PS384 then "PS384" end
+        Algorithm.PS512 then "PS512" end
+        Algorithm.ES256 then "ES256" end
+        Algorithm.ES384 then "ES384" end
+        Algorithm.EdDSA then "EdDSA" end
+    end
+end
+
+func parse_algorithm(name: string) -> ?Algorithm
+    return when name
+        "HS256" then Algorithm.HS256 end
+        "HS384" then Algorithm.HS384 end
+        "HS512" then Algorithm.HS512 end
+        "RS256" then Algorithm.RS256 end
+        "RS384" then Algorithm.RS384 end
+        "RS512" then Algorithm.RS512 end
+        "PS256" then Algorithm.PS256 end
+        "PS384" then Algorithm.PS384 end
+        "PS512" then Algorithm.PS512 end
+        "ES256" then Algorithm.ES256 end
+        "ES384" then Algorithm.ES384 end
+        "EdDSA" then Algorithm.EdDSA end
+        else then null end
+    end
+end
+
+func hmac_hash(algorithm: Algorithm) -> ?crypto::Hash
+    return when algorithm
+        Algorithm.HS256 then crypto::Hash.Sha256 end
+        Algorithm.HS384 then crypto::Hash.Sha384 end
+        Algorithm.HS512 then crypto::Hash.Sha512 end
+        else then null end
+    end
+end
+
+func signature_algorithm(algorithm: Algorithm) -> ?crypto::SignatureAlgorithm
+    return when algorithm
+        Algorithm.RS256 then crypto::SignatureAlgorithm.RsaPkcs1Sha256 end
+        Algorithm.RS384 then crypto::SignatureAlgorithm.RsaPkcs1Sha384 end
+        Algorithm.RS512 then crypto::SignatureAlgorithm.RsaPkcs1Sha512 end
+        Algorithm.PS256 then crypto::SignatureAlgorithm.RsaPssSha256 end
+        Algorithm.PS384 then crypto::SignatureAlgorithm.RsaPssSha384 end
+        Algorithm.PS512 then crypto::SignatureAlgorithm.RsaPssSha512 end
+        Algorithm.ES256 then crypto::SignatureAlgorithm.EcdsaP256Sha256 end
+        Algorithm.ES384 then crypto::SignatureAlgorithm.EcdsaP384Sha384 end
+        Algorithm.EdDSA then crypto::SignatureAlgorithm.Ed25519 end
+        else then null end
+    end
+end
+
+func encode_base64url(text: string) -> string
+    return encoding::to_base64(text, url_safe = true, padding = false)
+end
+
+func encode_base64url_bytes(bytes: buffer) -> string
+    return encoding::to_base64(bytes, url_safe = true, padding = false)
+end
+
+func decode_base64url(text: string) -> JwtError!buffer
+    if str::contains(text, "=") then
+        return JwtError.InvalidToken
+    end
+    return encoding::from_base64(text, url_safe = true) catch e then
+        return JwtError.InvalidToken
+    end
+end
+
+func top_level_json_keys(json_text: string) -> JwtError![]string
+    let length = str::len(json_text)
+    let mut keys: []string = []
+    let mut i = skip_json_whitespace(json_text, 0, length)
+    if i >= length or str::byte_at(json_text, i) != '{' then
+        return JwtError.InvalidClaims
+    end
+    i = skip_json_whitespace(json_text, i + 1, length)
+    if i < length and str::byte_at(json_text, i) == '}' then
+        return keys
+    end
+    for i < length do
+        if str::byte_at(json_text, i) != '"' then
+            return JwtError.InvalidClaims
+        end
+        let key_end = try scan_json_string_end(json_text, i, length)
+        let key_literal = str::slice(json_text, i, key_end) catch e then
+            return JwtError.InvalidClaims
+        end
+        let key_name = json::decode[string](key_literal) catch e then
+            return JwtError.InvalidClaims
+        end
+        array::append(keys, key_name)
+        i = skip_json_whitespace(json_text, key_end, length)
+        if i >= length or str::byte_at(json_text, i) != ':' then
+            return JwtError.InvalidClaims
+        end
+        i = skip_json_whitespace(json_text, i + 1, length)
+        i = try skip_json_value(json_text, i, length)
+        i = skip_json_whitespace(json_text, i, length)
+        if i >= length then
+            return JwtError.InvalidClaims
+        end
+        let ch = str::byte_at(json_text, i)
+        if ch == '}' then
+            return keys
+        end
+        if ch != ',' then
+            return JwtError.InvalidClaims
+        end
+        i = skip_json_whitespace(json_text, i + 1, length)
+    end
+    return JwtError.InvalidClaims
+end
+
+func skip_json_whitespace(text: string, start: int, length: int) -> int
+    let mut i = start
+    for i < length do
+        let ch = str::byte_at(text, i)
+        let is_ws = ch == ' ' or ch == '\t' or ch == '\n' or ch == '\r'
+        if !is_ws then
+            return i
+        end
+        i = i + 1
+    end
+    return i
+end
+
+func scan_json_string_end(text: string, start: int, length: int) -> JwtError!int
+    let mut i = start + 1
+    for i < length do
+        let ch = str::byte_at(text, i)
+        if ch == '\\' then
+            i = i + 2
+            continue
+        end
+        if ch == '"' then
+            return i + 1
+        end
+        i = i + 1
+    end
+    return JwtError.InvalidClaims
+end
+
+func skip_json_value(text: string, start: int, length: int) -> JwtError!int
+    if start >= length then
+        return JwtError.InvalidClaims
+    end
+    let first = str::byte_at(text, start)
+    if first == '"' then
+        return try scan_json_string_end(text, start, length)
+    end
+    if first == '{' or first == '[' then
+        let mut depth = 0
+        let mut i = start
+        for i < length do
+            let ch = str::byte_at(text, i)
+            if ch == '"' then
+                i = try scan_json_string_end(text, i, length)
+                continue
+            end
+            if ch == '{' or ch == '[' then
+                depth = depth + 1
+            elif ch == '}' or ch == ']' then
+                depth = depth - 1
+                if depth == 0 then
+                    return i + 1
+                end
+            end
+            i = i + 1
+        end
+        return JwtError.InvalidClaims
+    end
+    let mut i = start
+    for i < length do
+        let ch = str::byte_at(text, i)
+        let is_delimiter = ch == ',' or ch == '}' or ch == ']' or ch == ' ' or ch == '\t' or ch == '\n' or ch == '\r'
+        if is_delimiter then
+            return i
+        end
+        i = i + 1
+    end
+    return i
+end

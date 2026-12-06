@@ -12,6 +12,7 @@ Each module is imported with `import "std/<name>"` and used through its name (`i
 - [std/buffer](#stdbuffer)
 - [std/compression](#stdcompression)
 - [std/crypto](#stdcrypto)
+- [std/jwt](#stdjwt)
 - [std/encoding](#stdencoding)
 - [std/enum](#stdenum)
 - [std/fmt](#stdfmt)
@@ -475,6 +476,60 @@ A key lives as long as some value refers to it: `copy` of a key, or of a struct 
 Signing and checking run on the calling task. Ed25519 and ECDSA take well under a millisecond. RSA signing takes a few milliseconds (about 20 for 4096 bits), and generating an RSA key takes from a fraction of a second (2048 bits) to several seconds (4096 bits), while other tasks wait. Prefer Ed25519 or P-256 for new keys, and generate RSA keys ahead of time rather than while serving requests.
 
 The module declares the error set `CryptoError` (`InvalidHash`, `InvalidOptions`, `PasswordTooLong`, `Busy`, `InvalidKey`, `InvalidNonce`, `KeyMismatch`, `AuthenticationFailed`, `EntropyUnavailable`). `generate_key_pair` and ECDSA `sign` fail with `EntropyUnavailable` if the system's secure random source can't be read.
+
+## std/jwt
+
+Signing, verifying, and inspecting JSON Web Tokens (JWS) with symmetric secrets, asymmetric keys, and local or remote JSON Web Key Sets (JWKS). Import with `import "std/jwt"`.
+
+| Function / Method | Returns | Description |
+| :---------------- | :------ | :---------- |
+| `sign[T, S: schema](claims: T, key: SigningKey, options: SignOptions)` | `JwtError!string` | Signs `claims` (a struct, string-keyed map, or `Empty`) with the registered claims in `options` and returns the compact JWS string. |
+| `verify[T, S: schema](token: string, key: VerifyKey, options: VerifyOptions)` | `JwtError!Token[T]` | Verifies the signature and registered claims, then decodes custom claims into `T`. |
+| `decode_header(token: string)` | `JwtError!Header` | Parses the token header without verifying the signature. |
+| `decode_unverified[T, S: schema](token: string)` | `JwtError!Token[T]` | Parses header, registered claims, and custom claims `T` without verifying the signature or validating claims. |
+| `parse_jwk(json_text: string)` | `JwtError!Jwk` | Parses a public JSON Web Key (`OKP` Ed25519, `EC` P-256/P-384, or `RSA`). |
+| `parse_key_set(json_text: string)` | `JwtError!KeySet` | Parses a JWKS document (`{"keys": [...]}`), skipping non-signing and unsupported entries. |
+| `key_set(keys: []Jwk)` | `KeySet` | Builds a `KeySet` from an array of `Jwk` values. |
+| `KeySet.len()` | `int` | Number of keys in the set. |
+| `KeySet.find(kid: string)` | `?Jwk` | First key in the set with the given `kid`, or `null`. |
+| `remote_key_set(url: string, options: RemoteKeySetOptions = @())` | `JwtError!RemoteKeySet` | Creates a cached remote JWKS verifier for an `http://` or `https://` URL. |
+| `RemoteKeySet.verify[T, S: schema](token: string, options: VerifyOptions)` | `JwtError!Token[T]` | Verifies `token` against cached keys, refreshing when expired or once after `KeyNotFound` once `cooldown` has elapsed. |
+| `RemoteKeySet.refresh()` | `JwtError!void` | Fetches and parses the remote JWKS document immediately. |
+| `RemoteKeySet.keys()` | `?KeySet` | Returns the currently cached `KeySet`, or `null` before the first fetch. |
+
+Supported algorithms (`Algorithm`): `HS256`, `HS384`, `HS512`, `RS256`, `RS384`, `RS512`, `PS256`, `PS384`, `PS512`, `ES256`, `ES384`, and `EdDSA`. Unsecured tokens (`alg: "none"`) and unknown algorithms are always rejected with `UnsupportedAlgorithm`.
+
+Keys are passed as `SigningKey` (`secret: string`, `secret_bytes: buffer`, or `private_key: crypto::PrivateKey`) and `VerifyKey` (`secret: string`, `secret_bytes: buffer`, `public_key: crypto::PublicKey`, or `key_set: KeySet`). Symmetric algorithms reject empty keys with `InvalidKey` (RFC 7518 recommends at least 32, 48, and 64 bytes for `HS256`, `HS384`, and `HS512` respectively). Using a key whose kind or curve doesn't fit the algorithm fails with `KeyMismatch`.
+
+`SignOptions` takes `algorithm: Algorithm`, `issuer: ?string = null`, `subject: ?string = null`, `audience: []string = []`, `expires_in: ?time::Duration = null`, `expires_at: ?time::Timestamp = null`, `not_before: ?time::Timestamp = null`, `issued_at: bool = true`, `id: ?string = null`, `kid: ?string = null`, `typ: ?string = "JWT"`, `cty: ?string = null`, and `now: ?time::Timestamp = null`. Setting both `expires_in` and `expires_at` fails with `InvalidOptions`. If `claims` already contains a registered claim key that `SignOptions` also sets, `sign` fails with `InvalidClaims` (pass `issued_at = false` when supplying `iat` in `claims`). Use `jwt::Empty()` when a token has no custom claims.
+
+`VerifyOptions` requires a non-empty `algorithms: []Algorithm` allowlist, and accepts `issuer: ?string = null`, `issuers: []string = []`, `subject: ?string = null`, `audience: ?string = null`, `audiences: []string = []`, `leeway: time::Duration = time::seconds(0)`, `max_age: ?time::Duration = null`, `typ: ?string = null`, `required_claims: []string = []`, and `now: ?time::Timestamp = null`. Signatures are verified before payload claims are decoded or checked. `exp` and `nbf` are enforced automatically whenever present; `aud` accepts either a single JSON string or an array of strings and is returned as `[]string` on `Token[T]`.
+
+`Token[T]` holds `header: Header` (`algorithm`, `typ`, `kid`, `cty`), `claims: T`, `issuer: ?string`, `subject: ?string`, `audience: []string`, `expires_at: ?time::Timestamp`, `not_before: ?time::Timestamp`, `issued_at: ?time::Timestamp`, and `id: ?string`.
+
+`RemoteKeySetOptions` takes `cache_max_age: time::Duration = time::minutes(10)`, `cooldown: time::Duration = time::seconds(30)`, `timeout: ?time::Duration = time::seconds(5)`, `max_body: int = 1048576`, and `client: ?http::Client = null`.
+
+```nim
+import "std/jwt"
+import "std/time"
+
+struct Session
+    role: string
+end
+
+let token = try jwt::sign(
+    Session(role = "editor"),
+    @(secret = secret_key),
+    @(algorithm = jwt::Algorithm.HS256, subject = "user-1", expires_in = time::hours(1)),
+)
+let verified = try jwt::verify[Session](
+    token,
+    @(secret = secret_key),
+    @(algorithms = [jwt::Algorithm.HS256], subject = "user-1"),
+)
+```
+
+The module declares the error set `JwtError` (`InvalidToken`, `InvalidClaims`, `UnsupportedAlgorithm`, `InvalidSignature`, `InvalidKey`, `KeyMismatch`, `KeyNotFound`, `Expired`, `NotYetValid`, `IssuedInFuture`, `InvalidIssuer`, `InvalidSubject`, `InvalidAudience`, `InvalidType`, `MissingClaim`, `InvalidOptions`, `FetchFailed`).
 
 ## std/encoding
 

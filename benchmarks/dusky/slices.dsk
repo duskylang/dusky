@@ -3,9 +3,6 @@ import "std/buffer"
 import "std/str"
 import "std/io"
 
-# Walk a large text line by line with find + slice, and a large buffer in
-# fixed-size frames with buffer::slice. Lines and frames are long enough that
-# slicing copied every byte before views existed.
 func main() -> !void
     let mut rows: []string = []
     for 0..99999: i do

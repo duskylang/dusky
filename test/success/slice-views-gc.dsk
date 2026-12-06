@@ -9,7 +9,6 @@ struct Window
 end
 
 func window_of(i: int) -> !Window
-    # The parents only live on through the views returned here.
     let text = "window number $i ${try str::repeat("=", 64)} end"
     let mut data = try buffer::new(128)
     data[100] = try to_byte(i % 256)

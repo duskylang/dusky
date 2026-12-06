@@ -360,7 +360,7 @@ pub const VM = struct {
                     if (is_out_of_bounds) {
                         return RuntimeErrorReporter.indexOutOfBounds(index, len);
                     }
-                    stack[stack_base + inst.a] = .{ .int64 = v.bytesData(obj)[@intCast(index)] };
+                    stack[stack_base + inst.a] = .{ .int64 = v.bytesStart(obj)[@intCast(index)] };
                 },
 
                 .BYTES_SET => {
@@ -371,7 +371,7 @@ pub const VM = struct {
                     if (is_out_of_bounds) {
                         return RuntimeErrorReporter.indexOutOfBounds(index, len);
                     }
-                    v.bytesData(obj)[@intCast(index)] = @intCast(stack[stack_base + inst.c].int64);
+                    v.bytesStart(obj)[@intCast(index)] = @intCast(stack[stack_base + inst.c].int64);
                 },
 
                 .DEEP_COPY => {
@@ -840,10 +840,6 @@ pub const VM = struct {
         return result;
     }
 
-    /// Makes a zero-copy view over `len` bytes of the string or buffer in
-    /// `source`, starting at `start`. `source` is read after the collection
-    /// check, so it must be a slot the GC rewrites (a native's args entry).
-    /// A view of a view points at the root parent, keeping lookups one hop.
     pub fn allocBytesView(self: *Self, source: *const v.Value, start: usize, len: usize) !v.Value {
         const size = v.BytesView.calc_size();
         try self.maybeCollectGarbage(size);
@@ -1069,10 +1065,13 @@ pub const VM = struct {
                     const has_heap_keys = storage.key_type.isHeapType();
                     const has_heap_values = storage.value_type.isHeapType();
                     for (storage.usedEntries()) |*entry| {
-                        // Keys keep their identity (struct keys hash by identity); only
-                        // string views are detached so the copy drops their parents.
-                        if (has_heap_keys and @as(u64, @bitCast(entry.key)) != 0 and entry.key.heap_obj.kind == .bytes_view) try self.detachView(&entry.key, entry.key.heap_obj, &copies);
-                        if (has_heap_values) try self.deepCopySlot(&entry.value, &copies, &pending);
+                        const is_view_key = has_heap_keys and @as(u64, @bitCast(entry.key)) != 0 and entry.key.heap_obj.kind == .bytes_view;
+                        if (is_view_key) {
+                            try self.detachView(&entry.key, entry.key.heap_obj, &copies);
+                        }
+                        if (has_heap_values) {
+                            try self.deepCopySlot(&entry.value, &copies, &pending);
+                        }
                     }
                 },
                 .string, .buffer, .null_box, .closure, .cell, .task, .resource, .bytes_view => {},
@@ -1112,9 +1111,6 @@ pub const VM = struct {
         slot.heap_obj = copy;
     }
 
-    /// `copy()` of a slice view gives an independent string or buffer holding
-    /// only the viewed range, so the copy no longer keeps the parent alive and
-    /// (for buffers) no longer shares writes with it.
     fn detachView(self: *Self, slot: *v.Value, view_obj: *v.HeapValue, copies: *std.AutoHashMapUnmanaged(*v.HeapValue, *v.HeapValue)) !void {
         if (copies.get(view_obj)) |copy| {
             slot.heap_obj = copy;

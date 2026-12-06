@@ -4,6 +4,5 @@ import "std/io"
 func main() -> !void
     let data = try buffer::new(16)
     let view = try buffer::slice(data, 4, 8)
-    # 4 is inside the parent but past the end of the view.
     io::println("${view[4]}")
 end

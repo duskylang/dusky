@@ -15,7 +15,7 @@ pub const error_sets = .{ ConversionError, StringError };
 
 const ascii_whitespace = " \t\n\r\x0b\x0c";
 
-pub const min_string_view_len = 32;
+const min_string_view_len = 32;
 
 const ParseFailure = error{ Invalid, Overflow };
 
@@ -315,12 +315,19 @@ fn strSlice(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const start = args[1].int64;
     const end = args[2].int64;
     const is_in_range = start >= 0 and start <= end and end <= text.len;
-    if (!is_in_range) return fail(StringError.OutOfRange);
+    if (!is_in_range) {
+        return fail(StringError.OutOfRange);
+    }
     const start_index: usize = @intCast(start);
     const end_index: usize = @intCast(end);
-    if (!isCharBoundary(text, start_index) or !isCharBoundary(text, end_index)) return fail(StringError.OutOfRange);
+    const are_boundaries_valid = isCharBoundary(text, start_index) and isCharBoundary(text, end_index);
+    if (!are_boundaries_valid) {
+        return fail(StringError.OutOfRange);
+    }
     const len = end_index - start_index;
-    if (len == text.len) return ok(args[0]);
+    if (len == text.len) {
+        return ok(args[0]);
+    }
     if (len < min_string_view_len) {
         const result = try vm.allocString(len);
         @memcpy(result.mutableSlice(), bytesArg(args, 0)[start_index..end_index]);

@@ -24,7 +24,7 @@ pub const Value = extern union {
     heap_obj: *HeapValue,
 };
 
-pub const HeapValueType = enum(u8) {
+const HeapValueType = enum(u8) {
     array,
     @"struct",
     string,
@@ -577,17 +577,10 @@ pub const Bytes = extern struct {
     }
 };
 
-/// A zero-copy window over `len` bytes of another string or buffer, starting
-/// at `offset`. `parent` always holds a real `Bytes` object (never another
-/// view), so resolving a view is one hop. The GC moves objects, so the byte
-/// pointer is recomputed from `parent` on every access and never stored.
-/// Whether a view behaves as a string or a buffer follows `parent.kind`.
 pub const BytesView = extern struct {
     const Self = @This();
 
     obj: HeapValue,
-    /// Same offset as `Bytes.len`, so the VM reads a string or buffer length
-    /// (and bounds-checks an index) without checking whether it is a view.
     len: usize,
     parent: Value,
     offset: usize,
@@ -631,43 +624,32 @@ pub const BytesView = extern struct {
     }
 };
 
-/// Returns a `Bytes` object that must not be a view: in safe builds this
-/// asserts, so a call site that forgot about views fails loudly in tests.
 pub fn plainBytes(obj: *HeapValue) *Bytes {
     std.debug.assert(obj.kind == .string or obj.kind == .buffer);
     return HeapValue.getParentPtr(Bytes, obj);
 }
 
-/// The bytes of a string or buffer value, whether it is a plain `Bytes`
-/// object or a `BytesView`. Recompute after anything that can collect.
 pub inline fn bytesOf(obj: *HeapValue) []const u8 {
     return mutableBytesOf(obj);
 }
 
 pub inline fn mutableBytesOf(obj: *HeapValue) []u8 {
-    if (obj.kind == .bytes_view) return HeapValue.getParentPtr(BytesView, obj).mutableSlice();
+    if (obj.kind == .bytes_view) {
+        return HeapValue.getParentPtr(BytesView, obj).mutableSlice();
+    }
     return HeapValue.getParentPtr(Bytes, obj).mutableSlice();
 }
 
-/// Length of a string or buffer value, view or not, without branching:
-/// `BytesView.len` shares its offset with `Bytes.len`.
 pub inline fn bytesLen(obj: *HeapValue) usize {
     return HeapValue.getParentPtr(Bytes, obj).len;
 }
 
-/// Start of the bytes of a string or buffer value, view or not.
-pub inline fn bytesData(obj: *HeapValue) [*]u8 {
+pub inline fn bytesStart(obj: *HeapValue) [*]u8 {
     if (obj.kind == .bytes_view) {
         const view = HeapValue.getParentPtr(BytesView, obj);
         return view.parentBytes().getDataPtr() + view.offset;
     }
     return HeapValue.getParentPtr(Bytes, obj).getDataPtr();
-}
-
-/// Whether the object behaves as a string (`.string`) or a buffer (`.buffer`).
-pub fn bytesKind(obj: *HeapValue) HeapValueType {
-    if (obj.kind == .bytes_view) return HeapValue.getParentPtr(BytesView, obj).parentKind();
-    return obj.kind;
 }
 
 pub const NullBox = extern struct {

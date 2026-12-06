@@ -11,7 +11,6 @@ end
 func main() -> !void
     let text = "the quick brown fox jumps over the lazy dog, again and again and again"
 
-    # Long string slices are views, short ones are copies; both read the same.
     let long = try str::slice(text, 4, 60)
     assert(long == "quick brown fox jumps over the lazy dog, again and again")
     assert(str::len(long) == 56)
@@ -20,14 +19,12 @@ func main() -> !void
     assert((try str::slice(text, 0, str::len(text))) == text)
     assert((try str::slice(text, 10, 10)) == "")
 
-    # Slices of slices resolve against the original text.
     let inner = try str::slice(long, 6, 50)
     assert(inner == "brown fox jumps over the lazy dog, again and")
     let innermost = try str::slice(inner, 10, 44)
     assert(innermost == "jumps over the lazy dog, again and")
     assert((try str::slice(innermost, 0, 5)) == "jumps")
 
-    # Views work everywhere a string does.
     assert("[$innermost]" == "[jumps over the lazy dog, again and]")
     assert(str::find(innermost, "lazy") == 15)
     assert(str::starts_with(long, "quick brown"))
@@ -46,14 +43,12 @@ func main() -> !void
     end
     assert(count == 6)
 
-    # Map keys: a view and a plain string with the same bytes are the same key.
     let mut by_name: map[string, int] = {}
     by_name[innermost] = 1
     assert(by_name["jumps over the lazy dog, again and"] == 1)
     by_name["brown fox jumps over the lazy dog, again and"] = 2
     assert(by_name[inner] == 2)
 
-    # Buffer slices share bytes with their parent, both ways.
     let mut data = buffer::from_string("0123456789abcdefghij")
     let mut view = try buffer::slice(data, 4, 14)
     assert(buffer::len(view) == 10)
@@ -71,14 +66,12 @@ func main() -> !void
     let maybe_view: ?buffer = view
     assert(maybe_view?[9] == '.')
 
-    # A slice of a slice still writes into the original buffer.
     let mut nested = try buffer::slice(view, 2, 4)
     nested[0] = 'X'
     assert(data[6] == 'X' and view[2] == 'X')
     assert((try str::from_bytes(nested)) == "Xy")
     assert((try str::from_bytes(try buffer::slice(data, 0, 4))) == "0123")
 
-    # copy() gives an independent buffer holding only the range.
     let mut detached = copy(try buffer::slice(data, 0, 4))
     detached[0] = 'Z'
     assert(data[0] == '0')
@@ -86,7 +79,6 @@ func main() -> !void
     let detached_text = copy(innermost)
     assert(detached_text == innermost)
 
-    # copy() detaches views stored inside structs, arrays and maps.
     let holder = Holder(name = inner, data = view)
     let mut holder_copy = copy(holder)
     holder_copy.data[0] = '#'
@@ -100,6 +92,5 @@ func main() -> !void
     let keyed_copy = copy(keyed)
     assert(keyed_copy["jumps over the lazy dog, again and"] == 3)
 
-    # Bounds are the view's, not the parent's.
     assert(buffer::len(try buffer::slice(view, 10, 10)) == 0)
 end

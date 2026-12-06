@@ -1456,7 +1456,7 @@ fn expectStopOnSignal(mode: []const u8, signals: []const std.posix.SIG, expected
     const parent = try std.process.currentPathAlloc(testing.io, allocator);
     const dusky = try std.fs.path.resolve(allocator, &.{ parent, @import("test_paths").dusky });
     var child = try std.process.spawn(testing.io, .{
-        .argv = &.{ dusky, "test/fixtures/http/stop-on-signal.dsk", mode },
+        .argv = &.{ dusky, "run", "test/fixtures/http/stop-on-signal.dsk", "--", mode },
         .stdout = .pipe,
         .stderr = .ignore,
     });

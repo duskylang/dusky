@@ -22,7 +22,6 @@ var cli_state = struct {
     exit_code: u8 = 0,
 
     init_is_lib: bool = false,
-    init_is_app: bool = false,
     init_name: ?[]const u8 = null,
 
     run_file: ?[]const u8 = null,
@@ -80,7 +79,6 @@ pub fn main(init: std.process.Init) !u8 {
                         .description = .{ .one_line = "Create a new Dusky project (dusky.toml)" },
                         .options = try runner.allocOptions(&.{
                             .{ .long_name = "lib", .help = "Initialize a library project with [exports]", .value_ref = runner.mkRef(&cli_state.init_is_lib) },
-                            .{ .long_name = "app", .help = "Initialize an application project (default)", .value_ref = runner.mkRef(&cli_state.init_is_app) },
                             .{ .long_name = "name", .help = "Package name (defaults to directory name)", .value_ref = runner.mkRef(&cli_state.init_name) },
                         }),
                         .target = .{ .action = .{ .exec = execInit } },
@@ -263,9 +261,6 @@ fn execInit() !void {
     try tool_args.append(cli_state.allocator, "init");
     if (cli_state.init_is_lib) {
         try tool_args.append(cli_state.allocator, "--lib");
-    }
-    if (cli_state.init_is_app) {
-        try tool_args.append(cli_state.allocator, "--app");
     }
     if (cli_state.init_name) |name| {
         try tool_args.append(cli_state.allocator, "--name");

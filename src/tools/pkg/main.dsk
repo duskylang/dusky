@@ -51,8 +51,6 @@ func cmd_init(args: []string) -> bool
         let arg = args[i]
         if arg == "--lib" then
             is_lib = true
-        elif arg == "--app" then
-            is_lib = false
         elif arg == "--name" and i + 1 < array::len(args) then
             custom_name = args[i + 1]
             i = i + 1

@@ -124,7 +124,7 @@ pub const ModuleLoader = struct {
     ) CompileError!usize {
         const is_dependency = package_index != null and package_index.? > 0;
         const rel_file = try std.fmt.allocPrint(self.allocator, "{s}.dsk", .{import.path});
-        const normalized_rel = normalizeRelativeFile(rel_file);
+        const normalized_rel = try packages.normalizeRelativePath(self.allocator, rel_file);
         const rel_from_pkg = if (package_index) |idx| blk: {
             const source_root = self.packages[idx].source_root;
             if (source_root.len > 0) {
@@ -176,15 +176,14 @@ pub const ModuleLoader = struct {
         const exported_file = target.exports.get(subpath) orelse {
             return reporter.libraryExportNotFound(dep_alias, subpath, import.path_loc);
         };
-        const normalized_rel = normalizeRelativeFile(exported_file);
-        const path = try std.fmt.allocPrint(self.allocator, "pkg:{s}/{s}", .{ target.id, normalized_rel });
+        const path = try std.fmt.allocPrint(self.allocator, "pkg:{s}/{s}", .{ target.id, exported_file });
         if (self.loaded_paths.get(path)) |index| {
             return index;
         }
         if (self.isLoading(path)) {
             return reporter.importCycle(try self.describeCycle(path), import.path_loc);
         }
-        const file_path = try std.fs.path.join(self.allocator, &.{ target.root_dir, normalized_rel });
+        const file_path = try std.fs.path.join(self.allocator, &.{ target.root_dir, exported_file });
         const src = try self.readProjectFile(import.path, file_path, import.path_loc, reporter);
         return self.loadModule(path, src, file_path, null, target_index);
     }
@@ -228,14 +227,6 @@ pub const ModuleLoader = struct {
         };
     }
 };
-
-fn normalizeRelativeFile(path: []const u8) []const u8 {
-    var trimmed = path;
-    while (std.mem.startsWith(u8, trimmed, "./")) {
-        trimmed = trimmed[2..];
-    }
-    return trimmed;
-}
 
 pub const EmbeddedFile = struct {
     path: []const u8,

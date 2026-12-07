@@ -701,7 +701,7 @@ fn validatePackageOrAliasName(name: []const u8, manifest_path: []const u8, role:
     }
 }
 
-fn normalizeRelativePath(allocator: std.mem.Allocator, path: []const u8) ![]const u8 {
+pub fn normalizeRelativePath(allocator: std.mem.Allocator, path: []const u8) ![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     var it = std.mem.splitAny(u8, path, "/\\");
     while (it.next()) |segment| {

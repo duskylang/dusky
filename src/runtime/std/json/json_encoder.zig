@@ -124,7 +124,7 @@ const Encoder = struct {
                 return;
             }
             const inner = self.vm.program.serialization_plans[plan.shape.nullable];
-            const unwrapped = if (inner.kind.isHeapType()) value else v.HeapValue.getParentPtr(v.NullBox, value.heap_obj).value;
+            const unwrapped = if (inner.kind.needsNullBox()) v.HeapValue.getParentPtr(v.NullBox, value.heap_obj).value else value;
             return self.visit(mode, plan.shape.nullable, unwrapped, depth);
         }
         const is_container = switch (plan.shape) {

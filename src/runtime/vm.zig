@@ -150,7 +150,8 @@ pub const VM = struct {
         const call = frame.function.kind.dusky.instructions[frame.cur_inst - 1];
         if (wake_result.has_failed) {
             if (wake_result.error_is_relative) {
-                result.int64 += self.program.functions[call.bEx()].kind.native.error_base;
+                const error_base = self.program.functions[call.bEx()].kind.native.error_base;
+                result = v.Value.fromErrorId(error_base + result.int64);
             }
             frame.cur_inst += 1;
         }
@@ -703,7 +704,10 @@ pub const VM = struct {
                             stack[stack_base + inst.a] = result.value;
 
                             if (result.has_failed) {
-                                stack[stack_base + inst.a].int64 += n.error_base;
+                                if (n.error_base != 0) {
+                                    stack[stack_base + inst.a] = v.Value.fromErrorId(n.error_base + result.value.int64);
+                                }
+
                                 cur_instruction += 1;
                             }
                         },
@@ -803,8 +807,12 @@ pub const VM = struct {
                     stack_base = current_frame.stack_offset;
                 },
 
+                .ERROR_ID => {
+                    stack[stack_base + inst.a] = .{ .int64 = stack[stack_base + inst.b].errorId() };
+                },
+
                 .PANIC_ERR => {
-                    return RuntimeErrorReporter.unhandledError(self.program.error_names[@intCast(stack[stack_base + inst.a].int64)]);
+                    return RuntimeErrorReporter.unhandledError(self.program.error_names[@intCast(stack[stack_base + inst.a].errorId())]);
                 },
             }
         }
@@ -946,7 +954,7 @@ pub const VM = struct {
     fn readMapEntry(self: *Self, map_slot: *const v.Value, key_slot: *const v.Value) !v.Value {
         const map = mapInSlot(map_slot);
         const value = map.get(key_slot.*) orelse return v.NULL_VALUE;
-        if (map.value_type.isHeapType()) {
+        if (!map.value_type.needsNullBox()) {
             return value;
         }
         return self.allocNullBox(value, map.value_type);
@@ -1213,7 +1221,7 @@ pub const VM = struct {
         for (self.scheduler.tasks.items) |task| {
             if (!task.hasUnhandledFailure()) continue;
             self.event_loop.console.restoreTerminal();
-            failure = RuntimeErrorReporter.unhandledTaskError(self.program.error_names[@intCast(task.result.int64)]);
+            failure = RuntimeErrorReporter.unhandledTaskError(self.program.error_names[@intCast(task.result.errorId())]);
         }
         if (failure) |found| return found;
     }

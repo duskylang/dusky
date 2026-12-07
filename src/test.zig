@@ -4268,6 +4268,27 @@ test "errors: values" {
     try runCase("errors-values.dsk");
 }
 
+test "errors: bare and nullable failures use one word and allocate no heap objects" {
+    const Value = @import("runtime/value.zig").Value;
+    const VM = @import("runtime/vm.zig").VM;
+    try testing.expectEqual(@as(usize, 8), @sizeOf(Value));
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const source = try std.Io.Dir.cwd().readFileAlloc(testing.io, "test/success/errors-immediate.dsk", arena.allocator(), .unlimited);
+    var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+    const program = try dusky.compile(source);
+    var vm = VM.init(&program, .{}, testing.io);
+    defer vm.deinit();
+    vm.heap.threshold = std.math.maxInt(usize);
+    try vm.run();
+    try testing.expectEqual(@as(usize, 0), vm.heap.object_count);
+}
+
+test "json: error set constants and nullable proxies" {
+    try runCase("json-error-set-values.dsk");
+}
+
 test "gc: errors" {
     try runCase("errors-gc.dsk");
 }

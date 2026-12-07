@@ -158,6 +158,7 @@ pub const Chunk = struct {
             std.debug.print("{d:0>4}  {s: <10} ", .{ i, @tagName(ty) });
             switch (ty) {
                 .int64 => std.debug.print("{d}", .{constant.int64}),
+                .error_value => std.debug.print("{d}", .{constant.errorId()}),
                 .float64 => std.debug.print("{d}", .{constant.float64}),
                 .bool => std.debug.print("{}", .{constant.bool}),
                 .null => std.debug.print("null", .{}),
@@ -262,7 +263,7 @@ pub const Chunk = struct {
             .UNION_INIT => std.debug.print("R[{d}] D[{d}]", .{ inst.a, inst.bEx() }),
             .UNION_LOAD => std.debug.print("R[{d}] R[{d}] T[{d}]", .{ inst.a, inst.b, inst.c }),
             .UNION_STORE => std.debug.print("R[{d}] T[{d}] R[{d}]", .{ inst.a, inst.b, inst.c }),
-            .UNION_TAG, .UNION_PAYLOAD => std.debug.print("R[{d}] R[{d}]", .{ inst.a, inst.b }),
+            .UNION_TAG, .UNION_PAYLOAD, .ERROR_ID => std.debug.print("R[{d}] R[{d}]", .{ inst.a, inst.b }),
             .NULL_BOX_INIT => std.debug.print("R[{d}] B[{d}] R[{d}]", .{ inst.a, inst.b, inst.c }),
             .NULL_BOX_UNWRAP,
             .NULL_BOX_NNULL,
@@ -397,6 +398,7 @@ pub const OpCode = enum(u8) {
     RETURN,
     RETURN_ERR,
     PANIC_ERR,
+    ERROR_ID,
 
     JUMP,
     JUMP_IF_FALSE,

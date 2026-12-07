@@ -22,6 +22,16 @@ pub const Value = extern union {
     bool: bool,
     null: void,
     heap_obj: *HeapValue,
+
+    pub fn fromErrorId(id: i64) Value {
+        std.debug.assert(id > 0 and id <= std.math.maxInt(i64) >> 1);
+        return .{ .int64 = (id << 1) | 1 };
+    }
+
+    pub fn errorId(self: Value) i64 {
+        std.debug.assert(self.int64 & 1 == 1);
+        return self.int64 >> 1;
+    }
 };
 
 const HeapValueType = enum(u8) {
@@ -327,7 +337,7 @@ pub const Map = extern struct {
 
     pub fn hashKey(self: *const Self, key: Value) u32 {
         const raw: u64 = switch (self.key_type) {
-            .int64 => @bitCast(key.int64),
+            .int64, .error_value => @bitCast(key.int64),
             .bool => @intFromBool(key.bool),
             .string => std.hash.Wyhash.hash(self.seed, Bytes.of(key.heap_obj)),
             .@"struct" => HeapValue.getParentPtr(Struct, key.heap_obj).ensureIdentity(),
@@ -440,7 +450,7 @@ pub const MapStorage = extern struct {
 
     fn areKeysEqual(self: *const Self, a: Value, b: Value) bool {
         return switch (self.key_type) {
-            .int64 => a.int64 == b.int64,
+            .int64, .error_value => a.int64 == b.int64,
             .bool => a.bool == b.bool,
             .string => a.heap_obj == b.heap_obj or std.mem.eql(u8, Bytes.of(a.heap_obj), Bytes.of(b.heap_obj)),
             .@"struct" => a.heap_obj == b.heap_obj,
@@ -800,6 +810,7 @@ pub const Resource = extern struct {
 
 pub const ValueType = enum(u8) {
     int64,
+    error_value,
     float64,
     bool,
     null,
@@ -824,9 +835,13 @@ pub const ValueType = enum(u8) {
         };
     }
 
+    pub fn needsNullBox(self: ValueType) bool {
+        return self != .error_value and !self.isHeapType();
+    }
+
     pub fn isImmutable(self: ValueType) bool {
         return switch (self) {
-            .int64, .float64, .bool, .null, .string, .resource => true,
+            .int64, .error_value, .float64, .bool, .null, .string, .resource => true,
             else => false,
         };
     }

@@ -83,7 +83,7 @@ Chunk {
 }
 ```
 
-Constants are deduplicated per chunk (`const_id_by_value`). Error ids, enum values and bytes are plain `int64` constants.
+Constants are deduplicated per chunk (`const_id_by_value`). Bare errors are stored as odd integer constants computed from their program-wide IDs. Enum values and bytes are plain `int64` constants.
 
 ### Descriptors
 
@@ -110,7 +110,8 @@ How Dusky types map to values (`valueTypeFromTypeId` in `codegen.zig`):
 
 | Dusky type | Runtime value |
 |---|---|
-| `int`, `byte`, enums, error ids | `int64` |
+| `int`, `byte`, enums | `int64` |
+| error set `E`, `?E` | `(id << 1) \| 1` for a bare error, zero for null |
 | `float` | `float64` |
 | `bool` | `bool` |
 | `void`, `null` | `0` |
@@ -349,7 +350,8 @@ Mixed int/float arithmetic is lowered with `I_TO_F` on the int operand first (`g
 | `CALL_CLOSURE R[a]` | call the closure in `R[a]`; the arguments are in `R[a+1 ..]` |
 | `TAIL_CALL R[a] FN[bEx]` | reuse the current frame for a call to a Dusky function |
 | `RETURN R[a]` | return `R[a]` |
-| `RETURN_ERR R[a]` | return the error id in `R[a]` |
+| `ERROR_ID R[a] R[b]` | decode an error word to its dense variant ID for a jump table |
+| `RETURN_ERR R[a]` | forward the error word in `R[a]` |
 | `PANIC_ERR R[a]` | stop the program: unhandled error `R[a]` |
 | `JUMP I[aEx]` | jump |
 | `JUMP_IF_FALSE R[a] I[bEx]` | jump if `R[a]` is false |
@@ -384,7 +386,7 @@ Between collections the old copies stay in the heap, and an array that grows man
 - Parts of mutable types (arrays, structs, unions, buffers, nullables) get a `TO_STRING` right after they are evaluated. That way a later part that changes them can't change how an earlier part prints.
 - A build holds at most 32 parts. Longer interpolations become several builds, each starting with the previous result as its first part.
 
-**Format types.** The runtime kind of a value can't tell an enum or an error from an `int`, or `[]Color` from `[]int`, and struct objects don't record their field kinds. So codegen describes each interpolated type once in `Program.format_types` (`formatTypeId`, interned by type id when a part of that type is first compiled; only those types and the types they contain are listed). A `bc.FormatType` is one of: `value` (a plain `ValueType`: numbers, `bool`, strings, buffers, functions, tasks, resources), `enumeration` (each number with its first declared name), `error_value` (names from `Program.error_names`), `opaque_type` (display name printed as `<Name>` without reading fields, used for `std/crypto::Hasher`), `array`, `map`, `nullable` (the inner type's id), `structure` (display name, and each field's name, slot and id) and `tagged_union` (display name, and each variant's name and payload id, indexed by tag). `format.printValue` walks that table: strings print as they are at the top and quoted inside other values; a fixed stack of the structs, unions, arrays and maps being printed gives `<cycle>` for one already on it, and past the depth limit (32, or `fmt::inspect`'s `depth`) a value prints as `Name(...)`, `[...]` or `{...}`. It writes only into `VM.scratch`, so nothing is allocated on the Dusky heap during the walk.
+**Format types.** The runtime kind alone cannot name an enum variant or distinguish `[]Color` from `[]int`, and struct objects don't record their field kinds. So codegen describes each interpolated type once in `Program.format_types` (`formatTypeId`, interned by type id when a part of that type is first compiled; only those types and the types they contain are listed). A `bc.FormatType` is one of: `value` (a plain `ValueType`: numbers, `bool`, strings, buffers, functions, tasks, resources), `enumeration` (each number with its first declared name), `error_value` (names from `Program.error_names`), `opaque_type` (display name printed as `<Name>` without reading fields, used for `std/crypto::Hasher`), `array`, `map`, `nullable` (the inner type's id), `structure` (display name, and each field's name, slot and id) and `tagged_union` (display name, and each variant's name and payload id, indexed by tag). `format.printValue` walks that table: strings print as they are at the top and quoted inside other values; a fixed stack of the structs, unions, arrays and maps being printed gives `<cycle>` for one already on it, and past the depth limit (32, or `fmt::inspect`'s `depth`) a value prints as `Name(...)`, `[...]` or `{...}`. It writes only into `VM.scratch`, so nothing is allocated on the Dusky heap during the walk.
 
 ### 6.5 `when`
 
@@ -467,7 +469,10 @@ const result = try native(vm, args);
 if (result.is_parked) return;               // the task waits (section 11.3)
 stack[stack_base + a] = result.value;
 if (result.has_failed) {
-    stack[stack_base + a].int64 += error_base;
+    if (error_base != 0) {
+        stack[stack_base + a] = Value.fromErrorId(error_base + result.value.int64);
+    }
+
     cur_instruction += 1;
 }
 ```
@@ -492,7 +497,7 @@ The frame stays the same, so deep recursion in tail position doesn't use stack. 
 
 ### 7.5 Error unions
 
-A value of type `E!T` takes one register. It holds either the success value or the error id (an `int64`). **Which of the two it holds is decided by control flow, not stored anywhere**. Each failing call is followed by a `JUMP` to the success path:
+A value of type `E!T` takes one register. It holds either the success value or the encoded error word. **Which of the two it holds is decided by control flow, not stored anywhere**. Each failing call is followed by a `JUMP` to the success path:
 
 ```
 CALL       R[2] FN[42]   ; let a = try parse(n)
@@ -503,7 +508,7 @@ LOAD       R[1] R[2]     ; success path
 
 - `RETURN R[a]` resumes the caller at `cur_inst`, which is the `JUMP`, so the success path runs.
 - `RETURN_ERR R[a]` resumes the caller at `cur_inst + 1`, skipping the `JUMP` and landing on the handler.
-- A native returns `fail(Set.Variant)` (`has_failed = true`), and the VM skips the `JUMP` the same way. The native only knows the variant's position in its error set (a Zig enum mirroring the `.dsk` set); the compiler stores the set's first error id on the native (`error_base`) and the VM adds it. A native whose error comes from elsewhere (`await` passing on a task's error) has base 0 and returns the full id.
+- A native returns `fail(Set.Variant)` (`has_failed = true`), and the VM skips the `JUMP` the same way. The native only knows the variant's position in its error set (a Zig enum mirroring the `.dsk` set); the VM adds the set's first ID (`error_base`) and encodes the result as an error word. A native forwarding an existing error (`await`) has base 0 and returns the word directly.
 - The handler depends on the form (`genFailingCall`):
   - `try` inside a function: `RETURN_ERR`.
   - `try` at the top level: `PANIC_ERR`, which ends the program with "unhandled error".
@@ -689,7 +694,7 @@ WakeResult {                    // src/runtime/tasks/scheduler.zig
 
 - **Why the value waits** instead of going straight into the register: other tasks run in between, and any of them can start a collection. The `CALL`'s target register isn't in its heap map (section 9.2), so a pointer written there early wouldn't be kept alive. A heap `value` (an `await` result) is a GC root while it waits.
 - **Payloads.** A result produced off the VM's thread (an fs job, KDF/password job or local timezone job) can't be a GC value yet, since only the VM thread allocates in the heap. It comes as a payload in C memory, and `finishParkedCall` builds the Dusky value from it (`buildWakeValue`: a string or buffer for `bytes` / `secret_bytes` depending on `kind`, an `[]int` for `ints`, a `[]string` for `names`, or installs the snapshot into `VM.timezones` for `local_timezone`), then frees the C memory (zeroing `secret_bytes` with `secureZero` before freeing). Like `str::split`, it sizes everything first and calls `maybeCollectGarbage` once, so no collection runs between its allocations, and it writes the register only after allocating. A collection there is safe for the same reason as during a native call: the parked frame's `cur_inst` points after its `CALL`. An unconsumed payload is freed with its `TaskState`.
-- **Error ids.** A native that fails right away returns a variant of its own error set, and the `CALL` handler adds the extern's `error_base`. A parked native's error arrives later through `wake`, so `error_is_relative` says which kind it is: fs jobs send their `FsError` variant (relative), and `finishParkedCall` adds the `error_base` of the native the `CALL` points to; `await` sends the awaited task's error id, which is already absolute.
+- **Error ids.** A native that fails right away returns a variant of its own error set, and the `CALL` handler adds the extern's `error_base`. A parked native's error arrives later through `wake`, so `error_is_relative` says which kind it is: fs jobs send their `FsError` variant (relative), and `finishParkedCall` adds the native's `error_base` and encodes the result. An `await` wake already carries the awaited task's encoded error word.
 
 | Native | What it does |
 |---|---|

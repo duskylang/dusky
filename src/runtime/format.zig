@@ -49,7 +49,7 @@ const Printer = struct {
             .value => |kind| return self.printPlain(value, kind, is_nested),
             .void_value => return self.writer.writeAll("void"),
             .enumeration => |names| return self.printEnum(value.int64, names),
-            .error_value => return self.printError(value.int64),
+            .error_value => return self.printError(value.errorId()),
             .opaque_type => |name| return self.printOpaque(value, name),
             .nullable => |inner| return self.printNullable(value, inner, is_nested),
             .array, .map, .structure, .tagged_union => {},
@@ -65,6 +65,7 @@ const Printer = struct {
         const w = self.writer;
         switch (kind) {
             .int64 => try w.print("{d}", .{value.int64}),
+            .error_value => try self.printError(value.errorId()),
             .float64 => try w.print("{d}", .{value.float64}),
             .bool => try w.print("{}", .{value.bool}),
             .null => try w.writeAll("null"),
@@ -267,6 +268,10 @@ const Printer = struct {
             try self.writer.writeAll("null");
             return;
         }
+        if (self.program.format_types[inner] == .error_value) {
+            return self.printError(value.errorId());
+        }
+
         if (value.heap_obj.kind == .null_box) {
             const box = v.HeapValue.getParentPtr(v.NullBox, value.heap_obj);
             try self.print(box.value, inner, is_nested);

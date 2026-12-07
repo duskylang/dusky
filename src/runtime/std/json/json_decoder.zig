@@ -209,7 +209,7 @@ const Decoder = struct {
             const child_base = self.vm.heap.temporary_roots.items.len;
             const child = try self.decodeValue(plan.shape.nullable, depth);
             const inner = self.vm.program.serialization_plans[plan.shape.nullable];
-            if (inner.kind.isHeapType()) {
+            if (!inner.kind.needsNullBox()) {
                 return child;
             }
             const raw_child = self.vm.heap.protectedValue(child);

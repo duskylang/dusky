@@ -9752,7 +9752,8 @@ pub const SemaAnalyzer = struct {
         const base_id = self.type_table.typeIdByNullableTypeId.get(target_type).?;
         const base = self.type_table.getTypePtrById(base_id);
         return switch (base.kind) {
-            .int, .byte, .float, .boolean, .@"enum", .void => true,
+            .int, .byte, .float, .boolean, .void => true,
+            .@"enum" => |enumeration| enumeration.error_set == null,
             else => false,
         };
     }

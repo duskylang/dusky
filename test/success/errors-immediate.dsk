@@ -1,0 +1,45 @@
+error ParseError
+    Empty
+    BadDigit
+end
+
+error ReadError
+    Closed
+end
+
+error InputError = ParseError | ReadError
+
+let mut last_failure: ?InputError = null
+
+func read() -> ParseError!int
+    return ParseError.BadDigit
+end
+
+func forward(reader: func() -> ParseError!int) -> InputError!int
+    return try reader()
+end
+
+func remember(failure: ?InputError) -> void
+    last_failure = failure
+end
+
+func main() -> void
+    assert(last_failure == null)
+    remember(ParseError.Empty)
+    assert(last_failure == ParseError.Empty)
+
+    forward(read) catch failure then
+        remember(failure)
+    end
+
+    assert(last_failure == ParseError.BadDigit)
+
+    if last_failure: failure then
+        assert(failure != ReadError.Closed)
+    else
+        assert(false)
+    end
+
+    remember(null)
+    assert(last_failure == null)
+end

@@ -39,6 +39,11 @@ struct WorkItem
     alias: string
 end
 
+pub struct FetchedMeta
+    name: string
+    hash: string
+end
+
 pub func cache_dir() -> string
     if os::env("DUSKY_CACHE_DIR") catch null: override_dir then
         if str::len(override_dir) > 0 then
@@ -80,13 +85,16 @@ pub func cache_dir() -> string
     return ".dusky-cache"
 end
 
-pub func resolve_and_fetch(project_dir: string, doc: manifest::ManifestDoc, existing_lock: ?manifest::LockfileDoc) -> ResolveError!manifest::LockfileDoc
+pub func resolve_and_fetch(project_dir: string, doc: manifest::ManifestDoc, existing_lock: ?manifest::LockfileDoc, prefetched: ?manifest::LockedPackage = null) -> ResolveError!manifest::LockfileDoc
     let cache = cache_dir()
     let mut locked_by_id: map[string, manifest::LockedPackage] = {}
     if existing_lock: lock_doc then
         for lock_doc.package: pkg do
             locked_by_id[pkg.id] = copy(pkg)
         end
+    end
+    if prefetched: seeded then
+        locked_by_id[seeded.id] = copy(seeded)
     end
 
     let mut selected: map[string, SelectedPkg] = {}
@@ -171,10 +179,25 @@ pub func resolve_and_fetch(project_dir: string, doc: manifest::ManifestDoc, exis
     return lock_doc
 end
 
-pub func fetch_tarball_hash(url: string) -> ResolveError!string
+pub func fetch_url_meta(url: string, expected_hash: ?string) -> ResolveError!FetchedMeta
     let cache = cache_dir()
-    let pkg_dir = try ensure_url_cached(cache, url, null)
-    return dirhash::hash_dir(pkg_dir) catch return ResolveError.IoFailed
+    let pkg_dir = try ensure_url_cached(cache, url, expected_hash)
+    return try read_fetched_meta(pkg_dir, url)
+end
+
+pub func fetch_git_meta(url: string, rev: string) -> ResolveError!FetchedMeta
+    let cache = cache_dir()
+    let pkg_dir = try ensure_git_cached(cache, url, rev, null)
+    return try read_fetched_meta(pkg_dir, url)
+end
+
+func read_fetched_meta(pkg_dir: string, label: string) -> ResolveError!FetchedMeta
+    let hash = dirhash::hash_dir(pkg_dir) catch return ResolveError.IoFailed
+    let pkg_manifest = manifest::read_manifest(pkg_dir) catch _ then
+        io::eprintln("error: package at '${label}' is missing a valid dusky.toml")
+        return ResolveError.ManifestFailed
+    end
+    return FetchedMeta(name = pkg_manifest.package.name, hash = hash)
 end
 
 func enqueue_local_deps(base_dir: string, deps: map[string, manifest::DepSpec], mut queue: []WorkItem, mut visited_paths: map[string, bool]) -> ResolveError!void

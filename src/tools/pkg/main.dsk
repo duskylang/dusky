@@ -161,6 +161,7 @@ func cmd_add(args: []string) -> bool
     let mut alias = alias_override orelse ""
     let mut dep = manifest::DepSpec()
     let mut summary = ""
+    let mut prefetched: ?manifest::LockedPackage = null
 
     if is_local_path_source(source, project_dir) then
         let resolved_dir = path::resolve(project_dir, source) catch _ then
@@ -177,43 +178,53 @@ func cmd_add(args: []string) -> bool
         dep = manifest::DepSpec(path = source)
         summary = "path ${source}"
     elif is_tarball_url(source) then
-        let hash_val = if hash_override: expected then
-            expected
-        else
-            resolver::fetch_tarball_hash(source) catch return false
-        end
+        let meta = resolver::fetch_url_meta(source, hash_override) catch return false
         if str::len(alias) == 0 then
-            alias = git::default_alias(source)
+            alias = meta.name
         end
-        dep = manifest::DepSpec(url = source, hash = hash_val)
-        summary = "url ${source} (${hash_val})"
+        dep = manifest::DepSpec(url = source, hash = meta.hash)
+        summary = "url ${source} (${meta.hash})"
     else
         let split = split_source_and_version(source)
         let url = git::normalize_url(split.url)
-        if str::len(alias) == 0 then
-            alias = git::default_alias(url)
-        end
+        let mut resolved_rev = ""
+        let mut resolved_ver: ?string = null
+        let mut pkg_id = ""
         if rev_override: rev then
             dep = manifest::DepSpec(git = url, rev = rev)
             summary = "${url} @ ${rev}"
+            resolved_rev = rev
+            pkg_id = "${url}@${rev}"
         else
-            if split.version: ver_str then
-                let tag = git::find_version_tag(url, ver_str) catch _ then
+            let tag = if split.version: ver_str then
+                git::find_version_tag(url, ver_str) catch _ then
                     io::eprintln("error: version '${ver_str}' not found in ${url}")
                     return false
                 end
-                let formatted = semver::format(tag.version)
-                dep = manifest::DepSpec(git = url, version = formatted)
-                summary = "${url} v${formatted}"
             else
-                let tag = git::find_latest_stable(url) catch _ then
+                git::find_latest_stable(url) catch _ then
                     io::eprintln("error: no semver tags found in ${url} (use --rev <sha> to pin a commit)")
                     return false
                 end
-                let formatted = semver::format(tag.version)
-                dep = manifest::DepSpec(git = url, version = formatted)
-                summary = "${url} v${formatted}"
             end
+            let formatted = semver::format(tag.version)
+            dep = manifest::DepSpec(git = url, version = formatted)
+            summary = "${url} v${formatted}"
+            resolved_rev = tag.rev
+            resolved_ver = formatted
+            pkg_id = "${url}#${semver::track(tag.version)}"
+        end
+        if str::len(alias) == 0 then
+            let meta = resolver::fetch_git_meta(url, resolved_rev) catch return false
+            alias = meta.name
+            prefetched = manifest::LockedPackage(
+                id = pkg_id,
+                source = "git",
+                url = url,
+                version = resolved_ver,
+                rev = resolved_rev,
+                hash = meta.hash,
+            )
         end
     end
 
@@ -227,7 +238,7 @@ func cmd_add(args: []string) -> bool
     end
 
     doc.dependencies[alias] = dep
-    resolver::resolve_and_fetch(project_dir, doc, existing_lock) catch return false
+    resolver::resolve_and_fetch(project_dir, doc, existing_lock, prefetched) catch return false
     manifest::write_manifest(project_dir, doc) catch _ then
         io::eprintln("error: failed to write dusky.toml")
         return false

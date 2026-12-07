@@ -135,36 +135,6 @@ pub func fetch_into_dir(url: string, rev: string, dest_dir: string) -> GitError!
     end
 end
 
-pub func default_alias(source: string) -> string
-    let mut s = str::trim(source)
-    if str::find(s, "@"): at_idx then
-        if !str::starts_with(s, "git@") and !str::starts_with(s, "ssh://") then
-            s = str::slice(s, 0, at_idx) catch s
-        end
-    end
-    for str::ends_with(s, "/") and str::len(s) > 1 do
-        s = str::slice(s, 0, str::len(s) - 1) catch break
-    end
-    let mut name = s
-    if str::find_reverse(s, "/"): slash_idx then
-        name = str::slice(s, slash_idx + 1, str::len(s)) catch s
-    else
-        if str::find_reverse(s, ":"): colon_idx then
-            name = str::slice(s, colon_idx + 1, str::len(s)) catch s
-        end
-    end
-    if str::ends_with(name, ".git") and str::len(name) > 4 then
-        name = str::slice(name, 0, str::len(name) - 4) catch name
-    elif str::ends_with(name, ".tar.gz") and str::len(name) > 7 then
-        name = str::slice(name, 0, str::len(name) - 7) catch name
-    elif str::ends_with(name, ".tgz") and str::len(name) > 4 then
-        name = str::slice(name, 0, str::len(name) - 4) catch name
-    elif str::ends_with(name, ".tar") and str::len(name) > 4 then
-        name = str::slice(name, 0, str::len(name) - 4) catch name
-    end
-    return name
-end
-
 func run_git(args: []string, cwd: string) -> GitError!void
     let res = process::run(args, cwd = cwd) catch return GitError.CommandFailed
     if !res.is_success() then

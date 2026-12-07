@@ -6875,4 +6875,55 @@ test "packages: reject git option injection in dusky.toml and dusky.lock" {
         \\end
     );
     try testing.expectError(error.InvalidLockfile, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, "bad_lock_hash", "main.dsk" })));
+
+    try writeTmpFile(tmp.dir, "bad_lock_field/dusky.toml",
+        \\[package]
+        \\name = "app"
+        \\version = "0.1.0"
+    );
+    try writeTmpFile(tmp.dir, "bad_lock_field/dusky.lock",
+        \\lock_version = 1
+        \\
+        \\[[package]]
+        \\id = "missing-source"
+    );
+    try writeTmpFile(tmp.dir, "bad_lock_field/main.dsk",
+        \\func main() -> void
+        \\end
+    );
+    try testing.expectError(error.InvalidLockfile, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, "bad_lock_field", "main.dsk" })));
+}
+
+test "packages: entry file outside [package].root does not collide with @/<stem>" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const cwd = try std.process.currentPathAlloc(testing.io, alloc);
+    const base = try std.fs.path.resolve(alloc, &.{ cwd, ".zig-cache", "tmp", &tmp.sub_path });
+
+    try writeTmpFile(tmp.dir, "app/dusky.toml",
+        \\[package]
+        \\name = "app"
+        \\version = "0.1.0"
+        \\root = "src"
+    );
+    try writeTmpFile(tmp.dir, "app/src/tool.dsk",
+        \\pub func value() -> int
+        \\    return 99
+        \\end
+    );
+    try writeTmpFile(tmp.dir, "app/scripts/tool.dsk",
+        \\import "@/tool"
+        \\func main() -> void
+        \\    assert(tool::value() == 99)
+        \\end
+    );
+
+    const script_file = try std.fs.path.join(alloc, &.{ base, "app", "scripts", "tool.dsk" });
+    var dusky = Dusky{ .allocator = alloc, .io = testing.io };
+    try dusky.runFile(script_file);
+    try testing.expectEqual(@as(u8, 0), dusky.exit_code);
 }

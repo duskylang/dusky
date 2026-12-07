@@ -25,7 +25,7 @@ After cloning the project you can also run a file directly:
 
 `dusky run --watch [file.dsk] [-- args...]` (or `-w`) runs the program, then runs it again each time a `.dsk` file under the project root (or the entry file's folder) is added, removed or saved. When `file.dsk` is omitted, it uses `entry` from `dusky.toml`. Arguments after `--` go to the program on every run.
 
-- Folders whose names start with `.` (`.git`, `.zig-cache`) and `zig-out` are not watched, and neither are files outside the entry file's folder.
+- Folders whose names start with `.` (`.git`, `.zig-cache`) and `zig-out` are not watched, and neither are files outside the project root (or the entry file's folder when there is no `dusky.toml`).
 - Changes are picked up through the system's file change notifications. When those can't be used (for example, when the system's limit on watched folders is reached), the watcher says so and checks the folder every 200 ms instead.
 - A program that is still running when a file changes, such as a server, is stopped first: `SIGTERM`, then `SIGKILL` if it hasn't exited after a second. On Windows the program is stopped right away, without the grace period.
 - A compile error or a failed run doesn't stop the watcher: it reports the exit code and waits for the next change.

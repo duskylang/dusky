@@ -31,7 +31,10 @@ pub const ModuleLoader = struct {
     }
 
     pub fn load(self: *Self, entry_path: []const u8, entry_src: []const u8) CompileError![]const Module {
-        const path = try std.fmt.allocPrint(self.allocator, "@/{s}", .{entry_path});
+        const path = if (std.mem.startsWith(u8, entry_path, "entry:"))
+            entry_path
+        else
+            try std.fmt.allocPrint(self.allocator, "@/{s}", .{entry_path});
         const root_pkg: ?usize = if (self.packages.len > 0) 0 else null;
         _ = try self.loadModule(path, entry_src, null, null, root_pkg);
         return self.modules.items;

@@ -978,6 +978,83 @@ test "pkg CLI: git option injection is rejected without running commands" {
     try testing.expect(!marker_exists);
 }
 
+test "pkg CLI: dusky run -- forwards flags to entry and resolves path dep remote deps" {
+    if (!is_posix) {
+        return error.SkipZigTest;
+    }
+    var cli: Cli = undefined;
+    try cli.init();
+    defer cli.deinit();
+    const alloc = cli.arena.allocator();
+    const cache_dir = try cli.pathOf("cache");
+    const env = try cli.environment(&.{
+        .{ "DUSKY_CACHE_DIR", cache_dir },
+        .{ "PATH", "/usr/local/bin:/usr/bin:/bin" },
+        .{ "GIT_AUTHOR_NAME", "Dusky Test" },
+        .{ "GIT_AUTHOR_EMAIL", "test@dusky.local" },
+        .{ "GIT_COMMITTER_NAME", "Dusky Test" },
+        .{ "GIT_COMMITTER_EMAIL", "test@dusky.local" },
+    });
+
+    try cli.temporary.dir.createDirPath(testing.io, "repos/remote_leaf");
+    const leaf_dir = try cli.pathOf("repos/remote_leaf");
+    try expectExit(try runInDir(alloc, leaf_dir, &.{ "git", "init", "-q" }, env), 0);
+    try makeDirAndWrite(cli.temporary.dir, "repos/remote_leaf/dusky.toml",
+        \\[package]
+        \\name = "leaf"
+        \\version = "1.0.0"
+        \\
+        \\[exports]
+        \\"." = "src/lib.dsk"
+    );
+    try makeDirAndWrite(cli.temporary.dir, "repos/remote_leaf/src/lib.dsk",
+        \\pub func tag() -> string
+        \\    return "leaf-v1"
+        \\end
+    );
+    try gitCommitTag(alloc, leaf_dir, "v1.0.0", env);
+    const leaf_url = try std.fmt.allocPrint(alloc, "file://{s}", .{leaf_dir});
+
+    try cli.temporary.dir.createDirPath(testing.io, "local_mid");
+    const mid_toml = try std.fmt.allocPrint(alloc,
+        \\[package]
+        \\name = "mid"
+        \\version = "0.1.0"
+        \\
+        \\[exports]
+        \\"." = "src/lib.dsk"
+        \\
+        \\[dependencies]
+        \\leaf = {{ git = "{s}", version = "1.0.0" }}
+    , .{leaf_url});
+    try makeDirAndWrite(cli.temporary.dir, "local_mid/dusky.toml", mid_toml);
+    try makeDirAndWrite(cli.temporary.dir, "local_mid/src/lib.dsk",
+        \\import "leaf"
+        \\pub func label() -> string
+        \\    return leaf::tag()
+        \\end
+    );
+
+    try cli.temporary.dir.createDirPath(testing.io, "app");
+    const app_dir = try cli.pathOf("app");
+    try expectExit(try runInDir(alloc, app_dir, &.{ cli.dusky, "init" }, env), 0);
+    try expectExit(try runInDir(alloc, app_dir, &.{ cli.dusky, "add", "../local_mid" }, env), 0);
+    try makeDirAndWrite(cli.temporary.dir, "app/src/main.dsk",
+        \\import "std/io"
+        \\import "std/os"
+        \\import "std/str"
+        \\import "mid"
+        \\func main() -> !void
+        \\    let args = try os::args()
+        \\    io::println("${mid::label()}|${str::join(args, ",")}")
+        \\end
+    );
+
+    const run_res = try runInDir(alloc, app_dir, &.{ cli.dusky, "run", "--", "--port", "8080" }, env);
+    try expectExit(run_res, 0);
+    try testing.expectEqualStrings("leaf-v1|--port,8080\n", run_res.stdout);
+}
+
 const Watcher = struct {
     cli: *Cli,
     child: std.process.Child,

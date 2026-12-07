@@ -69,6 +69,11 @@ pub const Dusky = struct {
                     proj = try project.Project.load(scratch, self.io, root_dir, self.environment);
                 }
             }
+            if (proj.needs_fetch) {
+                CliErrorReporter.has_reported_error = true;
+                std.debug.print("error: some dependencies could not be resolved; run 'dusky fetch'\n", .{});
+                return project.ProjectError.MissingDependencyPackage;
+            }
             const source_root_dir = if (proj.packages[0].source_root.len > 0)
                 try std.fs.path.join(scratch, &.{ proj.root_dir, proj.packages[0].source_root })
             else
@@ -130,17 +135,19 @@ pub fn prepareProcess(io: std.Io) void {
 
 fn entryModulePath(allocator: std.mem.Allocator, io: std.Io, root_dir: []const u8, file_path: []const u8) ![]const u8 {
     const abs_root = std.Io.Dir.cwd().realPathFileAlloc(io, root_dir, allocator) catch root_dir;
-    const abs_file = std.Io.Dir.cwd().realPathFileAlloc(io, file_path, allocator) catch return std.fs.path.stem(file_path);
+    const abs_file = std.Io.Dir.cwd().realPathFileAlloc(io, file_path, allocator) catch {
+        return try std.fmt.allocPrint(allocator, "entry:{s}", .{std.fs.path.stem(file_path)});
+    };
     if (!std.mem.startsWith(u8, abs_file, abs_root)) {
-        return std.fs.path.stem(file_path);
+        return try std.fmt.allocPrint(allocator, "entry:{s}", .{std.fs.path.stem(file_path)});
     }
     var rel = abs_file[abs_root.len..];
     if (rel.len == 0) {
-        return std.fs.path.stem(file_path);
+        return try std.fmt.allocPrint(allocator, "entry:{s}", .{std.fs.path.stem(file_path)});
     }
     const is_sep = rel[0] == '/' or rel[0] == '\\';
     if (!is_sep) {
-        return std.fs.path.stem(file_path);
+        return try std.fmt.allocPrint(allocator, "entry:{s}", .{std.fs.path.stem(file_path)});
     }
     rel = rel[1..];
     const without_ext = if (std.mem.endsWith(u8, rel, ".dsk")) rel[0 .. rel.len - 4] else rel;

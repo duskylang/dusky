@@ -103,6 +103,7 @@ pub func resolve_and_fetch(project_dir: string, doc: manifest::ManifestDoc, exis
     let mut visited_paths: map[string, bool] = {}
 
     try enqueue_local_deps(project_dir, doc.dependencies, queue, visited_paths)
+    let local_remote_count = array::len(queue)
 
     let mut cursor = 0
     for cursor < array::len(queue) do
@@ -120,11 +121,15 @@ pub func resolve_and_fetch(project_dir: string, doc: manifest::ManifestDoc, exis
 
     let mut reachable: map[string, bool] = {}
     let mut reach_queue: []string = []
-    for root_map: target_id, _ do
-        if !map::has(reachable, target_id) then
-            reachable[target_id] = true
-            array::append(reach_queue, target_id)
+    let mut local_idx = 0
+    for local_idx < local_remote_count do
+        if dep_id_for_spec(queue[local_idx].dep): target_id then
+            if !map::has(reachable, target_id) then
+                reachable[target_id] = true
+                array::append(reach_queue, target_id)
+            end
         end
+        local_idx = local_idx + 1
     end
     let mut r_idx = 0
     for r_idx < array::len(reach_queue) do
@@ -286,9 +291,11 @@ func process_dep(dep: manifest::DepSpec, alias: string, is_from_network: bool, c
                 dep_specs = copy(pkg_manifest.dependencies),
             )
             for pkg_manifest.dependencies: child_dep, child_alias do
-                if child_dep.path == null then
-                    array::append(queue, WorkItem(dep = copy(child_dep), alias = child_alias, is_from_network = child_is_from_network))
+                if child_dep.path != null then
+                    io::eprintln("error: remote dependency '${alias}' cannot declare local path dependency '${child_alias}'")
+                    return ResolveError.InvalidDependency
                 end
+                array::append(queue, WorkItem(dep = copy(child_dep), alias = child_alias, is_from_network = child_is_from_network))
             end
             return
         end
@@ -323,9 +330,11 @@ func process_dep(dep: manifest::DepSpec, alias: string, is_from_network: bool, c
                 dep_specs = copy(pkg_manifest.dependencies),
             )
             for pkg_manifest.dependencies: child_dep, child_alias do
-                if child_dep.path == null then
-                    array::append(queue, WorkItem(dep = copy(child_dep), alias = child_alias, is_from_network = child_is_from_network))
+                if child_dep.path != null then
+                    io::eprintln("error: remote dependency '${alias}' cannot declare local path dependency '${child_alias}'")
+                    return ResolveError.InvalidDependency
                 end
+                array::append(queue, WorkItem(dep = copy(child_dep), alias = child_alias, is_from_network = child_is_from_network))
             end
             return
         end
@@ -367,9 +376,11 @@ func process_dep(dep: manifest::DepSpec, alias: string, is_from_network: bool, c
             dep_specs = copy(pkg_manifest.dependencies),
         )
         for pkg_manifest.dependencies: child_dep, child_alias do
-            if child_dep.path == null then
-                array::append(queue, WorkItem(dep = copy(child_dep), alias = child_alias, is_from_network = true))
+            if child_dep.path != null then
+                io::eprintln("error: remote dependency '${alias}' cannot declare local path dependency '${child_alias}'")
+                return ResolveError.InvalidDependency
             end
+            array::append(queue, WorkItem(dep = copy(child_dep), alias = child_alias, is_from_network = true))
         end
         return
     end
@@ -487,11 +498,15 @@ end
 func make_staging_dir(cache: string) -> ResolveError!string
     let tmp_root = path::join([cache, "tmp"])
     fs::make_dir(tmp_root, recursive = true) catch return ResolveError.IoFailed
-    let nonce = random::integer(100000, 999999999) catch 123456
-    let staging = path::join([tmp_root, "stage-${nonce}"])
-    if fs::exists(staging) then
-        fs::delete(staging, recursive = true) catch return ResolveError.IoFailed
+    let mut attempt = 0
+    for attempt < 64 do
+        let nonce = random::integer(100000, 999999999) catch (123456 + attempt)
+        let staging = path::join([tmp_root, "stage-${nonce}"])
+        if !fs::exists(staging) then
+            fs::make_dir(staging, recursive = true) catch return ResolveError.IoFailed
+            return staging
+        end
+        attempt = attempt + 1
     end
-    fs::make_dir(staging, recursive = true) catch return ResolveError.IoFailed
-    return staging
+    return ResolveError.IoFailed
 end

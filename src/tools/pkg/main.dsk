@@ -265,11 +265,11 @@ func cmd_remove(args: []string) -> bool
 
     let existing_lock = manifest::read_lockfile(project_dir) catch null
     map::remove(doc.dependencies, name)
+    resolver::resolve_and_fetch(project_dir, doc, existing_lock) catch return false
     manifest::write_manifest(project_dir, doc) catch _ then
         io::eprintln("error: failed to write dusky.toml")
         return false
     end
-    resolver::resolve_and_fetch(project_dir, doc, existing_lock) catch return false
     io::println("Removed ${name}")
     return true
 end

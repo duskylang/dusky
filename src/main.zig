@@ -19,6 +19,7 @@ var cli_state = struct {
     io: std.Io = undefined,
     environment: ?*const std.process.Environ.Map = null,
     argv0: [:0]const u8 = "",
+    raw_args: []const [:0]const u8 = &.{},
     exit_code: u8 = 0,
 
     init_is_lib: bool = false,
@@ -60,6 +61,7 @@ pub fn main(init: std.process.Init) !u8 {
     cli_state.io = init.io;
     cli_state.environment = init.environ_map;
     cli_state.argv0 = args[0];
+    cli_state.raw_args = args;
     cli_state.exit_code = 0;
 
     var runner = cli.AppRunner.init(&init);
@@ -270,12 +272,41 @@ fn execInit() !void {
 }
 
 fn execRun() !void {
-    const target_file = cli_state.run_file orelse try resolveProjectEntry(cli_state.allocator, cli_state.io);
+    var run_file = cli_state.run_file;
+    var run_args = cli_state.run_args;
+    if (run_file != null and isDashDashBeforeRunFile(cli_state.raw_args)) {
+        var combined: std.ArrayList([]const u8) = .empty;
+        try combined.append(cli_state.allocator, run_file.?);
+        try combined.appendSlice(cli_state.allocator, run_args);
+        run_args = try combined.toOwnedSlice(cli_state.allocator);
+        run_file = null;
+    }
+    const target_file = run_file orelse try resolveProjectEntry(cli_state.allocator, cli_state.io);
     if (cli_state.run_is_watch) {
-        cli_state.exit_code = runWatchFile(cli_state.allocator, cli_state.io, cli_state.argv0, target_file, cli_state.run_args);
+        cli_state.exit_code = runWatchFile(cli_state.allocator, cli_state.io, cli_state.argv0, target_file, run_args);
         return;
     }
-    cli_state.exit_code = runScriptFile(cli_state.allocator, cli_state.stdio, cli_state.io, cli_state.environment, target_file, cli_state.run_args);
+    cli_state.exit_code = runScriptFile(cli_state.allocator, cli_state.stdio, cli_state.io, cli_state.environment, target_file, run_args);
+}
+
+fn isDashDashBeforeRunFile(args: []const [:0]const u8) bool {
+    var has_seen_run = false;
+    for (args[1..]) |arg| {
+        if (!has_seen_run) {
+            if (std.mem.eql(u8, arg, "run")) {
+                has_seen_run = true;
+            }
+            continue;
+        }
+        if (std.mem.eql(u8, arg, "--")) {
+            return true;
+        }
+        if (arg.len > 0 and arg[0] == '-') {
+            continue;
+        }
+        return false;
+    }
+    return false;
 }
 
 fn execAdd() !void {

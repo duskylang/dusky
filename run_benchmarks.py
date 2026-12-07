@@ -59,7 +59,7 @@ LANGUAGES = [
     {"key": "zig", "label": "Zig (native)", "tool": "zig", "ext": "zig",
      "cmd": ["{file}"]},
     {"key": "dusky", "label": "Dusky", "tool": str(DUSKY_BENCH_BIN), "ext": "dsk",
-     "cmd": [str(DUSKY_BENCH_BIN), "{file}"]},
+     "cmd": [str(DUSKY_BENCH_BIN), "run", "{file}"]},
     {"key": "java", "label": "Java", "tool": "java", "ext": "java",
      "cmd": ["java", "{file}"]},
     {"key": "node", "label": "Node.js", "tool": "node", "ext": "js",

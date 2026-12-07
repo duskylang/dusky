@@ -1,6 +1,6 @@
 # Learn dusky in Y minutes
 # A quick tour of the current language. See doc/language-ref.md for details.
-# Run a dusky program with: dusky path/to/file.dsk
+# Run a dusky program with: dusky run path/to/file.dsk
 
 # A hash starts a comment that continues to the end of the line.
 #= Multiline comments use these delimiters.

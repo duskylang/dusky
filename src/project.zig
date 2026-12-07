@@ -33,7 +33,7 @@ pub const Project = struct {
         var current: []const u8 = abs_start;
         while (true) {
             const candidate = try std.fs.path.join(allocator, &.{ current, manifest_filename });
-            if (fileExists(io, candidate)) {
+            if (hasFile(io, candidate)) {
                 return current;
             }
             const parent = std.fs.path.dirname(current) orelse return null;
@@ -230,7 +230,7 @@ const GraphBuilder = struct {
                     try deps.put(self.allocator, alias, dep_index);
                 },
                 .git, .url => {
-                    const locked_id = self.resolveRootOrLocalRemoteDep(index == 0, alias);
+                    const locked_id = try self.resolveLockedDepId(entry.value_ptr.*);
                     if (locked_id == null) {
                         self.needs_fetch = true;
                         continue;
@@ -246,12 +246,40 @@ const GraphBuilder = struct {
         return index;
     }
 
-    fn resolveRootOrLocalRemoteDep(self: *Self, is_root: bool, alias: []const u8) ?[]const u8 {
+    fn resolveLockedDepId(self: *Self, spec: DependencySpec) !?[]const u8 {
         const lock = self.lockfile orelse return null;
-        if (is_root) {
-            return lock.root.get(alias);
+        const expected_id = try self.depIdForSpec(spec) orelse return null;
+        const locked = lock.packages.get(expected_id) orelse return null;
+        if (!doesLockedPackageMatchSpec(locked, spec, self.allocator)) {
+            return null;
         }
-        return lock.root.get(alias);
+        return expected_id;
+    }
+
+    fn depIdForSpec(self: *Self, spec: DependencySpec) !?[]const u8 {
+        switch (spec) {
+            .path => return null,
+            .git => |git_dep| {
+                const url = try normalizeGitUrl(self.allocator, git_dep.url);
+                if (git_dep.version) |ver_str| {
+                    const ver = parseVersionTriple(ver_str) orelse return null;
+                    if (ver.major >= 1) {
+                        return try std.fmt.allocPrint(self.allocator, "{s}#{d}", .{ url, ver.major });
+                    }
+                    if (ver.minor >= 1) {
+                        return try std.fmt.allocPrint(self.allocator, "{s}#0.{d}", .{ url, ver.minor });
+                    }
+                    return try std.fmt.allocPrint(self.allocator, "{s}#0.0.{d}", .{ url, ver.patch });
+                }
+                if (git_dep.rev) |rev_str| {
+                    return try std.fmt.allocPrint(self.allocator, "{s}@{s}", .{ url, rev_str });
+                }
+                return null;
+            },
+            .url => |url_dep| {
+                return try std.fmt.allocPrint(self.allocator, "url:{s}", .{url_dep.url});
+            },
+        }
     }
 
     fn addLockedPackage(self: *Self, id: []const u8) !?usize {
@@ -268,7 +296,7 @@ const GraphBuilder = struct {
         };
         const pkg_dir = try Project.packageCachePath(self.allocator, self.cache_dir, locked.hash);
         const manifest_path = try std.fs.path.join(self.allocator, &.{ pkg_dir, manifest_filename });
-        if (!fileExists(self.io, manifest_path)) {
+        if (!hasFile(self.io, manifest_path)) {
             self.needs_fetch = true;
             return null;
         }
@@ -319,17 +347,17 @@ fn parseManifest(allocator: std.mem.Allocator, manifest_path: []const u8, conten
     }
     const package_table = package_val.table;
 
-    const name = try requireStringField(package_table, "name", manifest_path, "[package]");
+    const name = try requireStringField(package_table, "name", manifest_path, "[package]", error.InvalidManifest);
     try validatePackageOrAliasName(name, manifest_path, "[package].name");
-    const version = try optionalStringField(package_table, "version", manifest_path, "[package]") orelse "0.0.0";
-    const dusky_min = try optionalStringField(package_table, "dusky", manifest_path, "[package]");
-    const entry = try optionalStringField(package_table, "entry", manifest_path, "[package]");
+    const version = try optionalStringField(package_table, "version", manifest_path, "[package]", error.InvalidManifest) orelse "0.0.0";
+    const dusky_min = try optionalStringField(package_table, "dusky", manifest_path, "[package]", error.InvalidManifest);
+    const entry = try optionalStringField(package_table, "entry", manifest_path, "[package]", error.InvalidManifest);
     if (entry) |rel_entry| {
         if (!isSafeRelativePath(rel_entry)) {
             return reportProjectError(error.InvalidManifest, "'{s}': [package].entry has invalid path '{s}'", .{ manifest_path, rel_entry });
         }
     }
-    const source_root = try optionalStringField(package_table, "root", manifest_path, "[package]");
+    const source_root = try optionalStringField(package_table, "root", manifest_path, "[package]", error.InvalidManifest);
 
     if (source_root) |rel_root| {
         if (!isSafeRelativePath(rel_root)) {
@@ -395,9 +423,9 @@ fn parseManifest(allocator: std.mem.Allocator, manifest_path: []const u8, conten
 }
 
 fn parseDependencySpec(table: *toml.Table, alias: []const u8, manifest_path: []const u8) !DependencySpec {
-    const path = try optionalStringField(table, "path", manifest_path, alias);
-    const git = try optionalStringField(table, "git", manifest_path, alias);
-    const url = try optionalStringField(table, "url", manifest_path, alias);
+    const path = try optionalStringField(table, "path", manifest_path, alias, error.InvalidManifest);
+    const git = try optionalStringField(table, "git", manifest_path, alias, error.InvalidManifest);
+    const url = try optionalStringField(table, "url", manifest_path, alias, error.InvalidManifest);
 
     const source_count = @as(u8, @intFromBool(path != null)) + @as(u8, @intFromBool(git != null)) + @as(u8, @intFromBool(url != null));
     if (source_count != 1) {
@@ -419,8 +447,8 @@ fn parseDependencySpec(table: *toml.Table, alias: []const u8, manifest_path: []c
                 .{ manifest_path, alias, git_url },
             );
         }
-        const version = try optionalStringField(table, "version", manifest_path, alias);
-        const rev = try optionalStringField(table, "rev", manifest_path, alias);
+        const version = try optionalStringField(table, "version", manifest_path, alias, error.InvalidManifest);
+        const rev = try optionalStringField(table, "rev", manifest_path, alias, error.InvalidManifest);
         const has_both = version != null and rev != null;
         const has_neither = version == null and rev == null;
         if (has_both or has_neither) {
@@ -441,7 +469,7 @@ fn parseDependencySpec(table: *toml.Table, alias: []const u8, manifest_path: []c
         }
         return .{ .git = .{ .url = git_url, .version = version, .rev = rev } };
     }
-    const hash = try optionalStringField(table, "hash", manifest_path, alias) orelse "";
+    const hash = try optionalStringField(table, "hash", manifest_path, alias, error.InvalidManifest) orelse "";
     if (hash.len > 0 and !isValidPackageHash(hash)) {
         return reportProjectError(
             error.InvalidManifest,
@@ -492,15 +520,15 @@ fn parseLockfile(allocator: std.mem.Allocator, lock_path: []const u8, content: [
                 return reportProjectError(error.InvalidLockfile, "'{s}': [[package]] entry must be a table", .{lock_path});
             }
             const pkg_table = item.table;
-            const id = try requireStringField(pkg_table, "id", lock_path, "[[package]]");
-            const source = try requireStringField(pkg_table, "source", lock_path, "[[package]]");
-            const url = try requireStringField(pkg_table, "url", lock_path, "[[package]]");
-            const hash = try requireStringField(pkg_table, "hash", lock_path, "[[package]]");
+            const id = try requireStringField(pkg_table, "id", lock_path, "[[package]]", error.InvalidLockfile);
+            const source = try requireStringField(pkg_table, "source", lock_path, "[[package]]", error.InvalidLockfile);
+            const url = try requireStringField(pkg_table, "url", lock_path, "[[package]]", error.InvalidLockfile);
+            const hash = try requireStringField(pkg_table, "hash", lock_path, "[[package]]", error.InvalidLockfile);
             if (!isValidPackageHash(hash)) {
                 return reportProjectError(error.InvalidLockfile, "'{s}': package '{s}' has invalid hash '{s}'", .{ lock_path, id, hash });
             }
-            const version = try optionalStringField(pkg_table, "version", lock_path, "[[package]]");
-            const rev = try optionalStringField(pkg_table, "rev", lock_path, "[[package]]");
+            const version = try optionalStringField(pkg_table, "version", lock_path, "[[package]]", error.InvalidLockfile);
+            const rev = try optionalStringField(pkg_table, "rev", lock_path, "[[package]]", error.InvalidLockfile);
 
             if (std.mem.eql(u8, source, "git")) {
                 if (!isValidGitUrl(url)) {
@@ -545,16 +573,16 @@ fn parseLockfile(allocator: std.mem.Allocator, lock_path: []const u8, content: [
     };
 }
 
-fn requireStringField(table: *toml.Table, field: []const u8, file_path: []const u8, section: []const u8) ![]const u8 {
-    return try optionalStringField(table, field, file_path, section) orelse {
-        return reportProjectError(error.InvalidManifest, "'{s}': {s} is missing '{s}'", .{ file_path, section, field });
+fn requireStringField(table: *toml.Table, field: []const u8, file_path: []const u8, section: []const u8, err: ProjectError) ![]const u8 {
+    return try optionalStringField(table, field, file_path, section, err) orelse {
+        return reportProjectError(err, "'{s}': {s} is missing '{s}'", .{ file_path, section, field });
     };
 }
 
-fn optionalStringField(table: *toml.Table, field: []const u8, file_path: []const u8, section: []const u8) !?[]const u8 {
+fn optionalStringField(table: *toml.Table, field: []const u8, file_path: []const u8, section: []const u8, err: ProjectError) !?[]const u8 {
     const val = table.get(field) orelse return null;
     if (val != .string) {
-        return reportProjectError(error.InvalidManifest, "'{s}': {s}.{s} must be a string", .{ file_path, section, field });
+        return reportProjectError(err, "'{s}': {s}.{s} must be a string", .{ file_path, section, field });
     }
     return val.string;
 }
@@ -586,7 +614,9 @@ pub fn parseVersionTriple(raw: []const u8) ?VersionTriple {
     const major_str = parts.next() orelse return null;
     const minor_str = parts.next() orelse return null;
     const patch_str = parts.next() orelse "0";
-    if (parts.next() != null) return null;
+    if (parts.next() != null) {
+        return null;
+    }
     const major = std.fmt.parseInt(u32, major_str, 10) catch return null;
     const minor = std.fmt.parseInt(u32, minor_str, 10) catch return null;
     const patch = std.fmt.parseInt(u32, patch_str, 10) catch return null;
@@ -594,9 +624,67 @@ pub fn parseVersionTriple(raw: []const u8) ?VersionTriple {
 }
 
 fn isVersionLess(a: VersionTriple, b: VersionTriple) bool {
-    if (a.major != b.major) return a.major < b.major;
-    if (a.minor != b.minor) return a.minor < b.minor;
+    if (a.major != b.major) {
+        return a.major < b.major;
+    }
+    if (a.minor != b.minor) {
+        return a.minor < b.minor;
+    }
     return a.patch < b.patch;
+}
+
+fn doesLockedPackageMatchSpec(locked: LockedPackage, spec: DependencySpec, allocator: std.mem.Allocator) bool {
+    switch (spec) {
+        .path => return false,
+        .git => |git_dep| {
+            if (!std.mem.eql(u8, locked.source, "git")) {
+                return false;
+            }
+            const norm_url = normalizeGitUrl(allocator, git_dep.url) catch return false;
+            if (!std.mem.eql(u8, locked.url, norm_url)) {
+                return false;
+            }
+            if (git_dep.version) |req_ver_str| {
+                const locked_ver_str = locked.version orelse return false;
+                const req_ver = parseVersionTriple(req_ver_str) orelse return false;
+                const locked_ver = parseVersionTriple(locked_ver_str) orelse return false;
+                return !isVersionLess(locked_ver, req_ver);
+            }
+            if (git_dep.rev) |req_rev| {
+                const locked_rev = locked.rev orelse return false;
+                return std.mem.eql(u8, locked_rev, req_rev);
+            }
+            return false;
+        },
+        .url => |url_dep| {
+            if (!std.mem.eql(u8, locked.source, "url")) {
+                return false;
+            }
+            if (!std.mem.eql(u8, locked.url, url_dep.url)) {
+                return false;
+            }
+            if (url_dep.hash.len > 0) {
+                return std.mem.eql(u8, stripHashPrefix(locked.hash), stripHashPrefix(url_dep.hash));
+            }
+            return true;
+        },
+    }
+}
+
+fn normalizeGitUrl(allocator: std.mem.Allocator, raw: []const u8) ![]const u8 {
+    var url = std.mem.trim(u8, raw, " \t\r\n");
+    var owned: ?[]const u8 = null;
+    if (isHostShorthand(url)) {
+        owned = try std.fmt.allocPrint(allocator, "https://{s}", .{url});
+        url = owned.?;
+    }
+    while (url.len > 1 and url[url.len - 1] == '/') {
+        url = url[0 .. url.len - 1];
+    }
+    if (url.len > 4 and std.mem.endsWith(u8, url, ".git")) {
+        url = url[0 .. url.len - 4];
+    }
+    return url;
 }
 
 fn validatePackageOrAliasName(name: []const u8, manifest_path: []const u8, role: []const u8) !void {
@@ -710,11 +798,17 @@ fn hasWhitespaceOrControl(text: []const u8) bool {
 }
 
 fn isSafeRelativePath(path: []const u8) bool {
-    if (path.len == 0) return false;
-    if (std.fs.path.isAbsolute(path)) return false;
+    if (path.len == 0) {
+        return false;
+    }
+    if (std.fs.path.isAbsolute(path)) {
+        return false;
+    }
     var it = std.mem.splitAny(u8, path, "/\\");
     while (it.next()) |segment| {
-        if (std.mem.eql(u8, segment, "..")) return false;
+        if (std.mem.eql(u8, segment, "..")) {
+            return false;
+        }
     }
     return true;
 }
@@ -732,11 +826,13 @@ fn stripHashPrefix(hash: []const u8) []const u8 {
 fn getEnvNonEmpty(environment: ?*const std.process.Environ.Map, key: []const u8) ?[]const u8 {
     const env = environment orelse return null;
     const value = env.get(key) orelse return null;
-    if (value.len == 0) return null;
+    if (value.len == 0) {
+        return null;
+    }
     return value;
 }
 
-fn fileExists(io: std.Io, path: []const u8) bool {
+fn hasFile(io: std.Io, path: []const u8) bool {
     const file = std.Io.Dir.cwd().openFile(io, path, .{}) catch return false;
     file.close(io);
     return true;

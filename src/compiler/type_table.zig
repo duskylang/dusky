@@ -17,6 +17,7 @@ pub const TypeTable = struct {
     func_types: std.StringHashMap(TypeId),
     tasks: std.AutoHashMap(TaskType, TypeId),
     maps: std.AutoHashMap(MapType, TypeId),
+    error_payload_types: std.AutoHashMapUnmanaged(i64, TypeId) = .empty,
     error_names: std.ArrayList([]const u8),
 
     pub fn init(alloc: std.mem.Allocator) !Self {
@@ -347,6 +348,24 @@ pub const TypeTable = struct {
         return self.getTypePtrById(id).kind == .error_union;
     }
 
+    pub fn finalizeErrorPayloadKinds(self: *Self) void {
+        for (self.types.items) |resolved| {
+            if (resolved.kind != .@"enum") continue;
+            const set = resolved.kind.@"enum".error_set orelse continue;
+
+            for (set.ids.keys()) |id| {
+                if (self.error_payload_types.contains(id)) {
+                    set.has_payload = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    pub fn hasErrorPayload(self: *Self, type_id: TypeId) bool {
+        return self.isErrorSet(type_id) and self.getTypePtrById(type_id).kind.@"enum".error_set.?.has_payload;
+    }
+
     pub fn addErrorName(self: *Self, set_name: []const u8, variant: []const u8) !i64 {
         if (self.error_names.items.len == 0) {
             try self.error_names.append(self.allocator, "");
@@ -560,6 +579,7 @@ pub const Enum = struct {
 };
 
 pub const ErrorSet = struct {
+    has_payload: bool = false,
     kind: Kind,
     ids: std.AutoArrayHashMapUnmanaged(i64, void) = .empty,
 

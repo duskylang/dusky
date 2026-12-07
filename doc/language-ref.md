@@ -1611,16 +1611,32 @@ A function that can fail says so in its return type. Errors are values: the call
 
 ### Error sets
 
-An error set lists the errors a function can return. Errors have no payload.
+An error set lists the errors a function can return. A variant can carry one typed value.
 
 ```nim
 error ParseError
     Empty
     BadDigit
+    BadOffset: int
 end
 ```
 
-An error is written like an enum variant (`ParseError.Empty`). It can be stored in variables, fields, arrays and nullables (`?ParseError`), passed around, and compared with `==` and `!=`, also against errors from other sets. Interpolating an error gives its set and name: `ParseError.Empty`, or `fs::FsError.NotFound` for a set from a module.
+Declare a payload with `BadOffset: int` inside an error set and construct it with `ParseError.BadOffset(position)`. A qualified `when` case binds the payload to a read-only name, or discards it with `_`.
+
+```nim
+when failure
+    ParseError.BadOffset: position then
+        return "bad offset $position"
+    end
+    else then
+        return "invalid input"
+    end
+end
+```
+
+Equality, map keys and array search compare the defining variant. Two `BadOffset` errors compare equal even if their positions differ. Only constructing a payload variant allocates an error object. Bare variants occupy one VM word, including in mixed and nullable sets.
+
+A bare error is written like an enum variant (`ParseError.Empty`). It can be stored in variables, fields, arrays and nullables (`?ParseError`), passed around, and compared with `==` and `!=`, also against errors from other sets. Interpolating an error gives its set and name: `ParseError.Empty`, or `fs::FsError.NotFound` for a set from a module.
 
 A block-form error set can declare static fields before its variants and methods after them. They follow enum visibility and initializer rules. For example:
 
@@ -2034,7 +2050,7 @@ The **prelude** is always available. Everything else is in the **standard librar
 
 The prelude also declares the error set `ConversionError` (`Invalid`, `Overflow`).
 
-`copy(x)` copies everything reachable from `x`: nested arrays, map values, struct fields, union payloads and buffers, so changing the copy never changes the original (shared references inside `x`, including cycles, are kept shared within the copy). Map keys aren't copied: a struct key stays the same struct, so it still finds its entry in the copy. Strings and nullable primitives are immutable, so they are shared instead of copied, and `copy` of an `int`, `float`, `bool`, `byte`, string or enum returns the value itself. The exception is a slice from `str::slice` or `buffer::slice`: `copy` turns it into a new string or buffer holding only the sliced bytes, so it no longer shares writes with (or keeps alive) the original. This also happens for slices inside the copied value, map keys included.
+`copy(x)` copies everything reachable from `x`: nested arrays, map values, struct fields, union and error payloads, and buffers, so changing the copy never changes the original (shared references inside `x`, including cycles, are kept shared within the copy). Map keys aren't copied: a struct key stays the same struct, so it still finds its entry in the copy. Strings and nullable primitives are immutable, so they are shared instead of copied, and `copy` of an `int`, `float`, `bool`, `byte`, string or enum returns the value itself. The exception is a slice from `str::slice` or `buffer::slice`: `copy` turns it into a new string or buffer holding only the sliced bytes, so it no longer shares writes with (or keeps alive) the original. This also happens for slices inside the copied value, map keys included.
 
 ### Errors from the prelude
 

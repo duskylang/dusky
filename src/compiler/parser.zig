@@ -664,7 +664,8 @@ pub const Parser = struct {
             switch (tk.tag) {
                 .identifier => {
                     self.walk();
-                    try variants.append(self.allocator, .{ .identifier = tk.value(self.src), .loc = tk.loc });
+                    const payload = if (self.match(.colon)) try self.parseTypeAnnotation(true) else null;
+                    try variants.append(self.allocator, .{ .identifier = tk.value(self.src), .loc = tk.loc, .payload = payload });
                 },
                 .let_kw => try static_fields.append(self.allocator, try self.parseStaticField(true)),
                 .func_kw => try funcs.append(self.allocator, try self.parseMethod(true)),
@@ -839,6 +840,7 @@ pub const Parser = struct {
                 break :blk .{ .values = try values.toOwnedSlice(self.allocator) };
             };
 
+            const error_capture = if (pattern == .values and self.match(.colon)) (try self.expect(.identifier)).value(self.src) else null;
             const pattern_end = self.tokens[self.cur_index - 1].loc.end;
             _ = try self.expect(.then_kw);
             const body = try self.parseBranchBlock(&.{.else_kw});
@@ -846,6 +848,7 @@ pub const Parser = struct {
 
             try prongs.append(self.allocator, .{
                 .pattern = pattern,
+                .error_capture = error_capture,
                 .body = body,
                 .loc = .{ .start = tk.loc.start, .end = pattern_end },
             });

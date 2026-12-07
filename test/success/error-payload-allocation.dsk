@@ -1,0 +1,35 @@
+error Failure
+    Offset: int
+    Empty
+end
+
+let mut last: ?Failure = null
+
+func read(offset: int) -> !int
+    return Failure.Offset(offset)
+end
+
+func forward(offset: int) -> !int
+    return try read(offset)
+end
+
+func rethrow(offset: int) -> !int
+    let value = forward(offset) catch failure then
+        last = failure
+        return failure
+    end
+
+    return value
+end
+
+func main() -> void
+    rethrow(42) catch failure then
+        assert(last == failure)
+        when failure
+            Failure.Offset: offset then
+                assert(offset == 42)
+            end
+        end
+    end
+    assert(last != null)
+end

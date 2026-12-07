@@ -1,6 +1,7 @@
 error ParseError
     Empty
     BadDigit
+    Detail: string
 end
 
 error ReadError

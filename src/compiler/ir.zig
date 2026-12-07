@@ -318,6 +318,8 @@ pub const Value = struct {
         capture_ref: CaptureRef,
         capture_raw: u8,
         var_cell: usize,
+        error_init: struct { variant_id: i64, payload: *Value },
+        error_payload: *Value,
         struct_init: StructInit,
         union_init: UnionInit,
         null_box_init: NullBoxInit,

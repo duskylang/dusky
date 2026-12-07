@@ -172,7 +172,9 @@ pub const WakeResult = struct {
     payload: WakePayload = .none,
 
     pub fn isHeapValue(self: WakeResult) bool {
-        return !self.has_failed and self.payload == .none and self.kind.isHeapType();
+        if (self.has_failed) return !self.error_is_relative;
+
+        return self.payload == .none and self.kind.isHeapType();
     }
 };
 

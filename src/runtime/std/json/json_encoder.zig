@@ -308,7 +308,7 @@ const Encoder = struct {
             return false;
         }
         const captured = closure.captures()[0];
-        if (kind.isHeapType()) {
+        if (kind.isHeapType() and captured.isHeapReference() and value.isHeapReference()) {
             return captured.heap_obj.followRelocated() == value.heap_obj.followRelocated();
         }
         return @as(u64, @bitCast(captured)) == @as(u64, @bitCast(value));
@@ -331,16 +331,18 @@ const Encoder = struct {
     }
 
     fn isAncestorInQueue(self: *Encoder, queue: usize, parent: i64, entry: FoundProxySite) bool {
-        if (!self.proxySiteValueKind(entry.proxy_site).isHeapType()) {
+        const value = self.vm.heap.protectedValue(entry.value);
+
+        if (!self.proxySiteValueKind(entry.proxy_site).isHeapType() or !value.isHeapReference()) {
             return false;
         }
-        const target = self.vm.heap.protectedValue(entry.value).heap_obj.followRelocated();
+        const target = value.heap_obj.followRelocated();
         const items = codec.arrayOf(self.vm.heap.protectedValue(queue)).getDataPtr();
         var cursor = parent;
         while (cursor >= 0) {
             const ancestor = codec.closureOf(items[@intCast(cursor)]);
             const ancestor_kind = ancestor.function.kind.dusky.capture_kinds[0];
-            if (ancestor_kind.isHeapType() and ancestor.captures()[0].heap_obj.followRelocated() == target) {
+            if (ancestor_kind.isHeapType() and ancestor.captures()[0].isHeapReference() and ancestor.captures()[0].heap_obj.followRelocated() == target) {
                 return true;
             }
             cursor = ancestor.captures()[5].int64;

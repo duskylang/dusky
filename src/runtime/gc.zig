@@ -153,7 +153,11 @@ const Collector = struct {
                 try self.copyHeapValue(&wake_result.value);
             }
         }
-        if (task.status == .done) return;
+        if (task.status == .done) {
+            if (task.has_failed) try self.copyHeapValue(&task.result);
+            return;
+        }
+
         try self.copyHeapValue(&task.stack[0]);
         const active_frames = task.frames[0..task.frame_count];
         for (active_frames, 0..) |frame, frame_index| {
@@ -175,8 +179,7 @@ const Collector = struct {
     }
 
     fn copyHeapValue(self: *Self, value: *v.Value) !void {
-        const raw: u64 = @bitCast(value.*);
-        if (raw == 0) return;
+        if (!value.isHeapReference()) return;
         if (self.program.string_pool.contains(value.heap_obj)) return;
         if (v.Closure.isStatic(value.heap_obj)) return;
         const current = value.heap_obj.followRelocated();

@@ -4,6 +4,8 @@
 
 ### Features
 
+- Error variants can carry a typed payload. Construct one with `ParseError.BadOffset(position)` and capture the value with `ParseError.BadOffset: position` in a `when` case.
+
 - Block-form error sets accept static fields and non-generic methods, with the same visibility and member order as enums.
 - Bare errors now fit directly in nullable error values, including merged sets. Storing a present `?E`, reading an error from a map or union, and forwarding a bare error require no heap box.
 

@@ -1028,7 +1028,7 @@ pub const VM = struct {
     }
 
     noinline fn deepCopy(self: *Self, source_index: usize) !v.Value {
-        if (@as(u64, @bitCast(self.stack[source_index])) == 0) {
+        if (!self.stack[source_index].isHeapReference()) {
             return self.stack[source_index];
         }
         const source = self.stack[source_index].heap_obj.followRelocated();
@@ -1073,7 +1073,7 @@ pub const VM = struct {
                     const has_heap_keys = storage.key_type.isHeapType();
                     const has_heap_values = storage.value_type.isHeapType();
                     for (storage.usedEntries()) |*entry| {
-                        const is_view_key = has_heap_keys and @as(u64, @bitCast(entry.key)) != 0 and entry.key.heap_obj.kind == .bytes_view;
+                        const is_view_key = has_heap_keys and entry.key.isHeapReference() and entry.key.heap_obj.kind == .bytes_view;
                         if (is_view_key) {
                             try self.copyViewedBytes(&entry.key, entry.key.heap_obj, &copies);
                         }
@@ -1089,7 +1089,7 @@ pub const VM = struct {
     }
 
     fn deepCopySlot(self: *Self, slot: *v.Value, copies: *std.AutoHashMapUnmanaged(*v.HeapValue, *v.HeapValue), pending: *std.ArrayList(*v.HeapValue)) !void {
-        if (@as(u64, @bitCast(slot.*)) == 0) return;
+        if (!slot.isHeapReference()) return;
         const current = slot.heap_obj.followRelocated();
         if (current.kind == .bytes_view) {
             try self.copyViewedBytes(slot, current, copies);

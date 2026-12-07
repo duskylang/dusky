@@ -65,7 +65,7 @@ const Printer = struct {
         const w = self.writer;
         switch (kind) {
             .int64 => try w.print("{d}", .{value.int64}),
-            .error_value => try self.printError(value.errorId()),
+            .payload_error, .error_value => try self.printError(value.errorId()),
             .float64 => try w.print("{d}", .{value.float64}),
             .bool => try w.print("{}", .{value.bool}),
             .null => try w.writeAll("null"),

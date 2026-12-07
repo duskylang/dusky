@@ -14,6 +14,8 @@ pub const FALSE_VALUE = Value{
     .bool = false,
 };
 
+pub const ErrorPayloadField = enum(u8) { variant_id, payload };
+
 pub const Value = extern union {
     const Self = @This();
 
@@ -28,8 +30,16 @@ pub const Value = extern union {
         return .{ .int64 = (id << 1) | 1 };
     }
 
+    pub fn isHeapReference(self: Value) bool {
+        return self.int64 != 0 and self.int64 & 1 == 0;
+    }
+
     pub fn errorId(self: Value) i64 {
-        std.debug.assert(self.int64 & 1 == 1);
+        if (self.isHeapReference()) {
+            const wrapper = HeapValue.getParentPtr(Struct, self.heap_obj);
+            return wrapper.get(@intFromEnum(ErrorPayloadField.variant_id)).int64;
+        }
+
         return self.int64 >> 1;
     }
 };
@@ -337,6 +347,7 @@ pub const Map = extern struct {
 
     pub fn hashKey(self: *const Self, key: Value) u32 {
         const raw: u64 = switch (self.key_type) {
+            .payload_error => @bitCast(key.errorId()),
             .int64, .error_value => @bitCast(key.int64),
             .bool => @intFromBool(key.bool),
             .string => std.hash.Wyhash.hash(self.seed, Bytes.of(key.heap_obj)),
@@ -450,6 +461,7 @@ pub const MapStorage = extern struct {
 
     fn areKeysEqual(self: *const Self, a: Value, b: Value) bool {
         return switch (self.key_type) {
+            .payload_error => a.errorId() == b.errorId(),
             .int64, .error_value => a.int64 == b.int64,
             .bool => a.bool == b.bool,
             .string => a.heap_obj == b.heap_obj or std.mem.eql(u8, Bytes.of(a.heap_obj), Bytes.of(b.heap_obj)),
@@ -811,6 +823,7 @@ pub const Resource = extern struct {
 pub const ValueType = enum(u8) {
     int64,
     error_value,
+    payload_error,
     float64,
     bool,
     null,
@@ -830,7 +843,7 @@ pub const ValueType = enum(u8) {
 
     pub fn isHeapType(self: ValueType) bool {
         return switch (self) {
-            .string, .buffer, .array, .@"struct", .@"union", .nullable, .function, .cell, .task, .map, .resource => true,
+            .payload_error, .string, .buffer, .array, .@"struct", .@"union", .nullable, .function, .cell, .task, .map, .resource => true,
             else => false,
         };
     }
@@ -841,7 +854,7 @@ pub const ValueType = enum(u8) {
 
     pub fn isImmutable(self: ValueType) bool {
         return switch (self) {
-            .int64, .error_value, .float64, .bool, .null, .string, .resource => true,
+            .int64, .error_value, .payload_error, .float64, .bool, .null, .string, .resource => true,
             else => false,
         };
     }

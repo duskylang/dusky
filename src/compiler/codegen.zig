@@ -43,6 +43,7 @@ pub const BytecodeGen = struct {
 
     chunk_heap_maps: std.ArrayList(bc.HeapMap),
     struct_descriptors: std.ArrayList(bc.StructDescriptor),
+    error_descriptor_ids: [2]?u16 = .{ null, null },
     type_id_to_struct_descriptor_idx: std.AutoHashMap(tt.TypeId, u16),
     union_descriptors: std.ArrayList(bc.UnionDescriptor),
     type_id_to_union_descriptor_idx: std.AutoHashMap(tt.TypeId, u16),
@@ -408,6 +409,27 @@ pub const BytecodeGen = struct {
 
             .map_init => {
                 try self.genMapInit(value, target_reg);
+            },
+
+            .error_init => |constructor| {
+                const payload_reg = try self.genValue(constructor.payload, try self.consumeRegister());
+                defer self.freeRegister();
+                const descriptor = try self.errorDescriptor(valueTypeFromTypeId(self.type_table, constructor.payload.type_id));
+                var allocation = bc.Instruction{ .op = .STRUCT_INIT, .a = target_reg };
+                allocation.putBEx(descriptor);
+                try self.chunk_instructions.append(self.allocator, allocation);
+                try self.recordHeapMap();
+                self.register_types[target_reg] = value.type_id;
+                try self.chunk_instructions.append(self.allocator, .{ .op = .STRUCT_STORE, .a = target_reg, .b = @intFromEnum(v.ErrorPayloadField.payload), .c = payload_reg });
+                try self.genLoadConst(.{ .type = .int64, .value = .{ .int64 = constructor.variant_id } }, payload_reg);
+                try self.chunk_instructions.append(self.allocator, .{ .op = .STRUCT_STORE, .a = target_reg, .b = @intFromEnum(v.ErrorPayloadField.variant_id), .c = payload_reg });
+            },
+
+            .error_payload => |subject| {
+                const error_reg = try self.genValue(subject, try self.consumeRegister());
+                defer self.freeRegister();
+                try self.genStructLoad(target_reg, error_reg, @intFromEnum(v.ErrorPayloadField.payload));
+                self.register_types[target_reg] = value.type_id;
             },
 
             .struct_init => {
@@ -1063,6 +1085,21 @@ pub const BytecodeGen = struct {
         try self.recordHeapMap();
     }
 
+    fn errorDescriptor(self: *Self, payload_kind: v.ValueType) !u16 {
+        const has_heap_payload = payload_kind.isHeapType();
+        const index = @intFromBool(has_heap_payload);
+
+        if (self.error_descriptor_ids[index]) |descriptor| return descriptor;
+
+        const descriptor: u16 = @intCast(self.struct_descriptors.items.len);
+        try self.struct_descriptors.append(self.allocator, .{
+            .field_count = std.enums.values(v.ErrorPayloadField).len,
+            .heap_bitmap = if (has_heap_payload) 1 << @intFromEnum(v.ErrorPayloadField.payload) else 0,
+        });
+        self.error_descriptor_ids[index] = descriptor;
+        return descriptor;
+    }
+
     fn genStructInit(self: *Self, value: *const ir.Value, target_reg: u8) !void {
         const @"struct" = value.data.struct_init;
         const desc_id = try self.getOrCreateStructDescriptor(value);
@@ -1178,6 +1215,13 @@ pub const BytecodeGen = struct {
         const left_reg = try self.genValue(bo.left, try self.consumeRegister());
         const right_reg = try self.genValue(bo.right, try self.consumeRegister());
         defer self.freeRegisterN(2);
+
+        const is_equality = bo.kind == .i_cmp_eq or bo.kind == .i_cmp_neq;
+
+        if (is_equality and (self.type_table.hasErrorPayload(bo.left.type_id) or self.type_table.hasErrorPayload(bo.right.type_id))) {
+            try self.chunk_instructions.append(self.allocator, .{ .op = .ERROR_ID, .a = left_reg, .b = left_reg });
+            try self.chunk_instructions.append(self.allocator, .{ .op = .ERROR_ID, .a = right_reg, .b = right_reg });
+        }
 
         const op = opCodeFromBinaryOp(bo.kind);
 
@@ -1558,7 +1602,7 @@ pub const BytecodeGen = struct {
 
     fn isBuiltInSteps(value: *const ir.Value) bool {
         return switch (value.data) {
-            .struct_init, .i_array, .map_init, .union_init, .block_value, .try_call, .catch_call => true,
+            .error_init, .struct_init, .i_array, .map_init, .union_init, .block_value, .try_call, .catch_call => true,
             else => false,
         };
     }
@@ -1609,7 +1653,8 @@ pub const BytecodeGen = struct {
             .capture_ref, .capture_raw => false,
             .union_init => |union_init| if (union_init.value) |payload| readsVariable(payload, uid) else false,
             .null_box_init => |box| if (box.value) |inner| readsVariable(inner, uid) else false,
-            .union_tag, .union_payload, .int_to_float, .array_length, .bytes_length => |inner| readsVariable(inner, uid),
+            .error_init => |constructor| readsVariable(constructor.payload, uid),
+            .error_payload, .union_tag, .union_payload, .int_to_float, .array_length, .bytes_length => |inner| readsVariable(inner, uid),
             .map_advance, .map_entry_key, .map_entry_value => |map_cursor| readsVariable(map_cursor.map, uid) or readsVariable(map_cursor.cursor, uid),
             .try_call, .catch_call, .block_value => true,
             .i_float, .i_int, .i_bool, .i_string, .i_void, .i_null, .func_ref, .format_of => false,
@@ -2247,7 +2292,7 @@ const TypedValueHashContext = struct {
             .float64 => hasher.update(std.mem.asBytes(&@as(u64, @bitCast(tv.value.float64)))),
             .bool => hasher.update(std.mem.asBytes(&tv.value.bool)),
             .null => {},
-            .string, .buffer, .array, .nullable, .@"struct", .@"union", .function, .cell, .task, .map, .resource => @panic("TypedValueHashContext.hash: constants are only primitives"),
+            .payload_error, .string, .buffer, .array, .nullable, .@"struct", .@"union", .function, .cell, .task, .map, .resource => @panic("TypedValueHashContext.hash: constants are only primitives"),
         }
         return hasher.final();
     }
@@ -2259,7 +2304,7 @@ const TypedValueHashContext = struct {
             .float64 => @as(u64, @bitCast(a.value.float64)) == @as(u64, @bitCast(b.value.float64)),
             .bool => a.value.bool == b.value.bool,
             .null => true,
-            .string, .buffer, .array, .nullable, .@"struct", .@"union", .function, .cell, .task, .map, .resource => @panic("TypedValueHashContext.eql: constants are only primitives"),
+            .payload_error, .string, .buffer, .array, .nullable, .@"struct", .@"union", .function, .cell, .task, .map, .resource => @panic("TypedValueHashContext.eql: constants are only primitives"),
         };
     }
 };
@@ -2294,7 +2339,7 @@ fn valueTypeFromTypeId(type_table: *tt.TypeTable, type_id: tt.TypeId) v.ValueTyp
         .task => .task,
         .cell => .cell,
         .resource => .resource,
-        .@"enum" => |enumeration| if (enumeration.error_set != null) .error_value else .int64,
+        .@"enum" => |enumeration| if (enumeration.error_set) |set| (if (set.has_payload) .payload_error else .error_value) else .int64,
         //note: void -> null
         .void => .null,
         .null => .null,

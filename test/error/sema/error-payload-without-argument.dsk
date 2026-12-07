@@ -1,0 +1,8 @@
+error Failure
+    Empty
+    Detail: string
+end
+
+func main() -> void
+    let value = Failure.Detail
+end

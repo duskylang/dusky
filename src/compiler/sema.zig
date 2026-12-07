@@ -173,6 +173,7 @@ pub const SemaAnalyzer = struct {
             try self.ensureStaticFieldResolved(pending.global_index);
         }
         try self.resolveErrorEdges();
+        self.type_table.finalizeErrorPayloadKinds();
         try self.checkPendingWhens();
 
         const entry = module_scopes[module_scopes.len - 1];
@@ -932,6 +933,10 @@ pub const SemaAnalyzer = struct {
         }
 
         for (root.statements.items) |stmt| {
+            if (stmt.data == .error_set) try self.resolveErrorPayloadTypes(stmt.data.error_set);
+        }
+
+        for (root.statements.items) |stmt| {
             switch (stmt.data) {
                 .@"enum" => |ss| {
                     const symbol = try self.scope.symbol_table.getOrError(ss.identifier);
@@ -1390,7 +1395,8 @@ pub const SemaAnalyzer = struct {
                 try self.validateGlobalInitValue(binary.left, loc);
                 try self.validateGlobalInitValue(binary.right, loc);
             },
-            .int_to_float => |inner| try self.validateGlobalInitValue(inner, loc),
+            .error_init => |constructor| try self.validateGlobalInitValue(constructor.payload, loc),
+            .error_payload, .int_to_float => |inner| try self.validateGlobalInitValue(inner, loc),
             .string_interpolation => |parts| {
                 for (parts) |part| {
                     try self.validateGlobalInitValue(part, loc);
@@ -1734,6 +1740,23 @@ pub const SemaAnalyzer = struct {
             .methods = .init(self.allocator),
         };
         return .{ .definition = definition, .values = try values.toOwnedSlice(self.allocator) };
+    }
+
+    fn resolveErrorPayloadTypes(self: *Self, declaration: ast.ErrorSetStmt) CompileError!void {
+        const owner = try self.scope.symbol_table.getOrError(declaration.identifier);
+        const owner_type = owner.kind.defined_type.blueprint_type_id;
+
+        for (declaration.variants) |variant| {
+            const annotation = variant.payload orelse continue;
+            const payload_type = try self.resolveTypeAnnotation(annotation, owner_type);
+
+            if (!owner.is_file_only) {
+                try self.checkPublicType(declaration.identifier, payload_type, variant.loc);
+            }
+
+            const variant_id = self.type_table.getTypePtrById(owner_type).kind.@"enum".variants.get(variant.identifier).?;
+            try self.type_table.error_payload_types.put(self.allocator, variant_id, payload_type);
+        }
     }
 
     fn fulfillErrorMembers(self: *Self, declaration: ast.ErrorSetStmt) CompileError!void {
@@ -2413,6 +2436,8 @@ pub const SemaAnalyzer = struct {
             .i_array => |array| doAnyValuesExit(array.values, query),
             .map_init => |map| doAnyValuesExit(map.keys, query) or doAnyValuesExit(map.values, query),
             .string_interpolation => |parts| doAnyValuesExit(parts, query),
+            .error_init => |constructor| doesValueExit(constructor.payload, query),
+            .error_payload => |subject| doesValueExit(subject, query),
             .union_init => |initialization| if (initialization.value) |operand| doesValueExit(operand, query) else false,
             .indexed => |indexed| doesValueExit(indexed.target, query) or doesValueExit(indexed.index, query),
             .union_tag, .union_payload => |operand| doesValueExit(operand, query),
@@ -4367,6 +4392,10 @@ pub const SemaAnalyzer = struct {
                     const values = try self.allocator.alloc(*ir.Value, exps.len);
                     const ranges = try self.allocator.alloc(?WhenRange, exps.len);
 
+                    if (prong.error_capture != null and (!self.type_table.isErrorSet(subject.base_type) or exps.len != 1 or exps[0].data != .indexed)) {
+                        return self.err_reporter.whenInvalidCase("a capture requires one qualified payload error variant", prong.loc);
+                    }
+
                     if (subject.base_kind == .@"union") {
                         const union_def = subject.base_kind.@"union";
                         for (exps, 0..) |exp, i| {
@@ -4408,7 +4437,10 @@ pub const SemaAnalyzer = struct {
                         }
 
                         if (subject.base_kind == .float) return self.err_reporter.whenInvalidCase("float cases must be ranges, like '0.0..1.0'", exp.loc);
-                        const value = try self.evalWhenCaseValue(exp, subject.base_type);
+                        const value = if (prong.error_capture != null)
+                            try self.evalErrorCapturePattern(exp, subject.base_type)
+                        else
+                            try self.evalWhenCaseValue(exp, subject.base_type);
                         values[i] = value;
                         ranges[i] = null;
 
@@ -4606,17 +4638,21 @@ pub const SemaAnalyzer = struct {
             .type_id = self.type_table.getPrimitive(.int),
         }));
 
+        return self.lowerCapturedProng(prong, subject, unwrapped_ref, result, condition, variant.capture, variant.is_mut, variant_type_id);
+    }
+
+    fn lowerCapturedProng(self: *Self, prong: *const ast.WhenProng, subject: WhenSubject, unwrapped_ref: *ir.Value, result: ?*BranchResult, condition: *ir.Value, capture: []const u8, is_mut: bool, variant_type_id: tt.TypeId) CompileError!LoweredProng {
         var body: std.ArrayList(ir.Instruction) = .empty;
-        const is_ignored = std.mem.eql(u8, variant.capture, "_");
-        if (variant.is_mut) {
-            if (!self.canBeMutable(variant_type_id)) return self.err_reporter.primitiveCaptureCantBeMutable(variant.capture, prong.loc);
-            if (!subject.is_mutable) return self.err_reporter.unwrappedValueCantBeMutable(variant.capture, prong.loc);
+        const is_ignored = std.mem.eql(u8, capture, "_");
+        if (is_mut) {
+            if (!self.canBeMutable(variant_type_id)) return self.err_reporter.primitiveCaptureCantBeMutable(capture, prong.loc);
+            if (!subject.is_mutable) return self.err_reporter.unwrappedValueCantBeMutable(capture, prong.loc);
         }
         const captured_symbol = Symbol{
             .uid = self.scope.genUid(),
-            .identifier = variant.capture,
+            .identifier = capture,
             .type_id = variant_type_id,
-            .kind = .{ .variable = .{ .is_mut = variant.is_mut, .is_borrowed = true } },
+            .kind = .{ .variable = .{ .is_mut = is_mut, .is_borrowed = true } },
         };
 
         if (!is_ignored) {
@@ -4625,7 +4661,7 @@ pub const SemaAnalyzer = struct {
                 .identifier = captured_symbol.identifier,
                 .type_id = variant_type_id,
                 .value = try ir.Value.init(self.allocator, .{
-                    .data = .{ .union_payload = unwrapped_ref },
+                    .data = if (prong.error_capture != null) .{ .error_payload = unwrapped_ref } else .{ .union_payload = unwrapped_ref },
                     .type_id = variant_type_id,
                 }),
             } });
@@ -4658,6 +4694,11 @@ pub const SemaAnalyzer = struct {
             }) else matches_pattern;
         }
 
+        if (prong.error_capture) |capture| {
+            const payload_type = self.type_table.error_payload_types.get(values[0].data.i_int).?;
+            return self.lowerCapturedProng(prong, subject, unwrapped_ref, result, condition.?, capture, false, payload_type);
+        }
+
         return .{ .condition = condition.?, .body = (try self.visitBranchBlock(&prong.body, result)).block };
     }
 
@@ -4668,8 +4709,26 @@ pub const SemaAnalyzer = struct {
         @panic("unionTagIndex: unknown union variant");
     }
 
+    fn evalErrorCapturePattern(self: *Self, exp: *const ast.ExpNode, expected_type: tt.TypeId) CompileError!*ir.Value {
+        const indexed = exp.data.indexed;
+        const owner = self.definedTypeOf(indexed.target) orelse return self.err_reporter.whenInvalidCase("expected a declared error set", exp.loc);
+        const is_variant = self.type_table.isErrorSet(owner) and !indexed.is_nullable and !indexed.is_bracket and indexed.index.data == .identifier;
+        if (!is_variant) return self.err_reporter.whenInvalidCase("expected a qualified error variant", exp.loc);
+
+        const id = self.type_table.getTypePtrById(owner).kind.@"enum".variants.get(indexed.index.data.identifier) orelse
+            return self.err_reporter.whenInvalidCase("unknown error variant", exp.loc);
+
+        if (!self.type_table.error_payload_types.contains(id)) return self.err_reporter.whenInvalidCase("error variant has no payload", exp.loc);
+
+        const value = try ir.Value.init(self.allocator, .{ .type_id = owner, .data = .{ .i_int = id } });
+        return self.checkWhenErrorValue(value, exp, expected_type);
+    }
+
     fn evalWhenErrorCaseValue(self: *Self, exp: *const ast.ExpNode, expected_type: tt.TypeId) CompileError!*ir.Value {
-        const value = try self.evalExp(exp);
+        return self.checkWhenErrorValue(try self.evalExp(exp), exp, expected_type);
+    }
+
+    fn checkWhenErrorValue(self: *Self, value: *ir.Value, exp: *const ast.ExpNode, expected_type: tt.TypeId) CompileError!*ir.Value {
         if (!self.type_table.isErrorSet(value.type_id) or self.type_table.getTypePtrById(value.type_id).is_nullable) {
             return self.err_reporter.invalidType(
                 try self.type_table.name(expected_type, self.allocator),
@@ -5394,6 +5453,14 @@ pub const SemaAnalyzer = struct {
         } };
     }
 
+    fn knownErrorId(value: *const ir.Value) ?i64 {
+        return switch (value.data) {
+            .i_int => |id| id,
+            .error_init => |constructor| constructor.variant_id,
+            else => null,
+        };
+    }
+
     fn visitInferredReturnStmt(self: *Self, stmt: *const ast.StatementNode) CompileError!ir.Instruction {
         const exp = stmt.data.@"return".exp orelse {
             try self.inferReturnPayload(self.type_table.getPrimitive(.void), stmt.loc);
@@ -5410,12 +5477,12 @@ pub const SemaAnalyzer = struct {
         const context_index = self.activeReturnInference().?;
         const target_set_id = try self.lambdaErrorSet(context_index);
         const target_set = self.errorSetOf(target_set_id);
-        if (value.data == .i_int) {
+        if (knownErrorId(value)) |id| {
             if (target_set.kind == .inferred) {
-                try target_set.ids.put(self.allocator, value.data.i_int, {});
-            } else if (!target_set.has(value.data.i_int)) {
+                try target_set.ids.put(self.allocator, id, {});
+            } else if (!target_set.has(id)) {
                 return self.err_reporter.errorNotInSet(
-                    self.type_table.error_names.items[@intCast(value.data.i_int)],
+                    self.type_table.error_names.items[@intCast(id)],
                     try self.type_table.name(target_set_id, self.allocator),
                     exp.loc,
                 );
@@ -5488,12 +5555,12 @@ pub const SemaAnalyzer = struct {
         if (is_error) {
             const target_set = self.errorSetOf(error_union.error_set);
 
-            if (value.data == .i_int) {
+            if (knownErrorId(value)) |id| {
                 if (target_set.kind == .inferred) {
-                    try target_set.ids.put(self.allocator, value.data.i_int, {});
-                } else if (!target_set.has(value.data.i_int)) {
+                    try target_set.ids.put(self.allocator, id, {});
+                } else if (!target_set.has(id)) {
                     return self.err_reporter.errorNotInSet(
-                        self.type_table.error_names.items[@intCast(value.data.i_int)],
+                        self.type_table.error_names.items[@intCast(id)],
                         try self.type_table.name(error_union.error_set, self.allocator),
                         exp.loc,
                     );
@@ -6120,7 +6187,7 @@ pub const SemaAnalyzer = struct {
         if (expected_type) |expected| {
             value = try self.coerceValue(value, expected, argument.loc);
         }
-        if (!self.isChangeableType(value.type_id)) {
+        if (!self.isChangeableType(value.type_id) and !self.type_table.isErrorSet(value.type_id)) {
             return value;
         }
         const args = try self.allocator.alloc(*ir.Value, 1);
@@ -6135,6 +6202,21 @@ pub const SemaAnalyzer = struct {
         const base_id = self.type_table.typeIdByNullableTypeId.get(type_id) orelse type_id;
         if (base_id == self.type_table.getPrimitive(.null)) return false;
         return self.canBeChangedThrough(base_id);
+    }
+
+    fn evalErrorConstructor(self: *Self, fn_call: ast.FnCall, owner_type: tt.TypeId, name: []const u8, variant_id: i64, loc: err.Loc) CompileError!*ir.Value {
+        const payload_type = self.type_table.error_payload_types.get(variant_id) orelse
+            return self.err_reporter.invalidExpression("a bare error variant", "constructor call", loc);
+
+        if (fn_call.type_arguments.len != 0) return self.err_reporter.wrongSlotCount(name, 0, fn_call.type_arguments.len, loc);
+
+        if (fn_call.arguments.len != 1 or fn_call.arguments[0].identifier != null) {
+            return self.err_reporter.invalidExpression("one positional payload argument", "error constructor", loc);
+        }
+
+        const argument = fn_call.arguments[0].exp;
+        const payload = try self.coerceValue(try self.evalExpExpecting(argument, payload_type), payload_type, argument.loc);
+        return ir.Value.init(self.allocator, .{ .data = .{ .error_init = .{ .variant_id = variant_id, .payload = payload } }, .type_id = owner_type });
     }
 
     fn evalFnCall(self: *Self, exp: *const ast.ExpNode, expected_type: ?tt.TypeId) !*ir.Value {
@@ -6296,6 +6378,14 @@ pub const SemaAnalyzer = struct {
                 const target: ?*ir.Value = if (static_owner != null) null else try self.evalExp(indexed.target);
                 const owner_type_id = static_owner orelse target.?.type_id;
                 try self.ensureStructMembers(owner_type_id);
+                if (static_owner != null and self.type_table.isErrorSet(owner_type_id)) {
+                    const variants = self.type_table.getTypePtrById(owner_type_id).kind.@"enum".variants;
+
+                    if (variants.get(fn_name)) |variant_id| {
+                        return self.evalErrorConstructor(fn_call, owner_type_id, fn_name, variant_id, exp.loc);
+                    }
+                }
+
                 if (self.genericMethodOf(owner_type_id, fn_name)) |index| {
                     const generic = self.generic_functions.items[index];
                     try self.checkMemberVisible(owner_type_id, fn_name, generic.func_stmt.is_file_only, exp.loc);
@@ -8502,6 +8592,14 @@ pub const SemaAnalyzer = struct {
         return self.indexInto(exp, try self.evalExp(indexed.target));
     }
 
+    fn evalEnumVariant(self: *Self, owner_type: tt.TypeId, name: []const u8, value: i64, loc: err.Loc) CompileError!*ir.Value {
+        if (self.type_table.isErrorSet(owner_type) and self.type_table.error_payload_types.contains(value)) {
+            return self.err_reporter.invalidExpression("an error payload constructor call", name, loc);
+        }
+
+        return ir.Value.init(self.allocator, .{ .data = .{ .i_int = value }, .type_id = owner_type });
+    }
+
     fn evalStaticTypeMember(self: *Self, owner_type_id: tt.TypeId, member_name: []const u8, loc: err.Loc) CompileError!*ir.Value {
         try self.ensureStructMembers(owner_type_id);
         const type_kind = self.type_table.getTypePtrById(owner_type_id).kind;
@@ -8523,10 +8621,7 @@ pub const SemaAnalyzer = struct {
             },
             .@"enum" => |enum_def| {
                 if (enum_def.variants.get(member_name)) |value| {
-                    return ir.Value.init(self.allocator, .{
-                        .data = .{ .i_int = value },
-                        .type_id = owner_type_id,
-                    });
+                    return self.evalEnumVariant(owner_type_id, member_name, value, loc);
                 }
                 if (enum_def.static_fields.get(member_name)) |field| {
                     return self.evalStaticFieldValue(owner_type_id, field, loc);
@@ -8851,10 +8946,7 @@ pub const SemaAnalyzer = struct {
                 return switch (indexed_exp.index.data) {
                     .identifier => |member_name| {
                         if (enum_def.variants.get(member_name)) |value| {
-                            return ir.Value.init(self.allocator, .{
-                                .data = .{ .i_int = value },
-                                .type_id = target_type,
-                            });
+                            return self.evalEnumVariant(target_type, member_name, value, exp.loc);
                         }
 
                         if (enum_def.static_fields.get(member_name)) |field| {
@@ -9220,6 +9312,14 @@ pub const SemaAnalyzer = struct {
     }
 
     fn isConstructorCall(self: *Self, call: ast.FnCall) bool {
+        if (call.target.data == .indexed) {
+            const indexed = call.target.data.indexed;
+            const owner = self.definedTypeOf(indexed.target) orelse return false;
+            if (!self.type_table.isErrorSet(owner) or indexed.index.data != .identifier) return false;
+
+            return self.type_table.getTypePtrById(owner).kind.@"enum".variants.contains(indexed.index.data.identifier);
+        }
+
         if (call.target.data != .identifier) return false;
         const symbol = self.scope.symbol_table.get(call.target.data.identifier) orelse return false;
         return symbol.kind == .defined_type or symbol.kind == .generic_type;

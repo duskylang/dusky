@@ -144,13 +144,10 @@ fn entryModulePath(allocator: std.mem.Allocator, io: std.Io, root_dir: []const u
     }
     rel = rel[1..];
     const without_ext = if (std.mem.endsWith(u8, rel, ".dsk")) rel[0 .. rel.len - 4] else rel;
-    const normalized = try allocator.dupe(u8, without_ext);
-    for (normalized) |*ch| {
-        if (ch.* == '\\') {
-            ch.* = '/';
-        }
+    if (builtin.os.tag == .windows) {
+        std.mem.replaceScalar(u8, without_ext, '\\', '/');
     }
-    return normalized;
+    return without_ext;
 }
 
 fn openMissingStandardFiles() void {

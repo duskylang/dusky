@@ -2,7 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const toml = @import("toml");
 const build_zon = @import("build_zon");
-const CliErrorReporter = @import("cli_error.zig").CliErrorReporter;
+const CliErrorReporter = @import("../cli/cli_error.zig").CliErrorReporter;
 
 pub const manifest_filename = "dusky.toml";
 pub const lockfile_filename = "dusky.lock";

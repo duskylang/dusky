@@ -4,12 +4,12 @@ const cli = @import("cli");
 const dusky = @import("dusky.zig");
 const Dusky = dusky.Dusky;
 const Stdio = dusky.Stdio;
-const packages = @import("packages.zig");
-const pkg_tool = @import("tools/pkg/pkg.zig");
+const packages = @import("compiler/packages.zig");
+const pkg_tool = @import("cli/pkg.zig");
 
 const build_zon = @import("build_zon");
-const CliErrorReporter = @import("cli_error.zig").CliErrorReporter;
-const watch = @import("watch.zig");
+const CliErrorReporter = @import("cli/cli_error.zig").CliErrorReporter;
+const watch = @import("cli/watch.zig");
 const CompileErrorReporter = @import("compiler/compile_error.zig").CompileErrorReporter;
 const RuntimeErrorReporter = @import("runtime/runtime_error.zig").RuntimeErrorReporter;
 

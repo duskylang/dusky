@@ -2,10 +2,10 @@ const std = @import("std");
 const builtin = @import("builtin");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
-const uv = @import("runtime/tasks/loop/libuv.zig");
-const HandleOwner = @import("runtime/tasks/loop/handle_owner.zig").HandleOwner;
+const uv = @import("../runtime/tasks/loop/libuv.zig");
+const HandleOwner = @import("../runtime/tasks/loop/handle_owner.zig").HandleOwner;
 const CliErrorReporter = @import("cli_error.zig").CliErrorReporter;
-const packages = @import("packages.zig");
+const packages = @import("../compiler/packages.zig");
 
 const debounce_ms = 100;
 const poll_interval_ms = 200;

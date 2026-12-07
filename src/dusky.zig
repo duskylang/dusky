@@ -2,7 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const sema = @import("compiler/sema.zig");
 const modules = @import("compiler/modules.zig");
-const packages = @import("packages.zig");
+const packages = @import("compiler/packages.zig");
 const bc = @import("runtime/bytecode.zig");
 const codegen = @import("compiler/codegen.zig");
 const vm = @import("runtime/vm.zig");
@@ -10,7 +10,7 @@ const vm = @import("runtime/vm.zig");
 const SemaAnalyzer = sema.SemaAnalyzer;
 const VM = vm.VM;
 const hash_seed = @import("runtime/hash_seed.zig");
-const CliErrorReporter = @import("cli_error.zig").CliErrorReporter;
+const CliErrorReporter = @import("cli/cli_error.zig").CliErrorReporter;
 pub const Stdio = @import("runtime/std/io/stdio.zig").Stdio;
 
 pub const prelude_src = @embedFile("runtime/prelude/prelude.dsk");

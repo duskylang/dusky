@@ -1,5 +1,0 @@
-import "std/math"
-
-func main() -> void
-    let total = math::sum([9223372036854775807, 1])
-end

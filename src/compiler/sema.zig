@@ -1684,7 +1684,8 @@ pub const SemaAnalyzer = struct {
         var fields: std.StringHashMap(tt.TypedIdentifier) = .init(self.allocator);
         var values: std.ArrayList(*ir.Value) = .empty;
 
-        if (anonymous_init.are_arguments_named == false) {
+        const has_positional_arguments = anonymous_init.arguments.len > 0 and !anonymous_init.are_arguments_named;
+        if (has_positional_arguments) {
             return self.err_reporter.cantInferAnonymousStruct(exp.loc);
         }
 

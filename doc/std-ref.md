@@ -12,6 +12,7 @@ Each module is imported with `import "std/<name>"` and used through its name (`i
 - [std/buffer](#stdbuffer)
 - [std/compression](#stdcompression)
 - [std/crypto](#stdcrypto)
+- [std/jwt](#stdjwt)
 - [std/encoding](#stdencoding)
 - [std/enum](#stdenum)
 - [std/fmt](#stdfmt)
@@ -504,6 +505,62 @@ Signing and checking run on the calling task. Ed25519 and ECDSA take well under 
 
 The module declares the error set `CryptoError` (`InvalidHash`, `InvalidOptions`, `PasswordTooLong`, `Busy`, `InvalidKey`, `InvalidNonce`, `KeyMismatch`, `AuthenticationFailed`, `EntropyUnavailable`). `generate_key_pair` and ECDSA `sign` fail with `EntropyUnavailable` if the system's secure random source can't be read.
 
+## std/jwt
+
+Signing, verifying, and inspecting JSON Web Tokens (JWS) with symmetric secrets, asymmetric keys, and local or remote JSON Web Key Sets (JWKS). Import with `import "std/jwt"`.
+
+| Function / Method | Returns | Description |
+| :---------------- | :------ | :---------- |
+| `sign[T, S: schema](claims: T, key: SigningKey, options: SignOptions)` | `JwtError!string` | Signs `claims` (a struct, string-keyed map, or `@()`) with the registered claims in `options` and returns the compact JWS string. |
+| `verify[T, S: schema](token: string, key: VerifyKey, options: VerifyOptions)` | `JwtError!Token[T]` | Verifies the signature and registered claims, then decodes custom claims into `T`. |
+| `decode_header(token: string)` | `JwtError!Header` | Parses the token header without verifying the signature. |
+| `decode_unverified[T, S: schema](token: string)` | `JwtError!Token[T]` | Parses header, registered claims, and custom claims `T` without verifying the signature or validating claims. |
+| `parse_jwk(json_text: string)` | `JwtError!Jwk` | Parses a public JSON Web Key (`OKP` Ed25519, `EC` P-256/P-384, or `RSA`) into a `Jwk` (`public_key`, `kty`, `kid: ?string`, `alg: ?Algorithm`, `use: ?string`, `key_ops: ?[]string`). |
+| `parse_key_set(json_text: string)` | `JwtError!KeySet` | Parses a JWKS document (`{"keys": [...]}`), skipping non-signing and unsupported entries. A document with more than 128 entries fails with `InvalidKey`. |
+| `key_set(keys: []Jwk)` | `KeySet` | Builds a `KeySet` from an array of `Jwk` values. |
+| `KeySet.len()` | `int` | Number of keys in the set. |
+| `KeySet.find(kid: string)` | `?Jwk` | First key in the set with the given `kid`, or `null`. |
+| `remote_key_set(url: string, options: RemoteKeySetOptions = @())` | `JwtError!RemoteKeySet` | Creates a cached remote JWKS verifier for an `https://` URL (`http://` only with `should_allow_http`, otherwise `InvalidOptions`). |
+| `RemoteKeySet.verify[T, S: schema](token: string, options: VerifyOptions)` | `JwtError!Token[T]` | Verifies `token` against the cached keys, refreshing them when they are older than `cache_max_age` or when no key matches the token (see Remote key sets). |
+| `RemoteKeySet.refresh()` | `JwtError!void` | Fetches and parses the remote JWKS document immediately. |
+| `RemoteKeySet.keys()` | `?KeySet` | Returns the currently cached `KeySet`, or `null` before the first fetch. |
+
+Supported algorithms (`Algorithm`): `HS256`, `HS384`, `HS512`, `RS256`, `RS384`, `RS512`, `PS256`, `PS384`, `PS512`, `ES256`, `ES384`, and `EdDSA`. Unsecured tokens (`alg: "none"`) and unknown algorithms are always rejected with `UnsupportedAlgorithm`.
+
+Keys are passed as `SigningKey` (`secret: string`, `secret_bytes: buffer`, or `private_key: crypto::PrivateKey`) and `VerifyKey` (`secret: string`, `secret_bytes: buffer`, `public_key: crypto::PublicKey`, or `key_set: KeySet`). Symmetric algorithms reject empty keys with `InvalidKey` (RFC 7518 recommends at least 32, 48, and 64 bytes for `HS256`, `HS384`, and `HS512` respectively). Using a key whose kind or curve doesn't fit the algorithm fails with `KeyMismatch`.
+
+With a `KeySet`, each token is checked against one key at most. A key is a candidate when its `use` (if set) is `sig`, its `key_ops` (if set, even empty) contain `verify`, its `alg` (if set) is the token's algorithm, and its kind and curve fit that algorithm. With a `kid` in the header, the first candidate with that `kid` is used. Without one, the token is accepted only when exactly one candidate exists, and fails with `InvalidToken` when several do. No candidate fails with `KeyNotFound`.
+
+`SignOptions` takes `algorithm: Algorithm`, `issuer: ?string = null`, `subject: ?string = null`, `audience: []string = []`, `expires_in: ?time::Duration = null`, `expires_at: ?time::Timestamp = null`, `not_before: ?time::Timestamp = null`, `issued_at: bool = true`, `id: ?string = null`, `kid: ?string = null`, `typ: ?string = "JWT"`, `cty: ?string = null`, and `now: ?time::Timestamp = null`. Setting both `expires_in` and `expires_at` fails with `InvalidOptions`. If `claims` already contains a registered claim key that `SignOptions` also sets, `sign` fails with `InvalidClaims` (pass `issued_at = false` when supplying `iat` in `claims`). When a token has no custom claims, sign `@()` (or `jwt::NoClaims()`) and verify or decode it as `jwt::NoClaims`, an empty struct: the registered claims are still read into `Token[T]`.
+
+`VerifyOptions` requires a non-empty `algorithms: []Algorithm` allowlist, and accepts `issuer: ?string = null`, `issuers: []string = []`, `subject: ?string = null`, `audience: ?string = null`, `audiences: []string = []`, `leeway: time::Duration = time::seconds(0)`, `max_age: ?time::Duration = null`, `typ: ?string = null`, `required_claims: []string = []`, and `now: ?time::Timestamp = null`. Signatures are verified before payload claims are decoded or checked. `exp` and `nbf` are enforced automatically whenever present; `aud` accepts either a single JSON string or an array of strings and is returned as `[]string` on `Token[T]`.
+
+`Token[T]` holds `header: Header` (`algorithm`, `typ`, `kid`, `cty`), `claims: T`, `issuer: ?string`, `subject: ?string`, `audience: []string`, `expires_at: ?time::Timestamp`, `not_before: ?time::Timestamp`, `issued_at: ?time::Timestamp`, and `id: ?string`.
+
+**Remote key sets.** `RemoteKeySetOptions` takes `cache_max_age: time::Duration = time::minutes(10)`, `cooldown: time::Duration = time::seconds(30)`, `timeout: ?time::Duration = time::seconds(5)`, `max_body: int = 1048576`, `client: ?http::Client = null`, and `should_allow_http: bool = false`. Keys are fetched over `https` only: a fetch redirected to an `http` URL fails with `FetchFailed`, unless `should_allow_http` is set (for local servers). `verify` fetches the keys when none are cached, when they are older than `cache_max_age`, and again when no cached key matches the token. Fetches start at most once per `cooldown`, and tasks that need keys while a fetch is running wait for that one. When a fetch fails, `verify` keeps using the keys it has, so it fails with `FetchFailed` only when it has none yet; a token whose key is missing stays `KeyNotFound`. `refresh()` fetches right away, ignoring `cooldown`.
+
+```nim
+import "std/jwt"
+import "std/time"
+
+struct Session
+    role: string
+end
+
+let token = try jwt::sign(
+    Session(role = "editor"),
+    @(secret = secret_key),
+    @(algorithm = jwt::Algorithm.HS256, subject = "user-1", expires_in = time::hours(1)),
+)
+let verified = try jwt::verify[Session](
+    token,
+    @(secret = secret_key),
+    @(algorithms = [jwt::Algorithm.HS256], subject = "user-1"),
+)
+```
+
+The module declares the error set `JwtError` (`InvalidToken`, `InvalidClaims`, `UnsupportedAlgorithm`, `InvalidSignature`, `InvalidKey`, `KeyMismatch`, `KeyNotFound`, `Expired`, `NotYetValid`, `IssuedInFuture`, `InvalidIssuer`, `InvalidSubject`, `InvalidAudience`, `InvalidType`, `MissingClaim`, `InvalidOptions`, `FetchFailed`).
+
 ## std/encoding
 
 Writing bytes as text and reading them back, in hex or base64. Import with `import "std/encoding"`.
@@ -963,7 +1020,7 @@ Numbers. Import with `import "std/math"`.
 | `pi`, `tau`, `e` | `float` | The constants π, 2π and e. |
 | `inf`, `nan` | `float` | Positive infinity and not-a-number. |
 | `min(values: []T)`, `max(values: []T)` | `MathError!T` | The smallest or largest item of an `[]int` or `[]float`; fails with `MathError.Empty` for an empty array. |
-| `sum(values: []T)` | `T` | The total of an `[]int` or `[]float`; `0` for an empty array. An `int` total that doesn't fit stops the program, like `+`. |
+| `sum(values: []T)` | `MathError!T` | Adds an `[]int` or `[]float` from left to right. An empty array sums to zero. Returns `MathError.Overflow` if any running integer total falls outside the `int` range. Float sums can produce infinity or `nan`. |
 | `abs(value: int)` | `int` | Absolute value of an `int`. `abs` of the smallest `int` doesn't fit and stops the program, like any integer overflow. |
 | `f_abs(value: float)` | `float` | Absolute value of a `float`. |
 | `clamp(value: int, lower: int, upper: int)`, `f_clamp(value: float, lower: float, upper: float)` | `MathError!int` / `MathError!float` | `value` limited to `lower..upper`; fails with `MathError.InvalidBounds` when `lower > upper` (or a bound is `nan`). `f_clamp` keeps a `nan` value as it is. |
@@ -974,7 +1031,7 @@ Numbers. Import with `import "std/math"`.
 
 `floor`, `ceil`, `round` and `trunc` return an `int`, so a `float` that isn't a finite number in the `int` range (`nan`, an infinity, `1e300`) stops the program. When the value comes from outside (parsed text, a computation that can overflow), check it with `math::is_finite` first, or use the prelude's `to_int`, which truncates toward zero and fails with `ConversionError.Overflow` instead of stopping.
 
-The module declares the error set `MathError` (`InvalidBounds`, `Empty`).
+The module declares the error set `MathError` (`InvalidBounds`, `Empty`, `Overflow`).
 
 ## std/task
 

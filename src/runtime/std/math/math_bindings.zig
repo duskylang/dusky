@@ -38,7 +38,7 @@ pub const bindings = native.BindingMap.initComptime(.{
     .{ "is_finite", Binding{ .native = &isFinite } },
 });
 
-pub const MathError = enum { InvalidBounds, Empty };
+pub const MathError = enum { InvalidBounds, Empty, Overflow };
 pub const error_sets = .{MathError};
 
 fn arrayMin(_: *VM, args: []v.Value) anyerror!NativeResult {
@@ -94,7 +94,7 @@ fn arraySum(_: *VM, args: []v.Value) anyerror!NativeResult {
             for (items) |item| {
                 const result = @addWithOverflow(total, item.int64);
                 if (result[1] != 0) {
-                    return RuntimeErrorReporter.integerOverflow("+", total, item.int64);
+                    return fail(MathError.Overflow);
                 }
                 total = result[0];
             }

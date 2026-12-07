@@ -7,11 +7,12 @@ pub let nan = 0.0 / 0.0
 pub error MathError
     InvalidBounds
     Empty
+    Overflow
 end
 
 pub extern func min[T: int | float](values: []T) -> MathError!T
 pub extern func max[T: int | float](values: []T) -> MathError!T
-pub extern func sum[T: int | float](values: []T) -> T
+pub extern func sum[T: int | float](values: []T) -> MathError!T
 pub extern func abs(value: int) -> int
 pub extern func f_abs(value: float) -> float
 pub extern func clamp(value: int, lower: int, upper: int) -> MathError!int

@@ -159,7 +159,7 @@ pub const Chunk = struct {
             std.debug.print("{d:0>4}  {s: <10} ", .{ i, @tagName(ty) });
             switch (ty) {
                 .int64 => std.debug.print("{d}", .{constant.int64}),
-                .error_value => std.debug.print("{d}", .{constant.errorId()}),
+                .error_value, .payload_error => std.debug.print("{d}", .{constant.errorId()}),
                 .float64 => std.debug.print("{d}", .{constant.float64}),
                 .bool => std.debug.print("{}", .{constant.bool}),
                 .null => std.debug.print("null", .{}),

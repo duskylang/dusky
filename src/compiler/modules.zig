@@ -8,6 +8,7 @@ const CompileErrorReporter = compile_error.CompileErrorReporter;
 const std_library = @import("../runtime/std/std.zig");
 const BindingMap = @import("../runtime/native.zig").BindingMap;
 const packages = @import("packages.zig");
+const shared_path = @import("../shared/path.zig");
 
 pub const ModuleLoader = struct {
     const Self = @This();
@@ -124,7 +125,7 @@ pub const ModuleLoader = struct {
     ) CompileError!usize {
         const is_dependency = package_index != null and package_index.? > 0;
         const rel_file = try std.fmt.allocPrint(self.allocator, "{s}.dsk", .{import.path});
-        const normalized_rel = try packages.normalizeRelativePath(self.allocator, rel_file);
+        const normalized_rel = try shared_path.normalizeRelativePath(self.allocator, rel_file);
         const rel_from_pkg = if (package_index) |idx| blk: {
             const source_root = self.packages[idx].source_root;
             if (source_root.len > 0) {

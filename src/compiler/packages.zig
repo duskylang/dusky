@@ -3,6 +3,10 @@ const builtin = @import("builtin");
 const toml = @import("toml");
 const build_zon = @import("build_zon");
 const CliErrorReporter = @import("../cli/cli_error.zig").CliErrorReporter;
+const shared_path = @import("../shared/path.zig");
+const shared_fs = @import("../shared/fs.zig");
+const shared_env = @import("../shared/env.zig");
+const shared_str = @import("../shared/str.zig");
 
 pub const manifest_filename = "dusky.toml";
 pub const lockfile_filename = "dusky.lock";
@@ -33,7 +37,7 @@ pub const PackageGraph = struct {
         var current: []const u8 = abs_start;
         while (true) {
             const candidate = try std.fs.path.join(allocator, &.{ current, manifest_filename });
-            if (hasFile(io, candidate)) {
+            if (shared_fs.hasFile(io, candidate)) {
                 return current;
             }
             const parent = std.fs.path.dirname(current) orelse return null;
@@ -72,28 +76,28 @@ pub const PackageGraph = struct {
     }
 
     pub fn cacheDir(allocator: std.mem.Allocator, environment: ?*const std.process.Environ.Map) ![]const u8 {
-        if (getEnvNonEmpty(environment, "DUSKY_CACHE_DIR")) |override| {
+        if (shared_env.getNonEmpty(environment, "DUSKY_CACHE_DIR")) |override| {
             return allocator.dupe(u8, override);
         }
         if (builtin.os.tag == .windows) {
-            if (getEnvNonEmpty(environment, "LOCALAPPDATA")) |local_app_data| {
+            if (shared_env.getNonEmpty(environment, "LOCALAPPDATA")) |local_app_data| {
                 return std.fs.path.join(allocator, &.{ local_app_data, "dusky" });
             }
-            if (getEnvNonEmpty(environment, "USERPROFILE")) |user_profile| {
+            if (shared_env.getNonEmpty(environment, "USERPROFILE")) |user_profile| {
                 return std.fs.path.join(allocator, &.{ user_profile, ".cache", "dusky" });
             }
             return allocator.dupe(u8, ".dusky-cache");
         }
         if (builtin.os.tag.isDarwin()) {
-            if (getEnvNonEmpty(environment, "HOME")) |home| {
+            if (shared_env.getNonEmpty(environment, "HOME")) |home| {
                 return std.fs.path.join(allocator, &.{ home, "Library", "Caches", "dusky" });
             }
             return allocator.dupe(u8, ".dusky-cache");
         }
-        if (getEnvNonEmpty(environment, "XDG_CACHE_HOME")) |xdg| {
+        if (shared_env.getNonEmpty(environment, "XDG_CACHE_HOME")) |xdg| {
             return std.fs.path.join(allocator, &.{ xdg, "dusky" });
         }
-        if (getEnvNonEmpty(environment, "HOME")) |home| {
+        if (shared_env.getNonEmpty(environment, "HOME")) |home| {
             return std.fs.path.join(allocator, &.{ home, ".cache", "dusky" });
         }
         return allocator.dupe(u8, ".dusky-cache");
@@ -197,7 +201,7 @@ const GraphBuilder = struct {
         }
 
         const index = self.packages.items.len;
-        const source_root = if (manifest.root) |rel_root| try normalizeRelativePath(self.allocator, rel_root) else "";
+        const source_root = if (manifest.root) |rel_root| try shared_path.normalizeRelativePath(self.allocator, rel_root) else "";
         try self.packages.append(self.allocator, .{
             .id = id,
             .name = manifest.name,
@@ -296,14 +300,14 @@ const GraphBuilder = struct {
         };
         const pkg_dir = try PackageGraph.packageCachePath(self.allocator, self.cache_dir, locked.hash);
         const manifest_path = try std.fs.path.join(self.allocator, &.{ pkg_dir, manifest_filename });
-        if (!hasFile(self.io, manifest_path)) {
+        if (!shared_fs.hasFile(self.io, manifest_path)) {
             self.needs_fetch = true;
             return null;
         }
         const manifest = try Manifest.loadFromDir(self.allocator, self.io, pkg_dir);
 
         const index = self.packages.items.len;
-        const source_root = if (manifest.root) |rel_root| try normalizeRelativePath(self.allocator, rel_root) else "";
+        const source_root = if (manifest.root) |rel_root| try shared_path.normalizeRelativePath(self.allocator, rel_root) else "";
         try self.packages.append(self.allocator, .{
             .id = locked.id,
             .name = manifest.name,
@@ -353,14 +357,14 @@ fn parseManifest(allocator: std.mem.Allocator, manifest_path: []const u8, conten
     const dusky_min = try optionalStringField(package_table, "dusky", manifest_path, "[package]", error.InvalidManifest);
     const entry = try optionalStringField(package_table, "entry", manifest_path, "[package]", error.InvalidManifest);
     if (entry) |rel_entry| {
-        if (!isSafeRelativePath(rel_entry)) {
+        if (!shared_path.isSafeRelativePath(rel_entry)) {
             return reportPackageError(error.InvalidManifest, "'{s}': [package].entry has invalid path '{s}'", .{ manifest_path, rel_entry });
         }
     }
     const source_root = try optionalStringField(package_table, "root", manifest_path, "[package]", error.InvalidManifest);
 
     if (source_root) |rel_root| {
-        if (!isSafeRelativePath(rel_root)) {
+        if (!shared_path.isSafeRelativePath(rel_root)) {
             return reportPackageError(error.InvalidManifest, "'{s}': [package].root has invalid path '{s}'", .{ manifest_path, rel_root });
         }
     }
@@ -382,10 +386,10 @@ fn parseManifest(allocator: std.mem.Allocator, manifest_path: []const u8, conten
                 return reportPackageError(error.InvalidManifest, "'{s}': export '{s}' must be a file path string", .{ manifest_path, item.key_ptr.* });
             }
             const rel_file = item.value_ptr.string;
-            if (!isSafeRelativePath(rel_file)) {
+            if (!shared_path.isSafeRelativePath(rel_file)) {
                 return reportPackageError(error.InvalidManifest, "'{s}': export '{s}' has invalid path '{s}'", .{ manifest_path, item.key_ptr.*, rel_file });
             }
-            const normalized_export = try normalizeRelativePath(allocator, rel_file);
+            const normalized_export = try shared_path.normalizeRelativePath(allocator, rel_file);
             if (normalized_export.len == 0) {
                 return reportPackageError(error.InvalidManifest, "'{s}': export '{s}' has invalid path '{s}'", .{ manifest_path, item.key_ptr.*, rel_file });
             }
@@ -701,25 +705,12 @@ fn validatePackageOrAliasName(name: []const u8, manifest_path: []const u8, role:
     }
 }
 
-pub fn normalizeRelativePath(allocator: std.mem.Allocator, path: []const u8) ![]const u8 {
-    var out: std.ArrayList(u8) = .empty;
-    var it = std.mem.splitAny(u8, path, "/\\");
-    while (it.next()) |segment| {
-        if (segment.len == 0 or std.mem.eql(u8, segment, ".")) continue;
-        if (out.items.len > 0) {
-            try out.append(allocator, '/');
-        }
-        try out.appendSlice(allocator, segment);
-    }
-    return out.toOwnedSlice(allocator);
-}
-
 fn isValidGitUrl(raw: []const u8) bool {
     const url = std.mem.trim(u8, raw, " \t\r\n");
     if (url.len == 0 or url[0] == '-') {
         return false;
     }
-    if (hasWhitespaceOrControl(url)) {
+    if (shared_str.hasWhitespaceOrControl(url)) {
         return false;
     }
     const has_allowed_scheme = std.mem.startsWith(u8, url, "https://") or
@@ -738,7 +729,7 @@ fn isValidGitRev(rev: []const u8) bool {
     if (rev.len == 0 or rev[0] == '-') {
         return false;
     }
-    if (hasWhitespaceOrControl(rev)) {
+    if (shared_str.hasWhitespaceOrControl(rev)) {
         return false;
     }
     if (std.mem.indexOf(u8, rev, "..") != null) {
@@ -788,31 +779,6 @@ fn isHostShorthand(url: []const u8) bool {
     return has_dot;
 }
 
-fn hasWhitespaceOrControl(text: []const u8) bool {
-    for (text) |b| {
-        if (b <= 32 or b == 127) {
-            return true;
-        }
-    }
-    return false;
-}
-
-fn isSafeRelativePath(path: []const u8) bool {
-    if (path.len == 0) {
-        return false;
-    }
-    if (std.fs.path.isAbsolute(path)) {
-        return false;
-    }
-    var it = std.mem.splitAny(u8, path, "/\\");
-    while (it.next()) |segment| {
-        if (std.mem.eql(u8, segment, "..")) {
-            return false;
-        }
-    }
-    return true;
-}
-
 fn stripHashPrefix(hash: []const u8) []const u8 {
     if (std.mem.startsWith(u8, hash, "h1:")) {
         return hash[3..];
@@ -821,21 +787,6 @@ fn stripHashPrefix(hash: []const u8) []const u8 {
         return hash[7..];
     }
     return hash;
-}
-
-fn getEnvNonEmpty(environment: ?*const std.process.Environ.Map, key: []const u8) ?[]const u8 {
-    const env = environment orelse return null;
-    const value = env.get(key) orelse return null;
-    if (value.len == 0) {
-        return null;
-    }
-    return value;
-}
-
-fn hasFile(io: std.Io, path: []const u8) bool {
-    const file = std.Io.Dir.cwd().openFile(io, path, .{}) catch return false;
-    file.close(io);
-    return true;
 }
 
 fn reportPackageError(err: PackageError, comptime fmt: []const u8, args: anytype) PackageError {

@@ -6,6 +6,8 @@ import "std/str"
 import "@/model": AuditError, Library, is_version
 import "@/client": request
 
+let NON_C_DEPENDENCIES = ["timezone_data", "toml", "cli"]
+
 pub func load_libraries() -> !map[string, Library]
     let mut libraries = try read_pins(try fs::read("build.zig.zon"))
     let mbedtls_version = libraries["mbedtls"]?.version orelse ""
@@ -71,7 +73,7 @@ pub func read_pins(manifest: string) -> !map[string, Library]
 end
 
 func is_non_c_dependency(name: string) -> bool
-    return name == "timezone_data" or name == "toml" or name == "cli"
+    return array::contains(NON_C_DEPENDENCIES, name)
 end
 
 func parse_pin(catalog: []Library, name: string, line: string) -> !Library

@@ -197,7 +197,7 @@ const GraphBuilder = struct {
         }
 
         const index = self.packages.items.len;
-        const source_root = try normalizeRelativeDir(self.allocator, manifest.root);
+        const source_root = if (manifest.root) |rel_root| try normalizeRelativePath(self.allocator, rel_root) else "";
         try self.packages.append(self.allocator, .{
             .id = id,
             .name = manifest.name,
@@ -275,7 +275,7 @@ const GraphBuilder = struct {
         const manifest = try Manifest.loadFromDir(self.allocator, self.io, pkg_dir);
 
         const index = self.packages.items.len;
-        const source_root = try normalizeRelativeDir(self.allocator, manifest.root);
+        const source_root = if (manifest.root) |rel_root| try normalizeRelativePath(self.allocator, rel_root) else "";
         try self.packages.append(self.allocator, .{
             .id = locked.id,
             .name = manifest.name,
@@ -357,7 +357,11 @@ fn parseManifest(allocator: std.mem.Allocator, manifest_path: []const u8, conten
             if (!isSafeRelativePath(rel_file)) {
                 return reportProjectError(error.InvalidManifest, "'{s}': export '{s}' has invalid path '{s}'", .{ manifest_path, item.key_ptr.*, rel_file });
             }
-            try exports.put(allocator, item.key_ptr.*, rel_file);
+            const normalized_export = try normalizeRelativePath(allocator, rel_file);
+            if (normalized_export.len == 0) {
+                return reportProjectError(error.InvalidManifest, "'{s}': export '{s}' has invalid path '{s}'", .{ manifest_path, item.key_ptr.*, rel_file });
+            }
+            try exports.put(allocator, item.key_ptr.*, normalized_export);
         }
     }
 
@@ -609,8 +613,7 @@ fn validatePackageOrAliasName(name: []const u8, manifest_path: []const u8, role:
     }
 }
 
-fn normalizeRelativeDir(allocator: std.mem.Allocator, raw: ?[]const u8) ![]const u8 {
-    const path = raw orelse return "";
+fn normalizeRelativePath(allocator: std.mem.Allocator, path: []const u8) ![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     var it = std.mem.splitAny(u8, path, "/\\");
     while (it.next()) |segment| {

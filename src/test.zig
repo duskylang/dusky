@@ -6574,7 +6574,7 @@ test "packages: [package].root customizes @/ resolution and preserves export typ
         \\
         \\[exports]
         \\"." = "src/lib.dsk"
-        \\"types" = "src/types.dsk"
+        \\"types" = ".\\src\\types.dsk"
     );
     try writeTmpFile(tmp.dir, "mylib/src/types.dsk",
         \\pub struct Badge

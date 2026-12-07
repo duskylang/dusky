@@ -67,6 +67,101 @@ pub fn run(init: std.process.Init) !u8 {
     var runner = cli.AppRunner.init(&init);
     defer runner.deinit();
 
+    const subcommands = try runner.allocCommands(&.{
+        .{
+            .name = "init",
+            .description = .{ .one_line = "Create a new Dusky project (dusky.toml)" },
+            .options = try runner.allocOptions(&.{
+                .{ .long_name = "lib", .help = "Initialize a library project with [exports]", .value_ref = runner.mkRef(&cli_state.init_is_lib) },
+                .{ .long_name = "name", .help = "Package name (defaults to directory name)", .value_ref = runner.mkRef(&cli_state.init_name) },
+            }),
+            .target = .{ .action = .{ .exec = execInit } },
+        },
+        .{
+            .name = "run",
+            .description = .{ .one_line = "Run the project entry file or a given .dsk file" },
+            .options = try runner.allocOptions(&.{
+                .{
+                    .long_name = "watch",
+                    .short_alias = 'w',
+                    .help = "Restart the program when source files change",
+                    .value_ref = runner.mkRef(&cli_state.run_is_watch),
+                },
+            }),
+            .target = .{
+                .action = .{
+                    .positional_args = .{
+                        .optional = try runner.allocPositionalArgs(&.{
+                            .{ .name = "FILE", .help = "Optional .dsk file to run", .value_ref = runner.mkRef(&cli_state.run_file) },
+                            .{ .name = "ARGS", .help = "Arguments forwarded to the program (use -- before flags)", .value_ref = runner.mkRef(&cli_state.run_args) },
+                        }),
+                    },
+                    .exec = execRun,
+                },
+            },
+        },
+        .{
+            .name = "add",
+            .description = .{ .one_line = "Add a dependency to dusky.toml and fetch it" },
+            .options = try runner.allocOptions(&.{
+                .{ .long_name = "as", .help = "Local import alias for the dependency", .value_ref = runner.mkRef(&cli_state.add_alias) },
+                .{ .long_name = "rev", .help = "Pin a specific git commit SHA", .value_ref = runner.mkRef(&cli_state.add_rev) },
+                .{ .long_name = "hash", .help = "Expected content hash for a tarball URL", .value_ref = runner.mkRef(&cli_state.add_hash) },
+            }),
+            .target = .{
+                .action = .{
+                    .positional_args = .{
+                        .required = try runner.allocPositionalArgs(&.{
+                            .{ .name = "SOURCE", .help = "Git URL/shorthand, tarball URL, or local path", .value_ref = runner.mkRef(&cli_state.add_source) },
+                        }),
+                    },
+                    .exec = execAdd,
+                },
+            },
+        },
+        .{
+            .name = "remove",
+            .description = .{ .one_line = "Remove a dependency from dusky.toml and dusky.lock" },
+            .target = .{
+                .action = .{
+                    .positional_args = .{
+                        .required = try runner.allocPositionalArgs(&.{
+                            .{ .name = "NAME", .help = "Dependency alias to remove", .value_ref = runner.mkRef(&cli_state.remove_name) },
+                        }),
+                    },
+                    .exec = execRemove,
+                },
+            },
+        },
+        .{
+            .name = "fetch",
+            .description = .{ .one_line = "Download and verify dependencies into the global cache" },
+            .target = .{ .action = .{ .exec = execFetch } },
+        },
+        .{
+            .name = "update",
+            .description = .{ .one_line = "Update compatible git version dependencies" },
+            .options = try runner.allocOptions(&.{
+                .{ .long_name = "dry-run", .help = "Show planned updates without modifying files", .value_ref = runner.mkRef(&cli_state.update_is_dry_run) },
+            }),
+            .target = .{
+                .action = .{
+                    .positional_args = .{
+                        .optional = try runner.allocPositionalArgs(&.{
+                            .{ .name = "NAME", .help = "Optional dependency alias to update", .value_ref = runner.mkRef(&cli_state.update_name) },
+                        }),
+                    },
+                    .exec = execUpdate,
+                },
+            },
+        },
+        .{
+            .name = "version",
+            .description = .{ .one_line = "Print the Dusky version" },
+            .target = .{ .action = .{ .exec = execVersion } },
+        },
+    });
+
     const app = cli.App{
         .version = build_zon.version,
         .command = cli.Command{
@@ -75,100 +170,7 @@ pub fn run(init: std.process.Init) !u8 {
                 .one_line = "Dusky language runtime and package manager",
             },
             .target = .{
-                .subcommands = try runner.allocCommands(&.{
-                    .{
-                        .name = "init",
-                        .description = .{ .one_line = "Create a new Dusky project (dusky.toml)" },
-                        .options = try runner.allocOptions(&.{
-                            .{ .long_name = "lib", .help = "Initialize a library project with [exports]", .value_ref = runner.mkRef(&cli_state.init_is_lib) },
-                            .{ .long_name = "name", .help = "Package name (defaults to directory name)", .value_ref = runner.mkRef(&cli_state.init_name) },
-                        }),
-                        .target = .{ .action = .{ .exec = execInit } },
-                    },
-                    .{
-                        .name = "run",
-                        .description = .{ .one_line = "Run the project entry file or a given .dsk file" },
-                        .options = try runner.allocOptions(&.{
-                            .{
-                                .long_name = "watch",
-                                .short_alias = 'w',
-                                .help = "Restart the program when source files change",
-                                .value_ref = runner.mkRef(&cli_state.run_is_watch),
-                            },
-                        }),
-                        .target = .{
-                            .action = .{
-                                .positional_args = .{
-                                    .optional = try runner.allocPositionalArgs(&.{
-                                        .{ .name = "FILE", .help = "Optional .dsk file to run", .value_ref = runner.mkRef(&cli_state.run_file) },
-                                        .{ .name = "ARGS", .help = "Arguments forwarded to the program (use -- before flags)", .value_ref = runner.mkRef(&cli_state.run_args) },
-                                    }),
-                                },
-                                .exec = execRun,
-                            },
-                        },
-                    },
-                    .{
-                        .name = "add",
-                        .description = .{ .one_line = "Add a dependency to dusky.toml and fetch it" },
-                        .options = try runner.allocOptions(&.{
-                            .{ .long_name = "as", .help = "Local import alias for the dependency", .value_ref = runner.mkRef(&cli_state.add_alias) },
-                            .{ .long_name = "rev", .help = "Pin a specific git commit SHA", .value_ref = runner.mkRef(&cli_state.add_rev) },
-                            .{ .long_name = "hash", .help = "Expected content hash for a tarball URL", .value_ref = runner.mkRef(&cli_state.add_hash) },
-                        }),
-                        .target = .{
-                            .action = .{
-                                .positional_args = .{
-                                    .required = try runner.allocPositionalArgs(&.{
-                                        .{ .name = "SOURCE", .help = "Git URL/shorthand, tarball URL, or local path", .value_ref = runner.mkRef(&cli_state.add_source) },
-                                    }),
-                                },
-                                .exec = execAdd,
-                            },
-                        },
-                    },
-                    .{
-                        .name = "remove",
-                        .description = .{ .one_line = "Remove a dependency from dusky.toml and dusky.lock" },
-                        .target = .{
-                            .action = .{
-                                .positional_args = .{
-                                    .required = try runner.allocPositionalArgs(&.{
-                                        .{ .name = "NAME", .help = "Dependency alias to remove", .value_ref = runner.mkRef(&cli_state.remove_name) },
-                                    }),
-                                },
-                                .exec = execRemove,
-                            },
-                        },
-                    },
-                    .{
-                        .name = "fetch",
-                        .description = .{ .one_line = "Download and verify dependencies into the global cache" },
-                        .target = .{ .action = .{ .exec = execFetch } },
-                    },
-                    .{
-                        .name = "update",
-                        .description = .{ .one_line = "Update compatible git version dependencies" },
-                        .options = try runner.allocOptions(&.{
-                            .{ .long_name = "dry-run", .help = "Show planned updates without modifying files", .value_ref = runner.mkRef(&cli_state.update_is_dry_run) },
-                        }),
-                        .target = .{
-                            .action = .{
-                                .positional_args = .{
-                                    .optional = try runner.allocPositionalArgs(&.{
-                                        .{ .name = "NAME", .help = "Optional dependency alias to update", .value_ref = runner.mkRef(&cli_state.update_name) },
-                                    }),
-                                },
-                                .exec = execUpdate,
-                            },
-                        },
-                    },
-                    .{
-                        .name = "version",
-                        .description = .{ .one_line = "Print the Dusky version" },
-                        .target = .{ .action = .{ .exec = execVersion } },
-                    },
-                }),
+                .subcommands = subcommands,
             },
         },
     };

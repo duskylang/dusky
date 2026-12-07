@@ -403,6 +403,13 @@ fn parseDependencySpec(table: *toml.Table, alias: []const u8, manifest_path: []c
         return .{ .path = local_path };
     }
     if (git) |git_url| {
+        if (!isValidGitUrl(git_url)) {
+            return reportProjectError(
+                error.InvalidManifest,
+                "'{s}': dependency '{s}' has invalid git URL '{s}'",
+                .{ manifest_path, alias, git_url },
+            );
+        }
         const version = try optionalStringField(table, "version", manifest_path, alias);
         const rev = try optionalStringField(table, "rev", manifest_path, alias);
         const has_both = version != null and rev != null;
@@ -413,6 +420,15 @@ fn parseDependencySpec(table: *toml.Table, alias: []const u8, manifest_path: []c
                 "'{s}': git dependency '{s}' must specify exactly one of 'version' or 'rev'",
                 .{ manifest_path, alias },
             );
+        }
+        if (rev) |rev_str| {
+            if (!isValidGitRev(rev_str)) {
+                return reportProjectError(
+                    error.InvalidManifest,
+                    "'{s}': dependency '{s}' has invalid git rev '{s}'",
+                    .{ manifest_path, alias, rev_str },
+                );
+            }
         }
         return .{ .git = .{ .url = git_url, .version = version, .rev = rev } };
     }
@@ -466,6 +482,17 @@ fn parseLockfile(allocator: std.mem.Allocator, lock_path: []const u8, content: [
             const hash = try requireStringField(pkg_table, "hash", lock_path, "[[package]]");
             const version = try optionalStringField(pkg_table, "version", lock_path, "[[package]]");
             const rev = try optionalStringField(pkg_table, "rev", lock_path, "[[package]]");
+
+            if (std.mem.eql(u8, source, "git")) {
+                if (!isValidGitUrl(url)) {
+                    return reportProjectError(error.InvalidLockfile, "'{s}': package '{s}' has invalid git URL '{s}'", .{ lock_path, id, url });
+                }
+                if (rev) |rev_str| {
+                    if (!isValidGitRev(rev_str)) {
+                        return reportProjectError(error.InvalidLockfile, "'{s}': package '{s}' has invalid git rev '{s}'", .{ lock_path, id, rev_str });
+                    }
+                }
+            }
 
             var deps: std.StringHashMapUnmanaged([]const u8) = .empty;
             if (pkg_table.get("deps")) |deps_val| {
@@ -579,6 +606,60 @@ fn normalizeRelativeDir(allocator: std.mem.Allocator, raw: ?[]const u8) ![]const
         try out.appendSlice(allocator, segment);
     }
     return out.toOwnedSlice(allocator);
+}
+
+fn isValidGitUrl(raw: []const u8) bool {
+    const url = std.mem.trim(u8, raw, " \t\r\n");
+    if (url.len == 0 or url[0] == '-') {
+        return false;
+    }
+    if (hasWhitespaceOrControl(url)) {
+        return false;
+    }
+    const has_allowed_scheme = std.mem.startsWith(u8, url, "https://") or
+        std.mem.startsWith(u8, url, "http://") or
+        std.mem.startsWith(u8, url, "ssh://") or
+        std.mem.startsWith(u8, url, "git://") or
+        std.mem.startsWith(u8, url, "git@") or
+        std.mem.startsWith(u8, url, "file://");
+    if (has_allowed_scheme) {
+        return true;
+    }
+    return isHostShorthand(url);
+}
+
+fn isValidGitRev(rev: []const u8) bool {
+    if (rev.len == 0 or rev[0] == '-') {
+        return false;
+    }
+    if (hasWhitespaceOrControl(rev)) {
+        return false;
+    }
+    if (std.mem.indexOf(u8, rev, "..") != null) {
+        return false;
+    }
+    return true;
+}
+
+fn isHostShorthand(url: []const u8) bool {
+    if (std.mem.indexOf(u8, url, "://") != null) {
+        return false;
+    }
+    if (url[0] == '/' or url[0] == '.' or url[0] == '-') {
+        return false;
+    }
+    const slash_idx = std.mem.indexOfScalar(u8, url, '/') orelse return false;
+    const host = url[0..slash_idx];
+    return std.mem.indexOfScalar(u8, host, '.') != null;
+}
+
+fn hasWhitespaceOrControl(text: []const u8) bool {
+    for (text) |b| {
+        if (b <= 32 or b == 127) {
+            return true;
+        }
+    }
+    return false;
 }
 
 fn isSafeRelativePath(path: []const u8) bool {

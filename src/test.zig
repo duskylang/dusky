@@ -6731,3 +6731,97 @@ test "packages: reserved and invalid package names and dependency aliases are re
         try testing.expectError(error.InvalidManifest, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, case.dir, "main.dsk" })));
     }
 }
+
+test "packages: reject git option injection in dusky.toml and dusky.lock" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const cwd = try std.process.currentPathAlloc(testing.io, alloc);
+    const base = try std.fs.path.resolve(alloc, &.{ cwd, ".zig-cache", "tmp", &tmp.sub_path });
+
+    const manifest_cases = [_]struct {
+        dir: []const u8,
+        toml: []const u8,
+    }{
+        .{
+            .dir = "opt_url",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "--upload-pack=touch pwned", rev = "abcdef1" }
+            ,
+        },
+        .{
+            .dir = "local_git_path",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "/tmp/some-repo", rev = "abcdef1" }
+            ,
+        },
+        .{
+            .dir = "opt_rev",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "https://github.com/example/repo", rev = "--upload-pack=sh" }
+            ,
+        },
+        .{
+            .dir = "range_rev",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "https://github.com/example/repo", rev = "a..b" }
+            ,
+        },
+    };
+
+    var dusky = Dusky{ .allocator = alloc, .io = testing.io };
+    for (manifest_cases) |case| {
+        const toml_rel = try std.fmt.allocPrint(alloc, "{s}/dusky.toml", .{case.dir});
+        const main_rel = try std.fmt.allocPrint(alloc, "{s}/main.dsk", .{case.dir});
+        try writeTmpFile(tmp.dir, toml_rel, case.toml);
+        try writeTmpFile(tmp.dir, main_rel,
+            \\func main() -> void
+            \\end
+        );
+        try testing.expectError(error.InvalidManifest, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, case.dir, "main.dsk" })));
+    }
+
+    try writeTmpFile(tmp.dir, "bad_lock/dusky.toml",
+        \\[package]
+        \\name = "app"
+        \\version = "0.1.0"
+    );
+    try writeTmpFile(tmp.dir, "bad_lock/dusky.lock",
+        \\lock_version = 1
+        \\
+        \\[[package]]
+        \\id = "evil"
+        \\source = "git"
+        \\url = "--upload-pack=sh"
+        \\rev = "abcdef1"
+        \\hash = "h1:0000"
+    );
+    try writeTmpFile(tmp.dir, "bad_lock/main.dsk",
+        \\func main() -> void
+        \\end
+    );
+    try testing.expectError(error.InvalidLockfile, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, "bad_lock", "main.dsk" })));
+}

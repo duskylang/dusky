@@ -641,7 +641,7 @@ fn gitCommitTag(
     try expectExit(tag_res, 0);
 }
 
-test "pkg CLI: init --lib, init --app, add path, run, and remove" {
+test "pkg CLI: init --lib, init, add path, run, and remove" {
     var cli: Cli = undefined;
     try cli.init();
     defer cli.deinit();
@@ -661,7 +661,7 @@ test "pkg CLI: init --lib, init --app, add path, run, and remove" {
     try expectExit(init_lib, 0);
     try testing.expect(std.mem.indexOf(u8, init_lib.stdout, "Initialized library 'greeter'") != null);
 
-    const init_app = try runInDir(alloc, app_dir, &.{ cli.dusky, "init", "--app" }, env);
+    const init_app = try runInDir(alloc, app_dir, &.{ cli.dusky, "init" }, env);
     try expectExit(init_app, 0);
     try testing.expect(std.mem.indexOf(u8, init_app.stdout, "Initialized application 'demo'") != null);
 
@@ -808,7 +808,7 @@ test "pkg CLI: git tags, MVS diamond unification, safe update, and auto-fetch" {
 
     try cli.temporary.dir.createDirPath(testing.io, "app");
     const app_dir = try cli.pathOf("app");
-    try expectExit(try runInDir(alloc, app_dir, &.{ cli.dusky, "init", "--app" }, env), 0);
+    try expectExit(try runInDir(alloc, app_dir, &.{ cli.dusky, "init" }, env), 0);
 
     const liba_url = try std.fmt.allocPrint(alloc, "file://{s}", .{liba_dir});
     const libb_url = try std.fmt.allocPrint(alloc, "file://{s}", .{libb_dir});
@@ -836,7 +836,7 @@ test "pkg CLI: git tags, MVS diamond unification, safe update, and auto-fetch" {
 
     try cli.temporary.dir.createDirPath(testing.io, "updater");
     const updater_dir = try cli.pathOf("updater");
-    try expectExit(try runInDir(alloc, updater_dir, &.{ cli.dusky, "init", "--app" }, env), 0);
+    try expectExit(try runInDir(alloc, updater_dir, &.{ cli.dusky, "init" }, env), 0);
     const shared_v1 = try std.fmt.allocPrint(alloc, "{s}@1.0.0", .{shared_url});
     try expectExit(try runInDir(alloc, updater_dir, &.{ cli.dusky, "add", shared_v1 }, env), 0);
 
@@ -920,7 +920,7 @@ test "pkg CLI: tarball url dependency with wrapper dir stripping and content has
 
     try cli.temporary.dir.createDirPath(testing.io, "app");
     const app_dir = try cli.pathOf("app");
-    try expectExit(try runInDir(alloc, app_dir, &.{ cli.dusky, "init", "--app" }, env), 0);
+    try expectExit(try runInDir(alloc, app_dir, &.{ cli.dusky, "init" }, env), 0);
 
     const url = try std.fmt.allocPrint(alloc, "http://127.0.0.1:{s}/my-tar.tar.gz", .{port_str});
     const add_res = try runInDir(alloc, app_dir, &.{ cli.dusky, "add", url, "--as", "tarlib" }, env);
@@ -937,6 +937,45 @@ test "pkg CLI: tarball url dependency with wrapper dir stripping and content has
     const run_res = try runInDir(alloc, app_dir, &.{ cli.dusky, "run" }, env);
     try expectExit(run_res, 0);
     try testing.expectEqualStrings("77\n", run_res.stdout);
+}
+
+test "pkg CLI: git option injection is rejected without running commands" {
+    if (!is_posix) {
+        return error.SkipZigTest;
+    }
+    var cli: Cli = undefined;
+    try cli.init();
+    defer cli.deinit();
+    const alloc = cli.arena.allocator();
+
+    try cli.temporary.dir.createDirPath(testing.io, "victim");
+    const victim_dir = try cli.pathOf("victim");
+    const marker_path = try std.fs.path.join(alloc, &.{ victim_dir, "pwned" });
+    const cache_dir = try cli.pathOf("cache");
+    const env = try cli.environment(&.{
+        .{ "DUSKY_CACHE_DIR", cache_dir },
+        .{ "PATH", "/usr/local/bin:/usr/bin:/bin" },
+    });
+
+    const manifest_toml = try std.fmt.allocPrint(alloc,
+        \\[package]
+        \\name = "victim"
+        \\version = "0.1.0"
+        \\
+        \\[dependencies]
+        \\x = {{ git = "--upload-pack=touch {s}", rev = "." }}
+    , .{marker_path});
+    try makeDirAndWrite(cli.temporary.dir, "victim/dusky.toml", manifest_toml);
+
+    const fetch_res = try runInDir(alloc, victim_dir, &.{ cli.dusky, "fetch" }, env);
+    try expectExit(fetch_res, 1);
+
+    const marker_exists = blk: {
+        const f = std.Io.Dir.cwd().openFile(testing.io, marker_path, .{}) catch break :blk false;
+        f.close(testing.io);
+        break :blk true;
+    };
+    try testing.expect(!marker_exists);
 }
 
 const Watcher = struct {

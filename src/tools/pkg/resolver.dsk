@@ -37,6 +37,7 @@ end
 struct WorkItem
     dep: manifest::DepSpec
     alias: string
+    is_from_network: bool = false
 end
 
 pub struct FetchedMeta
@@ -107,7 +108,7 @@ pub func resolve_and_fetch(project_dir: string, doc: manifest::ManifestDoc, exis
     for cursor < array::len(queue) do
         let item = queue[cursor]
         cursor = cursor + 1
-        try process_dep(item.dep, item.alias, cache, locked_by_id, selected, queue)
+        try process_dep(item.dep, item.alias, item.is_from_network, cache, locked_by_id, selected, queue)
     end
 
     let mut root_map: map[string, string] = {}
@@ -217,9 +218,18 @@ func enqueue_local_deps(base_dir: string, deps: map[string, manifest::DepSpec], 
     end
 end
 
-func process_dep(dep: manifest::DepSpec, alias: string, cache: string, locked_by_id: map[string, manifest::LockedPackage], mut selected: map[string, SelectedPkg], mut queue: []WorkItem) -> ResolveError!void
+func process_dep(dep: manifest::DepSpec, alias: string, is_from_network: bool, cache: string, locked_by_id: map[string, manifest::LockedPackage], mut selected: map[string, SelectedPkg], mut queue: []WorkItem) -> ResolveError!void
     if dep.git: raw_git then
+        if !git::is_valid_url(raw_git) then
+            io::eprintln("error: dependency '${alias}' has invalid git URL '${raw_git}'")
+            return ResolveError.InvalidDependency
+        end
         let url = git::normalize_url(raw_git)
+        if is_from_network and str::starts_with(url, "file://") then
+            io::eprintln("error: remote dependency '${alias}' cannot use file:// URL '${url}'")
+            return ResolveError.InvalidDependency
+        end
+        let child_is_from_network = is_from_network or !str::starts_with(url, "file://")
         if dep.version: ver_str then
             let parsed_ver = semver::parse(ver_str)
             if parsed_ver == null then
@@ -277,13 +287,17 @@ func process_dep(dep: manifest::DepSpec, alias: string, cache: string, locked_by
             )
             for pkg_manifest.dependencies: child_dep, child_alias do
                 if child_dep.path == null then
-                    array::append(queue, WorkItem(dep = copy(child_dep), alias = child_alias))
+                    array::append(queue, WorkItem(dep = copy(child_dep), alias = child_alias, is_from_network = child_is_from_network))
                 end
             end
             return
         end
 
         if dep.rev: rev_str then
+            if !git::is_valid_rev(rev_str) then
+                io::eprintln("error: dependency '${alias}' has invalid git rev '${rev_str}'")
+                return ResolveError.InvalidDependency
+            end
             let id = "${url}@${rev_str}"
             if map::has(selected, id) then
                 return
@@ -310,7 +324,7 @@ func process_dep(dep: manifest::DepSpec, alias: string, cache: string, locked_by
             )
             for pkg_manifest.dependencies: child_dep, child_alias do
                 if child_dep.path == null then
-                    array::append(queue, WorkItem(dep = copy(child_dep), alias = child_alias))
+                    array::append(queue, WorkItem(dep = copy(child_dep), alias = child_alias, is_from_network = child_is_from_network))
                 end
             end
             return
@@ -354,7 +368,7 @@ func process_dep(dep: manifest::DepSpec, alias: string, cache: string, locked_by
         )
         for pkg_manifest.dependencies: child_dep, child_alias do
             if child_dep.path == null then
-                array::append(queue, WorkItem(dep = copy(child_dep), alias = child_alias))
+                array::append(queue, WorkItem(dep = copy(child_dep), alias = child_alias, is_from_network = true))
             end
         end
         return

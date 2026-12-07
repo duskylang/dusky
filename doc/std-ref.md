@@ -962,6 +962,8 @@ Numbers. Import with `import "std/math"`.
 | :--- | :------ | :---------- |
 | `pi`, `tau`, `e` | `float` | The constants π, 2π and e. |
 | `inf`, `nan` | `float` | Positive infinity and not-a-number. |
+| `max_int`, `min_int` | `int` | The largest and smallest `int`: `9223372036854775807` and `-9223372036854775808`. |
+| `max_float`, `smallest_float` | `float` | The largest finite `float` (about `1.8e308`) and the smallest positive one (`5e-324`). The most negative finite `float` is `-max_float`. |
 | `min(values: []T)`, `max(values: []T)` | `MathError!T` | The smallest or largest item of an `[]int` or `[]float`; fails with `MathError.Empty` for an empty array. |
 | `sum(values: []T)` | `T` | The total of an `[]int` or `[]float`; `0` for an empty array. An `int` total that doesn't fit stops the program, like `+`. |
 | `abs(value: int)` | `int` | Absolute value of an `int`. `abs` of the smallest `int` doesn't fit and stops the program, like any integer overflow. |
@@ -971,8 +973,17 @@ Numbers. Import with `import "std/math"`.
 | `sqrt(value: float)`, `pow(base: float, exponent: float)`, `exp(value: float)`, `log(value: float)`, `log2(value: float)`, `log10(value: float)` | `float` | Roots, powers and logarithms. Out-of-domain inputs give `nan` (`sqrt(-1.0)`, `log(-1.0)`), not an error. |
 | `sin(value: float)`, `cos(value: float)`, `tan(value: float)`, `asin(value: float)`, `acos(value: float)`, `atan(value: float)`, `atan2(y: float, x: float)` | `float` | Trigonometry, in radians. |
 | `is_nan(value: float)`, `is_inf(value: float)`, `is_finite(value: float)` | `bool` | Checks for `nan`, infinities, and neither. |
+| `is_close(a: float, b: float, relative_tolerance = 1e-9, absolute_tolerance = 0.0)` | `bool` | Whether `a` and `b` are equal up to rounding error: they differ by at most `relative_tolerance` times the larger of the two in size, or by at most `absolute_tolerance`. Equal values are always close (`inf` and `inf` too); `nan` is never close to anything, and an infinity only to itself. A negative tolerance counts as no tolerance. |
 
 `floor`, `ceil`, `round` and `trunc` return an `int`, so a `float` that isn't a finite number in the `int` range (`nan`, an infinity, `1e300`) stops the program. When the value comes from outside (parsed text, a computation that can overflow), check it with `math::is_finite` first, or use the prelude's `to_int`, which truncates toward zero and fails with `ConversionError.Overflow` instead of stopping.
+
+Floats carry rounding error (`0.1 + 0.2 == 0.3` is `false`), so compare computed floats with `is_close` instead of `==`. The default tolerance is relative, which scales with the numbers but can't work against `0.0`: no value other than `0.0` is within a fraction of zero. When one side can be zero, give an `absolute_tolerance` that fits your values:
+
+```nim
+math::is_close(0.1 + 0.2, 0.3)                          # true
+math::is_close(1e-12, 0.0)                              # false
+math::is_close(1e-12, 0.0, absolute_tolerance = 1e-9)   # true
+```
 
 The module declares the error set `MathError` (`InvalidBounds`, `Empty`).
 

@@ -25,6 +25,32 @@ pub func hash_dir(root_dir: string) -> fs::FsError!string
     return "h1:${overall_hex}"
 end
 
+pub func is_valid_hash(hash: string) -> bool
+    let mut hex = ""
+    if str::starts_with(hash, "h1:") then
+        hex = str::slice(hash, 3, str::len(hash)) catch return false
+    elif str::starts_with(hash, "sha256:") then
+        hex = str::slice(hash, 7, str::len(hash)) catch return false
+    else
+        return false
+    end
+    if str::len(hex) != 64 then
+        return false
+    end
+    let mut i = 0
+    for i < 64 do
+        let b = str::byte_at(hex, i) orelse return false
+        let is_digit = b >= '0' and b <= '9'
+        let is_lower = b >= 'a' and b <= 'f'
+        let is_upper = b >= 'A' and b <= 'F'
+        if !is_digit and !is_lower and !is_upper then
+            return false
+        end
+        i = i + 1
+    end
+    return true
+end
+
 pub func strip_prefix(hash: string) -> string
     if str::starts_with(hash, "h1:") then
         return str::slice(hash, 3, str::len(hash)) catch return hash

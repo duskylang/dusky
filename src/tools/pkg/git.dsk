@@ -69,7 +69,7 @@ pub func list_version_tags(url: string) -> GitError![]TagRef
         return GitError.InvalidUrl
     end
     let file_policy = file_protocol_policy(url)
-    let res = process::run(["git", "-c", file_policy, "ls-remote", "--tags", "--refs", "--", url]) catch return GitError.CommandFailed
+    let res = process::run(["git", "-c", "protocol.ext.allow=never", "-c", file_policy, "ls-remote", "--tags", "--refs", "--", url]) catch return GitError.CommandFailed
     if !res.is_success() then
         let err_msg = res.stderr_text() catch ""
         if str::len(err_msg) > 0 then
@@ -170,9 +170,9 @@ pub func fetch_into_dir(url: string, rev: string, dest_dir: string) -> GitError!
     end
     fs::make_dir(dest_dir, recursive = true) catch return GitError.IoFailed
     let file_policy = file_protocol_policy(url)
-    try run_git(["git", "init", "-q"], dest_dir)
-    try run_git(["git", "-c", file_policy, "fetch", "-q", "--depth", "1", "--", url, rev], dest_dir)
-    try run_git(["git", "checkout", "-q", "FETCH_HEAD"], dest_dir)
+    try run_git(["git", "init", "-q", "--template="], dest_dir)
+    try run_git(["git", "-c", "protocol.ext.allow=never", "-c", file_policy, "-c", "core.symlinks=false", "fetch", "-q", "--depth", "1", "--no-recurse-submodules", "--", url, rev], dest_dir)
+    try run_git(["git", "-c", "core.symlinks=false", "checkout", "-q", "FETCH_HEAD"], dest_dir)
     let git_dir = path::join([dest_dir, ".git"])
     if fs::exists(git_dir) then
         fs::delete(git_dir, recursive = true) catch return GitError.IoFailed
@@ -218,5 +218,22 @@ func is_host_shorthand(url: string) -> bool
     end
     let slash_idx = str::find(url, "/") orelse return false
     let host = str::slice(url, 0, slash_idx) catch return false
-    return str::contains(host, ".")
+    let mut has_dot = false
+    let mut i = 0
+    for i < str::len(host) do
+        let b = str::byte_at(host, i) orelse return false
+        if b == '.' then
+            has_dot = true
+            i = i + 1
+            continue
+        end
+        let is_lower = b >= 'a' and b <= 'z'
+        let is_upper = b >= 'A' and b <= 'Z'
+        let is_digit = b >= '0' and b <= '9'
+        if !is_lower and !is_upper and !is_digit and b != '-' then
+            return false
+        end
+        i = i + 1
+    end
+    return has_dot
 end

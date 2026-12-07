@@ -324,6 +324,11 @@ fn parseManifest(allocator: std.mem.Allocator, manifest_path: []const u8, conten
     const version = try optionalStringField(package_table, "version", manifest_path, "[package]") orelse "0.0.0";
     const dusky_min = try optionalStringField(package_table, "dusky", manifest_path, "[package]");
     const entry = try optionalStringField(package_table, "entry", manifest_path, "[package]");
+    if (entry) |rel_entry| {
+        if (!isSafeRelativePath(rel_entry)) {
+            return reportProjectError(error.InvalidManifest, "'{s}': [package].entry has invalid path '{s}'", .{ manifest_path, rel_entry });
+        }
+    }
     const source_root = try optionalStringField(package_table, "root", manifest_path, "[package]");
 
     if (source_root) |rel_root| {
@@ -433,6 +438,13 @@ fn parseDependencySpec(table: *toml.Table, alias: []const u8, manifest_path: []c
         return .{ .git = .{ .url = git_url, .version = version, .rev = rev } };
     }
     const hash = try optionalStringField(table, "hash", manifest_path, alias) orelse "";
+    if (hash.len > 0 and !isValidPackageHash(hash)) {
+        return reportProjectError(
+            error.InvalidManifest,
+            "'{s}': dependency '{s}' has invalid hash '{s}'",
+            .{ manifest_path, alias, hash },
+        );
+    }
     return .{ .url = .{ .url = url.?, .hash = hash } };
 }
 
@@ -480,6 +492,9 @@ fn parseLockfile(allocator: std.mem.Allocator, lock_path: []const u8, content: [
             const source = try requireStringField(pkg_table, "source", lock_path, "[[package]]");
             const url = try requireStringField(pkg_table, "url", lock_path, "[[package]]");
             const hash = try requireStringField(pkg_table, "hash", lock_path, "[[package]]");
+            if (!isValidPackageHash(hash)) {
+                return reportProjectError(error.InvalidLockfile, "'{s}': package '{s}' has invalid hash '{s}'", .{ lock_path, id, hash });
+            }
             const version = try optionalStringField(pkg_table, "version", lock_path, "[[package]]");
             const rev = try optionalStringField(pkg_table, "rev", lock_path, "[[package]]");
 
@@ -641,6 +656,24 @@ fn isValidGitRev(rev: []const u8) bool {
     return true;
 }
 
+fn isValidPackageHash(hash: []const u8) bool {
+    const hex = if (std.mem.startsWith(u8, hash, "h1:"))
+        hash[3..]
+    else if (std.mem.startsWith(u8, hash, "sha256:"))
+        hash[7..]
+    else
+        return false;
+    if (hex.len != 64) {
+        return false;
+    }
+    for (hex) |b| {
+        if (!std.ascii.isHex(b)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 fn isHostShorthand(url: []const u8) bool {
     if (std.mem.indexOf(u8, url, "://") != null) {
         return false;
@@ -650,7 +683,18 @@ fn isHostShorthand(url: []const u8) bool {
     }
     const slash_idx = std.mem.indexOfScalar(u8, url, '/') orelse return false;
     const host = url[0..slash_idx];
-    return std.mem.indexOfScalar(u8, host, '.') != null;
+    var has_dot = false;
+    for (host) |b| {
+        if (b == '.') {
+            has_dot = true;
+            continue;
+        }
+        const is_ok = std.ascii.isAlphanumeric(b) or b == '-';
+        if (!is_ok) {
+            return false;
+        }
+    }
+    return has_dot;
 }
 
 fn hasWhitespaceOrControl(text: []const u8) bool {

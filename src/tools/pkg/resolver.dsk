@@ -395,6 +395,10 @@ end
 
 func ensure_git_cached(cache: string, url: string, rev: string, expected_hash: ?string) -> ResolveError!string
     if expected_hash: exp then
+        if !dirhash::is_valid_hash(exp) then
+            io::eprintln("error: invalid package hash '${exp}'")
+            return ResolveError.InvalidDependency
+        end
         let hex = dirhash::strip_prefix(exp)
         let cached = path::join([cache, "pkg", hex])
         if fs::exists(path::join([cached, "dusky.toml"])) then
@@ -413,6 +417,10 @@ end
 
 func ensure_url_cached(cache: string, url: string, expected_hash: ?string) -> ResolveError!string
     if expected_hash: exp then
+        if !dirhash::is_valid_hash(exp) then
+            io::eprintln("error: invalid package hash '${exp}'")
+            return ResolveError.InvalidDependency
+        end
         let hex = dirhash::strip_prefix(exp)
         let cached = path::join([cache, "pkg", hex])
         if fs::exists(path::join([cached, "dusky.toml"])) then

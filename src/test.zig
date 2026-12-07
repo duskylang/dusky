@@ -6790,6 +6790,37 @@ test "packages: reject git option injection in dusky.toml and dusky.lock" {
             \\x = { git = "https://github.com/example/repo", rev = "a..b" }
             ,
         },
+        .{
+            .dir = "ext_git_url",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "ext::evil.com/repo", rev = "abcdef1" }
+            ,
+        },
+        .{
+            .dir = "bad_dep_hash",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { url = "https://example.com/a.tar.gz", hash = "h1:../../../../tmp/evil" }
+            ,
+        },
+        .{
+            .dir = "bad_entry",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\entry = "../escape.dsk"
+            ,
+        },
     };
 
     var dusky = Dusky{ .allocator = alloc, .io = testing.io };
@@ -6817,11 +6848,31 @@ test "packages: reject git option injection in dusky.toml and dusky.lock" {
         \\source = "git"
         \\url = "--upload-pack=sh"
         \\rev = "abcdef1"
-        \\hash = "h1:0000"
+        \\hash = "h1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     );
     try writeTmpFile(tmp.dir, "bad_lock/main.dsk",
         \\func main() -> void
         \\end
     );
     try testing.expectError(error.InvalidLockfile, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, "bad_lock", "main.dsk" })));
+
+    try writeTmpFile(tmp.dir, "bad_lock_hash/dusky.toml",
+        \\[package]
+        \\name = "app"
+        \\version = "0.1.0"
+    );
+    try writeTmpFile(tmp.dir, "bad_lock_hash/dusky.lock",
+        \\lock_version = 1
+        \\
+        \\[[package]]
+        \\id = "evil"
+        \\source = "url"
+        \\url = "https://example.com/a.tar.gz"
+        \\hash = "h1:../../../../tmp/evil"
+    );
+    try writeTmpFile(tmp.dir, "bad_lock_hash/main.dsk",
+        \\func main() -> void
+        \\end
+    );
+    try testing.expectError(error.InvalidLockfile, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, "bad_lock_hash", "main.dsk" })));
 }

@@ -5,6 +5,8 @@ import "std/path"
 import "std/str"
 import "std/array"
 
+let MAX_ENTRIES = 10000
+
 pub error TarError
     InvalidArchive
     UnsafePath
@@ -120,6 +122,9 @@ func parse_entries(raw: buffer) -> TarError![]TarEntry
         let is_regular = typeflag == 0 or typeflag == 48
         let is_dir = typeflag == 53
         if str::len(clean) > 0 and (is_regular or is_dir) then
+            if array::len(entries) >= MAX_ENTRIES then
+                return TarError.InvalidArchive
+            end
             array::append(entries, TarEntry(
                 rel_path = clean,
                 data_start = data_start,
@@ -250,12 +255,20 @@ func is_safe_rel_path(rel_path: string) -> bool
     if str::len(rel_path) == 0 then
         return false
     end
-    if str::starts_with(rel_path, "/") or str::contains(rel_path, "\\") then
+    if str::starts_with(rel_path, "/") or str::contains(rel_path, "\\") or str::contains(rel_path, ":") then
         return false
+    end
+    let mut i = 0
+    for i < str::len(rel_path) do
+        let b = str::byte_at(rel_path, i) orelse return false
+        if b == 0 then
+            return false
+        end
+        i = i + 1
     end
     let parts = str::split(rel_path, "/")
     for parts: part do
-        if part == ".." or part == "" then
+        if part == ".." or part == "." or part == "" then
             return false
         end
     end

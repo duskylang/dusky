@@ -5,7 +5,7 @@ const Allocator = std.mem.Allocator;
 const uv = @import("runtime/tasks/loop/libuv.zig");
 const HandleOwner = @import("runtime/tasks/loop/handle_owner.zig").HandleOwner;
 const CliErrorReporter = @import("cli_error.zig").CliErrorReporter;
-const project = @import("project.zig");
+const packages = @import("packages.zig");
 
 const debounce_ms = 100;
 const poll_interval_ms = 200;
@@ -31,7 +31,7 @@ pub fn run(options: Options) !u8 {
     defer arena.deinit();
 
     const file_dir = std.fs.path.dirname(options.file_name) orelse ".";
-    const root = (project.Project.findManifestDir(arena.allocator(), io, file_dir) catch null) orelse file_dir;
+    const root = (packages.PackageGraph.findManifestDir(arena.allocator(), io, file_dir) catch null) orelse file_dir;
     var root_dir = Io.Dir.cwd().openDir(io, root, .{ .iterate = true }) catch |failure| {
         return CliErrorReporter.cantWatch(root, failure);
     };

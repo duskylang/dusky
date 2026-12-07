@@ -7,7 +7,7 @@ const CompileError = compile_error.CompileError;
 const CompileErrorReporter = compile_error.CompileErrorReporter;
 const std_library = @import("../runtime/std/std.zig");
 const BindingMap = @import("../runtime/native.zig").BindingMap;
-const project = @import("../project.zig");
+const packages = @import("../packages.zig");
 
 pub const ModuleLoader = struct {
     const Self = @This();
@@ -15,18 +15,18 @@ pub const ModuleLoader = struct {
     allocator: std.mem.Allocator,
     io: std.Io,
     project_root: []const u8,
-    packages: []const project.Package = &.{},
+    packages: []const packages.Package = &.{},
     embedded_files: []const EmbeddedFile = &.{},
     modules: std.ArrayList(Module) = .empty,
     loaded_paths: std.StringHashMapUnmanaged(usize) = .empty,
     loading_paths: std.ArrayList([]const u8) = .empty,
 
-    pub fn init(allocator: std.mem.Allocator, io: std.Io, project_root: []const u8, packages: []const project.Package) Self {
+    pub fn init(allocator: std.mem.Allocator, io: std.Io, project_root: []const u8, pkg_list: []const packages.Package) Self {
         return .{
             .allocator = allocator,
             .io = io,
             .project_root = project_root,
-            .packages = packages,
+            .packages = pkg_list,
         };
     }
 

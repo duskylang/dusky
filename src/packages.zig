@@ -7,7 +7,7 @@ const CliErrorReporter = @import("cli_error.zig").CliErrorReporter;
 pub const manifest_filename = "dusky.toml";
 pub const lockfile_filename = "dusky.lock";
 
-pub const ProjectError = error{
+pub const PackageError = error{
     InvalidManifest,
     InvalidLockfile,
     IncompatibleDuskyVersion,
@@ -15,7 +15,7 @@ pub const ProjectError = error{
     OutOfMemory,
 };
 
-pub const Project = struct {
+pub const PackageGraph = struct {
     const Self = @This();
 
     root_dir: []const u8,
@@ -218,7 +218,7 @@ const GraphBuilder = struct {
                     const dep_dir = try std.fs.path.resolve(self.allocator, &.{ canonical_dir, rel_path });
                     const dep_manifest = Manifest.loadFromDir(self.allocator, self.io, dep_dir) catch |failure| {
                         if (failure == error.FileNotFound) {
-                            return reportProjectError(
+                            return reportPackageError(
                                 error.MissingDependencyPackage,
                                 "dependency '{s}' not found at '{s}'",
                                 .{ alias, dep_dir },
@@ -294,7 +294,7 @@ const GraphBuilder = struct {
             self.needs_fetch = true;
             return null;
         };
-        const pkg_dir = try Project.packageCachePath(self.allocator, self.cache_dir, locked.hash);
+        const pkg_dir = try PackageGraph.packageCachePath(self.allocator, self.cache_dir, locked.hash);
         const manifest_path = try std.fs.path.join(self.allocator, &.{ pkg_dir, manifest_filename });
         if (!hasFile(self.io, manifest_path)) {
             self.needs_fetch = true;
@@ -335,15 +335,15 @@ fn parseManifest(allocator: std.mem.Allocator, manifest_path: []const u8, conten
     defer parser.deinit();
 
     const parsed = parser.parseString(content) catch {
-        return reportProjectError(error.InvalidManifest, "invalid TOML in '{s}'", .{manifest_path});
+        return reportPackageError(error.InvalidManifest, "invalid TOML in '{s}'", .{manifest_path});
     };
     const root = parsed.value;
 
     const package_val = root.get("package") orelse {
-        return reportProjectError(error.InvalidManifest, "'{s}' is missing [package] section", .{manifest_path});
+        return reportPackageError(error.InvalidManifest, "'{s}' is missing [package] section", .{manifest_path});
     };
     if (package_val != .table) {
-        return reportProjectError(error.InvalidManifest, "'{s}': [package] must be a table", .{manifest_path});
+        return reportPackageError(error.InvalidManifest, "'{s}': [package] must be a table", .{manifest_path});
     }
     const package_table = package_val.table;
 
@@ -354,14 +354,14 @@ fn parseManifest(allocator: std.mem.Allocator, manifest_path: []const u8, conten
     const entry = try optionalStringField(package_table, "entry", manifest_path, "[package]", error.InvalidManifest);
     if (entry) |rel_entry| {
         if (!isSafeRelativePath(rel_entry)) {
-            return reportProjectError(error.InvalidManifest, "'{s}': [package].entry has invalid path '{s}'", .{ manifest_path, rel_entry });
+            return reportPackageError(error.InvalidManifest, "'{s}': [package].entry has invalid path '{s}'", .{ manifest_path, rel_entry });
         }
     }
     const source_root = try optionalStringField(package_table, "root", manifest_path, "[package]", error.InvalidManifest);
 
     if (source_root) |rel_root| {
         if (!isSafeRelativePath(rel_root)) {
-            return reportProjectError(error.InvalidManifest, "'{s}': [package].root has invalid path '{s}'", .{ manifest_path, rel_root });
+            return reportPackageError(error.InvalidManifest, "'{s}': [package].root has invalid path '{s}'", .{ manifest_path, rel_root });
         }
     }
 
@@ -373,21 +373,21 @@ fn parseManifest(allocator: std.mem.Allocator, manifest_path: []const u8, conten
     var has_exports = false;
     if (root.get("exports")) |exports_val| {
         if (exports_val != .table) {
-            return reportProjectError(error.InvalidManifest, "'{s}': [exports] must be a table", .{manifest_path});
+            return reportPackageError(error.InvalidManifest, "'{s}': [exports] must be a table", .{manifest_path});
         }
         has_exports = true;
         var exp_it = exports_val.table.iterator();
         while (exp_it.next()) |item| {
             if (item.value_ptr.* != .string) {
-                return reportProjectError(error.InvalidManifest, "'{s}': export '{s}' must be a file path string", .{ manifest_path, item.key_ptr.* });
+                return reportPackageError(error.InvalidManifest, "'{s}': export '{s}' must be a file path string", .{ manifest_path, item.key_ptr.* });
             }
             const rel_file = item.value_ptr.string;
             if (!isSafeRelativePath(rel_file)) {
-                return reportProjectError(error.InvalidManifest, "'{s}': export '{s}' has invalid path '{s}'", .{ manifest_path, item.key_ptr.*, rel_file });
+                return reportPackageError(error.InvalidManifest, "'{s}': export '{s}' has invalid path '{s}'", .{ manifest_path, item.key_ptr.*, rel_file });
             }
             const normalized_export = try normalizeRelativePath(allocator, rel_file);
             if (normalized_export.len == 0) {
-                return reportProjectError(error.InvalidManifest, "'{s}': export '{s}' has invalid path '{s}'", .{ manifest_path, item.key_ptr.*, rel_file });
+                return reportPackageError(error.InvalidManifest, "'{s}': export '{s}' has invalid path '{s}'", .{ manifest_path, item.key_ptr.*, rel_file });
             }
             try exports.put(allocator, item.key_ptr.*, normalized_export);
         }
@@ -396,14 +396,14 @@ fn parseManifest(allocator: std.mem.Allocator, manifest_path: []const u8, conten
     var dependencies: std.StringHashMapUnmanaged(DependencySpec) = .empty;
     if (root.get("dependencies")) |deps_val| {
         if (deps_val != .table) {
-            return reportProjectError(error.InvalidManifest, "'{s}': [dependencies] must be a table", .{manifest_path});
+            return reportPackageError(error.InvalidManifest, "'{s}': [dependencies] must be a table", .{manifest_path});
         }
         var dep_it = deps_val.table.iterator();
         while (dep_it.next()) |item| {
             const alias = item.key_ptr.*;
             try validatePackageOrAliasName(alias, manifest_path, "dependency alias");
             if (item.value_ptr.* != .table) {
-                return reportProjectError(error.InvalidManifest, "'{s}': dependency '{s}' must be a table", .{ manifest_path, alias });
+                return reportPackageError(error.InvalidManifest, "'{s}': dependency '{s}' must be a table", .{ manifest_path, alias });
             }
             const spec = try parseDependencySpec(item.value_ptr.table, alias, manifest_path);
             try dependencies.put(allocator, alias, spec);
@@ -429,7 +429,7 @@ fn parseDependencySpec(table: *toml.Table, alias: []const u8, manifest_path: []c
 
     const source_count = @as(u8, @intFromBool(path != null)) + @as(u8, @intFromBool(git != null)) + @as(u8, @intFromBool(url != null));
     if (source_count != 1) {
-        return reportProjectError(
+        return reportPackageError(
             error.InvalidManifest,
             "'{s}': dependency '{s}' must specify exactly one of 'git', 'url', or 'path'",
             .{ manifest_path, alias },
@@ -441,7 +441,7 @@ fn parseDependencySpec(table: *toml.Table, alias: []const u8, manifest_path: []c
     }
     if (git) |git_url| {
         if (!isValidGitUrl(git_url)) {
-            return reportProjectError(
+            return reportPackageError(
                 error.InvalidManifest,
                 "'{s}': dependency '{s}' has invalid git URL '{s}'",
                 .{ manifest_path, alias, git_url },
@@ -452,7 +452,7 @@ fn parseDependencySpec(table: *toml.Table, alias: []const u8, manifest_path: []c
         const has_both = version != null and rev != null;
         const has_neither = version == null and rev == null;
         if (has_both or has_neither) {
-            return reportProjectError(
+            return reportPackageError(
                 error.InvalidManifest,
                 "'{s}': git dependency '{s}' must specify exactly one of 'version' or 'rev'",
                 .{ manifest_path, alias },
@@ -460,7 +460,7 @@ fn parseDependencySpec(table: *toml.Table, alias: []const u8, manifest_path: []c
         }
         if (rev) |rev_str| {
             if (!isValidGitRev(rev_str)) {
-                return reportProjectError(
+                return reportPackageError(
                     error.InvalidManifest,
                     "'{s}': dependency '{s}' has invalid git rev '{s}'",
                     .{ manifest_path, alias, rev_str },
@@ -471,7 +471,7 @@ fn parseDependencySpec(table: *toml.Table, alias: []const u8, manifest_path: []c
     }
     const hash = try optionalStringField(table, "hash", manifest_path, alias, error.InvalidManifest) orelse "";
     if (hash.len > 0 and !isValidPackageHash(hash)) {
-        return reportProjectError(
+        return reportPackageError(
             error.InvalidManifest,
             "'{s}': dependency '{s}' has invalid hash '{s}'",
             .{ manifest_path, alias, hash },
@@ -485,26 +485,26 @@ fn parseLockfile(allocator: std.mem.Allocator, lock_path: []const u8, content: [
     defer parser.deinit();
 
     const parsed = parser.parseString(content) catch {
-        return reportProjectError(error.InvalidLockfile, "invalid TOML in '{s}'", .{lock_path});
+        return reportPackageError(error.InvalidLockfile, "invalid TOML in '{s}'", .{lock_path});
     };
     const root = parsed.value;
 
     const lock_version_val = root.get("lock_version") orelse {
-        return reportProjectError(error.InvalidLockfile, "'{s}' is missing 'lock_version'", .{lock_path});
+        return reportPackageError(error.InvalidLockfile, "'{s}' is missing 'lock_version'", .{lock_path});
     };
     if (lock_version_val != .integer or lock_version_val.integer != 1) {
-        return reportProjectError(error.InvalidLockfile, "'{s}': unsupported lock_version", .{lock_path});
+        return reportPackageError(error.InvalidLockfile, "'{s}': unsupported lock_version", .{lock_path});
     }
 
     var root_deps: std.StringHashMapUnmanaged([]const u8) = .empty;
     if (root.get("root")) |root_val| {
         if (root_val != .table) {
-            return reportProjectError(error.InvalidLockfile, "'{s}': [root] must be a table", .{lock_path});
+            return reportPackageError(error.InvalidLockfile, "'{s}': [root] must be a table", .{lock_path});
         }
         var it = root_val.table.iterator();
         while (it.next()) |item| {
             if (item.value_ptr.* != .string) {
-                return reportProjectError(error.InvalidLockfile, "'{s}': [root] entry '{s}' must be a string", .{ lock_path, item.key_ptr.* });
+                return reportPackageError(error.InvalidLockfile, "'{s}': [root] entry '{s}' must be a string", .{ lock_path, item.key_ptr.* });
             }
             try root_deps.put(allocator, item.key_ptr.*, item.value_ptr.string);
         }
@@ -513,11 +513,11 @@ fn parseLockfile(allocator: std.mem.Allocator, lock_path: []const u8, content: [
     var packages: std.StringHashMapUnmanaged(LockedPackage) = .empty;
     if (root.get("package")) |pkg_list_val| {
         if (pkg_list_val != .array) {
-            return reportProjectError(error.InvalidLockfile, "'{s}': [[package]] must be an array of tables", .{lock_path});
+            return reportPackageError(error.InvalidLockfile, "'{s}': [[package]] must be an array of tables", .{lock_path});
         }
         for (pkg_list_val.array.items) |item| {
             if (item != .table) {
-                return reportProjectError(error.InvalidLockfile, "'{s}': [[package]] entry must be a table", .{lock_path});
+                return reportPackageError(error.InvalidLockfile, "'{s}': [[package]] entry must be a table", .{lock_path});
             }
             const pkg_table = item.table;
             const id = try requireStringField(pkg_table, "id", lock_path, "[[package]]", error.InvalidLockfile);
@@ -525,18 +525,18 @@ fn parseLockfile(allocator: std.mem.Allocator, lock_path: []const u8, content: [
             const url = try requireStringField(pkg_table, "url", lock_path, "[[package]]", error.InvalidLockfile);
             const hash = try requireStringField(pkg_table, "hash", lock_path, "[[package]]", error.InvalidLockfile);
             if (!isValidPackageHash(hash)) {
-                return reportProjectError(error.InvalidLockfile, "'{s}': package '{s}' has invalid hash '{s}'", .{ lock_path, id, hash });
+                return reportPackageError(error.InvalidLockfile, "'{s}': package '{s}' has invalid hash '{s}'", .{ lock_path, id, hash });
             }
             const version = try optionalStringField(pkg_table, "version", lock_path, "[[package]]", error.InvalidLockfile);
             const rev = try optionalStringField(pkg_table, "rev", lock_path, "[[package]]", error.InvalidLockfile);
 
             if (std.mem.eql(u8, source, "git")) {
                 if (!isValidGitUrl(url)) {
-                    return reportProjectError(error.InvalidLockfile, "'{s}': package '{s}' has invalid git URL '{s}'", .{ lock_path, id, url });
+                    return reportPackageError(error.InvalidLockfile, "'{s}': package '{s}' has invalid git URL '{s}'", .{ lock_path, id, url });
                 }
                 if (rev) |rev_str| {
                     if (!isValidGitRev(rev_str)) {
-                        return reportProjectError(error.InvalidLockfile, "'{s}': package '{s}' has invalid git rev '{s}'", .{ lock_path, id, rev_str });
+                        return reportPackageError(error.InvalidLockfile, "'{s}': package '{s}' has invalid git rev '{s}'", .{ lock_path, id, rev_str });
                     }
                 }
             }
@@ -544,12 +544,12 @@ fn parseLockfile(allocator: std.mem.Allocator, lock_path: []const u8, content: [
             var deps: std.StringHashMapUnmanaged([]const u8) = .empty;
             if (pkg_table.get("deps")) |deps_val| {
                 if (deps_val != .table) {
-                    return reportProjectError(error.InvalidLockfile, "'{s}': package '{s}' deps must be a table", .{ lock_path, id });
+                    return reportPackageError(error.InvalidLockfile, "'{s}': package '{s}' deps must be a table", .{ lock_path, id });
                 }
                 var dep_it = deps_val.table.iterator();
                 while (dep_it.next()) |dep_item| {
                     if (dep_item.value_ptr.* != .string) {
-                        return reportProjectError(error.InvalidLockfile, "'{s}': package '{s}' dep '{s}' must be a string", .{ lock_path, id, dep_item.key_ptr.* });
+                        return reportPackageError(error.InvalidLockfile, "'{s}': package '{s}' dep '{s}' must be a string", .{ lock_path, id, dep_item.key_ptr.* });
                     }
                     try deps.put(allocator, dep_item.key_ptr.*, dep_item.value_ptr.string);
                 }
@@ -573,16 +573,16 @@ fn parseLockfile(allocator: std.mem.Allocator, lock_path: []const u8, content: [
     };
 }
 
-fn requireStringField(table: *toml.Table, field: []const u8, file_path: []const u8, section: []const u8, err: ProjectError) ![]const u8 {
+fn requireStringField(table: *toml.Table, field: []const u8, file_path: []const u8, section: []const u8, err: PackageError) ![]const u8 {
     return try optionalStringField(table, field, file_path, section, err) orelse {
-        return reportProjectError(err, "'{s}': {s} is missing '{s}'", .{ file_path, section, field });
+        return reportPackageError(err, "'{s}': {s} is missing '{s}'", .{ file_path, section, field });
     };
 }
 
-fn optionalStringField(table: *toml.Table, field: []const u8, file_path: []const u8, section: []const u8, err: ProjectError) !?[]const u8 {
+fn optionalStringField(table: *toml.Table, field: []const u8, file_path: []const u8, section: []const u8, err: PackageError) !?[]const u8 {
     const val = table.get(field) orelse return null;
     if (val != .string) {
-        return reportProjectError(err, "'{s}': {s}.{s} must be a string", .{ file_path, section, field });
+        return reportPackageError(err, "'{s}': {s}.{s} must be a string", .{ file_path, section, field });
     }
     return val.string;
 }
@@ -595,11 +595,11 @@ const VersionTriple = struct {
 
 fn checkMinimumDuskyVersion(package_name: []const u8, min_str: []const u8, manifest_path: []const u8) !void {
     const required = parseVersionTriple(min_str) orelse {
-        return reportProjectError(error.InvalidManifest, "'{s}': invalid dusky version '{s}'", .{ manifest_path, min_str });
+        return reportPackageError(error.InvalidManifest, "'{s}': invalid dusky version '{s}'", .{ manifest_path, min_str });
     };
     const current = parseVersionTriple(build_zon.version) orelse return;
     if (isVersionLess(current, required)) {
-        return reportProjectError(
+        return reportPackageError(
             error.IncompatibleDuskyVersion,
             "package '{s}' requires Dusky {s} or newer, but running {s}",
             .{ package_name, min_str, build_zon.version },
@@ -689,15 +689,15 @@ fn normalizeGitUrl(allocator: std.mem.Allocator, raw: []const u8) ![]const u8 {
 
 fn validatePackageOrAliasName(name: []const u8, manifest_path: []const u8, role: []const u8) !void {
     if (name.len == 0) {
-        return reportProjectError(error.InvalidManifest, "'{s}': {s} cannot be empty", .{ manifest_path, role });
+        return reportPackageError(error.InvalidManifest, "'{s}': {s} cannot be empty", .{ manifest_path, role });
     }
     const is_reserved = std.mem.eql(u8, name, "std") or std.mem.eql(u8, name, "@");
     if (is_reserved) {
-        return reportProjectError(error.InvalidManifest, "'{s}': {s} '{s}' is reserved", .{ manifest_path, role, name });
+        return reportPackageError(error.InvalidManifest, "'{s}': {s} '{s}' is reserved", .{ manifest_path, role, name });
     }
     const is_dot_segment = std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..");
     if (is_dot_segment or std.mem.indexOfAny(u8, name, "/\\") != null) {
-        return reportProjectError(error.InvalidManifest, "'{s}': {s} '{s}' is not a valid package name", .{ manifest_path, role, name });
+        return reportPackageError(error.InvalidManifest, "'{s}': {s} '{s}' is not a valid package name", .{ manifest_path, role, name });
     }
 }
 
@@ -838,7 +838,7 @@ fn hasFile(io: std.Io, path: []const u8) bool {
     return true;
 }
 
-fn reportProjectError(err: ProjectError, comptime fmt: []const u8, args: anytype) ProjectError {
+fn reportPackageError(err: PackageError, comptime fmt: []const u8, args: anytype) PackageError {
     CliErrorReporter.has_reported_error = true;
     std.debug.print("error: " ++ fmt ++ "\n", args);
     return err;

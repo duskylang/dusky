@@ -1,17 +1,17 @@
 const std = @import("std");
-const dusky = @import("dusky.zig");
+const dusky = @import("../../dusky.zig");
 const Dusky = dusky.Dusky;
-const EmbeddedFile = @import("compiler/modules.zig").EmbeddedFile;
+const EmbeddedFile = @import("../../compiler/modules.zig").EmbeddedFile;
 
-pub const main_src = @embedFile("tools/pkg/main.dsk");
+pub const main_src = @embedFile("main.dsk");
 
 pub const embedded_files = [_]EmbeddedFile{
-    .{ .path = "semver", .src = @embedFile("tools/pkg/semver.dsk") },
-    .{ .path = "dirhash", .src = @embedFile("tools/pkg/dirhash.dsk") },
-    .{ .path = "tar", .src = @embedFile("tools/pkg/tar.dsk") },
-    .{ .path = "git", .src = @embedFile("tools/pkg/git.dsk") },
-    .{ .path = "manifest", .src = @embedFile("tools/pkg/manifest.dsk") },
-    .{ .path = "resolver", .src = @embedFile("tools/pkg/resolver.dsk") },
+    .{ .path = "semver", .src = @embedFile("semver.dsk") },
+    .{ .path = "dirhash", .src = @embedFile("dirhash.dsk") },
+    .{ .path = "tar", .src = @embedFile("tar.dsk") },
+    .{ .path = "git", .src = @embedFile("git.dsk") },
+    .{ .path = "manifest", .src = @embedFile("manifest.dsk") },
+    .{ .path = "resolver", .src = @embedFile("resolver.dsk") },
 };
 
 pub fn run(

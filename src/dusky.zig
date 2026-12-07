@@ -2,7 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const sema = @import("compiler/sema.zig");
 const modules = @import("compiler/modules.zig");
-const project = @import("project.zig");
+const packages = @import("packages.zig");
 const bc = @import("runtime/bytecode.zig");
 const codegen = @import("compiler/codegen.zig");
 const vm = @import("runtime/vm.zig");
@@ -23,7 +23,7 @@ pub const Dusky = struct {
     pub const EntryFile = struct {
         project_root: []const u8 = ".",
         module_path: []const u8 = "",
-        packages: []const project.Package = &.{},
+        packages: []const packages.Package = &.{},
         embedded_files: []const modules.EmbeddedFile = &.{},
 
         pub fn fromPath(file_path: []const u8) EntryFile {
@@ -60,26 +60,26 @@ pub const Dusky = struct {
         };
 
         var entry = EntryFile.fromPath(file_path);
-        const manifest_dir = try project.Project.findManifestDir(scratch, self.io, entry.project_root);
+        const manifest_dir = try packages.PackageGraph.findManifestDir(scratch, self.io, entry.project_root);
         if (manifest_dir) |root_dir| {
-            var proj = try project.Project.load(scratch, self.io, root_dir, self.environment);
-            if (proj.needs_fetch) {
+            var graph = try packages.PackageGraph.load(scratch, self.io, root_dir, self.environment);
+            if (graph.needs_fetch) {
                 if (self.auto_fetch_fn) |fetch_fn| {
                     try fetch_fn(self, root_dir);
-                    proj = try project.Project.load(scratch, self.io, root_dir, self.environment);
+                    graph = try packages.PackageGraph.load(scratch, self.io, root_dir, self.environment);
                 }
             }
-            if (proj.needs_fetch) {
+            if (graph.needs_fetch) {
                 CliErrorReporter.has_reported_error = true;
                 std.debug.print("error: some dependencies could not be resolved; run 'dusky fetch'\n", .{});
-                return project.ProjectError.MissingDependencyPackage;
+                return packages.PackageError.MissingDependencyPackage;
             }
-            const source_root_dir = if (proj.packages[0].source_root.len > 0)
-                try std.fs.path.join(scratch, &.{ proj.root_dir, proj.packages[0].source_root })
+            const source_root_dir = if (graph.packages[0].source_root.len > 0)
+                try std.fs.path.join(scratch, &.{ graph.root_dir, graph.packages[0].source_root })
             else
-                proj.root_dir;
+                graph.root_dir;
             entry.project_root = source_root_dir;
-            entry.packages = proj.packages;
+            entry.packages = graph.packages;
             entry.module_path = try entryModulePath(scratch, self.io, source_root_dir, file_path);
         }
         return self.compileEntry(input_file_content, entry);

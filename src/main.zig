@@ -4,8 +4,8 @@ const cli = @import("cli");
 const dusky = @import("dusky.zig");
 const Dusky = dusky.Dusky;
 const Stdio = dusky.Stdio;
-const project = @import("project.zig");
-const pkg_tool = @import("pkg_tool.zig");
+const packages = @import("packages.zig");
+const pkg_tool = @import("tools/pkg/pkg.zig");
 
 const build_zon = @import("build_zon");
 const CliErrorReporter = @import("cli_error.zig").CliErrorReporter;
@@ -244,12 +244,12 @@ fn runWatchFile(
 }
 
 fn resolveProjectEntry(allocator: std.mem.Allocator, io: std.Io) ![]const u8 {
-    const manifest_dir = try project.Project.findManifestDir(allocator, io, ".") orelse {
+    const manifest_dir = try packages.PackageGraph.findManifestDir(allocator, io, ".") orelse {
         CliErrorReporter.has_reported_error = true;
         std.debug.print("error: no dusky.toml found in this directory or its parents\n", .{});
         return error.InvalidManifest;
     };
-    const manifest = try project.Manifest.loadFromDir(allocator, io, manifest_dir);
+    const manifest = try packages.Manifest.loadFromDir(allocator, io, manifest_dir);
     const entry = manifest.entry orelse {
         CliErrorReporter.has_reported_error = true;
         std.debug.print("error: dusky.toml has no 'entry' in [package]; pass a file path to 'dusky run <file.dsk>'\n", .{});

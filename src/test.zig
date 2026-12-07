@@ -4264,6 +4264,12 @@ test "errors: inferred sets" {
     try runCase("errors-inferred.dsk");
 }
 
+test "errors: methods and static fields" {
+    try runCase("error-set-members.dsk");
+    try runCaseError("sema/error-method-generic.dsk", error.InvalidExpression);
+    try runCaseError("sema/error-variant-member-collision.dsk", error.AlreadyDefined);
+}
+
 test "errors: values" {
     try runCase("errors-values.dsk");
 }

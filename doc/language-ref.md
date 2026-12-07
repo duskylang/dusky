@@ -1622,6 +1622,23 @@ end
 
 An error is written like an enum variant (`ParseError.Empty`). It can be stored in variables, fields, arrays and nullables (`?ParseError`), passed around, and compared with `==` and `!=`, also against errors from other sets. Interpolating an error gives its set and name: `ParseError.Empty`, or `fs::FsError.NotFound` for a set from a module.
 
+A block-form error set can declare static fields before its variants and methods after them. They follow enum visibility and initializer rules. For example:
+
+```nim
+error InputError
+    pub let label = "input"
+
+    Empty
+    Invalid
+
+    pub func is_empty(self: @) -> bool
+        return self == InputError.Empty
+    end
+end
+```
+
+Read a static field as `InputError.label`. A value of type `InputError` can call `failure.is_empty()`. For a compatible inferred error, use `InputError.is_empty(failure)`. Merges combine variant IDs only. Error sets and their methods take no type parameters.
+
 An error set can also be declared as the union of existing error sets with `= ... | ...` (no `end`), including module-qualified names and other merged error sets:
 
 ```nim

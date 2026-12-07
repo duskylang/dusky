@@ -401,6 +401,9 @@ pub const SemaAnalyzer = struct {
                 },
                 .error_set => |es| {
                     if (es.is_file_only) continue;
+                    try self.checkPublicFields(es.static_fields);
+                    try self.checkPublicMethods(es.funcs);
+
                     for (es.members) |member| {
                         try self.checkPublicAnnotation(es.identifier, member);
                     }
@@ -934,6 +937,7 @@ pub const SemaAnalyzer = struct {
                     const symbol = try self.scope.symbol_table.getOrError(ss.identifier);
                     try self.fulfillEnumType(symbol, &ss.def);
                 },
+                .error_set => |declaration| try self.fulfillErrorMembers(declaration),
                 .@"union" => |us| {
                     const symbol = try self.scope.symbol_table.getOrError(us.identifier);
                     if (symbol.kind == .generic_type) {
@@ -1732,6 +1736,46 @@ pub const SemaAnalyzer = struct {
         return .{ .definition = definition, .values = try values.toOwnedSlice(self.allocator) };
     }
 
+    fn fulfillErrorMembers(self: *Self, declaration: ast.ErrorSetStmt) CompileError!void {
+        if (declaration.static_fields.len == 0 and declaration.funcs.len == 0) return;
+
+        const owner = try self.scope.symbol_table.getOrError(declaration.identifier);
+        const owner_type = owner.kind.defined_type.blueprint_type_id;
+        const saved_enclosing_type = self.enclosing_type_id;
+        self.enclosing_type_id = owner_type;
+        defer self.enclosing_type_id = saved_enclosing_type;
+        var names: std.StringHashMap(void) = .init(self.allocator);
+        defer names.deinit();
+
+        for (declaration.variants) |variant| {
+            try names.put(variant.identifier, {});
+        }
+
+        for (declaration.static_fields) |field| {
+            if ((try names.getOrPut(field.identifier)).found_existing) {
+                return self.err_reporter.alreadyDefined(field.identifier, field.default_value.?.loc);
+            }
+        }
+
+        for (declaration.funcs) |method| {
+            const function = method.data.func;
+
+            if (function.slots.len != 0) {
+                return self.err_reporter.invalidExpression("an error method without type parameters", "generic method", method.loc);
+            }
+
+            if ((try names.getOrPut(function.identifier)).found_existing) {
+                return self.err_reporter.alreadyDefined(function.identifier, method.loc);
+            }
+        }
+
+        const fields = try self.createStaticFields(declaration.static_fields, owner_type, owner.is_file_only);
+        self.type_table.getTypePtrById(owner_type).kind.@"enum".static_fields = fields;
+        const methods = try self.createMethodSignatures(declaration.funcs, owner);
+        self.type_table.getTypePtrById(owner_type).kind.@"enum".methods = methods;
+        self.type_table.syncNullableCopy(owner_type);
+    }
+
     fn fulfillEnumType(self: *Self, enum_symbol: Symbol, enum_def: *const ast.EnumDef) !void {
         const blueprint_type_id = enum_symbol.kind.defined_type.blueprint_type_id;
         try self.recordSchemaSections(blueprint_type_id, enum_def.schema_sections);
@@ -2132,7 +2176,8 @@ pub const SemaAnalyzer = struct {
                 .@"struct" => try self.visitStructStmt(&stmt),
                 .@"enum" => try self.visitEnumStmt(&stmt),
                 .@"union" => try self.visitUnionStmt(&stmt),
-                .import, .error_set, .trait, .schema => null,
+                .error_set => |declaration| if (declaration.funcs.len == 0) null else try self.lowerEnumDeclaration(declaration.identifier, declaration.funcs),
+                .import, .trait, .schema => null,
                 .assign => try self.visitAssignStmt(&stmt),
                 .@"for" => try self.visitForStmt(&stmt),
                 .expression => try self.visitExpressionStmt(&stmt),
@@ -3950,20 +3995,24 @@ pub const SemaAnalyzer = struct {
 
     fn visitEnumStmt(self: *Self, stmt: *const ast.StatementNode) !?ir.Instruction {
         const enum_stmt = stmt.data.@"enum";
-        const enum_symbol = try self.scope.symbol_table.getOrError(enum_stmt.identifier);
+        return self.lowerEnumDeclaration(enum_stmt.identifier, enum_stmt.def.funcs);
+    }
+
+    fn lowerEnumDeclaration(self: *Self, identifier: []const u8, methods: []const ast.StatementNode) CompileError!?ir.Instruction {
+        const enum_symbol = try self.scope.symbol_table.getOrError(identifier);
         const blueprint_type_id = enum_symbol.kind.defined_type.blueprint_type_id;
         const saved_enclosing_type = self.enclosing_type_id;
         self.enclosing_type_id = blueprint_type_id;
         defer self.enclosing_type_id = saved_enclosing_type;
         const enum_def = self.type_table.getTypePtrById(blueprint_type_id).kind.@"enum";
-        const funcs = try self.lowerMethods(enum_stmt.def.funcs, enum_def.methods, blueprint_type_id);
+        const funcs = try self.lowerMethods(methods, enum_def.methods, blueprint_type_id);
 
         try self.defined_types.append(self.allocator, .{
             .kind = .{
                 .@"enum" = .{
                     .uid = enum_symbol.uid,
                     .type_id = blueprint_type_id,
-                    .identifier = enum_stmt.identifier,
+                    .identifier = identifier,
                     .variants = enum_def.variants,
                     .funcs = funcs,
                 },

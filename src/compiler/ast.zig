@@ -88,6 +88,8 @@ pub const UnionStmt = struct {
 };
 
 pub const ErrorSetStmt = struct {
+    static_fields: []const Field = &.{},
+    funcs: []const StatementNode = &.{},
     identifier: []const u8,
     variants: []const ErrorVariant = &.{},
     members: []const *TypeAnnotation = &.{},

@@ -153,6 +153,14 @@ pub const BytecodeGen = struct {
             }
         }
 
+        const error_payload_formats = try self.allocator.alloc(?u16, program.error_names.len);
+        @memset(error_payload_formats, null);
+        for (0..program.error_names.len) |id| {
+            if (self.type_table.error_payload_types.get(@intCast(id))) |payload_type_id| {
+                error_payload_formats[id] = try self.formatTypeId(payload_type_id);
+            }
+        }
+
         return bc.Program{
             .string_pool = string_pool,
             .main_func_index = main_index,
@@ -161,6 +169,7 @@ pub const BytecodeGen = struct {
             .struct_descriptors = try self.struct_descriptors.toOwnedSlice(self.allocator),
             .union_descriptors = try self.union_descriptors.toOwnedSlice(self.allocator),
             .error_names = try self.copyNames(program.error_names),
+            .error_payload_formats = error_payload_formats,
             .format_types = try self.format_types.toOwnedSlice(self.allocator),
             .serialization_plans = serialization_plans,
             .global_count = program.globals.len,

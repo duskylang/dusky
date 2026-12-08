@@ -1621,7 +1621,7 @@ error ParseError
 end
 ```
 
-Declare a payload with `BadOffset: int` inside an error set and construct it with `ParseError.BadOffset(position)`. A qualified `when` case binds the payload to a read-only name, or discards it with `_`. Variants are referenced through their defining error set, not on an error value (`failure.BadOffset` and `failure.Empty` are compile errors): use `when` to match and unpack variants, or `==` / `!=` to compare error values.
+Declare a payload with `BadOffset: int` inside an error set and construct it with `ParseError.BadOffset(position)`. A qualified `when` case binds the payload to a read-only name (`ParseError.BadOffset: position`), discards it with `_`, or omits the capture (`ParseError.BadOffset then`, including in multi-variant cases like `ParseError.Empty, ParseError.BadOffset then`). Variants are referenced through their defining error set, not on an error value (`failure.BadOffset` and `failure.Empty` are compile errors): use `when` to match and unpack variants, or `==` / `!=` to compare error values.
 
 ```nim
 when failure
@@ -1634,9 +1634,9 @@ when failure
 end
 ```
 
-Equality, map keys and array search compare the defining variant. Two `BadOffset` errors compare equal even if their positions differ. Only constructing a payload variant allocates an error object. Bare variants occupy one VM word, including in mixed and nullable sets.
+Equality, map keys and array search compare the defining variant. Two `BadOffset` errors compare equal even if their positions differ, and `==` / `!=` also accept a bare payload variant name (`failure == ParseError.BadOffset`, `app != ParseError.BadOffset`). Only constructing a payload variant allocates an error object. Bare variants occupy one VM word, including in mixed and nullable sets.
 
-A bare error is written through its defining set (`ParseError.Empty`). It can be stored in variables, fields, arrays and nullables (`?ParseError`), passed around, and compared with `==` and `!=`, also against errors from other sets. Interpolating an error gives its set and name: `ParseError.Empty`, or `fs::FsError.NotFound` for a set from a module. Error sets are distinct from enums and aren't accepted by `std/enum` or `enum` schema blocks.
+A bare error is written through its defining set (`ParseError.Empty`). It can be stored in variables, fields, arrays and nullables (`?ParseError`), passed around, and compared with `==` and `!=`, also against errors from other sets. Interpolating an error gives its set and name (`ParseError.Empty`, or `fs::FsError.NotFound` for a set from a module), followed by its formatted payload when it carries one (`ParseError.BadOffset(12)`). Error sets are distinct from enums and aren't accepted by `std/enum` or `enum` schema blocks.
 
 A block-form error set can declare static fields before its variants and methods after them. They follow enum visibility and initializer rules. For example:
 

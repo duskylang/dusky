@@ -11,6 +11,7 @@ pub const Program = struct {
     struct_descriptors: []const StructDescriptor,
     union_descriptors: []const UnionDescriptor,
     error_names: []const []const u8,
+    error_payload_formats: []const ?u16 = &.{},
     format_types: []const FormatType = &.{},
     serialization_plans: []const serialization_plan.Plan = &.{},
     global_count: usize = 0,

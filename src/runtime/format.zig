@@ -28,6 +28,11 @@ pub fn printValue(writer: *std.Io.Writer, program: *const bc.Program, value: v.V
     try printer.print(value, format_id, options.should_quote_top_string);
 }
 
+pub fn printErrorValue(writer: *std.Io.Writer, program: *const bc.Program, value: v.Value, options: Options) Error!void {
+    var printer = Printer{ .writer = writer, .program = program, .options = options };
+    try printer.printError(value);
+}
+
 const Layout = enum { flat, lines, filled };
 
 const Printer = struct {
@@ -49,7 +54,7 @@ const Printer = struct {
             .value => |kind| return self.printPlain(value, kind, is_nested),
             .void_value => return self.writer.writeAll("void"),
             .enumeration => |names| return self.printEnum(value.int64, names),
-            .error_value => return self.printError(value.errorId()),
+            .error_value => return self.printError(value),
             .opaque_type => |name| return self.printOpaque(value, name),
             .nullable => |inner| return self.printNullable(value, inner, is_nested),
             .array, .map, .structure, .tagged_union => {},
@@ -65,7 +70,7 @@ const Printer = struct {
         const w = self.writer;
         switch (kind) {
             .int64 => try w.print("{d}", .{value.int64}),
-            .payload_error, .error_value => try self.printError(value.errorId()),
+            .payload_error, .error_value => try self.printError(value),
             .float64 => try w.print("{d}", .{value.float64}),
             .bool => try w.print("{}", .{value.bool}),
             .null => try w.writeAll("null"),
@@ -245,7 +250,8 @@ const Printer = struct {
         try self.writer.print("{d}", .{number});
     }
 
-    fn printError(self: *Self, id: i64) Error!void {
+    fn printError(self: *Self, value: v.Value) Error!void {
+        const id = value.errorId();
         const names = self.program.error_names;
         const is_known = id > 0 and id < names.len;
         if (!is_known) {
@@ -253,6 +259,33 @@ const Printer = struct {
             return;
         }
         try self.writer.writeAll(names[@intCast(id)]);
+        if (!value.isHeapReference()) return;
+        const payload_formats = self.program.error_payload_formats;
+        if (@as(usize, @intCast(id)) >= payload_formats.len) return;
+        const payload_format = payload_formats[@intCast(id)] orelse return;
+        if (!try self.enterErrorObject(value.heap_obj)) return;
+        defer self.leaveObject();
+        const wrapper = v.HeapValue.getParentPtr(v.Struct, value.heap_obj);
+        const payload = wrapper.get(@intFromEnum(v.ErrorPayloadField.payload));
+        try self.writer.writeByte('(');
+        try self.print(payload, payload_format, true);
+        try self.writer.writeByte(')');
+    }
+
+    fn enterErrorObject(self: *Self, obj: *const v.HeapValue) Error!bool {
+        for (self.ancestors[0..self.depth]) |ancestor| {
+            if (ancestor != obj) continue;
+            try self.writer.writeAll("(<cycle>)");
+            return false;
+        }
+        const depth_limit = @min(self.options.depth, max_depth);
+        if (self.depth >= depth_limit) {
+            try self.writer.writeAll("(...)");
+            return false;
+        }
+        self.ancestors[self.depth] = obj;
+        self.depth += 1;
+        return true;
     }
 
     fn printOpaque(self: *Self, value: v.Value, name: []const u8) Error!void {
@@ -269,7 +302,7 @@ const Printer = struct {
             return;
         }
         if (self.program.format_types[inner] == .error_value) {
-            return self.printError(value.errorId());
+            return self.printError(value);
         }
 
         if (value.heap_obj.kind == .null_box) {

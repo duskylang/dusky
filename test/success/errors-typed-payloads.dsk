@@ -83,11 +83,38 @@ func main() -> void
     let first = ParseError.Detail("first")
     let second = ParseError.Detail("second")
     assert(first == second)
+    assert(first == ParseError.Detail)
+    assert(ParseError.Detail == first)
+    assert(first != ParseError.Offset)
     assert(first != ParseError.Empty)
+    assert(ParseError.Empty != ParseError.Detail)
     assert(first.text() == "first")
     assert(contains([first, ParseError.Empty], second))
     assert(ParseError.Missing(null).text() == "missing")
     assert((classify() catch ParseError.Empty).text() == "offset 7")
+
+    assert("${ParseError.Empty}" == "ParseError.Empty")
+    assert("${ParseError.Offset(12)}" == "ParseError.Offset(12)")
+    assert("$first" == "ParseError.Detail(\"first\")")
+    assert("${ParseError.Missing(null)}" == "ParseError.Missing(null)")
+    assert("${RecordError.Invalid(Record(values = [7]))}" == "RecordError.Invalid(Record(values = [7]))")
+
+    let app_offset: InputError = ParseError.Offset(12)
+    assert(app_offset == ParseError.Offset)
+    assert(app_offset != ReadError.Closed)
+    let mut maybe_app: ?InputError = null
+    assert(maybe_app != ParseError.Offset)
+    maybe_app = ParseError.Offset(5)
+    assert(maybe_app == ParseError.Offset)
+    assert("$maybe_app" == "ParseError.Offset(5)")
+
+    let grouped = when app_offset
+        ParseError.Empty, ParseError.Offset then "empty-or-offset" end
+        ParseError.Detail then "detail" end
+        ParseError.Missing then "missing" end
+        ReadError.Closed then "closed" end
+    end
+    assert(grouped == "empty-or-offset")
 
     let mut labels: map[ParseError, string] = {}
     labels[first] = "detail"

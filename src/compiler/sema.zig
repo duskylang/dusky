@@ -4754,7 +4754,19 @@ pub const SemaAnalyzer = struct {
     }
 
     fn evalWhenErrorCaseValue(self: *Self, exp: *const ast.ExpNode, expected_type: tt.TypeId) CompileError!*ir.Value {
-        return self.checkWhenErrorValue(try self.evalExp(exp), exp, expected_type);
+        const value = try self.resolveErrorVariantTag(exp) orelse try self.evalExp(exp);
+        return self.checkWhenErrorValue(value, exp, expected_type);
+    }
+
+    fn resolveErrorVariantTag(self: *Self, exp: *const ast.ExpNode) CompileError!?*ir.Value {
+        if (exp.data != .indexed) return null;
+        const indexed = exp.data.indexed;
+        if (indexed.is_nullable or indexed.is_bracket or indexed.index.data != .identifier) return null;
+        const owner = self.definedTypeOf(indexed.target) orelse return null;
+        if (!self.type_table.isErrorSet(owner)) return null;
+        const set = self.type_table.getTypePtrById(owner).kind.error_set;
+        const variant_id = set.variants.get(indexed.index.data.identifier) orelse return null;
+        return try ir.Value.init(self.allocator, .{ .data = .{ .i_int = variant_id }, .type_id = owner });
     }
 
     fn checkWhenErrorValue(self: *Self, value: *ir.Value, exp: *const ast.ExpNode, expected_type: tt.TypeId) CompileError!*ir.Value {
@@ -9626,9 +9638,10 @@ pub const SemaAnalyzer = struct {
 
     fn evalBinaryExp(self: *Self, exp: *const ast.ExpNode) !*ir.Value {
         const bin_exp = exp.data.binary_exp;
-        const left_value = try self.evalExp(bin_exp.left);
+        const is_equality = bin_exp.op == .eq or bin_exp.op == .not_eq;
+        const left_value = if (is_equality) (try self.resolveErrorVariantTag(bin_exp.left)) orelse try self.evalExp(bin_exp.left) else try self.evalExp(bin_exp.left);
         if (isValueLeaving(left_value)) return left_value;
-        const right_value = try self.evalExp(bin_exp.right);
+        const right_value = if (is_equality) (try self.resolveErrorVariantTag(bin_exp.right)) orelse try self.evalExp(bin_exp.right) else try self.evalExp(bin_exp.right);
         if (isValueLeaving(right_value)) {
             const instructions = try self.allocator.alloc(ir.Instruction, 2);
             instructions[0] = .{ .expression_stmt = .{ .value = left_value } };

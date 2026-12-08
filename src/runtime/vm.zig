@@ -812,7 +812,7 @@ pub const VM = struct {
                 },
 
                 .PANIC_ERR => {
-                    return RuntimeErrorReporter.unhandledError(self.program.error_names[@intCast(stack[stack_base + inst.a].errorId())]);
+                    return RuntimeErrorReporter.unhandledError(self.formatErrorText(stack[stack_base + inst.a]));
                 },
             }
         }
@@ -822,6 +822,14 @@ pub const VM = struct {
         self.scratch.clearRetainingCapacity();
         format.printValue(&self.scratch.writer, self.program, value, format_id, options) catch return error.OutOfMemory;
         return self.stringFromScratch();
+    }
+
+    fn formatErrorText(self: *Self, value: v.Value) []const u8 {
+        self.scratch.clearRetainingCapacity();
+        format.printErrorValue(&self.scratch.writer, self.program, value, .{}) catch {
+            return self.program.error_names[@intCast(value.errorId())];
+        };
+        return self.scratch.written();
     }
 
     pub fn stringFromScratch(self: *Self) !v.Value {
@@ -1221,7 +1229,7 @@ pub const VM = struct {
         for (self.scheduler.tasks.items) |task| {
             if (!task.hasUnhandledFailure()) continue;
             self.event_loop.console.restoreTerminal();
-            failure = RuntimeErrorReporter.unhandledTaskError(self.program.error_names[@intCast(task.result.errorId())]);
+            failure = RuntimeErrorReporter.unhandledTaskError(self.formatErrorText(task.result));
         }
         if (failure) |found| return found;
     }

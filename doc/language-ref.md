@@ -355,7 +355,7 @@ io::println("${ages["zoe"]}")             # null
 io::println("${ages["zoe"] orelse 0}")    # 0
 ```
 
-- Keys can be `int`, `byte`, `bool`, `string`, enums or structs. Strings match by content. Structs match by identity: the key is that exact struct, so two `Point(x = 1, y = 2)` built separately are two different keys, and so is a `copy` of a struct.
+- Keys can be `int`, `byte`, `bool`, `string`, enums, bare error sets (without payload variants) or structs. Strings match by content. Structs match by identity: the key is that exact struct, so two `Point(x = 1, y = 2)` built separately are two different keys, and so is a `copy` of a struct.
 - `{}` is an empty map. Like `[]`, it needs a written type: an annotation, a parameter, a field or a return type. Otherwise the entries decide: the first key and value give the types, and `int` values next to `float` ones become `float`s. The same constant key twice is a compile error.
 - `m[k]` reads a value. The result is always nullable (`?V`): `null` when the key is missing. Read it with `orelse`, `if m[k]: v then` or `map::has`. A map with nullable values can hold `null`, and only `map::has` tells that apart from a missing key.
 - `m[k] = v` adds an entry or replaces its value. It needs a mutable map, like changing an array.
@@ -1634,7 +1634,7 @@ when failure
 end
 ```
 
-Equality, map keys and array search compare the defining variant. Two `BadOffset` errors compare equal even if their positions differ, and `==` / `!=` also accept a bare payload variant name (`failure == ParseError.BadOffset`, `app != ParseError.BadOffset`). Only constructing a payload variant allocates an error object. Bare variants occupy one VM word, including in mixed and nullable sets.
+Equality and array search compare the defining variant. Two `BadOffset` errors compare equal even if their positions differ, and `==` / `!=` also accept a bare payload variant name (`failure == ParseError.BadOffset`, `app != ParseError.BadOffset`). Error sets with payload variants can't be used as map keys. Only constructing a payload variant allocates an error object. Bare variants occupy one VM word, including in mixed and nullable sets.
 
 A bare error is written through its defining set (`ParseError.Empty`). It can be stored in variables, fields, arrays and nullables (`?ParseError`), passed around, and compared with `==` and `!=`, also against errors from other sets. Interpolating an error gives its set and name (`ParseError.Empty`, or `fs::FsError.NotFound` for a set from a module), followed by its formatted payload when it carries one (`ParseError.BadOffset(12)`). Error sets are distinct from enums and aren't accepted by `std/enum` or `enum` schema blocks.
 

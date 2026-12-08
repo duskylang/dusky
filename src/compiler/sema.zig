@@ -601,6 +601,9 @@ pub const SemaAnalyzer = struct {
             const id = try self.type_table.addErrorName(try self.qualifiedName(self.module, stmt.identifier), variant.identifier);
             try error_set.variants.put(variant.identifier, id);
             try error_set.ids.put(self.allocator, id, {});
+            if (variant.payload != null) {
+                error_set.has_payload = true;
+            }
             variants_in_order[i] = variant.identifier;
         }
 
@@ -1005,7 +1008,11 @@ pub const SemaAnalyzer = struct {
             }
             const member_type_id = symbol.kind.defined_type.blueprint_type_id;
             try self.resolveMergedErrorSet(member_type_id);
-            for (self.errorSetOf(member_type_id).ids.keys()) |id| {
+            const member_set = self.errorSetOf(member_type_id);
+            if (member_set.has_payload) {
+                target_set.has_payload = true;
+            }
+            for (member_set.ids.keys()) |id| {
                 try target_set.ids.put(self.allocator, id, {});
             }
         }
@@ -9532,7 +9539,8 @@ pub const SemaAnalyzer = struct {
     fn checkMapKeyType(self: *Self, type_id: tt.TypeId, loc: err.Loc) CompileError!void {
         const key_type = self.type_table.getTypePtrById(type_id);
         const is_valid_key = !key_type.is_nullable and switch (key_type.kind) {
-            .int, .byte, .boolean, .string, .@"enum", .error_set, .@"struct", .slot => true,
+            .int, .byte, .boolean, .string, .@"enum", .@"struct", .slot => true,
+            .error_set => |set| !set.has_payload,
             else => false,
         };
         if (!is_valid_key) {

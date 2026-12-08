@@ -49,7 +49,8 @@ Program
 ├── string_pool: StringPool        every string literal of the program
 ├── struct_descriptors: []StructDescriptor
 ├── union_descriptors: []UnionDescriptor
-├── error_names: [][]const u8      error id -> name, for unhandled-error messages
+├── error_names: [][]const u8      error id -> name, for formatting and unhandled-error messages
+├── error_payload_formats: []?u16  error id -> FormatType id for payload variants (null for bare variants)
 ├── format_types: []FormatType     static formatting table for interpolation and fmt::inspect
 ├── serialization_plans: []Plan    one per (type, schema) a program serializes (std-internals 13)
 ├── global_count: usize            number of runtime global / static variable slots (max 65,535)
@@ -386,7 +387,7 @@ Between collections the old copies stay in the heap, and an array that grows man
 - Parts of mutable types (arrays, structs, unions, buffers, nullables) get a `TO_STRING` right after they are evaluated. That way a later part that changes them can't change how an earlier part prints.
 - A build holds at most 32 parts. Longer interpolations become several builds, each starting with the previous result as its first part.
 
-**Format types.** The runtime kind alone cannot name an enum variant or distinguish `[]Color` from `[]int`, and struct objects don't record their field kinds. So codegen describes each interpolated type once in `Program.format_types` (`formatTypeId`, interned by type id when a part of that type is first compiled; only those types and the types they contain are listed). A `bc.FormatType` is one of: `value` (a plain `ValueType`: numbers, `bool`, strings, buffers, functions, tasks, resources), `enumeration` (each number with its first declared name), `error_value` (names from `Program.error_names`), `opaque_type` (display name printed as `<Name>` without reading fields, used for `std/crypto::Hasher`), `array`, `map`, `nullable` (the inner type's id), `structure` (display name, and each field's name, slot and id) and `tagged_union` (display name, and each variant's name and payload id, indexed by tag). `format.printValue` walks that table: strings print as they are at the top and quoted inside other values; a fixed stack of the structs, unions, arrays and maps being printed gives `<cycle>` for one already on it, and past the depth limit (32, or `fmt::inspect`'s `depth`) a value prints as `Name(...)`, `[...]` or `{...}`. It writes only into `VM.scratch`, so nothing is allocated on the Dusky heap during the walk.
+**Format types.** The runtime kind alone cannot name an enum variant or distinguish `[]Color` from `[]int`, and struct objects don't record their field kinds. So codegen describes each interpolated type once in `Program.format_types` (`formatTypeId`, interned by type id when a part of that type is first compiled; only those types and the types they contain are listed). A `bc.FormatType` is one of: `value` (a plain `ValueType`: numbers, `bool`, strings, buffers, functions, tasks, resources), `enumeration` (each number with its first declared name), `error_value` (names from `Program.error_names`, plus `(payload)` via `Program.error_payload_formats` when the value is a heap payload wrapper), `opaque_type` (display name printed as `<Name>` without reading fields, used for `std/crypto::Hasher`), `array`, `map`, `nullable` (the inner type's id), `structure` (display name, and each field's name, slot and id) and `tagged_union` (display name, and each variant's name and payload id, indexed by tag). `format.printValue` walks that table: strings print as they are at the top and quoted inside other values; a fixed stack of the structs, unions, arrays and maps being printed gives `<cycle>` for one already on it, and past the depth limit (32, or `fmt::inspect`'s `depth`) a value prints as `Name(...)`, `[...]` or `{...}`. It writes only into `VM.scratch`, so nothing is allocated on the Dusky heap during the walk.
 
 ### 6.5 `when`
 
@@ -515,7 +516,7 @@ LOAD       R[1] R[2]     ; success path
   - `catch value`: the fallback value is loaded into the same register.
   - `catch e then ... end`: the block runs with `e` bound to the register.
 
-This is why only `CALL` and `CALL_CLOSURE` can fail (`OpCode.canFail`), and codegen asserts that a `JUMP` always follows one. Error ids are global: each variant gets the next id, starting at 1, as its error set is registered (`TypeTable`), so 0 is never an error. `Program.error_names` maps an id back to its name.
+This is why only `CALL` and `CALL_CLOSURE` can fail (`OpCode.canFail`), and codegen asserts that a `JUMP` always follows one. Error ids are global: each variant gets the next id, starting at 1, as its error set is registered (`TypeTable`), so 0 is never an error. Bare errors are encoded in one word as `(id << 1) | 1` (leaving `0` for `null` in `?E`, so nullable bare errors need no `NullBox`), while payload variants allocate a 2-field `Struct` wrapper (`variant_id`, `payload`, always 8-byte aligned so its low bit is `0`, distinguishing it from bare errors and `null`). `Program.error_names` maps an id back to its name, and `Program.error_payload_formats` gives the payload's `FormatType` id for formatting and unhandled-error messages.
 
 A full example, from `let x = twice(3) catch 0` in `main`:
 

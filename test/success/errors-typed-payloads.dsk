@@ -116,13 +116,8 @@ func main() -> void
     end
     assert(grouped == "empty-or-offset")
 
-    let mut labels: map[ParseError, string] = {}
-    labels[first] = "detail"
-    labels[ParseError.Empty] = "bare"
     last = first
     churn()
-    assert(labels[second] == "detail")
-    assert(labels[ParseError.Empty] == "bare")
     assert(last == second)
 
     let mut caught = 0

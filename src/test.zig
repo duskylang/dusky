@@ -4319,6 +4319,8 @@ test "errors: reject generic declarations, invalid constructors and invalid capt
     try runCaseError("sema/enum-variant-on-value.dsk", error.InvalidVariantAccess);
     try runCaseError("sema/error-unknown-method.dsk", error.InvalidErrorSetFunction);
     try runCaseError("sema/schema-error-set-as-enum.dsk", error.InvalidSchema);
+    try runCaseError("sema/map-key-payload-error.dsk", error.InvalidMapKey);
+    try runCaseError("sema/map-key-merged-payload-error.dsk", error.InvalidMapKey);
 }
 
 test "gc: errors" {

@@ -1,0 +1,9 @@
+enum Color
+    Red
+    Blue
+end
+
+func main() -> void
+    let c = Color.Red
+    let _ = c.Blue
+end

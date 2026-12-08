@@ -664,7 +664,8 @@ pub const BytecodeGen = struct {
             .void => .void_value,
             .array => |item| .{ .array = try self.formatTypeId(item) },
             .map => |map| .{ .map = .{ .key = try self.formatTypeId(map.key), .value = try self.formatTypeId(map.value) } },
-            .@"enum" => |enumeration| if (enumeration.error_set != null) .error_value else .{ .enumeration = try self.enumNames(enumeration) },
+            .@"enum" => |enumeration| .{ .enumeration = try self.enumNames(enumeration) },
+            .error_set => .error_value,
             .@"struct" => |structure| if (structure.is_opaque_format)
                 .{ .opaque_type = try self.displayTypeName(structure.identifier) }
             else
@@ -798,7 +799,7 @@ pub const BytecodeGen = struct {
                 }
                 return BytecodeError.UndefinedVariable;
             },
-            .@"enum" => return BytecodeError.UndefinedVariable,
+            .@"enum", .error_set => return BytecodeError.UndefinedVariable,
             .array => {
                 const array_reg = try self.genValue(idx.target, try self.consumeRegister());
                 defer self.freeRegister();
@@ -1925,7 +1926,7 @@ pub const BytecodeGen = struct {
                 }
                 return BytecodeError.UndefinedVariable;
             },
-            .@"enum", .@"union" => return BytecodeError.UndefinedVariable,
+            .@"enum", .error_set, .@"union" => return BytecodeError.UndefinedVariable,
             .array => {
                 const array_reg = try self.genValue(indexed.target, try self.consumeRegister());
                 const index_reg = try self.genValue(indexed.index, try self.consumeRegister());
@@ -2339,7 +2340,8 @@ fn valueTypeFromTypeId(type_table: *tt.TypeTable, type_id: tt.TypeId) v.ValueTyp
         .task => .task,
         .cell => .cell,
         .resource => .resource,
-        .@"enum" => |enumeration| if (enumeration.error_set) |set| (if (set.has_payload) .payload_error else .error_value) else .int64,
+        .@"enum" => .int64,
+        .error_set => |set| if (set.has_payload) .payload_error else .error_value,
         //note: void -> null
         .void => .null,
         .null => .null,

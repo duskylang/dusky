@@ -16,6 +16,10 @@
 - `std/jwt`: pure-Dusky JSON Web Token (JWS) signing, verification, and inspection (`jwt::sign`, `jwt::verify[T]`, `jwt::decode_header`, `jwt::decode_unverified[T]`) supporting `HS256`/`384`/`512`, `RS256`/`384`/`512`, `PS256`/`384`/`512`, `ES256`/`384`, and `EdDSA` with explicit algorithm allowlists (`none` always rejected), typed `Token[T]` results (header, custom claims with schema support (`jwt::NoClaims` when there are none), and registered claims `iss`/`sub`/`aud`/`exp`/`nbf`/`iat`/`jti` with `leeway`, `max_age`, and `required_claims`), local JWK/JWKS (`jwt::parse_jwk`, `jwt::parse_key_set`, `jwt::key_set`; each token is checked against one key at most, chosen by `kid`), and cached remote JWKS over `https` (`jwt::remote_key_set` with cache expiration, key-rotation refresh on `KeyNotFound`, refresh cooldown, one shared fetch at a time, and stale keys kept when a fetch fails; `should_allow_http` for local servers), failing with `JwtError`
 - `@()` without an expected type builds an empty anonymous struct, so it can be passed where any struct with no fields fits or to a generic parameter (`jwt::sign(@(), key, options)`), like `@(x = 1)` does for structs with fields
 
+### Fixes
+
+- Error-set diagnostics report `error set` (and point merged-set lookups to the defining set) instead of `enum`, `enum` schema blocks reject error sets, and accessing a variant on an enum or error value (`value.Variant`) is a compile error
+
 ## v0.18 - Toji
 
 ### Features

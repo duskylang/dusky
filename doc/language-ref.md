@@ -1621,7 +1621,7 @@ error ParseError
 end
 ```
 
-Declare a payload with `BadOffset: int` inside an error set and construct it with `ParseError.BadOffset(position)`. A qualified `when` case binds the payload to a read-only name, or discards it with `_`.
+Declare a payload with `BadOffset: int` inside an error set and construct it with `ParseError.BadOffset(position)`. A qualified `when` case binds the payload to a read-only name, or discards it with `_`. Variants are referenced through their defining error set, not on an error value (`failure.BadOffset` and `failure.Empty` are compile errors): use `when` to match and unpack variants, or `==` / `!=` to compare error values.
 
 ```nim
 when failure
@@ -1636,7 +1636,7 @@ end
 
 Equality, map keys and array search compare the defining variant. Two `BadOffset` errors compare equal even if their positions differ. Only constructing a payload variant allocates an error object. Bare variants occupy one VM word, including in mixed and nullable sets.
 
-A bare error is written like an enum variant (`ParseError.Empty`). It can be stored in variables, fields, arrays and nullables (`?ParseError`), passed around, and compared with `==` and `!=`, also against errors from other sets. Interpolating an error gives its set and name: `ParseError.Empty`, or `fs::FsError.NotFound` for a set from a module.
+A bare error is written through its defining set (`ParseError.Empty`). It can be stored in variables, fields, arrays and nullables (`?ParseError`), passed around, and compared with `==` and `!=`, also against errors from other sets. Interpolating an error gives its set and name: `ParseError.Empty`, or `fs::FsError.NotFound` for a set from a module. Error sets are distinct from enums and aren't accepted by `std/enum` or `enum` schema blocks.
 
 A block-form error set can declare static fields before its variants and methods after them. They follow enum visibility and initializer rules. For example:
 
@@ -1666,7 +1666,7 @@ error AppError =
 error InternalError = AppError | SecretError
 ```
 
-A merged error set contains every variant from its members, flattened and deduplicated. It works anywhere an error set is expected: return types (`AppError!void`), function types (`func(Request) -> AppError!void`), `Task[T, AppError]`, error slots (`[E: error]`), variables, fields and `when`. Inside a `-> AppError!T` function, `try` accepts any call whose errors are a subset of `AppError`, and `return ParseError.Empty` succeeds directly. An error value from a constituent set can be assigned or passed where `AppError` is expected. In an exhaustive `when` on a merged error, each case names its defining set (`fs::FsError.NotFound`, `ParseError.Empty`). A `pub` merged error set can't include a private error set, and merged error sets can't refer to themselves directly or indirectly.
+A merged error set contains every variant from its members, flattened and deduplicated. It works anywhere an error set is expected: return types (`AppError!void`), function types (`func(Request) -> AppError!void`), `Task[T, AppError]`, error slots (`[E: error]`), variables, fields and `when`. Inside a `-> AppError!T` function, `try` accepts any call whose errors are a subset of `AppError`, and `return ParseError.Empty` succeeds directly. An error value from a constituent set can be assigned or passed where `AppError` is expected. Variants aren't accessed through the merged set's name (`AppError.Empty` is a compile error): always reference them through their defining set, including in `when` cases (`fs::FsError.NotFound`, `ParseError.Empty`). A `pub` merged error set can't include a private error set, and merged error sets can't refer to themselves directly or indirectly.
 
 ### Functions that can fail
 

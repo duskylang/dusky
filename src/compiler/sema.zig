@@ -578,36 +578,34 @@ pub const SemaAnalyzer = struct {
     }
 
     fn errorSetOf(self: *Self, set_type_id: tt.TypeId) *tt.ErrorSet {
-        return self.type_table.getTypePtrById(set_type_id).kind.@"enum".error_set.?;
+        return self.type_table.getTypePtrById(set_type_id).kind.error_set;
     }
 
     fn createErrorSetSymbol(self: *Self, stmt: *const ast.ErrorSetStmt) !Symbol {
-        var variants: std.StringHashMap(i64) = .init(self.allocator);
         const variants_in_order = try self.allocator.alloc([]const u8, stmt.variants.len);
         const error_set = try self.allocator.create(tt.ErrorSet);
-        error_set.* = .{ .kind = .declared };
+        error_set.* = .{
+            .identifier = stmt.identifier,
+            .variants = .init(self.allocator),
+            .variants_in_order = variants_in_order,
+            .static_fields = .init(self.allocator),
+            .methods = .init(self.allocator),
+            .is_merged = stmt.members.len > 0,
+            .kind = .declared,
+        };
 
         for (stmt.variants, 0..) |variant, i| {
-            if (variants.contains(variant.identifier)) {
+            if (error_set.variants.contains(variant.identifier)) {
                 return self.err_reporter.alreadyDefined(variant.identifier, variant.loc);
             }
             const id = try self.type_table.addErrorName(try self.qualifiedName(self.module, stmt.identifier), variant.identifier);
-            try variants.put(variant.identifier, id);
+            try error_set.variants.put(variant.identifier, id);
             try error_set.ids.put(self.allocator, id, {});
             variants_in_order[i] = variant.identifier;
         }
 
         const blueprint_type_id = try self.type_table.addType(.{
-            .kind = .{
-                .@"enum" = .{
-                    .identifier = stmt.identifier,
-                    .variants = variants,
-                    .variants_in_order = variants_in_order,
-                    .static_fields = .init(self.allocator),
-                    .methods = .init(self.allocator),
-                    .error_set = error_set,
-                },
-            },
+            .kind = .{ .error_set = error_set },
             .is_nullable = false,
         });
 
@@ -621,18 +619,16 @@ pub const SemaAnalyzer = struct {
 
     fn createErrorSet(self: *Self, identifier: []const u8, kind: tt.ErrorSet.Kind) !tt.TypeId {
         const error_set = try self.allocator.create(tt.ErrorSet);
-        error_set.* = .{ .kind = kind };
+        error_set.* = .{
+            .identifier = identifier,
+            .variants = .init(self.allocator),
+            .static_fields = .init(self.allocator),
+            .methods = .init(self.allocator),
+            .kind = kind,
+        };
 
         return self.type_table.addType(.{
-            .kind = .{
-                .@"enum" = .{
-                    .identifier = identifier,
-                    .variants = .init(self.allocator),
-                    .static_fields = .init(self.allocator),
-                    .methods = .init(self.allocator),
-                    .error_set = error_set,
-                },
-            },
+            .kind = .{ .error_set = error_set },
             .is_nullable = false,
         });
     }
@@ -1052,7 +1048,7 @@ pub const SemaAnalyzer = struct {
         const type_ptr = self.type_table.getTypePtrById(type_id);
         if (type_ptr.is_nullable) return false;
         return switch (type_ptr.kind) {
-            .int, .byte, .float, .boolean, .string, .@"enum" => true,
+            .int, .byte, .float, .boolean, .string, .@"enum", .error_set => true,
             else => false,
         };
     }
@@ -1270,6 +1266,7 @@ pub const SemaAnalyzer = struct {
         switch (owner_type.kind) {
             .@"struct" => |*s| s.static_fields.getPtr(pending.field.identifier).?.type_id = typed.type_id,
             .@"enum" => |*e| e.static_fields.getPtr(pending.field.identifier).?.type_id = typed.type_id,
+            .error_set => |set| set.static_fields.getPtr(pending.field.identifier).?.type_id = typed.type_id,
             .@"union" => |*u| u.static_fields.getPtr(pending.field.identifier).?.type_id = typed.type_id,
             else => {},
         }
@@ -1320,6 +1317,7 @@ pub const SemaAnalyzer = struct {
                 const static_field = switch (self.type_table.getTypePtrById(owner_type_id).kind) {
                     .@"struct" => |s| s.static_fields.get(member_name),
                     .@"enum" => |e| e.static_fields.get(member_name),
+                    .error_set => |set| set.static_fields.get(member_name),
                     .@"union" => |u| u.static_fields.get(member_name),
                     else => null,
                 };
@@ -1516,6 +1514,11 @@ pub const SemaAnalyzer = struct {
                     return self.err_reporter.privateTypeInPublicSignature(e.identifier, declaration, loc);
                 }
             },
+            .error_set => |set| {
+                if (self.type_modules.get(base_id) == self.module and self.isFileOnlyName(set.identifier)) {
+                    return self.err_reporter.privateTypeInPublicSignature(set.identifier, declaration, loc);
+                }
+            },
             .@"union" => |u| {
                 if (self.type_modules.get(base_id) == self.module and self.isFileOnlyName(u.identifier)) {
                     return self.err_reporter.privateTypeInPublicSignature(u.identifier, declaration, loc);
@@ -1599,6 +1602,7 @@ pub const SemaAnalyzer = struct {
         const identifier = switch (type_ptr.kind) {
             .@"struct" => |*kind| &kind.identifier,
             .@"enum" => |*kind| &kind.identifier,
+            .error_set => |set| &set.identifier,
             .@"union" => |*kind| &kind.identifier,
             else => return,
         };
@@ -1754,7 +1758,7 @@ pub const SemaAnalyzer = struct {
                 try self.checkPublicType(declaration.identifier, payload_type, variant.loc);
             }
 
-            const variant_id = self.type_table.getTypePtrById(owner_type).kind.@"enum".variants.get(variant.identifier).?;
+            const variant_id = self.type_table.getTypePtrById(owner_type).kind.error_set.variants.get(variant.identifier).?;
             try self.type_table.error_payload_types.put(self.allocator, variant_id, payload_type);
         }
     }
@@ -1793,9 +1797,9 @@ pub const SemaAnalyzer = struct {
         }
 
         const fields = try self.createStaticFields(declaration.static_fields, owner_type, owner.is_file_only);
-        self.type_table.getTypePtrById(owner_type).kind.@"enum".static_fields = fields;
+        self.type_table.getTypePtrById(owner_type).kind.error_set.static_fields = fields;
         const methods = try self.createMethodSignatures(declaration.funcs, owner);
-        self.type_table.getTypePtrById(owner_type).kind.@"enum".methods = methods;
+        self.type_table.getTypePtrById(owner_type).kind.error_set.methods = methods;
         self.type_table.syncNullableCopy(owner_type);
     }
 
@@ -2199,7 +2203,7 @@ pub const SemaAnalyzer = struct {
                 .@"struct" => try self.visitStructStmt(&stmt),
                 .@"enum" => try self.visitEnumStmt(&stmt),
                 .@"union" => try self.visitUnionStmt(&stmt),
-                .error_set => |declaration| if (declaration.funcs.len == 0) null else try self.lowerEnumDeclaration(declaration.identifier, declaration.funcs),
+                .error_set => |declaration| if (declaration.funcs.len == 0) null else try self.lowerErrorSetDeclaration(declaration.identifier, declaration.funcs),
                 .import, .trait, .schema => null,
                 .assign => try self.visitAssignStmt(&stmt),
                 .@"for" => try self.visitForStmt(&stmt),
@@ -3659,8 +3663,8 @@ pub const SemaAnalyzer = struct {
         const type_ptr = self.type_table.getTypePtrById(type_id);
         if (type_ptr.is_nullable) return false;
         return switch (type_ptr.kind) {
-            .int, .float, .byte, .string, .boolean, .buffer, .@"struct", .@"union", .array, .map, .func_type, .task => true,
-            .@"enum" => |e| e.error_set == null or e.error_set.?.kind != .slot,
+            .int, .float, .byte, .string, .boolean, .buffer, .@"struct", .@"union", .@"enum", .array, .map, .func_type, .task => true,
+            .error_set => |set| set.kind != .slot,
             else => false,
         };
     }
@@ -3747,7 +3751,7 @@ pub const SemaAnalyzer = struct {
             return false;
         }
         return switch (self.type_table.getTypePtrById(arg_type).kind) {
-            .int, .byte, .float, .boolean, .@"enum" => true,
+            .int, .byte, .float, .boolean, .@"enum", .error_set => true,
             else => false,
         };
     }
@@ -3842,6 +3846,7 @@ pub const SemaAnalyzer = struct {
         return switch (self.type_table.getTypePtrById(type_id).kind) {
             .@"struct" => |s| s.methods.get(name),
             .@"enum" => |e| e.methods.get(name),
+            .error_set => |set| set.methods.get(name),
             .@"union" => |u| u.methods.get(name),
             .slot => |slot| for (slot.methods) |method| {
                 if (std.mem.eql(u8, method.identifier, name)) break method.type_id;
@@ -3926,7 +3931,7 @@ pub const SemaAnalyzer = struct {
         }
         return switch (self.type_table.getTypePtrById(base_id).kind) {
             .slot => true,
-            .@"enum" => |e| e.error_set != null and e.error_set.?.kind == .slot,
+            .error_set => |set| set.kind == .slot,
             .array => |inner| self.typeContainsSlot(inner),
             .map => |m| self.typeContainsSlot(m.key) or self.typeContainsSlot(m.value),
             .error_union => |eu| self.typeContainsSlot(eu.error_set) or self.typeContainsSlot(eu.payload),
@@ -4039,6 +4044,29 @@ pub const SemaAnalyzer = struct {
                     .type_id = blueprint_type_id,
                     .identifier = identifier,
                     .variants = enum_def.variants,
+                    .funcs = funcs,
+                },
+            },
+        });
+        return null;
+    }
+
+    fn lowerErrorSetDeclaration(self: *Self, identifier: []const u8, methods: []const ast.StatementNode) CompileError!?ir.Instruction {
+        const error_symbol = try self.scope.symbol_table.getOrError(identifier);
+        const blueprint_type_id = error_symbol.kind.defined_type.blueprint_type_id;
+        const saved_enclosing_type = self.enclosing_type_id;
+        self.enclosing_type_id = blueprint_type_id;
+        defer self.enclosing_type_id = saved_enclosing_type;
+        const set = self.type_table.getTypePtrById(blueprint_type_id).kind.error_set;
+        const funcs = try self.lowerMethods(methods, set.methods, blueprint_type_id);
+
+        try self.defined_types.append(self.allocator, .{
+            .kind = .{
+                .@"enum" = .{
+                    .uid = error_symbol.uid,
+                    .type_id = blueprint_type_id,
+                    .identifier = identifier,
+                    .variants = set.variants,
                     .funcs = funcs,
                 },
             },
@@ -4251,7 +4279,7 @@ pub const SemaAnalyzer = struct {
             default_block = (try self.visitBranchBlock(&else_block, result)).block;
             try branch_states.append(self.allocator, .{ .states = self.var_init_states, .is_leaving = isBlockLeaving(default_block) });
         }
-        const is_when_exhaustive = when_stmt.else_block != null or unconditional_prong_idx != null or subject.base_kind == .@"enum" or subject.base_kind == .@"union" or subject.base_kind == .boolean or self.type_table.isErrorSet(subject.base_type);
+        const is_when_exhaustive = when_stmt.else_block != null or unconditional_prong_idx != null or subject.base_kind == .@"enum" or subject.base_kind == .error_set or subject.base_kind == .@"union" or subject.base_kind == .boolean;
         if (!is_when_exhaustive) {
             try branch_states.append(self.allocator, .{ .states = before_when, .is_leaving = false });
         }
@@ -4325,12 +4353,12 @@ pub const SemaAnalyzer = struct {
         const base_kind = self.type_table.getTypePtrById(base_type).kind;
 
         switch (base_kind) {
-            .int, .byte, .float, .string, .@"enum", .@"union" => {},
-            else => return self.err_reporter.invalidType("int, byte, float, string, enum or union", type_name, exp.loc),
+            .int, .byte, .float, .string, .@"enum", .error_set, .@"union" => {},
+            else => return self.err_reporter.invalidType("int, byte, float, string, enum, error set or union", type_name, exp.loc),
         }
-        const is_slot_error_set = self.type_table.isErrorSet(base_type) and self.errorSetOf(base_type).kind == .slot;
+        const is_slot_error_set = base_kind == .error_set and base_kind.error_set.kind == .slot;
         if (is_slot_error_set) {
-            return self.err_reporter.cantMatchSlotErrors(base_kind.@"enum".identifier, exp.loc);
+            return self.err_reporter.cantMatchSlotErrors(base_kind.error_set.identifier, exp.loc);
         }
 
         return .{
@@ -4549,16 +4577,17 @@ pub const SemaAnalyzer = struct {
 
         var missing: std.ArrayList(u8) = .empty;
         switch (subject.base_kind) {
-            .@"enum" => |enum_def| if (enum_def.error_set) |set| {
-                for (set.ids.keys()) |id| {
-                    if (!prongs.seen_values.contains(id)) {
-                        try appendMissing(self.allocator, &missing, self.type_table.error_names.items[@intCast(id)]);
-                    }
-                }
-            } else {
+            .@"enum" => |enum_def| {
                 for (enum_def.variants_in_order) |name| {
                     if (!prongs.seen_values.contains(enum_def.variants.get(name).?)) {
                         try appendMissing(self.allocator, &missing, name);
+                    }
+                }
+            },
+            .error_set => |set| {
+                for (set.ids.keys()) |id| {
+                    if (!prongs.seen_values.contains(id)) {
+                        try appendMissing(self.allocator, &missing, self.type_table.error_names.items[@intCast(id)]);
                     }
                 }
             },
@@ -4715,7 +4744,7 @@ pub const SemaAnalyzer = struct {
         const is_variant = self.type_table.isErrorSet(owner) and !indexed.is_nullable and !indexed.is_bracket and indexed.index.data == .identifier;
         if (!is_variant) return self.err_reporter.whenInvalidCase("expected a qualified error variant", exp.loc);
 
-        const id = self.type_table.getTypePtrById(owner).kind.@"enum".variants.get(indexed.index.data.identifier) orelse
+        const id = self.type_table.getTypePtrById(owner).kind.error_set.variants.get(indexed.index.data.identifier) orelse
             return self.err_reporter.whenInvalidCase("unknown error variant", exp.loc);
 
         if (!self.type_table.error_payload_types.contains(id)) return self.err_reporter.whenInvalidCase("error variant has no payload", exp.loc);
@@ -4946,6 +4975,7 @@ pub const SemaAnalyzer = struct {
                     const field = switch (self.type_table.getTypePtrById(owner_type_id).kind) {
                         .@"struct" => |struct_def| struct_def.static_fields.get(member_name) orelse return self.err_reporter.invalidStaticStructField(struct_def.identifier, member_name, member_loc),
                         .@"enum" => |enum_def| enum_def.static_fields.get(member_name) orelse return self.err_reporter.notMutable(member_name, member_loc),
+                        .error_set => |set| set.static_fields.get(member_name) orelse return self.err_reporter.notMutable(member_name, member_loc),
                         .@"union" => |union_def| union_def.static_fields.get(member_name) orelse {
                             if (union_def.variants.contains(member_name)) return self.err_reporter.notMutable(member_name, member_loc);
                             return self.err_reporter.invalidUnionMember(union_def.identifier, member_name, member_loc);
@@ -5060,6 +5090,7 @@ pub const SemaAnalyzer = struct {
                 break :static struct_def.static_fields.get(member_name) orelse return self.err_reporter.invalidStaticStructField(struct_def.identifier, member_name, member_loc);
             },
             .@"enum" => |enum_def| enum_def.static_fields.get(member_name) orelse return self.err_reporter.notMutable(member_name, member_loc),
+            .error_set => |set| set.static_fields.get(member_name) orelse return self.err_reporter.notMutable(member_name, member_loc),
             .@"union" => |union_def| union_def.static_fields.get(member_name) orelse {
                 if (union_def.variants.contains(member_name)) return self.err_reporter.notMutable(member_name, member_loc);
                 return self.err_reporter.invalidUnionMember(union_def.identifier, member_name, member_loc);
@@ -6289,7 +6320,7 @@ pub const SemaAnalyzer = struct {
                             .@"union" => {
                                 return self.evalUnionInit(exp, fn_call.arguments, dt.blueprint_type_id, null);
                             },
-                            .@"enum" => {
+                            .@"enum", .error_set => {
                                 return self.err_reporter.invalidType(
                                     "function or struct",
                                     try self.type_table.name(symbol.type_id, self.allocator),
@@ -6379,7 +6410,7 @@ pub const SemaAnalyzer = struct {
                 const owner_type_id = static_owner orelse target.?.type_id;
                 try self.ensureStructMembers(owner_type_id);
                 if (static_owner != null and self.type_table.isErrorSet(owner_type_id)) {
-                    const variants = self.type_table.getTypePtrById(owner_type_id).kind.@"enum".variants;
+                    const variants = self.type_table.getTypePtrById(owner_type_id).kind.error_set.variants;
 
                     if (variants.get(fn_name)) |variant_id| {
                         return self.evalErrorConstructor(fn_call, owner_type_id, fn_name, variant_id, exp.loc);
@@ -6416,6 +6447,7 @@ pub const SemaAnalyzer = struct {
                     const static_field = switch (self.type_table.getTypePtrById(owner_type_id).kind) {
                         .@"struct" => |s| s.static_fields.get(fn_name),
                         .@"enum" => |e| e.static_fields.get(fn_name),
+                        .error_set => |set| set.static_fields.get(fn_name),
                         .@"union" => |u| u.static_fields.get(fn_name),
                         else => null,
                     };
@@ -6936,7 +6968,7 @@ pub const SemaAnalyzer = struct {
 
     fn checkIsEnum(self: *Self, function: []const u8, type_id: tt.TypeId, loc: err.Loc) CompileError!void {
         const type_ptr = self.type_table.getTypePtrById(type_id);
-        const is_plain_enum = !type_ptr.is_nullable and type_ptr.kind == .@"enum" and type_ptr.kind.@"enum".error_set == null;
+        const is_plain_enum = !type_ptr.is_nullable and type_ptr.kind == .@"enum";
         if (is_plain_enum) return;
         return self.err_reporter.notAnEnum(function, try self.type_table.name(type_id, self.allocator), loc);
     }
@@ -7740,12 +7772,7 @@ pub const SemaAnalyzer = struct {
                 }
                 return .{ .map = try self.planIndex(map.value, schema, try allocPrint(self.allocator, "{s}[]", .{path}), loc) };
             },
-            .@"enum" => |enumeration| {
-                if (enumeration.error_set != null) {
-                    return self.unserializableType(type_id, path, loc);
-                }
-                return .{ .enumeration = try self.planVariants(type_id, schema, enumeration.variants_in_order, null, path, loc) };
-            },
+            .@"enum" => |enumeration| return .{ .enumeration = try self.planVariants(type_id, schema, enumeration.variants_in_order, null, path, loc) },
             .@"union" => |tagged| return .{ .tagged_union = try self.planVariants(type_id, schema, tagged.variants_in_order, tagged.variants, path, loc) },
             .@"struct" => |struct_def| return .{ .structure = try self.planStructure(type_id, schema, struct_def, path, loc) },
             else => return self.unserializableType(type_id, path, loc),
@@ -8408,7 +8435,7 @@ pub const SemaAnalyzer = struct {
             .byte => "byte",
             .array => |item_type| allocPrint(self.allocator, "[]{s}", .{try self.derivedTypeText(item_type, loc)}),
             .map => |map| allocPrint(self.allocator, "map[{s}, {s}]", .{ try self.derivedTypeText(map.key, loc), try self.derivedTypeText(map.value, loc) }),
-            .@"struct", .@"enum", .@"union" => self.derivedTypeName(type_id),
+            .@"struct", .@"enum", .error_set, .@"union" => self.derivedTypeName(type_id),
             else => self.unserializableType(type_id, "", loc),
         };
     }
@@ -8439,6 +8466,7 @@ pub const SemaAnalyzer = struct {
         return switch (self.type_table.getTypePtrById(type_id).kind) {
             .@"struct" => |s| self.err_reporter.invalidStructFunction(s.identifier, name, loc),
             .@"enum" => |e| self.err_reporter.invalidEnumFunction(e.identifier, name, loc),
+            .error_set => |set| self.err_reporter.invalidErrorSetFunction(set.identifier, name, loc),
             .@"union" => |u| self.err_reporter.invalidUnionFunction(u.identifier, name, loc),
             .slot => |slot| self.err_reporter.slotHasNoMethod(slot.identifier, name, loc),
             else => self.err_reporter.invalidType(
@@ -8592,8 +8620,12 @@ pub const SemaAnalyzer = struct {
         return self.indexInto(exp, try self.evalExp(indexed.target));
     }
 
-    fn evalEnumVariant(self: *Self, owner_type: tt.TypeId, name: []const u8, value: i64, loc: err.Loc) CompileError!*ir.Value {
-        if (self.type_table.isErrorSet(owner_type) and self.type_table.error_payload_types.contains(value)) {
+    fn evalEnumVariant(self: *Self, owner_type: tt.TypeId, value: i64) CompileError!*ir.Value {
+        return ir.Value.init(self.allocator, .{ .data = .{ .i_int = value }, .type_id = owner_type });
+    }
+
+    fn evalErrorVariant(self: *Self, owner_type: tt.TypeId, name: []const u8, value: i64, loc: err.Loc) CompileError!*ir.Value {
+        if (self.type_table.error_payload_types.contains(value)) {
             return self.err_reporter.invalidExpression("an error payload constructor call", name, loc);
         }
 
@@ -8621,7 +8653,7 @@ pub const SemaAnalyzer = struct {
             },
             .@"enum" => |enum_def| {
                 if (enum_def.variants.get(member_name)) |value| {
-                    return self.evalEnumVariant(owner_type_id, member_name, value, loc);
+                    return self.evalEnumVariant(owner_type_id, value);
                 }
                 if (enum_def.static_fields.get(member_name)) |field| {
                     return self.evalStaticFieldValue(owner_type_id, field, loc);
@@ -8633,6 +8665,24 @@ pub const SemaAnalyzer = struct {
                     return self.err_reporter.genericNeedsCall(member_name, loc);
                 }
                 return self.err_reporter.invalidEnumVariant(enum_def.identifier, member_name, loc);
+            },
+            .error_set => |set| {
+                if (set.variants.get(member_name)) |value| {
+                    return self.evalErrorVariant(owner_type_id, member_name, value, loc);
+                }
+                if (set.static_fields.get(member_name)) |field| {
+                    return self.evalStaticFieldValue(owner_type_id, field, loc);
+                }
+                if (set.methods.get(member_name)) |fn_type_id| {
+                    return self.evalUnboundMethodRef(owner_type_id, member_name, fn_type_id, loc);
+                }
+                if (self.genericMethodOf(owner_type_id, member_name) != null) {
+                    return self.err_reporter.genericNeedsCall(member_name, loc);
+                }
+                if (set.is_merged) {
+                    return self.err_reporter.mergedErrorSetHasNoVariants(set.identifier, member_name, loc);
+                }
+                return self.err_reporter.invalidErrorVariant(set.identifier, member_name, loc);
             },
             .@"union" => |union_def| {
                 if (union_def.static_fields.get(member_name)) |field| {
@@ -8827,6 +8877,7 @@ pub const SemaAnalyzer = struct {
         return switch (self.type_table.getTypePtrById(type_id).kind) {
             .@"struct" => |s| s.methods.get(name),
             .@"enum" => |e| e.methods.get(name),
+            .error_set => |set| set.methods.get(name),
             .@"union" => |u| u.methods.get(name),
             else => null,
         };
@@ -8946,7 +8997,10 @@ pub const SemaAnalyzer = struct {
                 return switch (indexed_exp.index.data) {
                     .identifier => |member_name| {
                         if (enum_def.variants.get(member_name)) |value| {
-                            return self.evalEnumVariant(target_type, member_name, value, exp.loc);
+                            if (self.definedTypeOf(indexed_exp.target) == null) {
+                                return self.err_reporter.invalidVariantAccess("enum", enum_def.identifier, member_name, exp.loc);
+                            }
+                            return self.evalEnumVariant(target_type, value);
                         }
 
                         if (enum_def.static_fields.get(member_name)) |field| {
@@ -8969,6 +9023,43 @@ pub const SemaAnalyzer = struct {
                         return self.err_reporter.invalidEnumVariant(enum_def.identifier, member_name, exp.loc);
                     },
                     else => @panic("indexInto: enum member isn't a name"),
+                };
+            },
+
+            .error_set => {
+                const set = self.type_table.getTypePtrById(target_type).kind.error_set;
+                return switch (indexed_exp.index.data) {
+                    .identifier => |member_name| {
+                        if (set.variants.get(member_name)) |value| {
+                            if (self.definedTypeOf(indexed_exp.target) == null) {
+                                return self.err_reporter.invalidVariantAccess("error set", set.identifier, member_name, exp.loc);
+                            }
+                            return self.evalErrorVariant(target_type, member_name, value, exp.loc);
+                        }
+
+                        if (set.static_fields.get(member_name)) |field| {
+                            return self.evalStaticFieldValue(target_type, field, exp.loc);
+                        }
+
+                        if (set.methods.get(member_name)) |fn_type_id| {
+                            if (self.definedTypeOf(indexed_exp.target) != null) {
+                                return self.evalUnboundMethodRef(target_type, member_name, fn_type_id, exp.loc);
+                            }
+                            return self.err_reporter.methodAsValue(member_name, exp.loc);
+                        }
+                        if (self.genericMethodOf(target_type, member_name) != null) {
+                            if (self.definedTypeOf(indexed_exp.target) != null) {
+                                return self.err_reporter.genericNeedsCall(member_name, exp.loc);
+                            }
+                            return self.err_reporter.methodAsValue(member_name, exp.loc);
+                        }
+
+                        if (set.is_merged) {
+                            return self.err_reporter.mergedErrorSetHasNoVariants(set.identifier, member_name, exp.loc);
+                        }
+                        return self.err_reporter.invalidErrorVariant(set.identifier, member_name, exp.loc);
+                    },
+                    else => @panic("indexInto: error set member isn't a name"),
                 };
             },
 
@@ -9210,6 +9301,7 @@ pub const SemaAnalyzer = struct {
         const static_fields = switch (self.type_table.getTypePtrById(type_id).kind) {
             .@"struct" => |s| s.static_fields,
             .@"enum" => |e| e.static_fields,
+            .error_set => |set| set.static_fields,
             .@"union" => |u| u.static_fields,
             else => return null,
         };
@@ -9317,7 +9409,7 @@ pub const SemaAnalyzer = struct {
             const owner = self.definedTypeOf(indexed.target) orelse return false;
             if (!self.type_table.isErrorSet(owner) or indexed.index.data != .identifier) return false;
 
-            return self.type_table.getTypePtrById(owner).kind.@"enum".variants.contains(indexed.index.data.identifier);
+            return self.type_table.getTypePtrById(owner).kind.error_set.variants.contains(indexed.index.data.identifier);
         }
 
         if (call.target.data != .identifier) return false;
@@ -9428,7 +9520,7 @@ pub const SemaAnalyzer = struct {
     fn checkMapKeyType(self: *Self, type_id: tt.TypeId, loc: err.Loc) CompileError!void {
         const key_type = self.type_table.getTypePtrById(type_id);
         const is_valid_key = !key_type.is_nullable and switch (key_type.kind) {
-            .int, .byte, .boolean, .string, .@"enum", .@"struct", .slot => true,
+            .int, .byte, .boolean, .string, .@"enum", .error_set, .@"struct", .slot => true,
             else => false,
         };
         if (!is_valid_key) {
@@ -9901,8 +9993,7 @@ pub const SemaAnalyzer = struct {
         const base_id = self.type_table.typeIdByNullableTypeId.get(target_type).?;
         const base = self.type_table.getTypePtrById(base_id);
         return switch (base.kind) {
-            .int, .byte, .float, .boolean, .void => true,
-            .@"enum" => |enumeration| enumeration.error_set == null,
+            .int, .byte, .float, .boolean, .void, .@"enum" => true,
             else => false,
         };
     }
@@ -9911,6 +10002,7 @@ pub const SemaAnalyzer = struct {
         return switch (self.type_table.getTypePtrById(type_id).kind) {
             .@"struct" => |s| s.identifier,
             .@"enum" => |e| e.identifier,
+            .error_set => |set| set.identifier,
             .@"union" => |u| u.identifier,
             else => null,
         };
@@ -10094,6 +10186,19 @@ pub const SemaAnalyzer = struct {
                     return method_type_id;
                 }
                 @panic("getIndexedType: unknown enum member");
+            },
+            .error_set => |set| {
+                const field_name = index.data.i_string;
+                if (set.static_fields.get(field_name)) |field| {
+                    return field.type_id;
+                }
+                if (set.variants.get(field_name) != null) {
+                    return target_type_id;
+                }
+                if (set.methods.get(field_name)) |method_type_id| {
+                    return method_type_id;
+                }
+                @panic("getIndexedType: unknown error set member");
             },
             else => @panic("getIndexedType: type has no members"),
         };

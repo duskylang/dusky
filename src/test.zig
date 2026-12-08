@@ -4312,6 +4312,8 @@ test "errors: reject generic declarations, invalid constructors and invalid capt
     try runCaseError("sema/error-payload-wrong-type.dsk", error.InvalidType);
     try runCaseError("sema/error-payload-extra-argument.dsk", error.InvalidExpression);
     try runCaseError("sema/error-payload-bare-capture.dsk", error.WhenInvalidCase);
+    try runCaseError("sema/error-payload-multi-capture-mismatch.dsk", error.WhenInvalidCase);
+    try runCaseError("sema/error-payload-multi-capture-bare.dsk", error.WhenInvalidCase);
     try runCaseError("sema/error-unknown-variant.dsk", error.InvalidErrorVariant);
     try runCaseError("sema/error-merged-variant-lookup.dsk", error.InvalidErrorVariant);
     try runCaseError("sema/error-variant-on-value.dsk", error.InvalidVariantAccess);

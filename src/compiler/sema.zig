@@ -4427,8 +4427,8 @@ pub const SemaAnalyzer = struct {
                     const values = try self.allocator.alloc(*ir.Value, exps.len);
                     const ranges = try self.allocator.alloc(?WhenRange, exps.len);
 
-                    if (prong.error_capture != null and (!self.type_table.isErrorSet(subject.base_type) or exps.len != 1 or exps[0].data != .indexed)) {
-                        return self.err_reporter.whenInvalidCase("a capture requires one qualified payload error variant", prong.loc);
+                    if (prong.error_capture != null and !self.type_table.isErrorSet(subject.base_type)) {
+                        return self.err_reporter.whenInvalidCase("a capture requires one or more qualified payload error variants", prong.loc);
                     }
 
                     if (subject.base_kind == .@"union") {
@@ -4462,8 +4462,12 @@ pub const SemaAnalyzer = struct {
                         continue;
                     }
 
+                    var expected_capture_payload: ?tt.TypeId = null;
                     for (exps, 0..) |exp, i| {
                         if (exp.data == .range) {
+                            if (prong.error_capture != null) {
+                                return self.err_reporter.whenInvalidCase("a capture requires qualified payload error variants", exp.loc);
+                            }
                             const range = try self.evalWhenRange(exp, subject);
                             try self.checkWhenRangeOverlap(&prongs, range, exp.loc);
                             values[i] = range.start;
@@ -4471,11 +4475,28 @@ pub const SemaAnalyzer = struct {
                             continue;
                         }
 
-                        if (subject.base_kind == .float) return self.err_reporter.whenInvalidCase("float cases must be ranges, like '0.0..1.0'", exp.loc);
+                        if (subject.base_kind == .float) {
+                            return self.err_reporter.whenInvalidCase("float cases must be ranges, like '0.0..1.0'", exp.loc);
+                        }
                         const value = if (prong.error_capture != null)
                             try self.evalErrorCapturePattern(exp, subject.base_type)
                         else
                             try self.evalWhenCaseValue(exp, subject.base_type);
+                        if (prong.error_capture != null) {
+                            const payload_type = self.type_table.error_payload_types.get(value.data.i_int).?;
+                            if (expected_capture_payload) |first_payload| {
+                                if (payload_type != first_payload) {
+                                    const first_name = try self.type_table.name(first_payload, self.allocator);
+                                    const current_name = try self.type_table.name(payload_type, self.allocator);
+                                    return self.err_reporter.whenInvalidCase(
+                                        try std.fmt.allocPrint(self.allocator, "all variants in a capture case must have the same payload type, expected '{s}' but found '{s}'", .{ first_name, current_name }),
+                                        exp.loc,
+                                    );
+                                }
+                            } else {
+                                expected_capture_payload = payload_type;
+                            }
+                        }
                         values[i] = value;
                         ranges[i] = null;
 
@@ -4746,15 +4767,25 @@ pub const SemaAnalyzer = struct {
     }
 
     fn evalErrorCapturePattern(self: *Self, exp: *const ast.ExpNode, expected_type: tt.TypeId) CompileError!*ir.Value {
+        if (exp.data != .indexed) {
+            return self.err_reporter.whenInvalidCase("expected a qualified error variant", exp.loc);
+        }
         const indexed = exp.data.indexed;
-        const owner = self.definedTypeOf(indexed.target) orelse return self.err_reporter.whenInvalidCase("expected a declared error set", exp.loc);
+        const owner = self.definedTypeOf(indexed.target) orelse {
+            return self.err_reporter.whenInvalidCase("expected a declared error set", exp.loc);
+        };
         const is_variant = self.type_table.isErrorSet(owner) and !indexed.is_nullable and !indexed.is_bracket and indexed.index.data == .identifier;
-        if (!is_variant) return self.err_reporter.whenInvalidCase("expected a qualified error variant", exp.loc);
+        if (!is_variant) {
+            return self.err_reporter.whenInvalidCase("expected a qualified error variant", exp.loc);
+        }
 
-        const id = self.type_table.getTypePtrById(owner).kind.error_set.variants.get(indexed.index.data.identifier) orelse
+        const id = self.type_table.getTypePtrById(owner).kind.error_set.variants.get(indexed.index.data.identifier) orelse {
             return self.err_reporter.whenInvalidCase("unknown error variant", exp.loc);
+        };
 
-        if (!self.type_table.error_payload_types.contains(id)) return self.err_reporter.whenInvalidCase("error variant has no payload", exp.loc);
+        if (!self.type_table.error_payload_types.contains(id)) {
+            return self.err_reporter.whenInvalidCase("error variant has no payload", exp.loc);
+        }
 
         const value = try ir.Value.init(self.allocator, .{ .type_id = owner, .data = .{ .i_int = id } });
         return self.checkWhenErrorValue(value, exp, expected_type);

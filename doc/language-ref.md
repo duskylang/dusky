@@ -1621,7 +1621,7 @@ error ParseError
 end
 ```
 
-Declare a payload with `BadOffset: int` inside an error set and construct it with `ParseError.BadOffset(position)`. A qualified `when` case binds the payload to a read-only name (`ParseError.BadOffset: position`), discards it with `_`, or omits the capture (`ParseError.BadOffset then`, including in multi-variant cases like `ParseError.Empty, ParseError.BadOffset then`). Variants are referenced through their defining error set, not on an error value (`failure.BadOffset` and `failure.Empty` are compile errors): use `when` to match and unpack variants, or `==` / `!=` to compare error values.
+Declare a payload with `BadOffset: int` inside an error set and construct it with `ParseError.BadOffset(position)`. A qualified `when` case binds the payload to a read-only name (`ParseError.BadOffset: position`, or across multiple variants with the same payload type like `ParseError.BadOffset, ParseError.BadLength: position`), discards it with `_`, or omits the capture (`ParseError.BadOffset then`, including in multi-variant cases like `ParseError.Empty, ParseError.BadOffset then`). Variants are referenced through their defining error set, not on an error value (`failure.BadOffset` and `failure.Empty` are compile errors): use `when` to match and unpack variants, or `==` / `!=` to compare error values.
 
 ```nim
 when failure

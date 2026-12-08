@@ -4,7 +4,7 @@
 
 ### Features
 
-- Error variants can carry a typed payload. Construct one with `ParseError.BadOffset(position)`, capture the value with `ParseError.BadOffset: position` in `when` (or match without a capture, including in multi-variant cases), compare by variant identity with `err == ParseError.BadOffset`, and format or report unhandled payload errors as `ParseError.BadOffset(12)`.
+- Error variants can carry a typed payload. Construct one with `ParseError.BadOffset(position)`, capture the value with `ParseError.BadOffset: position` in `when` (including multi-variant cases sharing the same payload type, or matching without a capture), compare by variant identity with `err == ParseError.BadOffset`, and format or report unhandled payload errors as `ParseError.BadOffset(12)`.
 
 - Block-form error sets accept static fields and non-generic methods, with the same visibility and member order as enums.
 - Breaking: `std/json`, `std/toml`, and `std/sqlite` carry `Diagnostic` directly as error variant payloads (`e.diagnostic()` or `when`) instead of taking a `mut diagnostic: ?Diagnostic = null` out-parameter.

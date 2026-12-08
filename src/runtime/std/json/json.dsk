@@ -18,17 +18,21 @@ pub error JsonError
 
     pub func diagnostic(self: @) -> ?Diagnostic
         when self
-            JsonError.InvalidJson: diag then return diag end
-            JsonError.TypeMismatch: diag then return diag end
-            JsonError.MissingField: diag then return diag end
-            JsonError.UnknownField: diag then return diag end
-            JsonError.DuplicateKey: diag then return diag end
-            JsonError.NumberOutOfRange: diag then return diag end
-            JsonError.UnknownVariant: diag then return diag end
-            JsonError.InvalidUnion: diag then return diag end
-            JsonError.DepthExceeded: diag then return diag end
-            JsonError.InvalidValue: diag then return diag end
-            JsonError.NonFiniteNumber, JsonError.CycleDetected, JsonError.InvalidOptions then return null end
+            JsonError.InvalidJson,
+            JsonError.TypeMismatch,
+            JsonError.MissingField,
+            JsonError.UnknownField,
+            JsonError.DuplicateKey,
+            JsonError.NumberOutOfRange,
+            JsonError.UnknownVariant,
+            JsonError.InvalidUnion,
+            JsonError.DepthExceeded,
+            JsonError.InvalidValue: diag then
+                return diag
+            end
+            JsonError.NonFiniteNumber, JsonError.CycleDetected, JsonError.InvalidOptions then
+                return null
+            end
         end
     end
 end

@@ -44,6 +44,26 @@ end
 
 error ReadError
     Closed
+    Message: string
+end
+
+error SpanError
+    Start: int
+    Stop: int
+    Limit: int
+    Step: int
+    Bare
+
+    pub func value(self: @) -> ?int
+        when self
+            SpanError.Start, SpanError.Stop, SpanError.Limit, SpanError.Step: n then
+                return n
+            end
+            SpanError.Bare then
+                return null
+            end
+        end
+    end
 end
 
 error InputError = ReadError | ParseError
@@ -112,9 +132,34 @@ func main() -> void
         ParseError.Empty, ParseError.Offset then "empty-or-offset" end
         ParseError.Detail then "detail" end
         ParseError.Missing then "missing" end
-        ReadError.Closed then "closed" end
+        ReadError.Closed, ReadError.Message then "read" end
     end
     assert(grouped == "empty-or-offset")
+
+    let merged_a: InputError = ParseError.Detail("from-parse")
+    let merged_b: InputError = ReadError.Message("from-read")
+    let captured_a = when merged_a
+        ParseError.Detail, ReadError.Message: text then text end
+        else then "other" end
+    end
+    let captured_b = when merged_b
+        ParseError.Detail, ReadError.Message: text then text end
+        else then "other" end
+    end
+    assert(captured_a == "from-parse")
+    assert(captured_b == "from-read")
+
+    let ignored = when merged_b
+        ParseError.Detail, ReadError.Message: _ then "matched" end
+        else then "other" end
+    end
+    assert(ignored == "matched")
+
+    assert(SpanError.Start(1).value() == 1)
+    assert(SpanError.Stop(2).value() == 2)
+    assert(SpanError.Limit(3).value() == 3)
+    assert(SpanError.Step(4).value() == 4)
+    assert(SpanError.Bare.value() == null)
 
     last = first
     churn()

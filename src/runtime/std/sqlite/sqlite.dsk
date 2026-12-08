@@ -27,21 +27,23 @@ pub error SqliteError
 
     pub func diagnostic(self: @) -> Diagnostic
         when self
-            SqliteError.CantOpen: diag then return diag end
-            SqliteError.ReadOnly: diag then return diag end
-            SqliteError.Busy: diag then return diag end
-            SqliteError.Constraint: diag then return diag end
-            SqliteError.InvalidSql: diag then return diag end
-            SqliteError.MissingParameter: diag then return diag end
-            SqliteError.UnknownParameter: diag then return diag end
-            SqliteError.TypeMismatch: diag then return diag end
-            SqliteError.MissingColumn: diag then return diag end
-            SqliteError.TooLarge: diag then return diag end
-            SqliteError.TimedOut: diag then return diag end
-            SqliteError.Full: diag then return diag end
-            SqliteError.Corrupt: diag then return diag end
-            SqliteError.Closed: diag then return diag end
-            SqliteError.Other: diag then return diag end
+            SqliteError.CantOpen,
+            SqliteError.ReadOnly,
+            SqliteError.Busy,
+            SqliteError.Constraint,
+            SqliteError.InvalidSql,
+            SqliteError.MissingParameter,
+            SqliteError.UnknownParameter,
+            SqliteError.TypeMismatch,
+            SqliteError.MissingColumn,
+            SqliteError.TooLarge,
+            SqliteError.TimedOut,
+            SqliteError.Full,
+            SqliteError.Corrupt,
+            SqliteError.Closed,
+            SqliteError.Other: diag then
+                return diag
+            end
         end
     end
 end

@@ -114,7 +114,7 @@ const Printer = struct {
                 }
                 try w.print("<func {s}>", .{name});
             },
-            .array, .map, .@"struct", .@"union", .nullable, .cell => @panic("printPlain: composite kinds have their own format"),
+            .array, .map, .@"struct", .@"union", .null_box, .cell => @panic("printPlain: composite kinds have their own format"),
         }
     }
 

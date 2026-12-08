@@ -33,7 +33,7 @@ pub fn describeStep(vm: *VM, args: []v.Value) anyerror!native.NativeResult {
     const offset: usize = @intCast(closure.captures()[closure.capture_count - 1].int64);
     const source = codec.bytes(args[1]);
     const position = Position.at(source, offset);
-    const diagnostic = try vm.heap.protectValue(args[2], .nullable);
+    const diagnostic = try vm.heap.protectValue(args[2], .null_box);
     var decoder = Decoder{
         .vm = vm,
         .allocator = allocator,
@@ -60,7 +60,7 @@ fn decodeDocument(vm: *VM, args: []v.Value, has_holder: bool) anyerror!native.Na
     const allocator = codec.scratchAllocator();
     const root_base = vm.heap.temporary_roots.items.len;
     defer vm.heap.restoreRootCount(root_base);
-    const diagnostic = try vm.heap.protectValue(args[1], .nullable);
+    const diagnostic = try vm.heap.protectValue(args[1], .null_box);
     const steps = try vm.heap.protectValue(args[4], .array);
     const holder = if (has_holder) try vm.heap.protectValue(args[5], .array) else null;
     const source = try allocator.dupe(u8, codec.bytes(args[0]));
@@ -204,7 +204,7 @@ const Decoder = struct {
         if (plan.shape == .nullable) {
             if (self.lexer.peekKind() == .literal_null) {
                 try self.lexer.readLiteral("null");
-                return self.vm.heap.protectValue(v.NULL_VALUE, .nullable);
+                return self.vm.heap.protectValue(v.NULL_VALUE, .null_box);
             }
             const child_base = self.vm.heap.temporary_roots.items.len;
             const child = try self.decodeValue(plan.shape.nullable, depth);
@@ -215,7 +215,7 @@ const Decoder = struct {
             const raw_child = self.vm.heap.protectedValue(child);
             self.vm.heap.restoreRootCount(child_base);
             const boxed = try self.vm.allocNullBox(raw_child, inner.kind);
-            return self.vm.heap.protectValue(boxed, .nullable);
+            return self.vm.heap.protectValue(boxed, .null_box);
         }
         switch (plan.shape) {
             .int, .byte => {
@@ -448,7 +448,7 @@ const Decoder = struct {
             .int => |number| self.vm.heap.protectValue(.{ .int64 = number }, .int64),
             .float => |number| self.vm.heap.protectValue(.{ .float64 = number }, .float64),
             .boolean => |flag| self.vm.heap.protectValue(.{ .bool = flag }, .bool),
-            .null => self.vm.heap.protectValue(v.NULL_VALUE, .nullable),
+            .null => self.vm.heap.protectValue(v.NULL_VALUE, .null_box),
             .string => |id| self.vm.heap.protectValue(self.vm.program.string_pool.values[id], .string),
             .array => |array| blk: {
                 const root = try codec.allocRootedArray(self.vm, array.kind, @max(array.items.len, 1));

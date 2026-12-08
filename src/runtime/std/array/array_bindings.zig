@@ -137,7 +137,7 @@ fn isSameItem(kind: v.ValueType, left: v.Value, right: v.Value) bool {
         .bool => left.bool == right.bool,
         .string => areStringsEqual(left, right),
         .array => areArraysEqual(left, right),
-        .nullable => areNullBoxesEqual(left, right),
+        .null_box => areNullBoxesEqual(left, right),
         else => @as(u64, @bitCast(left)) == @as(u64, @bitCast(right)),
     };
 }

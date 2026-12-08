@@ -834,7 +834,7 @@ pub const ValueType = enum(u8) {
     array,
     @"struct",
     @"union",
-    nullable,
+    null_box,
     function,
     cell,
     task,
@@ -843,7 +843,7 @@ pub const ValueType = enum(u8) {
 
     pub fn isHeapType(self: ValueType) bool {
         return switch (self) {
-            .payload_error, .string, .buffer, .array, .@"struct", .@"union", .nullable, .function, .cell, .task, .map, .resource => true,
+            .payload_error, .string, .buffer, .array, .@"struct", .@"union", .null_box, .function, .cell, .task, .map, .resource => true,
             else => false,
         };
     }

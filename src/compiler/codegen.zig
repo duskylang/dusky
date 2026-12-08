@@ -2302,7 +2302,7 @@ const TypedValueHashContext = struct {
             .float64 => hasher.update(std.mem.asBytes(&@as(u64, @bitCast(tv.value.float64)))),
             .bool => hasher.update(std.mem.asBytes(&tv.value.bool)),
             .null => {},
-            .payload_error, .string, .buffer, .array, .nullable, .@"struct", .@"union", .function, .cell, .task, .map, .resource => @panic("TypedValueHashContext.hash: constants are only primitives"),
+            .payload_error, .string, .buffer, .array, .null_box, .@"struct", .@"union", .function, .cell, .task, .map, .resource => @panic("TypedValueHashContext.hash: constants are only primitives"),
         }
         return hasher.final();
     }
@@ -2314,7 +2314,7 @@ const TypedValueHashContext = struct {
             .float64 => @as(u64, @bitCast(a.value.float64)) == @as(u64, @bitCast(b.value.float64)),
             .bool => a.value.bool == b.value.bool,
             .null => true,
-            .payload_error, .string, .buffer, .array, .nullable, .@"struct", .@"union", .function, .cell, .task, .map, .resource => @panic("TypedValueHashContext.eql: constants are only primitives"),
+            .payload_error, .string, .buffer, .array, .null_box, .@"struct", .@"union", .function, .cell, .task, .map, .resource => @panic("TypedValueHashContext.eql: constants are only primitives"),
         };
     }
 };
@@ -2328,11 +2328,11 @@ fn valueTypeFromTypeId(type_table: *tt.TypeTable, type_id: tt.TypeId) v.ValueTyp
     const ty = type_table.getTypePtrById(type_id);
 
     if (ty.is_nullable) {
-        if (ty.kind == .unknown) return .nullable;
+        if (ty.kind == .unknown) return .null_box;
 
-        const base_type = type_table.typeIdByNullableTypeId.get(type_id) orelse return .nullable;
+        const base_type = type_table.typeIdByNullableTypeId.get(type_id) orelse return .null_box;
         const base_kind = valueTypeFromTypeId(type_table, base_type);
-        return if (base_kind.needsNullBox()) .nullable else base_kind;
+        return if (base_kind.needsNullBox()) .null_box else base_kind;
     }
 
     return switch (ty.kind) {

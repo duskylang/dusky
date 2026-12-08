@@ -66,9 +66,9 @@ func main() -> void
     assert(outcome.failure == ParseError.BadDigit)
     assert(success.failure == null)
 
-    let translations: map[ParseError, IoError] = {ParseError.Empty: IoError.NotFound}
-    let mapped = translations[ParseError.Empty]
-    let missing = translations[ParseError.BadDigit]
+    let translations: map[string, IoError] = {"empty": IoError.NotFound}
+    let mapped = translations["empty"]
+    let missing = translations["bad_digit"]
     assert("$mapped" == "IoError.NotFound")
     assert("$missing" == "null")
 

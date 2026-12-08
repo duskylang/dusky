@@ -9540,7 +9540,6 @@ pub const SemaAnalyzer = struct {
         const key_type = self.type_table.getTypePtrById(type_id);
         const is_valid_key = !key_type.is_nullable and switch (key_type.kind) {
             .int, .byte, .boolean, .string, .@"enum", .@"struct", .slot => true,
-            .error_set => |set| !set.has_payload,
             else => false,
         };
         if (!is_valid_key) {

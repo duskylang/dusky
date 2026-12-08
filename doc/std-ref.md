@@ -2280,23 +2280,24 @@ let user = try json::decode[User](text,
 let encoded = try json::encode(user, json::EncodeOptions(max_depth = 64))
 ```
 
-**Diagnostics.** Pass a mutable `json::Diagnostic()` as the second decode argument when the error's field path or location is needed. It contains `path: string`, `byte_offset: ?int`, `line: ?int` and `column: ?int`. The object is cleared before each call; a successful call leaves an empty path and null positions. Each caller owns its diagnostic object.
+**Diagnostics.** Decode errors carry a `json::Diagnostic` payload containing `path: string`, `byte_offset: ?int`, `line: ?int` and `column: ?int`. Read it with `e.diagnostic()` (returns `?Diagnostic`, `null` for encode/options variants without a location) or match the variant in `when`:
 
 ```dusky
-let mut diagnostic = json::Diagnostic()
-let user: User = json::decode(text, diagnostic) catch e then
-    io::eprintln("invalid user at ${diagnostic.path}, byte ${diagnostic.byte_offset}")
+let user: User = json::decode(text) catch e then
+    if e.diagnostic(): diag then
+        io::eprintln("invalid user at ${diag.path}, byte ${diag.byte_offset}")
+    end
     return e
 end
 ```
 
 Paths use forms such as `users[2].age`; map keys and field names containing punctuation are quoted, as in `["a.b"][0]`. The root path is empty. Byte offsets start at zero; lines and byte columns start at one. Missing fields point to the closing object; lexical errors report where the invalid input was detected.
 
-`JsonError` contains `InvalidJson`, `TypeMismatch`, `MissingField`, `UnknownField`, `DuplicateKey`, `NumberOutOfRange`, `UnknownVariant`, `InvalidUnion`, `NonFiniteNumber`, `DepthExceeded`, `CycleDetected`, `InvalidOptions` and `InvalidValue`. Errors have no payload; diagnostics are separate. Pretty printing and streaming are not supported.
+`JsonError` contains `InvalidJson: Diagnostic`, `TypeMismatch: Diagnostic`, `MissingField: Diagnostic`, `UnknownField: Diagnostic`, `DuplicateKey: Diagnostic`, `NumberOutOfRange: Diagnostic`, `UnknownVariant: Diagnostic`, `InvalidUnion: Diagnostic`, `DepthExceeded: Diagnostic`, `InvalidValue: Diagnostic`, plus bare variants `NonFiniteNumber`, `CycleDetected` and `InvalidOptions`. Pretty printing and streaming are not supported.
 
 ## std/toml
 
-`toml::encode[T, S: schema](value: T, options: EncodeOptions = @()) -> TomlError!string` writes a TOML v1.0.0 document. `toml::decode[T, S: schema](text: string, mut diagnostic: ?Diagnostic = null, options: DecodeOptions = @()) -> TomlError!T` reads one complete TOML v1.0.0 document. Built on `std/serialization`, the target type can be explicit or come from the expected result type, and the schema is optional (see [Schemas](#schemas)):
+`toml::encode[T, S: schema](value: T, options: EncodeOptions = @()) -> TomlError!string` writes a TOML v1.0.0 document. `toml::decode[T, S: schema](text: string, options: DecodeOptions = @()) -> TomlError!T` reads one complete TOML v1.0.0 document. Built on `std/serialization`, the target type can be explicit or come from the expected result type, and the schema is optional (see [Schemas](#schemas)):
 
 ```dusky
 import "std/toml"
@@ -2343,9 +2344,9 @@ Supported types are the ones `std/serialization` supports, with the TOML require
 
 **Dates and times.** Offset date-time, local date-time, local date, and local time literals are parsed and calendar-validated. Decoding them into a `string` (or a `time::Timestamp` via a schema `via(time::to_utc_iso_string, time::from_iso_string)` proxy) yields canonical ISO-8601 text (`T` separator and uppercase `Z`).
 
-**Options and diagnostics.** `DecodeOptions` has `should_reject_unknown_fields: bool = false` and `max_depth: int = 128`. `EncodeOptions` has `max_depth: int = 128`. Depth limits must be between 1 and 512 (`InvalidOptions`). Pass a mutable `toml::Diagnostic()` as the second argument to `decode` to inspect `path`, `byte_offset`, `line`, and `column` on failure; it is cleared at the start of every call.
+**Options and diagnostics.** `DecodeOptions` has `should_reject_unknown_fields: bool = false` and `max_depth: int = 128`. `EncodeOptions` has `max_depth: int = 128`. Depth limits must be between 1 and 512 (`InvalidOptions`). Decode errors carry a `toml::Diagnostic` payload (`path`, `byte_offset`, `line`, `column`), readable via `e.diagnostic()` (`?Diagnostic`) or `when`.
 
-`TomlError` contains `InvalidToml`, `TypeMismatch`, `MissingField`, `UnknownField`, `DuplicateKey`, `NumberOutOfRange`, `UnknownVariant`, `InvalidUnion`, `DepthExceeded`, `CycleDetected`, `InvalidOptions`, `InvalidValue`, `InvalidRoot` and `NullNotSupported`.
+`TomlError` contains `InvalidToml: Diagnostic`, `TypeMismatch: Diagnostic`, `MissingField: Diagnostic`, `UnknownField: Diagnostic`, `DuplicateKey: Diagnostic`, `NumberOutOfRange: Diagnostic`, `UnknownVariant: Diagnostic`, `InvalidUnion: Diagnostic`, `DepthExceeded: Diagnostic`, `InvalidValue: Diagnostic`, plus bare variants `CycleDetected`, `InvalidOptions`, `InvalidRoot` and `NullNotSupported`.
 
 ## std/sqlite
 
@@ -2355,7 +2356,7 @@ Embedded SQL databases using a bundled SQLite. Import with `import "std/sqlite"`
 
 | Function / method | Returns | Description |
 | :---------------- | :------ | :---------- |
-| `open(path: string, journal: Journal = Journal.Wal, foreign_keys: bool = true, busy_timeout: ?time::Duration = time::seconds(5), read_only: bool = false, create: bool = true, mut diagnostic: ?Diagnostic = null)` | `SqliteError!Database` | Opens a database file or `":memory:"`. |
+| `open(path: string, journal: Journal = Journal.Wal, foreign_keys: bool = true, busy_timeout: ?time::Duration = time::seconds(5), read_only: bool = false, create: bool = true)` | `SqliteError!Database` | Opens a database file or `":memory:"`. |
 | `db.close()` | `void` | Closes the connection after pending operations finish. Safe to call more than once. |
 | `version()` | `string` | The bundled SQLite version string. |
 
@@ -2367,9 +2368,9 @@ Close connections with `defer db.close()` when finished. A `Database` dropped wi
 
 | Method (`Database` and `Tx`) | Returns | Description |
 | :--------------------------- | :------ | :---------- |
-| `execute(sql: string, timeout: ?time::Duration = null, mut diagnostic: ?Diagnostic = null)` | `SqliteError!Changes` | Runs one or more statements separated by `;` (no parameters). |
-| `execute_with[P, S: schema](sql: string, params: P, timeout: ?time::Duration = null, mut diagnostic: ?Diagnostic = null)` | `SqliteError!Changes` | Runs one statement, binding `:name` parameters from a struct. |
-| `execute_many[P, S: schema](sql: string, rows: []P, timeout: ?time::Duration = null, mut diagnostic: ?Diagnostic = null)` | `SqliteError!Changes` | Runs one statement once for each struct in `rows`, in a single worker job. |
+| `execute(sql: string, timeout: ?time::Duration = null)` | `SqliteError!Changes` | Runs one or more statements separated by `;` (no parameters). |
+| `execute_with[P, S: schema](sql: string, params: P, timeout: ?time::Duration = null)` | `SqliteError!Changes` | Runs one statement, binding `:name` parameters from a struct. |
+| `execute_many[P, S: schema](sql: string, rows: []P, timeout: ?time::Duration = null)` | `SqliteError!Changes` | Runs one statement once for each struct in `rows`, in a single worker job. |
 
 `Changes` has `rows: int` (total rows changed) and `last_id: int` (the last inserted rowid). `execute_with` and `execute_many` take exactly one statement and cache prepared statements per connection. Wrap `execute_many` in `db.transaction` when inserting many rows so all rows commit atomically.
 
@@ -2389,10 +2390,10 @@ Parameters are encoded through `std/serialization`, so schema renames (`S: schem
 
 | Method (`Database` and `Tx`) | Returns | Description |
 | :--------------------------- | :------ | :---------- |
-| `query[T, S: schema](sql: string, timeout: ?time::Duration = null, max_bytes: int = 67108864, mut diagnostic: ?Diagnostic = null)` | `SqliteError![]T` | Returns every row decoded into `T`. |
-| `query_with[T, S: schema, P](sql: string, params: P, timeout: ?time::Duration = null, max_bytes: int = 67108864, mut diagnostic: ?Diagnostic = null)` | `SqliteError![]T` | Same, with `:name` parameters from `params`. |
-| `query_one[T, S: schema](sql: string, timeout: ?time::Duration = null, max_bytes: int = 67108864, mut diagnostic: ?Diagnostic = null)` | `SqliteError!?T` | Returns the first row, or `null` when no rows match. |
-| `query_one_with[T, S: schema, P](sql: string, params: P, timeout: ?time::Duration = null, max_bytes: int = 67108864, mut diagnostic: ?Diagnostic = null)` | `SqliteError!?T` | Same, with `:name` parameters from `params`. |
+| `query[T, S: schema](sql: string, timeout: ?time::Duration = null, max_bytes: int = 67108864)` | `SqliteError![]T` | Returns every row decoded into `T`. |
+| `query_with[T, S: schema, P](sql: string, params: P, timeout: ?time::Duration = null, max_bytes: int = 67108864)` | `SqliteError![]T` | Same, with `:name` parameters from `params`. |
+| `query_one[T, S: schema](sql: string, timeout: ?time::Duration = null, max_bytes: int = 67108864)` | `SqliteError!?T` | Returns the first row, or `null` when no rows match. |
+| `query_one_with[T, S: schema, P](sql: string, params: P, timeout: ?time::Duration = null, max_bytes: int = 67108864)` | `SqliteError!?T` | Same, with `:name` parameters from `params`. |
 
 For `_with` queries, name the row type (and optional schema) in brackets and let the compiler infer the parameter struct's type:
 
@@ -2438,7 +2439,7 @@ let total = try db.transaction(func(tx)
 end)
 ```
 
-`db.transaction[T](body: func(Tx) -> SqliteError!T, mut diagnostic: ?Diagnostic = null) -> SqliteError!T` starts a `BEGIN IMMEDIATE` transaction, runs `body` with a `sqlite::Tx` handle (which has the same six execute and query methods as `Database`), commits when `body` returns, and rolls back if `body` or `COMMIT` fails.
+`db.transaction[T](body: func(Tx) -> SqliteError!T) -> SqliteError!T` starts a `BEGIN IMMEDIATE` transaction, runs `body` with a `sqlite::Tx` handle (which has the same six execute and query methods as `Database`), commits when `body` returns, and rolls back if `body` or `COMMIT` fails.
 
 While a transaction is open, operations from other tasks on the same `Database` wait in order until it ends. Inside `body`, always use `tx`: calling `db` methods, `db.close()` or a nested `db.transaction` from the task that owns the transaction is a runtime error, and using a `Tx` after its transaction has ended (or from another task) is also a runtime error.
 
@@ -2446,12 +2447,12 @@ While a transaction is open, operations from other tasks on the same `Database` 
 
 Every execute and query method accepts `timeout: ?time::Duration = null` (`null` means no timeout, zero or negative expires at once, positive sub-millisecond durations round up to 1 ms). When a timeout expires, a running statement is interrupted and fails with `TimedOut`, and an operation waiting in the connection's queue is removed and fails with `TimedOut` immediately. The connection remains usable afterward. `busy_timeout` on `open` controls how long SQLite waits for another connection's lock before failing with `Busy` (`null` or zero disables busy waiting).
 
-Pass a mutable `sqlite::Diagnostic()` to any call to inspect SQLite's error text (`message: string`) and statement byte offset (`offset: ?int`, `null` when SQLite does not report one):
+Every `SqliteError` variant carries a `sqlite::Diagnostic` payload containing SQLite's error text (`message: string`) and statement byte offset (`offset: ?int`, `null` when SQLite does not report one), readable via `e.diagnostic()` or `when`:
 
 ```nim
-let mut diagnostic = sqlite::Diagnostic()
-db.execute("select * frm users", diagnostic = diagnostic) catch e then
-    io::eprintln("${diagnostic.message} (offset ${diagnostic.offset})")
+db.execute("select * frm users") catch e then
+    let diag = e.diagnostic()
+    io::eprintln("${diag.message} (offset ${diag.offset})")
 end
 ```
 

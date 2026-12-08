@@ -47,18 +47,17 @@ func main() -> !void
     assert(transferred == 160)
     assert((try db.query_one[int]("select sum(balance) from accounts")) == 160)
 
-    let mut diagnostic = sqlite::Diagnostic()
     let mut has_failed = false
     db.transaction(func(tx)
         try tx.execute_with("update accounts set balance = :balance where holder = :holder", @(balance = 999, holder = "Ana"))
         assert((try tx.query_one_with[int]("select balance from accounts where holder = :holder", @(holder = "Ana"))) == 999)
         try tx.execute_with("update accounts set balance = :balance where holder = :holder", @(balance = -1, holder = "Bo"))
-    end, diagnostic) catch e then
+    end) catch e then
         assert(e == sqlite::SqliteError.Constraint)
+        assert(str::contains(e.diagnostic().message, "CHECK"))
         has_failed = true
     end
     assert(has_failed)
-    assert(str::contains(diagnostic.message, "CHECK"))
     assert((try db.query_one_with[int]("select balance from accounts where holder = :holder", @(holder = "Ana"))) == 70)
     assert((try db.query_one_with[int]("select balance from accounts where holder = :holder", @(holder = "Bo"))) == 80)
 
@@ -112,25 +111,26 @@ func main() -> !void
     db.transaction(func(tx)
         try tx.execute_with("update accounts set balance = :balance where holder = :holder", @(balance = 500, holder = "Ana"))
         task::sleep(time::milliseconds(50))
-        return sqlite::SqliteError.Constraint
+        return sqlite::SqliteError.Constraint(@())
     end) catch _ then end
     assert((try await(rolled_back_reader)) == 205)
 
     let second = try sqlite::open(path, busy_timeout = time::milliseconds(20))
     defer second.close()
     let mut busy_failure = false
-    let mut busy_diagnostic = sqlite::Diagnostic()
+    let mut busy_message = ""
     try db.transaction(func(tx)
         try tx.execute_with("update accounts set balance = :balance where holder = :holder", @(balance = 210, holder = "Ana"))
         second.transaction(func(other_tx)
             try other_tx.execute("update accounts set balance = 0")
-        end, busy_diagnostic) catch e then
+        end) catch e then
             assert(e == sqlite::SqliteError.Busy)
+            busy_message = e.diagnostic().message
             busy_failure = true
         end
     end)
     assert(busy_failure)
-    assert(str::len(busy_diagnostic.message) > 0)
+    assert(str::len(busy_message) > 0)
     assert((try second.query_one_with[int]("select balance from accounts where holder = :holder", @(holder = "Ana"))) == 210)
 
     let closed_db = try sqlite::open(":memory:")
@@ -170,7 +170,7 @@ func main() -> !void
     closing_rollback_db.transaction(func(tx)
         try tx.execute("insert into items (n) values (1)")
         task::sleep(time::milliseconds(30))
-        return sqlite::SqliteError.Constraint
+        return sqlite::SqliteError.Constraint(@())
     end) catch e then
         assert(e == sqlite::SqliteError.Constraint)
         rolled_back_on_close = true

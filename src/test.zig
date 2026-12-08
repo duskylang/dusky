@@ -176,7 +176,7 @@ test "json: native entry points reject invalid UTF-8" {
     decode_options.set(1, .{ .int64 = 128 });
     const invalid_document = try vm.allocBytesValue(&.{ '"', 0xff, '"' }, .string);
     const steps = try value.Array.init(vm.getCurrentHeapAllocator(), .function, 8);
-    var decode_args = [_]value.Value{ invalid_document, value.NULL_VALUE, .{ .heap_obj = &decode_options.obj }, .{ .int64 = @intCast(plan_index) }, .{ .heap_obj = &steps.obj } };
+    var decode_args = [_]value.Value{ invalid_document, .{ .heap_obj = &decode_options.obj }, .{ .int64 = @intCast(plan_index) }, .{ .heap_obj = &steps.obj } };
     const decoded = try json.decode(&vm, &decode_args);
     try testing.expect(decoded.has_failed);
     try testing.expectEqual(@as(usize, 0), vm.heap.temporary_roots.items.len);

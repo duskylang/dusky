@@ -34,7 +34,8 @@ pub const bindings = native.BindingMap.initComptime(.{
     .{ "release", Binding{ .native = &native.releaseResource } },
 });
 
-pub const error_sets = .{SqliteError};
+pub const RawSqliteError = sqlite.SqliteError;
+pub const error_sets = .{RawSqliteError};
 
 fn version(vm: *VM, _: []v.Value) anyerror!NativeResult {
     return native.ok(try vm.allocBytesValue(std.mem.span(api.sqlite3_libversion()), .string));

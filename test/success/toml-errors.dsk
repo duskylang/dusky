@@ -59,8 +59,7 @@ struct Aliased
 end
 
 func expect_decode_error[T](text: string, expected: toml::TomlError, options: toml::DecodeOptions = @()) -> void
-    let mut diag = toml::Diagnostic()
-    let val = toml::decode[T](text, diag, options) catch e then
+    let val = toml::decode[T](text, options) catch e then
         assert(e == expected, "expected ${expected}, got ${e} for: ${text}")
         return
     end
@@ -86,69 +85,69 @@ func main() -> !void
 end
 
 func test_syntax_errors() -> void
-    expect_decode_error[map[string, string]]("a = \"unterminated", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, string]]("a = 'unterminated", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, string]]("a = \"bad\\q\"", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, string]]("a = \"\\u123\"", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, string]]("a = \"\\uD800\"", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, string]]("a = \"\\U00110000\"", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, string]]("a = \"line\nbreak\"", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, string]]("a = \"\"\"six\"\"\"\"\"\"", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, string]]("a = '''six''''''", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, int]]("a = { b = 1, }", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, int]]("a = {\n b = 1 }", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, int]]("a = 1 b = 2", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, int]]("[a] extra = 1", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, int]]("[a", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, int]]("[[a]", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, int]]("= 1", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, int]]("a =", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, int]]("\"\"\"k\"\"\" = 1", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, int]]("'''k''' = 1", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, int]]("a = 1\r", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, int]]("# comment\r", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, int]]("a = [1 2]", toml::TomlError.InvalidToml)
+    expect_decode_error[map[string, string]]("a = \"unterminated", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, string]]("a = 'unterminated", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, string]]("a = \"bad\\q\"", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, string]]("a = \"\\u123\"", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, string]]("a = \"\\uD800\"", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, string]]("a = \"\\U00110000\"", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, string]]("a = \"line\nbreak\"", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, string]]("a = \"\"\"six\"\"\"\"\"\"", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, string]]("a = '''six''''''", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, int]]("a = { b = 1, }", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, int]]("a = {\n b = 1 }", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, int]]("a = 1 b = 2", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, int]]("[a] extra = 1", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, int]]("[a", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, int]]("[[a]", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, int]]("= 1", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, int]]("a =", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, int]]("\"\"\"k\"\"\" = 1", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, int]]("'''k''' = 1", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, int]]("a = 1\r", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, int]]("# comment\r", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, int]]("a = [1 2]", toml::TomlError.InvalidToml(@()))
 end
 
 func test_number_and_datetime_errors() -> void
-    expect_decode_error[map[string, int]]("a = 01", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, int]]("a = -01", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, int]]("a = 00", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, int]]("a = -0x1", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, int]]("a = +0b1", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, int]]("a = _1", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, int]]("a = 1_", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, int]]("a = 1__2", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, int]]("a = 0x_1", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, int]]("a = 9223372036854775808", toml::TomlError.NumberOutOfRange)
-    expect_decode_error[map[string, int]]("a = -9223372036854775809", toml::TomlError.NumberOutOfRange)
-    expect_decode_error[map[string, int]]("a = 0x8000000000000000", toml::TomlError.NumberOutOfRange)
-    expect_decode_error[map[string, float]]("a = 1.", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, float]]("a = .5", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, float]]("a = 1e", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, float]]("a = 1._0", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, float]]("a = 1.0_", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, float]]("a = Inf", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, float]]("a = NaN", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, string]]("d = 2023-02-29", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, string]]("d = 2024-13-01", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, string]]("d = 2024-01-32", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, string]]("t = 24:00:00", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, string]]("t = 12:60:00", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, string]]("t = 12:00:60", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, string]]("t = 12:00:00.", toml::TomlError.InvalidToml)
-    expect_decode_error[map[string, string]]("d = 2024-01-01T12:00:00+25:00", toml::TomlError.InvalidToml)
+    expect_decode_error[map[string, int]]("a = 01", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, int]]("a = -01", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, int]]("a = 00", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, int]]("a = -0x1", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, int]]("a = +0b1", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, int]]("a = _1", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, int]]("a = 1_", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, int]]("a = 1__2", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, int]]("a = 0x_1", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, int]]("a = 9223372036854775808", toml::TomlError.NumberOutOfRange(@()))
+    expect_decode_error[map[string, int]]("a = -9223372036854775809", toml::TomlError.NumberOutOfRange(@()))
+    expect_decode_error[map[string, int]]("a = 0x8000000000000000", toml::TomlError.NumberOutOfRange(@()))
+    expect_decode_error[map[string, float]]("a = 1.", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, float]]("a = .5", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, float]]("a = 1e", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, float]]("a = 1._0", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, float]]("a = 1.0_", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, float]]("a = Inf", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, float]]("a = NaN", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, string]]("d = 2023-02-29", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, string]]("d = 2024-13-01", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, string]]("d = 2024-01-32", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, string]]("t = 24:00:00", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, string]]("t = 12:60:00", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, string]]("t = 12:00:60", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, string]]("t = 12:00:00.", toml::TomlError.InvalidToml(@()))
+    expect_decode_error[map[string, string]]("d = 2024-01-01T12:00:00+25:00", toml::TomlError.InvalidToml(@()))
 end
 
 func test_duplicate_and_table_redefinition_errors() -> void
-    expect_decode_error[map[string, int]]("a = 1\na = 2\n", toml::TomlError.DuplicateKey)
-    expect_decode_error[map[string, map[string, int]]]("[a]\nx = 1\n[a]\ny = 2\n", toml::TomlError.DuplicateKey)
-    expect_decode_error[map[string, map[string, int]]]("a.b = 1\n[a]\nc = 2\n", toml::TomlError.DuplicateKey)
-    expect_decode_error[map[string, map[string, map[string, int]]]]("[a.b]\nx = 1\n[a]\nb.c = 2\n", toml::TomlError.DuplicateKey)
-    expect_decode_error[map[string, map[string, int]]]("a = { b = 1 }\n[a.c]\nx = 2\n", toml::TomlError.DuplicateKey)
-    expect_decode_error[map[string, map[string, int]]]("a = { b = 1 }\na.c = 2\n", toml::TomlError.DuplicateKey)
-    expect_decode_error[map[string, []int]]("a = [1]\n[[a]]\nx = 2\n", toml::TomlError.DuplicateKey)
-    expect_decode_error[map[string, map[string, int]]]("[[a]]\nx = 1\n[a]\ny = 2\n", toml::TomlError.DuplicateKey)
+    expect_decode_error[map[string, int]]("a = 1\na = 2\n", toml::TomlError.DuplicateKey(@()))
+    expect_decode_error[map[string, map[string, int]]]("[a]\nx = 1\n[a]\ny = 2\n", toml::TomlError.DuplicateKey(@()))
+    expect_decode_error[map[string, map[string, int]]]("a.b = 1\n[a]\nc = 2\n", toml::TomlError.DuplicateKey(@()))
+    expect_decode_error[map[string, map[string, map[string, int]]]]("[a.b]\nx = 1\n[a]\nb.c = 2\n", toml::TomlError.DuplicateKey(@()))
+    expect_decode_error[map[string, map[string, int]]]("a = { b = 1 }\n[a.c]\nx = 2\n", toml::TomlError.DuplicateKey(@()))
+    expect_decode_error[map[string, map[string, int]]]("a = { b = 1 }\na.c = 2\n", toml::TomlError.DuplicateKey(@()))
+    expect_decode_error[map[string, []int]]("a = [1]\n[[a]]\nx = 2\n", toml::TomlError.DuplicateKey(@()))
+    expect_decode_error[map[string, map[string, int]]]("[[a]]\nx = 1\n[a]\ny = 2\n", toml::TomlError.DuplicateKey(@()))
 
     let alias_dup = toml::decode[Aliased, AliasSchema]("user_id = 1\nlegacy_id = 2\n") catch e then
         assert(e == toml::TomlError.DuplicateKey)
@@ -158,20 +157,20 @@ func test_duplicate_and_table_redefinition_errors() -> void
 end
 
 func test_type_and_schema_errors() -> void
-    expect_decode_error[Simple]("name = \"a\"\nport = 80.5\n", toml::TomlError.TypeMismatch)
-    expect_decode_error[Simple]("name = \"a\"\nport = \"80\"\n", toml::TomlError.TypeMismatch)
-    expect_decode_error[Simple]("name = \"a\"\n", toml::TomlError.MissingField)
-    expect_decode_error[Simple]("name = \"a\"\nport = 80\nextra = 1\n", toml::TomlError.UnknownField, toml::DecodeOptions(should_reject_unknown_fields = true))
-    expect_decode_error[WithByte]("level = 256\n", toml::TomlError.NumberOutOfRange)
-    expect_decode_error[WithByte]("level = -1\n", toml::TomlError.NumberOutOfRange)
-    expect_decode_error[WithEnum]("color = \"Green\"\n", toml::TomlError.UnknownVariant)
-    expect_decode_error[WithEnum]("color = 1\n", toml::TomlError.TypeMismatch)
-    expect_decode_error[WithUnion]("val = \"num\"\n", toml::TomlError.InvalidUnion)
-    expect_decode_error[WithUnion]("val = { none = 1 }\n", toml::TomlError.InvalidUnion)
-    expect_decode_error[WithUnion]("val = { num = 1, other = 2 }\n", toml::TomlError.InvalidUnion)
-    expect_decode_error[WithUnion]("val = \"bogus\"\n", toml::TomlError.UnknownVariant)
-    expect_decode_error[int]("a = 1\n", toml::TomlError.TypeMismatch)
-    expect_decode_error[[]int]("a = 1\n", toml::TomlError.TypeMismatch)
+    expect_decode_error[Simple]("name = \"a\"\nport = 80.5\n", toml::TomlError.TypeMismatch(@()))
+    expect_decode_error[Simple]("name = \"a\"\nport = \"80\"\n", toml::TomlError.TypeMismatch(@()))
+    expect_decode_error[Simple]("name = \"a\"\n", toml::TomlError.MissingField(@()))
+    expect_decode_error[Simple]("name = \"a\"\nport = 80\nextra = 1\n", toml::TomlError.UnknownField(@()), toml::DecodeOptions(should_reject_unknown_fields = true))
+    expect_decode_error[WithByte]("level = 256\n", toml::TomlError.NumberOutOfRange(@()))
+    expect_decode_error[WithByte]("level = -1\n", toml::TomlError.NumberOutOfRange(@()))
+    expect_decode_error[WithEnum]("color = \"Green\"\n", toml::TomlError.UnknownVariant(@()))
+    expect_decode_error[WithEnum]("color = 1\n", toml::TomlError.TypeMismatch(@()))
+    expect_decode_error[WithUnion]("val = \"num\"\n", toml::TomlError.InvalidUnion(@()))
+    expect_decode_error[WithUnion]("val = { none = 1 }\n", toml::TomlError.InvalidUnion(@()))
+    expect_decode_error[WithUnion]("val = { num = 1, other = 2 }\n", toml::TomlError.InvalidUnion(@()))
+    expect_decode_error[WithUnion]("val = \"bogus\"\n", toml::TomlError.UnknownVariant(@()))
+    expect_decode_error[int]("a = 1\n", toml::TomlError.TypeMismatch(@()))
+    expect_decode_error[[]int]("a = 1\n", toml::TomlError.TypeMismatch(@()))
 end
 
 func test_options_depth_and_cycles() -> void
@@ -180,9 +179,9 @@ func test_options_depth_and_cycles() -> void
     expect_encode_error(Simple(name = "a", port = 1), toml::TomlError.InvalidOptions, toml::EncodeOptions(max_depth = 0))
     expect_encode_error(Simple(name = "a", port = 1), toml::TomlError.InvalidOptions, toml::EncodeOptions(max_depth = 513))
 
-    expect_decode_error[map[string, map[string, map[string, int]]]]("[a.b.c]\nx = 1\n", toml::TomlError.DepthExceeded, toml::DecodeOptions(max_depth = 2))
+    expect_decode_error[map[string, map[string, map[string, int]]]]("[a.b.c]\nx = 1\n", toml::TomlError.DepthExceeded(@()), toml::DecodeOptions(max_depth = 2))
     let deep = Node(next = Node(next = Node(next = Node())))
-    expect_encode_error(deep, toml::TomlError.DepthExceeded, toml::EncodeOptions(max_depth = 2))
+    expect_encode_error(deep, toml::TomlError.DepthExceeded(@()), toml::EncodeOptions(max_depth = 2))
 
     let mut cyc = Node(name = "root")
     cyc.next = cyc
@@ -202,7 +201,6 @@ func test_root_and_null_errors() -> void
 end
 
 func test_diagnostics() -> !void
-    let mut diag = toml::Diagnostic()
     let bad = """
 [[servers]]
 host = "s1"
@@ -212,18 +210,26 @@ port = 80
 host = "s2"
 port = "bad"
 """
-    let r = toml::decode[Cluster](bad, diag) catch e then
+    let r = toml::decode[Cluster](bad) catch e then
         assert(e == toml::TomlError.TypeMismatch)
-        assert(diag.path == "servers[1].port")
-        assert(diag.line == 7)
-        assert(diag.column == 8)
-        assert(diag.byte_offset != null)
-        let ok = try toml::decode[Simple]("name = \"ok\"\nport = 80\n", diag)
+        if e.diagnostic(): diag then
+            assert(diag.path == "servers[1].port")
+            assert(diag.line == 7)
+            assert(diag.column == 8)
+            assert(diag.byte_offset != null)
+        else
+            assert(false)
+        end
+        when e
+            toml::TomlError.TypeMismatch: diag then
+                assert(diag.path == "servers[1].port")
+            end
+            else then
+                assert(false)
+            end
+        end
+        let ok = try toml::decode[Simple]("name = \"ok\"\nport = 80\n")
         assert(ok.name == "ok")
-        assert(diag.path == "")
-        assert(diag.line == null)
-        assert(diag.column == null)
-        assert(diag.byte_offset == null)
         return
     end
     assert(false, "expected diagnostic failure")

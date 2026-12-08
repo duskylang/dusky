@@ -91,10 +91,9 @@ func main() -> !void
     let via_generic = try decode_set[int, Api]("[3,4,5]")
     assert(array::len(via_generic.items) == 3 and via_generic.items[2] == 5)
 
-    let mut diag = json::Diagnostic()
-    let _ = json::decode[Team, Api]("{\"tags\":[],\"scores\":[],\"members\":[{\"id\":0,\"name\":\"bad\"}],\"member_ids\":[],\"token\":\"x\"}", diagnostic = diag) catch e then
+    let _ = json::decode[Team, Api]("{\"tags\":[],\"scores\":[],\"members\":[{\"id\":0,\"name\":\"bad\"}],\"member_ids\":[],\"token\":\"x\"}") catch e then
         assert(e == json::JsonError.InvalidValue)
-        assert(diag.path == "members[0].id")
+        assert((e.diagnostic() orelse json::Diagnostic()).path == "members[0].id")
         return
     end
     assert(false)

@@ -13,14 +13,13 @@ func main() -> !void
 
     let slow_query = "with recursive c(n) as (select 1 union all select n + 1 from c where n < 100000000) select count(*) from c"
 
-    let mut diagnostic = sqlite::Diagnostic()
     let mut has_timed_out = false
-    db.query_one[int](slow_query, timeout = time::milliseconds(20), diagnostic = diagnostic) catch e then
+    db.query_one[int](slow_query, timeout = time::milliseconds(20)) catch e then
         assert(e == sqlite::SqliteError.TimedOut)
+        assert(str::len(e.diagnostic().message) > 0)
         has_timed_out = true
     end
     assert(has_timed_out)
-    assert(str::len(diagnostic.message) > 0)
     assert((try db.query_one[int]("select 42")) == 42)
 
     has_timed_out = false
@@ -38,11 +37,12 @@ func main() -> !void
     assert(has_timed_out)
 
     let mut queued_timed_out = false
-    let mut queued_diagnostic = sqlite::Diagnostic()
+    let mut queued_message = ""
     let mut queued_reader = spawn(func() -> void
         task::sleep(time::milliseconds(10))
-        db.query_one[int]("select value from items where id = 1", timeout = time::milliseconds(20), diagnostic = queued_diagnostic) catch e then
+        db.query_one[int]("select value from items where id = 1", timeout = time::milliseconds(20)) catch e then
             assert(e == sqlite::SqliteError.TimedOut)
+            queued_message = e.diagnostic().message
             queued_timed_out = true
         end
     end)
@@ -52,7 +52,7 @@ func main() -> !void
     end)
     await(queued_reader)
     assert(queued_timed_out)
-    assert(str::contains(queued_diagnostic.message, "timed out"))
+    assert(str::contains(queued_message, "timed out"))
     assert((try db.query_one[int]("select value from items where id = 1")) == 20)
 
     has_timed_out = false

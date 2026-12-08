@@ -161,8 +161,8 @@ func decode_token_error(text: string) -> ?json::JsonError
     return null
 end
 
-func decode_stream_error(text: string, mut diag: json::Diagnostic) -> ?json::JsonError
-    let _ = json::decode[Stream](text, diag) catch err then
+func decode_stream_error(text: string) -> ?json::JsonError
+    let _ = json::decode[Stream](text) catch err then
         return err
     end
     return null
@@ -271,9 +271,12 @@ func main() -> !void
     assert(decode_token_error("\"number\"") == json::JsonError.InvalidUnion)
     assert(decode_token_error("\"nope\"") == json::JsonError.UnknownVariant)
 
-    let mut diag = json::Diagnostic()
-    assert(decode_stream_error("{\"current\":\"eof\",\"items\":[\"eof\",{\"number\":\"bad\"}]}", diag) == json::JsonError.TypeMismatch)
-    assert(diag.path == "items[1].number")
+    if decode_stream_error("{\"current\":\"eof\",\"items\":[\"eof\",{\"number\":\"bad\"}]}"): err then
+        assert(err == json::JsonError.TypeMismatch)
+        assert((err.diagnostic() orelse json::Diagnostic()).path == "items[1].number")
+    else
+        assert(false)
+    end
 
     let plan = serialization::plan_of[Token]()
     assert(serialization::variant_count(plan) == 6)

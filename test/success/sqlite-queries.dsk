@@ -38,14 +38,13 @@ struct Plain
 end
 
 func expect_message(db: sqlite::Database, sql: string, expected: sqlite::SqliteError, needle: string) -> void
-    let mut diagnostic = sqlite::Diagnostic()
     let mut has_failed = false
-    db.query[User](sql, diagnostic = diagnostic) catch e then
+    db.query[User](sql) catch e then
         assert(e == expected)
+        assert(str::contains(e.diagnostic().message, needle))
         has_failed = true
     end
     assert(has_failed)
-    assert(str::contains(diagnostic.message, needle))
 end
 
 func count_users(db: sqlite::Database) -> sqlite::SqliteError!int
@@ -60,11 +59,12 @@ func fail_without_diagnostic(db: sqlite::Database) -> void
 end
 
 func message_of_nul_query(db: sqlite::Database) -> string
-    let mut diagnostic = sqlite::Diagnostic()
-    db.query[Plain]("select 1\0", diagnostic = diagnostic) catch e then
+    let mut msg = ""
+    db.query[Plain]("select 1\0") catch e then
         assert(e == sqlite::SqliteError.InvalidSql)
+        msg = e.diagnostic().message
     end
-    return diagnostic.message
+    return msg
 end
 
 func main() -> !void
@@ -115,15 +115,15 @@ func main() -> !void
     let renamed = try db.query[Renamed, Db]("select name from users order by id")
     assert(renamed[1].user_name == "Bo")
 
-    expect_message(db, "select id, name from users", sqlite::SqliteError.MissingColumn, "no column for field 'email'")
-    expect_message(db, "select 'x' as id, name, email, score, is_active, role from users", sqlite::SqliteError.TypeMismatch, "column 'id' in row 1: expected an int, found text")
-    expect_message(db, "select id, null as name, email, score, is_active, role from users", sqlite::SqliteError.TypeMismatch, "column 'name' in row 1: expected text, found NULL")
-    expect_message(db, "select id, name, email, score, 2 as is_active, role from users", sqlite::SqliteError.TypeMismatch, "expected a bool (0 or 1)")
-    expect_message(db, "select id, name, email, score, is_active, 'Owner' as role from users", sqlite::SqliteError.TypeMismatch, "'Owner' isn't one of the enum's variants")
-    expect_message(db, "select id, id, name, email, score, is_active, role from users", sqlite::SqliteError.TypeMismatch, "two columns are named 'id'")
-    expect_message(db, "select id, cast(x'ff' as text) as name, email, score, is_active, role from users", sqlite::SqliteError.TypeMismatch, "valid UTF-8 text")
-    expect_message(db, "select * from nope", sqlite::SqliteError.InvalidSql, "no such table")
-    expect_message(db, "select 1; select 2", sqlite::SqliteError.InvalidSql, "one statement")
+    expect_message(db, "select id, name from users", sqlite::SqliteError.MissingColumn(@()), "no column for field 'email'")
+    expect_message(db, "select 'x' as id, name, email, score, is_active, role from users", sqlite::SqliteError.TypeMismatch(@()), "column 'id' in row 1: expected an int, found text")
+    expect_message(db, "select id, null as name, email, score, is_active, role from users", sqlite::SqliteError.TypeMismatch(@()), "column 'name' in row 1: expected text, found NULL")
+    expect_message(db, "select id, name, email, score, 2 as is_active, role from users", sqlite::SqliteError.TypeMismatch(@()), "expected a bool (0 or 1)")
+    expect_message(db, "select id, name, email, score, is_active, 'Owner' as role from users", sqlite::SqliteError.TypeMismatch(@()), "'Owner' isn't one of the enum's variants")
+    expect_message(db, "select id, id, name, email, score, is_active, role from users", sqlite::SqliteError.TypeMismatch(@()), "two columns are named 'id'")
+    expect_message(db, "select id, cast(x'ff' as text) as name, email, score, is_active, role from users", sqlite::SqliteError.TypeMismatch(@()), "valid UTF-8 text")
+    expect_message(db, "select * from nope", sqlite::SqliteError.InvalidSql(@()), "no such table")
+    expect_message(db, "select 1; select 2", sqlite::SqliteError.InvalidSql(@()), "one statement")
 
     let big = try db.execute("create table big (n integer, label text); with recursive c(n) as (select 1 union all select n + 1 from c where n < 2000) insert into big select n, 'label number ' || n from c")
     assert(big.rows == 2000)
@@ -171,11 +171,10 @@ func main() -> !void
     fail_without_diagnostic(db)
     db.close()
     has_failed = false
-    let mut closed_diagnostic = sqlite::Diagnostic()
-    db.query[Plain]("select 1 as id", diagnostic = closed_diagnostic) catch e then
+    db.query[Plain]("select 1 as id") catch e then
         assert(e == sqlite::SqliteError.Closed)
+        assert(e.diagnostic().message == "")
         has_failed = true
     end
     assert(has_failed)
-    assert(closed_diagnostic.message == "")
 end

@@ -10,6 +10,7 @@ pub const collectNested = encoder.collectNested;
 pub const decode = decoder.decode;
 pub const decodeProxied = decoder.decodeProxied;
 pub const describeStep = decoder.describeStep;
+pub const fillDiagnostic = decoder.fillDiagnostic;
 
 pub const kept_output_capacity = 1 << 20;
 

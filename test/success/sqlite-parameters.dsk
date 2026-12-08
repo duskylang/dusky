@@ -19,14 +19,13 @@ struct NewUser
 end
 
 func expect_failure(db: sqlite::Database, sql: string, expected: sqlite::SqliteError, needle: string) -> void
-    let mut diagnostic = sqlite::Diagnostic()
     let mut has_failed = false
-    db.execute_with(sql, @(name = "x", age = 1), diagnostic = diagnostic) catch e then
+    db.execute_with(sql, @(name = "x", age = 1)) catch e then
         assert(e == expected)
+        assert(str::contains(e.diagnostic().message, needle))
         has_failed = true
     end
     assert(has_failed)
-    assert(str::contains(diagnostic.message, needle))
 end
 
 func insert_user(db: sqlite::Database, name: string) -> sqlite::SqliteError!int
@@ -48,21 +47,20 @@ func main() -> !void
     let still_there = try db.execute_with("update users set age = :age where name = :name", @(name = "O'Brien; drop table users; --", age = 41))
     assert(still_there.rows == 1)
 
-    expect_failure(db, "insert into users (name) values (:name)", sqlite::SqliteError.UnknownParameter, ":age")
-    expect_failure(db, "insert into users (name, age, score) values (:name, :age, :score)", sqlite::SqliteError.MissingParameter, ":score")
-    expect_failure(db, "insert into users (name, age, score) values (:name, :age, ?)", sqlite::SqliteError.MissingParameter, "no name")
-    expect_failure(db, "insert into users (name, age) values (:name, :age); select 1", sqlite::SqliteError.InvalidSql, "one statement")
-    expect_failure(db, "insert into nope (name, age) values (:name, :age)", sqlite::SqliteError.InvalidSql, "no such table")
-    expect_failure(db, "   ", sqlite::SqliteError.InvalidSql, "no statement")
+    expect_failure(db, "insert into users (name) values (:name)", sqlite::SqliteError.UnknownParameter(@()), ":age")
+    expect_failure(db, "insert into users (name, age, score) values (:name, :age, :score)", sqlite::SqliteError.MissingParameter(@()), ":score")
+    expect_failure(db, "insert into users (name, age, score) values (:name, :age, ?)", sqlite::SqliteError.MissingParameter(@()), "no name")
+    expect_failure(db, "insert into users (name, age) values (:name, :age); select 1", sqlite::SqliteError.InvalidSql(@()), "one statement")
+    expect_failure(db, "insert into nope (name, age) values (:name, :age)", sqlite::SqliteError.InvalidSql(@()), "no such table")
+    expect_failure(db, "   ", sqlite::SqliteError.InvalidSql(@()), "no statement")
 
-    let mut diagnostic = sqlite::Diagnostic()
     let mut has_failed = false
-    db.execute_with("insert into users (name) values (:name)", @(name = "x", inner = @(a = 1)), diagnostic = diagnostic) catch e then
+    db.execute_with("insert into users (name) values (:name)", @(name = "x", inner = @(a = 1))) catch e then
         assert(e == sqlite::SqliteError.TypeMismatch)
+        assert(str::contains(e.diagnostic().message, "parameters must be a struct"))
         has_failed = true
     end
     assert(has_failed)
-    assert(str::contains(diagnostic.message, "parameters must be a struct"))
 
     let renamed = try db.execute_with[NewUser, Db]("insert into users (name, age) values (:name, :age)", NewUser(user_name = "Bo", age = 25))
     assert(renamed.last_id == 3)

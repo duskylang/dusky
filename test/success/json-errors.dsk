@@ -56,60 +56,67 @@ func expect_error[T](text: string, expected: json::JsonError) -> void
 end
 
 func main() -> !void
-    expect_error[int]("", json::JsonError.InvalidJson)
-    expect_error[int]("01", json::JsonError.InvalidJson)
-    expect_error[int]("1 2", json::JsonError.InvalidJson)
-    expect_error[int]("1.0", json::JsonError.TypeMismatch)
-    expect_error[int]("1e0", json::JsonError.TypeMismatch)
-    expect_error[int]("\"1\"", json::JsonError.TypeMismatch)
-    expect_error[int]("null", json::JsonError.TypeMismatch)
-    expect_error[int]("9223372036854775808", json::JsonError.NumberOutOfRange)
-    expect_error[int]("-9223372036854775809", json::JsonError.NumberOutOfRange)
-    expect_error[byte]("256", json::JsonError.NumberOutOfRange)
-    expect_error[byte]("-1", json::JsonError.NumberOutOfRange)
-    expect_error[float]("1e999", json::JsonError.NumberOutOfRange)
-    expect_error[bool]("0", json::JsonError.TypeMismatch)
-    expect_error[string]("\"\\uD800\"", json::JsonError.InvalidJson)
-    expect_error[[]int]("[1,]", json::JsonError.InvalidJson)
-    expect_error[[]int]("[1", json::JsonError.InvalidJson)
-    expect_error[User]("{\"name\":\"Ada\"}", json::JsonError.MissingField)
-    expect_error[RequiredEmail]("{\"name\":\"Ada\"}", json::JsonError.MissingField)
-    expect_error[User]("{\"name\":null,\"age\":9}", json::JsonError.TypeMismatch)
-    expect_error[User]("{\"name\":\"Ada\",\"age\":9,\"age\":10}", json::JsonError.DuplicateKey)
-    expect_error[User]("{\"name\":\"Ada\",\"age\":9,\"junk\":{\"a\":1,\"\\u0061\":2}}", json::JsonError.DuplicateKey)
-    expect_error[map[string, int]]("{\"x\":1,\"x\":2}", json::JsonError.DuplicateKey)
-    expect_error[Color]("\"Blue\"", json::JsonError.UnknownVariant)
-    expect_error[Choice]("{}", json::JsonError.InvalidUnion)
-    expect_error[Choice]("{\"other\":1}", json::JsonError.UnknownVariant)
-    expect_error[Choice]("{\"number\":1,\"text\":\"x\"}", json::JsonError.InvalidUnion)
-    expect_error[Choice]("{\"number\":1,\"number\":2}", json::JsonError.DuplicateKey)
-    let mut diagnostic = json::Diagnostic()
-    json::decode[[]User]("[\n {\"name\":\"Ada\",\"age\":\"bad\"}]", diagnostic) catch e then
+    expect_error[int]("", json::JsonError.InvalidJson(@()))
+    expect_error[int]("01", json::JsonError.InvalidJson(@()))
+    expect_error[int]("1 2", json::JsonError.InvalidJson(@()))
+    expect_error[int]("1.0", json::JsonError.TypeMismatch(@()))
+    expect_error[int]("1e0", json::JsonError.TypeMismatch(@()))
+    expect_error[int]("\"1\"", json::JsonError.TypeMismatch(@()))
+    expect_error[int]("null", json::JsonError.TypeMismatch(@()))
+    expect_error[int]("9223372036854775808", json::JsonError.NumberOutOfRange(@()))
+    expect_error[int]("-9223372036854775809", json::JsonError.NumberOutOfRange(@()))
+    expect_error[byte]("256", json::JsonError.NumberOutOfRange(@()))
+    expect_error[byte]("-1", json::JsonError.NumberOutOfRange(@()))
+    expect_error[float]("1e999", json::JsonError.NumberOutOfRange(@()))
+    expect_error[bool]("0", json::JsonError.TypeMismatch(@()))
+    expect_error[string]("\"\\uD800\"", json::JsonError.InvalidJson(@()))
+    expect_error[[]int]("[1,]", json::JsonError.InvalidJson(@()))
+    expect_error[[]int]("[1", json::JsonError.InvalidJson(@()))
+    expect_error[User]("{\"name\":\"Ada\"}", json::JsonError.MissingField(@()))
+    expect_error[RequiredEmail]("{\"name\":\"Ada\"}", json::JsonError.MissingField(@()))
+    expect_error[User]("{\"name\":null,\"age\":9}", json::JsonError.TypeMismatch(@()))
+    expect_error[User]("{\"name\":\"Ada\",\"age\":9,\"age\":10}", json::JsonError.DuplicateKey(@()))
+    expect_error[User]("{\"name\":\"Ada\",\"age\":9,\"junk\":{\"a\":1,\"\\u0061\":2}}", json::JsonError.DuplicateKey(@()))
+    expect_error[map[string, int]]("{\"x\":1,\"x\":2}", json::JsonError.DuplicateKey(@()))
+    expect_error[Color]("\"Blue\"", json::JsonError.UnknownVariant(@()))
+    expect_error[Choice]("{}", json::JsonError.InvalidUnion(@()))
+    expect_error[Choice]("{\"other\":1}", json::JsonError.UnknownVariant(@()))
+    expect_error[Choice]("{\"number\":1,\"text\":\"x\"}", json::JsonError.InvalidUnion(@()))
+    expect_error[Choice]("{\"number\":1,\"number\":2}", json::JsonError.DuplicateKey(@()))
+    json::decode[[]User]("[\n {\"name\":\"Ada\",\"age\":\"bad\"}]") catch e then
         assert(e == json::JsonError.TypeMismatch)
-        assert(diagnostic.path == "[0].age")
-        assert(diagnostic.byte_offset != null)
-        assert(diagnostic.line == 2)
-        assert(diagnostic.column != null)
+        if e.diagnostic(): diag then
+            assert(diag.path == "[0].age")
+            assert(diag.byte_offset != null)
+            assert(diag.line == 2)
+            assert(diag.column != null)
+        else
+            assert(false)
+        end
     end
-    json::decode[[]int]("[1,\"x\"]", diagnostic) catch e then
+    json::decode[[]int]("[1,\"x\"]") catch e then
         assert(e == json::JsonError.TypeMismatch)
-        assert(diagnostic.path == "[1]")
-        assert(diagnostic.byte_offset == 3)
-        assert(diagnostic.line == 1)
-        assert(diagnostic.column == 4)
+        when e
+            json::JsonError.TypeMismatch: diag then
+                assert(diag.path == "[1]")
+                assert(diag.byte_offset == 3)
+                assert(diag.line == 1)
+                assert(diag.column == 4)
+            end
+            else then
+                assert(false)
+            end
+        end
     end
-    json::decode[map[string, []int]]("{\"a.b\":[\"bad\"]}", diagnostic) catch e then
+    json::decode[map[string, []int]]("{\"a.b\":[\"bad\"]}") catch e then
         assert(e == json::JsonError.TypeMismatch)
-        assert(diagnostic.path == "[\"a.b\"][0]")
+        assert((e.diagnostic() orelse json::Diagnostic()).path == "[\"a.b\"][0]")
     end
-    let good = try json::decode[int]("4", diagnostic)
+    let good = try json::decode[int]("4")
     assert(good == 4)
-    assert(diagnostic.path == "")
-    assert(diagnostic.byte_offset == null)
-    assert(diagnostic.line == null)
-    json::decode[User]("{\"name\":\"Ada\",\"age\":9,\"other\":1}", diagnostic, json::DecodeOptions(should_reject_unknown_fields = true)) catch e then
+    json::decode[User]("{\"name\":\"Ada\",\"age\":9,\"other\":1}", json::DecodeOptions(should_reject_unknown_fields = true)) catch e then
         assert(e == json::JsonError.UnknownField)
-        assert(diagnostic.path == "other")
+        assert((e.diagnostic() orelse json::Diagnostic()).path == "other")
     end
     let ignored = try json::decode[User]("{\"name\":\"Ada\",\"age\":9,\"other\":[true,null,{}]}")
     assert(ignored.age == 9)
@@ -138,16 +145,16 @@ func main() -> !void
     assert(wide.f2 == 2)
     assert(wide.f5 == 5)
     assert(wide.f10 == 10)
-    expect_error[Wide]("{\"f1\":1,\"\\u0078\":\"\\n\",\"x\":2}", json::JsonError.DuplicateKey)
-    expect_error[Wide]("{\"f1\":1,\"skip\":{\"\\u0061\":\"\\t\",\"a\":2}}", json::JsonError.DuplicateKey)
-    expect_error[Wide]("{\"f1\":1,\"skip\":\"\\uD800\"}", json::JsonError.InvalidJson)
-    expect_error[Choice]("{\"\\u0074ext\":\"a\\nb\",\"text\":\"c\"}", json::JsonError.DuplicateKey)
-    json::decode[Choice]("{\"number\":1,\"number\":2}", diagnostic) catch e then
+    expect_error[Wide]("{\"f1\":1,\"\\u0078\":\"\\n\",\"x\":2}", json::JsonError.DuplicateKey(@()))
+    expect_error[Wide]("{\"f1\":1,\"skip\":{\"\\u0061\":\"\\t\",\"a\":2}}", json::JsonError.DuplicateKey(@()))
+    expect_error[Wide]("{\"f1\":1,\"skip\":\"\\uD800\"}", json::JsonError.InvalidJson(@()))
+    expect_error[Choice]("{\"\\u0074ext\":\"a\\nb\",\"text\":\"c\"}", json::JsonError.DuplicateKey(@()))
+    json::decode[Choice]("{\"number\":1,\"number\":2}") catch e then
         assert(e == json::JsonError.DuplicateKey)
-        assert(diagnostic.path == "number")
+        assert((e.diagnostic() orelse json::Diagnostic()).path == "number")
     end
-    json::decode[map[string, []int]]("{\"a\\\"b\\nc\":[\"bad\"]}", diagnostic) catch e then
+    json::decode[map[string, []int]]("{\"a\\\"b\\nc\":[\"bad\"]}") catch e then
         assert(e == json::JsonError.TypeMismatch)
-        assert(diagnostic.path == "[\"a\\\"b\\nc\"][0]")
+        assert((e.diagnostic() orelse json::Diagnostic()).path == "[\"a\\\"b\\nc\"][0]")
     end
 end

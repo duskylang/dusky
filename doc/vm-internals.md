@@ -112,7 +112,7 @@ How Dusky types map to values (`valueTypeFromTypeId` in `codegen.zig`):
 | Dusky type | Runtime value |
 |---|---|
 | `int`, `byte`, enums | `int64` |
-| error set `E`, `?E` | `(id << 1) \| 1` for a bare error, zero for null |
+| error set `E`, `?E` | `(id << 1) \| 1` for a bare error, a pointer to a two-field `Struct` (`variant_id`, `payload`; `v.ErrorPayloadField`) for a payload variant, zero for null. Heap pointers are even, so `Value.isHeapReference` tells the two apart and `Value.errorId` reads the id from either. `variant_id` holds the raw id (often even), so it must never be read as a pointer: only `payload` is in the struct's heap bitmap (when the payload is a heap type), and anything that walks struct fields must go through that bitmap |
 | `float` | `float64` |
 | `bool` | `bool` |
 | `void`, `null` | `0` |

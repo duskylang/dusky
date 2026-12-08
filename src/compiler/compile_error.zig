@@ -617,6 +617,11 @@ pub const CompileErrorReporter = struct {
         return error.CantCompare;
     }
 
+    pub fn cantCompareErrorPayload(self: *Self, op: []const u8, variant: []const u8, loc: Loc) CompileError {
+        self.log(try allocPrint(self.allocator, "'{s}' compares only the error variant, never its payload: write '{s}' without a payload, or match it in 'when' to compare the payload", .{ op, variant }), loc);
+        return error.CantCompare;
+    }
+
     pub fn whenInvalidCase(self: *Self, msg: []const u8, loc: Loc) CompileError {
         self.log(msg, loc);
         return error.WhenInvalidCase;

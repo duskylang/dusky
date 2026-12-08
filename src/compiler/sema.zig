@@ -9701,6 +9701,10 @@ pub const SemaAnalyzer = struct {
                     return self.lowerNullCheck(bin_exp.op, checked, exp.loc);
                 }
 
+                const constructed = if (left_value.data == .error_init) left_value else if (right_value.data == .error_init) right_value else null;
+                if (constructed) |value| {
+                    return self.err_reporter.cantCompareErrorPayload(binaryOpText(bin_exp.op), try self.errorVariantName(value), exp.loc);
+                }
                 try self.checkEquality(bin_exp.op, left_type, right_type, exp.loc);
 
                 if (self.areStringOperands(left_type, right_type)) {
@@ -9746,6 +9750,11 @@ pub const SemaAnalyzer = struct {
         const left_is_array = self.type_table.getTypePtrById(left_base).kind == .array;
         const right_is_array = self.type_table.getTypePtrById(right_base).kind == .array;
         return left_is_array and right_is_array;
+    }
+
+    fn errorVariantName(self: *Self, constructed: *const ir.Value) CompileError![]const u8 {
+        const variant_id = constructed.data.error_init.variant_id;
+        return self.type_table.error_names.items[@intCast(variant_id)];
     }
 
     fn checkEquality(self: *Self, op: ast.BinaryOp, left_type: tt.TypeId, right_type: tt.TypeId, loc: err.Loc) CompileError!void {

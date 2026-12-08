@@ -19,6 +19,7 @@
 
 ### Fixes
 
+- `array::contains` and `array::index_of` on arrays of nullable heap values (`[]?string`, `[]?[]T`, `[]?Struct`, ...) read them as null boxes, so different strings could match
 - Error-set diagnostics report `error set` (and point merged-set lookups to the defining set) instead of `enum`, `enum` schema blocks reject error sets, and accessing a variant on an enum or error value (`value.Variant`) is a compile error
 
 ## v0.18 - Toji

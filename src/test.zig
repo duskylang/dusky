@@ -4322,6 +4322,7 @@ test "errors: reject generic declarations, invalid constructors and invalid capt
     try runCaseError("sema/map-key-bare-error.dsk", error.InvalidMapKey);
     try runCaseError("sema/map-key-payload-error.dsk", error.InvalidMapKey);
     try runCaseError("sema/map-key-merged-payload-error.dsk", error.InvalidMapKey);
+    try runCaseError("sema/error-payload-constructed-comparison.dsk", error.CantCompare);
 }
 
 test "gc: errors" {

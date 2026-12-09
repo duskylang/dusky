@@ -1,0 +1,71 @@
+error GitError
+    CloneFailed: string
+    Timeout
+
+    pub func message(self: @) -> string
+        when self
+            GitError.CloneFailed: repo then return "git:$repo" end
+            GitError.Timeout then return "git:timeout" end
+        end
+    end
+
+    pub func code(self: @) -> int
+        return 10
+    end
+end
+
+error ManifestError
+    NotFound
+
+    pub func message(self: @) -> string
+        return "manifest:missing"
+    end
+
+    pub func code(self: @) -> int
+        return 20
+    end
+end
+
+error PkgError = GitError | ManifestError
+
+trait Describable
+    func message(self: @) -> string
+end
+
+trait Coded
+    func code(self: @) -> int
+end
+
+func run_logged[T, E: error + Describable](f: func() -> E!T) -> string
+    let _ = f() catch e then
+        return "err:${e.message()}"
+    end
+    return "ok"
+end
+
+func describe_with_code[E: error + Describable + Coded](e: E) -> string
+    return "${e.code()}:${e.message()}"
+end
+
+func fail_git() -> GitError!int
+    return GitError.CloneFailed("dusk")
+end
+
+func fail_pkg() -> PkgError!int
+    return ManifestError.NotFound
+end
+
+func ok_plain() -> int
+    return 7
+end
+
+func main() -> void
+    assert(run_logged(fail_git) == "err:git:dusk")
+    assert(run_logged(fail_pkg) == "err:manifest:missing")
+    assert(run_logged(ok_plain) == "ok")
+
+    let e1: PkgError = GitError.Timeout
+    let e2: PkgError = ManifestError.NotFound
+    assert(describe_with_code(e1) == "10:git:timeout")
+    assert(describe_with_code(e2) == "20:manifest:missing")
+end

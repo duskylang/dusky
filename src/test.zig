@@ -4328,6 +4328,12 @@ test "errors: methods on merged sets" {
     try runCaseError("sema/errors-merged-trait-missing.dsk", error.DoesntFitTrait);
 }
 
+test "errors: trait bounds on error slots" {
+    try runCase("error-slot-traits.dsk");
+    try runCaseError("sema/error-slot-trait-missing.dsk", error.DoesntFitTrait);
+    try runCaseError("sema/error-slot-trait-type-list.dsk", error.TypeListWithTrait);
+}
+
 test "errors: reject generic declarations, invalid constructors and invalid captures" {
     try runCaseError("parser/generic-error-set.dsk", error.ParserError);
     try runCaseError("sema/error-payload-without-argument.dsk", error.InvalidExpression);

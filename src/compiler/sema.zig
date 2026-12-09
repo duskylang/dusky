@@ -3535,7 +3535,18 @@ pub const SemaAnalyzer = struct {
 
     fn addSlotType(self: *Self, slot: ast.Slot) CompileError!tt.TypeId {
         if (slot.is_error_set) {
-            return self.createErrorSet(slot.identifier, .slot);
+            const slot_type_id = try self.createErrorSet(slot.identifier, .slot);
+            if (slot.constraint.len == 0) return slot_type_id;
+            const constraint = try self.resolveConstraint(slot);
+            if (constraint.type_list.len > 0) {
+                return self.err_reporter.typeListWithTrait(slot.identifier, slot.loc);
+            }
+            const set = self.errorSetOf(slot_type_id);
+            for (constraint.methods) |method| {
+                try set.methods.put(method.func_stmt.identifier, try self.traitMethodType(method, slot_type_id));
+            }
+            self.type_table.syncNullableCopy(slot_type_id);
+            return slot_type_id;
         }
         const constraint = try self.resolveConstraint(slot);
         const slot_type_id = try self.type_table.addType(.{ .kind = .{ .slot = .{ .identifier = slot.identifier, .type_list = constraint.type_list } }, .is_nullable = false });
@@ -3770,11 +3781,15 @@ pub const SemaAnalyzer = struct {
         if (slot.is_error_set and !is_error_set) {
             return self.err_reporter.slotNeedsErrorSet(slot.identifier, try self.type_table.syntaxName(type_id, self.allocator), loc);
         }
+        if (slot.is_error_set and type_id == self.none_error_set) return;
         if (!slot.is_error_set and type_id == self.none_error_set) {
             return self.err_reporter.invalidSlotType(slot.identifier, none_error_set_name, loc);
         }
         if (slot.constraint.len == 0) return;
         const constraint = try self.resolveConstraint(slot);
+        if (slot.is_error_set and constraint.type_list.len > 0) {
+            return self.err_reporter.typeListWithTrait(slot.identifier, slot.loc);
+        }
         if (constraint.type_list.len > 0) {
             if (self.fitsTypeList(type_id, constraint.type_list)) return;
             return self.err_reporter.typeDoesntFitSlot(try self.fitTypeText(type_id), try self.constraintText(slot), loc);
@@ -3958,6 +3973,12 @@ pub const SemaAnalyzer = struct {
     fn constraintText(self: *Self, slot: ast.Slot) CompileError![]const u8 {
         var text: std.ArrayList(u8) = .empty;
         try text.print(self.allocator, "{s}: ", .{slot.identifier});
+        if (slot.is_error_set) {
+            try text.appendSlice(self.allocator, "error");
+            if (slot.constraint.len > 0) {
+                try text.appendSlice(self.allocator, " + ");
+            }
+        }
         for (slot.constraint, 0..) |term, term_index| {
             if (term_index > 0) try text.appendSlice(self.allocator, " + ");
             for (term, 0..) |annotation, i| {

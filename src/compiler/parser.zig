@@ -414,7 +414,8 @@ pub const Parser = struct {
             return .{ .identifier = identifier, .loc = slot_token.loc };
         }
         if (self.match(.error_kw)) {
-            return .{ .identifier = identifier, .is_error_set = true, .loc = slot_token.loc };
+            const constraint = if (self.match(.plus)) try self.parseConstraint() else &.{};
+            return .{ .identifier = identifier, .is_error_set = true, .constraint = constraint, .loc = slot_token.loc };
         }
         if (self.match(.schema_kw)) {
             return .{ .identifier = identifier, .is_schema = true, .loc = slot_token.loc };

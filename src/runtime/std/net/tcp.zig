@@ -679,11 +679,11 @@ fn idResult(id: i64) WakeResult {
 }
 
 fn netFailure(failure: NetError) WakeResult {
-    return .{ .value = .{ .int64 = @intFromEnum(failure) }, .kind = .int64, .has_failed = true, .error_is_relative = true };
+    return WakeResult.fail(failure);
 }
 
 fn ioFailure(failure: IoError) WakeResult {
-    return .{ .value = .{ .int64 = @intFromEnum(failure) }, .kind = .int64, .has_failed = true, .error_is_relative = true };
+    return WakeResult.fail(failure);
 }
 
 fn openTcpStream(event_loop: *EventLoop, scheduler: *Scheduler) !i64 {

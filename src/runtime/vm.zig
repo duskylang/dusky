@@ -148,12 +148,16 @@ pub const VM = struct {
         var result = try self.buildWakeValue(wake_result);
         const frame = &task.frames[task.frame_count - 1];
         const call = frame.function.kind.dusky.instructions[frame.cur_inst - 1];
-        if (wake_result.has_failed) {
-            if (wake_result.error_is_relative) {
+        switch (wake_result.outcome) {
+            .ok => {},
+            .error_variant => {
                 const error_base = self.program.functions[call.bEx()].kind.native.error_base;
                 result = v.Value.fromErrorId(error_base + result.int64);
-            }
-            frame.cur_inst += 1;
+                frame.cur_inst += 1;
+            },
+            .error_value => {
+                frame.cur_inst += 1;
+            },
         }
         task.stack[frame.stack_offset + call.a] = result;
     }

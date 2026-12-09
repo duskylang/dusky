@@ -261,7 +261,7 @@ pub const Process = struct {
         stopTimer(self.wait_timer_memory, &self.is_wait_timer_running);
         self.event_loop.pending_operations -= 1;
         if (self.failure) |failure| {
-            self.wake(task, .{ .value = .{ .int64 = @intFromEnum(failure) }, .kind = .int64, .has_failed = true, .error_is_relative = true });
+            self.wake(task, WakeResult.fail(failure));
             self.release();
             return;
         }
@@ -397,7 +397,7 @@ pub const ExecutableLookup = struct {
     }
 
     fn fail(self: *ExecutableLookup, failure: ProcessError) void {
-        self.wake(.{ .value = .{ .int64 = @intFromEnum(failure) }, .kind = .int64, .has_failed = true, .error_is_relative = true });
+        self.wake(WakeResult.fail(failure));
     }
 
     fn wake(self: *ExecutableLookup, result: WakeResult) void {
@@ -530,7 +530,7 @@ fn onWaitTimeout(timer: *uv.Handle) callconv(.c) void {
     const task = self.waiter orelse return;
     self.waiter = null;
     self.event_loop.pending_operations -= 1;
-    self.wake(task, .{ .value = .{ .int64 = @intFromEnum(ProcessError.TimedOut) }, .kind = .int64, .has_failed = true, .error_is_relative = true });
+    self.wake(task, WakeResult.fail(ProcessError.TimedOut));
 }
 
 pub fn statusFailure(status: c_int) anyerror {

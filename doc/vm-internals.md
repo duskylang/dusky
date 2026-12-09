@@ -687,15 +687,14 @@ To wake a task, `Scheduler.wake(task, result)` stores a `WakeResult` in `task.wa
 ```zig
 WakeResult {                    // src/runtime/tasks/scheduler.zig
     value: Value, kind: ValueType,
-    has_failed: bool,
-    error_is_relative: bool,    // value is a variant of the parked native's own error set
+    outcome: ok | error_variant | error_value,
     payload: none | ints: []i64 | bytes: []u8 | secret_bytes: []u8 | names: [][]u8 | local_timezone: LocalResult,   // C memory, built into a Dusky value at wake
 }
 ```
 
 - **Why the value waits** instead of going straight into the register: other tasks run in between, and any of them can start a collection. The `CALL`'s target register isn't in its heap map (section 9.2), so a pointer written there early wouldn't be kept alive. A heap `value` (an `await` result) is a GC root while it waits.
 - **Payloads.** A result produced off the VM's thread (an fs job, KDF/password job or local timezone job) can't be a GC value yet, since only the VM thread allocates in the heap. It comes as a payload in C memory, and `finishParkedCall` builds the Dusky value from it (`buildWakeValue`: a string or buffer for `bytes` / `secret_bytes` depending on `kind`, an `[]int` for `ints`, a `[]string` for `names`, or installs the snapshot into `VM.timezones` for `local_timezone`), then frees the C memory (zeroing `secret_bytes` with `secureZero` before freeing). Like `str::split`, it sizes everything first and calls `maybeCollectGarbage` once, so no collection runs between its allocations, and it writes the register only after allocating. A collection there is safe for the same reason as during a native call: the parked frame's `cur_inst` points after its `CALL`. An unconsumed payload is freed with its `TaskState`.
-- **Error ids.** A native that fails right away returns a variant of its own error set, and the `CALL` handler adds the extern's `error_base`. A parked native's error arrives later through `wake`, so `error_is_relative` says which kind it is: fs jobs send their `FsError` variant (relative), and `finishParkedCall` adds the native's `error_base` and encodes the result. An `await` wake already carries the awaited task's encoded error word.
+- **Error ids.** A native that fails right away returns a variant of its own error set, and the `CALL` handler adds the extern's `error_base`. A parked native's error arrives later through `wake`, so `outcome` says which kind it is: async stdlib jobs send `.error_variant` (via `WakeResult.fail`), and `finishParkedCall` adds the native's `error_base` and encodes the result; an `await` wake sends `.error_value`, which already carries the awaited task's encoded error value.
 
 | Native | What it does |
 |---|---|

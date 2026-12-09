@@ -190,15 +190,15 @@ pub fn isErrorNamed(status: c_int, name: []const u8) bool {
 }
 
 pub fn failureResult(failure: IoError) WakeResult {
-    return .{ .value = .{ .int64 = @intFromEnum(failure) }, .kind = .int64, .has_failed = true, .error_is_relative = true };
+    return WakeResult.fail(failure);
 }
 
 pub fn netFailureResult(failure: NetError) WakeResult {
-    return .{ .value = .{ .int64 = @intFromEnum(failure) }, .kind = .int64, .has_failed = true, .error_is_relative = true };
+    return WakeResult.fail(failure);
 }
 
 pub fn httpFailureResult(failure: HttpError) WakeResult {
-    return .{ .value = .{ .int64 = @intFromEnum(failure) }, .kind = .int64, .has_failed = true, .error_is_relative = true };
+    return WakeResult.fail(failure);
 }
 
 pub fn doneResult() WakeResult {

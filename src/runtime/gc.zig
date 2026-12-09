@@ -154,7 +154,9 @@ const Collector = struct {
             }
         }
         if (task.status == .done) {
-            if (task.has_failed) try self.copyHeapValue(&task.result);
+            if (task.has_failed) {
+                try self.copyHeapValue(&task.result);
+            }
             return;
         }
 

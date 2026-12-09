@@ -386,7 +386,7 @@ end
 ```
 
 - A field needs a type, a default value, or both (`auth_method = "DUSK"` infers `string`).
-- `@` means "the type being defined" and works in any type position inside a struct, enum, union or trait: method parameters (`self: @`, `mut self: @`, `other: @`), return types (`-> @`, `-> ?@`, `-> !@`, `-> SomeError!@`), local annotations (`let p: @ = @(...)`), compound types (`?@`, `[]@`, `map[string, @]`, `func(@) -> @`, `Task[@]`), and recursive fields or union payloads (`next: ?@`). Inside a generic type (`struct Stack[T]`), `@` refers to the parameterized type (`Stack[T]`). Using `@` as a type outside a struct, enum, union or trait (including inside a nested inline struct) is an error.
+- `@` means "the type being defined" and works in any type position inside a struct, enum, error set, union or trait: method parameters (`self: @`, `mut self: @`, `other: @`), return types (`-> @`, `-> ?@`, `-> !@`, `-> SomeError!@`), local annotations (`let p: @ = @(...)`), compound types (`?@`, `[]@`, `map[string, @]`, `func(@) -> @`, `Task[@]`), and recursive fields or union/error payloads (`next: ?@`). Inside a generic type (`struct Stack[T]`), `@` refers to the parameterized type (`Stack[T]`). Using `@` as a type outside a struct, enum, error set, union or trait (including inside a nested inline struct) is an error.
 
 ### Creating and using structs
 
@@ -2020,7 +2020,7 @@ end
 - Variants follow their type, and a trait's methods follow the trait. `main` needs no `pub`: the file passed to `dusky` runs its own `main`.
 - From another file, a private name is a `NotVisible` error, through `::`, a selective import, a field read or write, or a method call. Inside its own file it works like any other name.
 - Another file can build a struct only through its public fields: a `~` field with a default value gets it, and a `~` field without one makes the struct impossible to build outside its file (`CantBuildOutsideModule`; give the file a function that builds it).
-- A `pub` declaration can't mention a private type: a `pub` function's parameters, return type and error set, a public field or `pub` static field, a `pub` method, a union variant (`PrivateTypeInPublicSignature`). Mark the type `pub` too, or keep both private.
+- A `pub` declaration can't mention a private type: a `pub` function's parameters, return type and error set, a public field or `pub` static field, a `pub` method, a union variant or an error variant payload (`PrivateTypeInPublicSignature`). Mark the type `pub` too, or keep both private.
 - A method without `pub` doesn't count for a trait outside its file. A struct passed to a generic function from another module (a `std/io` `Reader`, a `std/serialization` format) needs `pub` on the methods the trait asks for.
 
 ### Rules

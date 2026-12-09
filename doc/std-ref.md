@@ -2225,7 +2225,7 @@ end
 
 ## std/json
 
-`json::encode[T, S: schema](value: T, options: EncodeOptions = @()) -> JsonError!string` writes compact JSON. `json::decode[T, S: schema](text: string, mut diagnostic: ?Diagnostic = null, options: DecodeOptions = @()) -> JsonError!T` reads one complete JSON value; trailing whitespace is allowed. The target type can be explicit or come from the expected result type, and the schema is optional (see [Schemas](#schemas)):
+`json::encode[T, S: schema](value: T, options: EncodeOptions = @()) -> JsonError!string` writes compact JSON. `json::decode[T, S: schema](text: string, options: DecodeOptions = @()) -> JsonError!T` reads one complete JSON value; trailing whitespace is allowed. The target type can be explicit or come from the expected result type, and the schema is optional (see [Schemas](#schemas)):
 
 ```dusky
 import "std/json"

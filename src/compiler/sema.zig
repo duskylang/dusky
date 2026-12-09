@@ -932,7 +932,9 @@ pub const SemaAnalyzer = struct {
         }
 
         for (root.statements.items) |stmt| {
-            if (stmt.data == .error_set) try self.resolveErrorPayloadTypes(stmt.data.error_set);
+            if (stmt.data == .error_set) {
+                try self.resolveErrorPayloadTypes(stmt.data.error_set);
+            }
         }
 
         for (root.statements.items) |stmt| {
@@ -4797,11 +4799,17 @@ pub const SemaAnalyzer = struct {
     }
 
     fn resolveErrorVariantTag(self: *Self, exp: *const ast.ExpNode) CompileError!?*ir.Value {
-        if (exp.data != .indexed) return null;
+        if (exp.data != .indexed) {
+            return null;
+        }
         const indexed = exp.data.indexed;
-        if (indexed.is_nullable or indexed.is_bracket or indexed.index.data != .identifier) return null;
+        if (indexed.is_nullable or indexed.is_bracket or indexed.index.data != .identifier) {
+            return null;
+        }
         const owner = self.definedTypeOf(indexed.target) orelse return null;
-        if (!self.type_table.isErrorSet(owner)) return null;
+        if (!self.type_table.isErrorSet(owner)) {
+            return null;
+        }
         const set = self.type_table.getTypePtrById(owner).kind.error_set;
         const variant_id = set.variants.get(indexed.index.data.identifier) orelse return null;
         return try ir.Value.init(self.allocator, .{ .data = .{ .i_int = variant_id }, .type_id = owner });
@@ -6289,7 +6297,9 @@ pub const SemaAnalyzer = struct {
         const payload_type = self.type_table.error_payload_types.get(variant_id) orelse
             return self.err_reporter.invalidExpression("a bare error variant", "constructor call", loc);
 
-        if (fn_call.type_arguments.len != 0) return self.err_reporter.wrongSlotCount(name, 0, fn_call.type_arguments.len, loc);
+        if (fn_call.type_arguments.len != 0) {
+            return self.err_reporter.wrongSlotCount(name, 0, fn_call.type_arguments.len, loc);
+        }
 
         if (fn_call.arguments.len != 1 or fn_call.arguments[0].identifier != null) {
             return self.err_reporter.invalidExpression("one positional payload argument", "error constructor", loc);
@@ -9457,7 +9467,9 @@ pub const SemaAnalyzer = struct {
         if (call.target.data == .indexed) {
             const indexed = call.target.data.indexed;
             const owner = self.definedTypeOf(indexed.target) orelse return false;
-            if (!self.type_table.isErrorSet(owner) or indexed.index.data != .identifier) return false;
+            if (!self.type_table.isErrorSet(owner) or indexed.index.data != .identifier) {
+                return false;
+            }
 
             return self.type_table.getTypePtrById(owner).kind.error_set.variants.contains(indexed.index.data.identifier);
         }

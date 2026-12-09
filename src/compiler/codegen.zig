@@ -2308,7 +2308,9 @@ fn valueTypeFromTypeId(type_table: *tt.TypeTable, type_id: tt.TypeId) v.ValueTyp
     const ty = type_table.getTypePtrById(type_id);
 
     if (ty.is_nullable) {
-        if (ty.kind == .unknown) return .null_box;
+        if (ty.kind == .unknown) {
+            return .null_box;
+        }
 
         const base_type = type_table.typeIdByNullableTypeId.get(type_id) orelse return .null_box;
         const base_kind = valueTypeFromTypeId(type_table, base_type);

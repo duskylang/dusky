@@ -10,40 +10,48 @@ import "@/git"
 import "@/manifest"
 import "@/resolver"
 
+error CliError
+    Message: string
+end
+
+error PkgError =
+    CliError
+    | manifest::ManifestError
+    | git::GitError
+    | resolver::ResolveError
+
 func main() -> void
-    let args = os::args() catch _ then
-        io::eprintln("error: failed to read arguments")
-        set_fail()
-        return
-    end
-    if array::len(args) == 0 then
-        io::eprintln("error: missing package manager command")
-        set_fail()
-        return
-    end
-
-    let cmd = args[0]
-    let ok = if cmd == "init" then
-        cmd_init(args)
-    elif cmd == "add" then
-        cmd_add(args)
-    elif cmd == "remove" then
-        cmd_remove(args)
-    elif cmd == "fetch" then
-        cmd_fetch(args)
-    elif cmd == "update" then
-        cmd_update(args)
-    else
-        io::eprintln("error: unknown command '${cmd}'")
-        false
-    end
-
-    if !ok then
+    run() catch e then
+        io::eprintln("error: ${format_error(e)}")
         set_fail()
     end
 end
 
-func cmd_init(args: []string) -> bool
+func run() -> PkgError!void
+    let args = os::args() catch e then
+        return CliError.Message("failed to read arguments (${e})")
+    end
+    if array::len(args) == 0 then
+        return CliError.Message("missing package manager command")
+    end
+
+    let cmd = args[0]
+    if cmd == "init" then
+        try cmd_init(args)
+    elif cmd == "add" then
+        try cmd_add(args)
+    elif cmd == "remove" then
+        try cmd_remove(args)
+    elif cmd == "fetch" then
+        try cmd_fetch(args)
+    elif cmd == "update" then
+        try cmd_update(args)
+    else
+        return CliError.Message("unknown command '${cmd}'")
+    end
+end
+
+func cmd_init(args: []string) -> PkgError!void
     let mut is_lib = false
     let mut custom_name: ?string = null
     let mut i = 1
@@ -58,20 +66,17 @@ func cmd_init(args: []string) -> bool
         i = i + 1
     end
 
-    let cwd = os::cwd() catch _ then
-        io::eprintln("error: failed to determine current directory")
-        return false
+    let cwd = os::cwd() catch e then
+        return CliError.Message("failed to determine current directory (${e})")
     end
     let manifest_path = path::join([cwd, "dusky.toml"])
     if fs::exists(manifest_path) then
-        io::eprintln("error: dusky.toml already exists in this directory")
-        return false
+        return CliError.Message("dusky.toml already exists in this directory")
     end
 
     let pkg_name = custom_name orelse path::basename(cwd)
     if manifest::package_name_error(pkg_name): reason then
-        io::eprintln("error: invalid package name: ${reason} (pass --name <name>)")
-        return false
+        return CliError.Message("invalid package name: ${reason} (pass --name <name>)")
     end
     let mut exports: map[string, string] = {}
     let mut entry: ?string = null
@@ -90,24 +95,19 @@ func cmd_init(args: []string) -> bool
         ),
         exports = exports,
     )
-    manifest::write_manifest(cwd, doc) catch _ then
-        io::eprintln("error: failed to write dusky.toml")
-        return false
-    end
+    try manifest::write_manifest(cwd, doc)
 
     let src_dir = path::join([cwd, "src"])
-    fs::make_dir(src_dir, recursive = true) catch _ then
-        io::eprintln("error: failed to create src directory")
-        return false
+    fs::make_dir(src_dir, recursive = true) catch e then
+        return CliError.Message("failed to create src directory (${e})")
     end
 
     if is_lib then
         let lib_file = path::join([src_dir, "lib.dsk"])
         if !fs::exists(lib_file) then
             let lib_src = "pub func greet(name: string) -> string\n    return \"hello, \${name}\"\nend\n"
-            fs::write(lib_file, lib_src) catch _ then
-                io::eprintln("error: failed to write src/lib.dsk")
-                return false
+            fs::write(lib_file, lib_src) catch e then
+                return CliError.Message("failed to write src/lib.dsk (${e})")
             end
         end
         io::println("Initialized library '${pkg_name}' (dusky.toml, src/lib.dsk)")
@@ -115,20 +115,17 @@ func cmd_init(args: []string) -> bool
         let main_file = path::join([src_dir, "main.dsk"])
         if !fs::exists(main_file) then
             let main_src = "import \"std/io\"\n\nfunc main() -> void\n    io::println(\"Hello from ${pkg_name}!\")\nend\n"
-            fs::write(main_file, main_src) catch _ then
-                io::eprintln("error: failed to write src/main.dsk")
-                return false
+            fs::write(main_file, main_src) catch e then
+                return CliError.Message("failed to write src/main.dsk (${e})")
             end
         end
         io::println("Initialized application '${pkg_name}' (dusky.toml, src/main.dsk)")
     end
-    return true
 end
 
-func cmd_add(args: []string) -> bool
+func cmd_add(args: []string) -> PkgError!void
     if array::len(args) < 2 then
-        io::eprintln("error: 'dusky add' requires a package source")
-        return false
+        return CliError.Message("'dusky add' requires a package source")
     end
     let source = args[1]
     let mut alias_override: ?string = null
@@ -151,11 +148,8 @@ func cmd_add(args: []string) -> bool
         i = i + 1
     end
 
-    let project_dir = find_current_project(null) orelse return false
-    let mut doc = manifest::read_manifest(project_dir) catch _ then
-        io::eprintln("error: failed to read dusky.toml")
-        return false
-    end
+    let project_dir = try find_current_project(null)
+    let mut doc = try manifest::read_manifest(project_dir)
     let existing_lock = manifest::read_lockfile(project_dir) catch null
 
     let mut alias = alias_override orelse ""
@@ -164,13 +158,11 @@ func cmd_add(args: []string) -> bool
     let mut prefetched: ?manifest::LockedPackage = null
 
     if is_local_path_source(source, project_dir) then
-        let resolved_dir = path::resolve(project_dir, source) catch _ then
-            io::eprintln("error: invalid path '${source}'")
-            return false
+        let resolved_dir = path::resolve(project_dir, source) catch e then
+            return CliError.Message("invalid path '${source}' (${e})")
         end
-        let target_manifest = manifest::read_manifest(resolved_dir) catch _ then
-            io::eprintln("error: local package at '${source}' is missing a valid dusky.toml")
-            return false
+        let target_manifest = manifest::read_manifest(resolved_dir) catch e then
+            return CliError.Message("local package at '${source}': ${e.message()}")
         end
         if str::len(alias) == 0 then
             alias = target_manifest.package.name
@@ -178,7 +170,7 @@ func cmd_add(args: []string) -> bool
         dep = manifest::DepSpec(path = source)
         summary = "path ${source}"
     elif is_tarball_url(source) then
-        let meta = resolver::fetch_url_meta(source, hash_override) catch return false
+        let meta = try resolver::fetch_url_meta(source, hash_override)
         if str::len(alias) == 0 then
             alias = meta.name
         end
@@ -197,15 +189,9 @@ func cmd_add(args: []string) -> bool
             pkg_id = "${url}@${rev}"
         else
             let tag = if split.version: ver_str then
-                git::find_version_tag(url, ver_str) catch _ then
-                    io::eprintln("error: version '${ver_str}' not found in ${url}")
-                    return false
-                end
+                try git::find_version_tag(url, ver_str)
             else
-                git::find_latest_stable(url) catch _ then
-                    io::eprintln("error: no semver tags found in ${url} (use --rev <sha> to pin a commit)")
-                    return false
-                end
+                try git::find_latest_stable(url)
             end
             let formatted = semver::format(tag.version)
             dep = manifest::DepSpec(git = url, version = formatted)
@@ -215,7 +201,7 @@ func cmd_add(args: []string) -> bool
             pkg_id = "${url}#${semver::track(tag.version)}"
         end
         if str::len(alias) == 0 then
-            let meta = resolver::fetch_git_meta(url, resolved_rev) catch return false
+            let meta = try resolver::fetch_git_meta(url, resolved_rev)
             alias = meta.name
             prefetched = manifest::LockedPackage(
                 id = pkg_id,
@@ -229,52 +215,37 @@ func cmd_add(args: []string) -> bool
     end
 
     if str::len(alias) == 0 then
-        io::eprintln("error: could not infer dependency alias; pass --as <name>")
-        return false
+        return CliError.Message("could not infer dependency alias; pass --as <name>")
     end
     if manifest::package_name_error(alias): reason then
-        io::eprintln("error: invalid dependency alias: ${reason} (pass --as <name>)")
-        return false
+        return CliError.Message("invalid dependency alias: ${reason} (pass --as <name>)")
     end
 
     doc.dependencies[alias] = dep
-    resolver::resolve_and_fetch(project_dir, doc, existing_lock, prefetched) catch return false
-    manifest::write_manifest(project_dir, doc) catch _ then
-        io::eprintln("error: failed to write dusky.toml")
-        return false
-    end
+    try resolver::resolve_and_fetch(project_dir, doc, existing_lock, prefetched)
+    try manifest::write_manifest(project_dir, doc)
     io::println("Added ${alias} (${summary})")
-    return true
 end
 
-func cmd_remove(args: []string) -> bool
+func cmd_remove(args: []string) -> PkgError!void
     if array::len(args) < 2 then
-        io::eprintln("error: 'dusky remove' requires a dependency name")
-        return false
+        return CliError.Message("'dusky remove' requires a dependency name")
     end
     let name = args[1]
-    let project_dir = find_current_project(null) orelse return false
-    let mut doc = manifest::read_manifest(project_dir) catch _ then
-        io::eprintln("error: failed to read dusky.toml")
-        return false
-    end
+    let project_dir = try find_current_project(null)
+    let mut doc = try manifest::read_manifest(project_dir)
     if !map::has(doc.dependencies, name) then
-        io::eprintln("error: dependency '${name}' is not in dusky.toml")
-        return false
+        return CliError.Message("dependency '${name}' is not in dusky.toml")
     end
 
     let existing_lock = manifest::read_lockfile(project_dir) catch null
     map::remove(doc.dependencies, name)
-    resolver::resolve_and_fetch(project_dir, doc, existing_lock) catch return false
-    manifest::write_manifest(project_dir, doc) catch _ then
-        io::eprintln("error: failed to write dusky.toml")
-        return false
-    end
+    try resolver::resolve_and_fetch(project_dir, doc, existing_lock)
+    try manifest::write_manifest(project_dir, doc)
     io::println("Removed ${name}")
-    return true
 end
 
-func cmd_fetch(args: []string) -> bool
+func cmd_fetch(args: []string) -> PkgError!void
     let mut dir_override: ?string = null
     let mut i = 1
     for i < array::len(args) do
@@ -285,20 +256,16 @@ func cmd_fetch(args: []string) -> bool
         i = i + 1
     end
 
-    let project_dir = find_current_project(dir_override) orelse return false
-    let doc = manifest::read_manifest(project_dir) catch _ then
-        io::eprintln("error: failed to read dusky.toml")
-        return false
-    end
+    let project_dir = try find_current_project(dir_override)
+    let doc = try manifest::read_manifest(project_dir)
     let existing_lock = manifest::read_lockfile(project_dir) catch null
-    let lock_doc = resolver::resolve_and_fetch(project_dir, doc, existing_lock) catch return false
+    let lock_doc = try resolver::resolve_and_fetch(project_dir, doc, existing_lock)
     if dir_override == null then
         io::println("Fetched ${array::len(lock_doc.package)} package(s)")
     end
-    return true
 end
 
-func cmd_update(args: []string) -> bool
+func cmd_update(args: []string) -> PkgError!void
     let mut target_name: ?string = null
     let mut is_dry_run = false
     let mut i = 1
@@ -312,15 +279,11 @@ func cmd_update(args: []string) -> bool
         i = i + 1
     end
 
-    let project_dir = find_current_project(null) orelse return false
-    let mut doc = manifest::read_manifest(project_dir) catch _ then
-        io::eprintln("error: failed to read dusky.toml")
-        return false
-    end
+    let project_dir = try find_current_project(null)
+    let mut doc = try manifest::read_manifest(project_dir)
     if target_name: only_name then
         if !map::has(doc.dependencies, only_name) then
-            io::eprintln("error: dependency '${only_name}' is not in dusky.toml")
-            return false
+            return CliError.Message("dependency '${only_name}' is not in dusky.toml")
         end
     end
 
@@ -338,9 +301,8 @@ func cmd_update(args: []string) -> bool
         let raw_git = dep.git orelse continue
         let current_ver = dep.version orelse continue
         let url = git::normalize_url(raw_git)
-        let newer = git::find_compatible_update(url, current_ver) catch _ then
-            io::eprintln("error: failed to check updates for '${alias}' (${url})")
-            return false
+        let newer = git::find_compatible_update(url, current_ver) catch e then
+            return CliError.Message("failed to check updates for '${alias}' (${url}): ${e.message()}")
         end
         if newer: tag then
             let next_ver = semver::format(tag.version)
@@ -354,19 +316,15 @@ func cmd_update(args: []string) -> bool
 
     if updated_count == 0 then
         io::println("All dependencies are up to date")
-        return true
+        return
     end
     if is_dry_run then
-        return true
+        return
     end
 
     let existing_lock = manifest::read_lockfile(project_dir) catch null
-    resolver::resolve_and_fetch(project_dir, doc, existing_lock) catch return false
-    manifest::write_manifest(project_dir, doc) catch _ then
-        io::eprintln("error: failed to write dusky.toml")
-        return false
-    end
-    return true
+    try resolver::resolve_and_fetch(project_dir, doc, existing_lock)
+    try manifest::write_manifest(project_dir, doc)
 end
 
 struct SplitSource
@@ -411,20 +369,74 @@ func is_tarball_url(source: string) -> bool
     return str::ends_with(lower, ".tar.gz") or str::ends_with(lower, ".tgz") or str::ends_with(lower, ".tar")
 end
 
-func find_current_project(dir_override: ?string) -> ?string
+func find_current_project(dir_override: ?string) -> PkgError!string
     let start_dir = if dir_override: d then
         d
     else
-        os::cwd() catch _ then
-            io::eprintln("error: failed to determine current directory")
-            return null
+        os::cwd() catch e then
+            return CliError.Message("failed to determine current directory (${e})")
         end
     end
     if manifest::find_project_dir(start_dir): found then
         return found
     end
-    io::eprintln("error: no dusky.toml found in this directory or its parents")
-    return null
+    return CliError.Message("no dusky.toml found in this directory or its parents")
+end
+
+func format_error(e: PkgError) -> string
+    when e
+        CliError.Message: msg then
+            return msg
+        end
+        manifest::ManifestError.NotFound: file_path then
+            return manifest::ManifestError.NotFound(file_path).message()
+        end
+        manifest::ManifestError.InvalidToml: info then
+            return manifest::ManifestError.InvalidToml(info).message()
+        end
+        manifest::ManifestError.IoFailed: info then
+            return manifest::ManifestError.IoFailed(info).message()
+        end
+        git::GitError.CommandFailed: detail then
+            return git::GitError.CommandFailed(detail).message()
+        end
+        git::GitError.InvalidUrl: url then
+            return git::GitError.InvalidUrl(url).message()
+        end
+        git::GitError.InvalidRev: rev then
+            return git::GitError.InvalidRev(rev).message()
+        end
+        git::GitError.TagNotFound: info then
+            return git::GitError.TagNotFound(info).message()
+        end
+        git::GitError.NoVersionTags: url then
+            return git::GitError.NoVersionTags(url).message()
+        end
+        git::GitError.IoFailed: cause then
+            return git::GitError.IoFailed(cause).message()
+        end
+        resolver::ResolveError.InvalidDependency: detail then
+            return resolver::ResolveError.InvalidDependency(detail).message()
+        end
+        resolver::ResolveError.GitFailed: cause then
+            return resolver::ResolveError.GitFailed(cause).message()
+        end
+        resolver::ResolveError.DownloadFailed: detail then
+            return resolver::ResolveError.DownloadFailed(detail).message()
+        end
+        resolver::ResolveError.ExtractFailed: info then
+            return resolver::ResolveError.ExtractFailed(info).message()
+        end
+        resolver::ResolveError.HashMismatch: info then
+            return resolver::ResolveError.HashMismatch(info).message()
+        end
+        resolver::ResolveError.ManifestFailed: info then
+            return resolver::ResolveError.ManifestFailed(info).message()
+        end
+        resolver::ResolveError.IoFailed: detail then
+            return resolver::ResolveError.IoFailed(detail).message()
+        end
+    end
 end
 
 func set_fail() -> void

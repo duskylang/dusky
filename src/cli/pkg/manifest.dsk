@@ -5,10 +5,48 @@ import "std/str"
 import "std/array"
 import "std/map"
 
+pub struct TomlFailure
+    path: string
+    cause: toml::TomlError
+end
+
+pub struct ManifestIoFailure
+    path: string
+    cause: fs::FsError
+end
+
 pub error ManifestError
-    NotFound
-    InvalidToml
-    IoFailed
+    NotFound: string
+    InvalidToml: TomlFailure
+    IoFailed: ManifestIoFailure
+
+    pub func message(self: @) -> string
+        when self
+            ManifestError.NotFound: file_path then
+                return "missing '${file_path}'"
+            end
+            ManifestError.InvalidToml: info then
+                if info.cause.diagnostic(): diag then
+                    if diag.line: line then
+                        if diag.column: col then
+                            if str::len(diag.path) > 0 then
+                                return "invalid TOML in '${info.path}' at line ${line}, col ${col} (${diag.path})"
+                            end
+                            return "invalid TOML in '${info.path}' at line ${line}, col ${col}"
+                        end
+                        return "invalid TOML in '${info.path}' at line ${line}"
+                    end
+                    if str::len(diag.path) > 0 then
+                        return "invalid TOML in '${info.path}' at '${diag.path}'"
+                    end
+                end
+                return "invalid TOML in '${info.path}' (${info.cause})"
+            end
+            ManifestError.IoFailed: info then
+                return "I/O error on '${info.path}' (${info.cause})"
+            end
+        end
+    end
 end
 
 pub struct PackageMeta
@@ -82,10 +120,14 @@ end
 pub func read_manifest(dir: string) -> ManifestError!ManifestDoc
     let file_path = path::join([dir, "dusky.toml"])
     if !fs::exists(file_path) then
-        return ManifestError.NotFound
+        return ManifestError.NotFound(file_path)
     end
-    let text = fs::read(file_path) catch return ManifestError.IoFailed
-    return toml::decode[ManifestDoc](text) catch return ManifestError.InvalidToml
+    let text = fs::read(file_path) catch e then
+        return ManifestError.IoFailed(ManifestIoFailure(path = file_path, cause = e))
+    end
+    return toml::decode[ManifestDoc](text) catch e then
+        return ManifestError.InvalidToml(TomlFailure(path = file_path, cause = e))
+    end
 end
 
 pub func write_manifest(dir: string, doc: ManifestDoc) -> ManifestError!void
@@ -130,7 +172,9 @@ pub func write_manifest(dir: string, doc: ManifestDoc) -> ManifestError!void
     end
 
     let content = "${str::join(lines, "\n")}\n"
-    fs::write_atomic(file_path, content) catch return ManifestError.IoFailed
+    fs::write_atomic(file_path, content) catch e then
+        return ManifestError.IoFailed(ManifestIoFailure(path = file_path, cause = e))
+    end
 end
 
 pub func read_lockfile(dir: string) -> ManifestError!?LockfileDoc
@@ -138,8 +182,12 @@ pub func read_lockfile(dir: string) -> ManifestError!?LockfileDoc
     if !fs::exists(file_path) then
         return null
     end
-    let text = fs::read(file_path) catch return ManifestError.IoFailed
-    return toml::decode[LockfileDoc](text) catch return ManifestError.InvalidToml
+    let text = fs::read(file_path) catch e then
+        return ManifestError.IoFailed(ManifestIoFailure(path = file_path, cause = e))
+    end
+    return toml::decode[LockfileDoc](text) catch e then
+        return ManifestError.InvalidToml(TomlFailure(path = file_path, cause = e))
+    end
 end
 
 pub func write_lockfile(dir: string, doc: LockfileDoc) -> ManifestError!void
@@ -188,7 +236,9 @@ pub func write_lockfile(dir: string, doc: LockfileDoc) -> ManifestError!void
     end
 
     let content = "${str::join(lines, "\n")}\n"
-    fs::write_atomic(file_path, content) catch return ManifestError.IoFailed
+    fs::write_atomic(file_path, content) catch e then
+        return ManifestError.IoFailed(ManifestIoFailure(path = file_path, cause = e))
+    end
 end
 
 func format_dep(dep: DepSpec) -> string

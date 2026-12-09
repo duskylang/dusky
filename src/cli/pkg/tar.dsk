@@ -7,10 +7,29 @@ import "std/array"
 
 let MAX_ENTRIES = 10000
 
+pub struct TarIoFailure
+    path: string
+    cause: fs::FsError
+end
+
 pub error TarError
-    InvalidArchive
-    UnsafePath
-    IoFailed
+    InvalidArchive: string
+    UnsafePath: string
+    IoFailed: TarIoFailure
+
+    pub func message(self: @) -> string
+        when self
+            TarError.InvalidArchive: reason then
+                return "invalid archive: ${reason}"
+            end
+            TarError.UnsafePath: rel then
+                return "unsafe archive path '${rel}'"
+            end
+            TarError.IoFailed: info then
+                return "I/O error on '${info.path}' (${info.cause})"
+            end
+        end
+    end
 end
 
 struct TarEntry
@@ -25,7 +44,9 @@ pub func extract_tar_gz(archive_bytes: buffer, dest_dir: string) -> TarError!voi
     let entries = try parse_entries(raw)
     let common_prefix = find_common_top_dir(entries)
 
-    fs::make_dir(dest_dir, recursive = true) catch return TarError.IoFailed
+    fs::make_dir(dest_dir, recursive = true) catch e then
+        return TarError.IoFailed(TarIoFailure(path = dest_dir, cause = e))
+    end
     for entries: entry do
         let mut rel = entry.rel_path
         if str::len(common_prefix) > 0 then
@@ -34,35 +55,43 @@ pub func extract_tar_gz(archive_bytes: buffer, dest_dir: string) -> TarError!voi
                 continue
             end
             if str::starts_with(rel, prefix_with_slash) then
-                rel = str::slice(rel, str::len(prefix_with_slash), str::len(rel)) catch return TarError.InvalidArchive
+                rel = str::slice(rel, str::len(prefix_with_slash), str::len(rel)) catch return TarError.InvalidArchive("failed to strip common directory prefix")
             end
         end
         if str::len(rel) == 0 then
             continue
         end
         if !is_safe_rel_path(rel) then
-            return TarError.UnsafePath
+            return TarError.UnsafePath(rel)
         end
 
         let out_path = path::join([dest_dir, rel])
         if entry.is_dir then
-            fs::make_dir(out_path, recursive = true) catch return TarError.IoFailed
+            fs::make_dir(out_path, recursive = true) catch e then
+                return TarError.IoFailed(TarIoFailure(path = out_path, cause = e))
+            end
             continue
         end
         if path::dirname(out_path): parent then
-            fs::make_dir(parent, recursive = true) catch return TarError.IoFailed
+            fs::make_dir(parent, recursive = true) catch e then
+                return TarError.IoFailed(TarIoFailure(path = parent, cause = e))
+            end
         end
-        let file_bytes = buffer::slice(raw, entry.data_start, entry.data_start + entry.data_len) catch return TarError.InvalidArchive
-        fs::write_bytes(out_path, file_bytes) catch return TarError.IoFailed
+        let file_bytes = buffer::slice(raw, entry.data_start, entry.data_start + entry.data_len) catch return TarError.InvalidArchive("entry '${rel}' exceeds archive bounds")
+        fs::write_bytes(out_path, file_bytes) catch e then
+            return TarError.IoFailed(TarIoFailure(path = out_path, cause = e))
+        end
     end
 end
 
 func maybe_gunzip(data: buffer) -> TarError!buffer
     if buffer::len(data) >= 2 then
-        let b0 = buffer::read_u8(data, 0) catch return TarError.InvalidArchive
-        let b1 = buffer::read_u8(data, 1) catch return TarError.InvalidArchive
+        let b0 = buffer::read_u8(data, 0) catch return TarError.InvalidArchive("unreadable archive header")
+        let b1 = buffer::read_u8(data, 1) catch return TarError.InvalidArchive("unreadable archive header")
         if b0 == 31 and b1 == 139 then
-            return compression::decompress(data, compression::Format.Gzip, max = 134217728) catch return TarError.InvalidArchive
+            return compression::decompress(data, compression::Format.Gzip, max = 134217728) catch e then
+                return TarError.InvalidArchive("gzip decompression failed (${e})")
+            end
         end
     end
     return data
@@ -82,24 +111,24 @@ func parse_entries(raw: buffer) -> TarError![]TarEntry
         let name_part = try read_c_string(raw, offset, 100)
         let prefix_part = try read_c_string(raw, offset + 345, 155)
         let size = try parse_octal(raw, offset + 124, 12)
-        let typeflag = buffer::read_u8(raw, offset + 156) catch return TarError.InvalidArchive
+        let typeflag = buffer::read_u8(raw, offset + 156) catch return TarError.InvalidArchive("unreadable tar typeflag")
         let data_start = offset + 512
         let padded = ((size + 511) // 512) * 512
         if data_start + size > total then
-            return TarError.InvalidArchive
+            return TarError.InvalidArchive("truncated tar entry")
         end
 
         if typeflag == 76 then
-            let long_bytes = buffer::slice(raw, data_start, data_start + size) catch return TarError.InvalidArchive
-            let raw_long = str::from_bytes(long_bytes) catch return TarError.InvalidArchive
+            let long_bytes = buffer::slice(raw, data_start, data_start + size) catch return TarError.InvalidArchive("truncated long-name entry")
+            let raw_long = str::from_bytes(long_bytes) catch return TarError.InvalidArchive("invalid UTF-8 in long-name entry")
             next_long_name = strip_trailing_nulls(raw_long)
             offset = data_start + padded
             continue
         end
         if typeflag == 120 or typeflag == 103 then
             if typeflag == 120 then
-                let pax_bytes = buffer::slice(raw, data_start, data_start + size) catch return TarError.InvalidArchive
-                let pax_text = str::from_bytes(pax_bytes) catch return TarError.InvalidArchive
+                let pax_bytes = buffer::slice(raw, data_start, data_start + size) catch return TarError.InvalidArchive("truncated PAX header")
+                let pax_text = str::from_bytes(pax_bytes) catch return TarError.InvalidArchive("invalid UTF-8 in PAX header")
                 if parse_pax_path(pax_text): pax_path then
                     next_long_name = pax_path
                 end
@@ -123,7 +152,7 @@ func parse_entries(raw: buffer) -> TarError![]TarEntry
         let is_dir = typeflag == 53
         if str::len(clean) > 0 and (is_regular or is_dir) then
             if array::len(entries) >= MAX_ENTRIES then
-                return TarError.InvalidArchive
+                return TarError.InvalidArchive("archive exceeds maximum of ${MAX_ENTRIES} entries")
             end
             array::append(entries, TarEntry(
                 rel_path = clean,
@@ -154,7 +183,7 @@ func read_c_string(raw: buffer, start: int, max_len: int) -> TarError!string
     let mut end_idx = start
     let limit = start + max_len
     for end_idx < limit do
-        let b = buffer::read_u8(raw, end_idx) catch return TarError.InvalidArchive
+        let b = buffer::read_u8(raw, end_idx) catch return TarError.InvalidArchive("unreadable tar header field")
         if b == 0 then
             break
         end
@@ -163,8 +192,8 @@ func read_c_string(raw: buffer, start: int, max_len: int) -> TarError!string
     if end_idx == start then
         return ""
     end
-    let slice = buffer::slice(raw, start, end_idx) catch return TarError.InvalidArchive
-    return str::from_bytes(slice) catch return TarError.InvalidArchive
+    let slice = buffer::slice(raw, start, end_idx) catch return TarError.InvalidArchive("invalid tar header slice")
+    return str::from_bytes(slice) catch return TarError.InvalidArchive("invalid UTF-8 in tar header")
 end
 
 func parse_octal(raw: buffer, start: int, max_len: int) -> TarError!int
@@ -175,9 +204,9 @@ func parse_octal(raw: buffer, start: int, max_len: int) -> TarError!int
     let mut value = 0
     let mut i = 0
     for i < str::len(text) do
-        let b = str::byte_at(text, i) orelse return TarError.InvalidArchive
+        let b = str::byte_at(text, i) orelse return TarError.InvalidArchive("invalid octal size field")
         if b < '0' or b > '7' then
-            return TarError.InvalidArchive
+            return TarError.InvalidArchive("invalid octal digit in size field")
         end
         value = value * 8 + (b - '0')
         i = i + 1

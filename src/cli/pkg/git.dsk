@@ -3,16 +3,46 @@ import "std/str"
 import "std/array"
 import "std/fs"
 import "std/path"
-import "std/io"
 import "@/semver"
 
+pub struct TagNotFoundInfo
+    url: string
+    version: string
+end
+
 pub error GitError
-    CommandFailed
-    InvalidUrl
-    InvalidRev
-    TagNotFound
-    NoVersionTags
-    IoFailed
+    CommandFailed: string
+    InvalidUrl: string
+    InvalidRev: string
+    TagNotFound: TagNotFoundInfo
+    NoVersionTags: string
+    IoFailed: fs::FsError
+
+    pub func message(self: @) -> string
+        when self
+            GitError.CommandFailed: detail then
+                if str::len(detail) > 0 then
+                    return "git command failed: ${detail}"
+                end
+                return "git command failed"
+            end
+            GitError.InvalidUrl: url then
+                return "invalid git URL '${url}'"
+            end
+            GitError.InvalidRev: rev then
+                return "invalid git rev '${rev}'"
+            end
+            GitError.TagNotFound: info then
+                return "version '${info.version}' not found in ${info.url}"
+            end
+            GitError.NoVersionTags: url then
+                return "no semver tags found in ${url} (use --rev <sha> to pin a commit)"
+            end
+            GitError.IoFailed: cause then
+                return "git filesystem error (${cause})"
+            end
+        end
+    end
 end
 
 pub struct TagRef
@@ -65,19 +95,19 @@ end
 
 pub func list_version_tags(url: string) -> GitError![]TagRef
     if !is_valid_url(url) then
-        io::eprintln("error: invalid git URL '${url}'")
-        return GitError.InvalidUrl
+        return GitError.InvalidUrl(url)
     end
     let file_policy = file_protocol_policy(url)
-    let res = process::run(["git", "-c", "protocol.ext.allow=never", "-c", file_policy, "ls-remote", "--tags", "--refs", "--", url]) catch return GitError.CommandFailed
-    if !res.is_success() then
-        let err_msg = res.stderr_text() catch ""
-        if str::len(err_msg) > 0 then
-            io::eprintln(str::trim(err_msg))
-        end
-        return GitError.CommandFailed
+    let res = process::run(["git", "-c", "protocol.ext.allow=never", "-c", file_policy, "ls-remote", "--tags", "--refs", "--", url]) catch e then
+        return GitError.CommandFailed("${e}")
     end
-    let out = res.stdout_text() catch return GitError.CommandFailed
+    if !res.is_success() then
+        let err_msg = str::trim(res.stderr_text() catch "")
+        return GitError.CommandFailed(err_msg)
+    end
+    let out = res.stdout_text() catch e then
+        return GitError.CommandFailed("${e}")
+    end
     let lines = str::split(out, "\n")
     let mut tags: []TagRef = []
     for lines: raw_line do
@@ -118,7 +148,7 @@ pub func find_latest_stable(url: string) -> GitError!TagRef
         return chosen
     end
     if array::len(tags) == 0 then
-        return GitError.NoVersionTags
+        return GitError.NoVersionTags(url)
     end
     let mut best_any = copy(tags[0])
     for tags: item do
@@ -130,14 +160,14 @@ pub func find_latest_stable(url: string) -> GitError!TagRef
 end
 
 pub func find_version_tag(url: string, version_str: string) -> GitError!TagRef
-    let target = semver::parse(version_str) orelse return GitError.TagNotFound
+    let target = semver::parse(version_str) orelse return GitError.TagNotFound(TagNotFoundInfo(url = url, version = version_str))
     let tags = try list_version_tags(url)
     for tags: item do
         if semver::compare(item.version, target) == 0 then
             return item
         end
     end
-    return GitError.TagNotFound
+    return GitError.TagNotFound(TagNotFoundInfo(url = url, version = version_str))
 end
 
 pub func find_compatible_update(url: string, current_str: string) -> GitError!?TagRef
@@ -161,21 +191,23 @@ end
 
 pub func fetch_into_dir(url: string, rev: string, dest_dir: string) -> GitError!void
     if !is_valid_url(url) then
-        io::eprintln("error: invalid git URL '${url}'")
-        return GitError.InvalidUrl
+        return GitError.InvalidUrl(url)
     end
     if !is_valid_rev(rev) then
-        io::eprintln("error: invalid git rev '${rev}'")
-        return GitError.InvalidRev
+        return GitError.InvalidRev(rev)
     end
-    fs::make_dir(dest_dir, recursive = true) catch return GitError.IoFailed
+    fs::make_dir(dest_dir, recursive = true) catch e then
+        return GitError.IoFailed(e)
+    end
     let file_policy = file_protocol_policy(url)
     try run_git(["git", "init", "-q", "--template="], dest_dir)
     try run_git(["git", "-c", "protocol.ext.allow=never", "-c", file_policy, "-c", "core.symlinks=false", "fetch", "-q", "--depth", "1", "--no-recurse-submodules", "--", url, rev], dest_dir)
     try run_git(["git", "-c", "core.symlinks=false", "checkout", "-q", "FETCH_HEAD"], dest_dir)
     let git_dir = path::join([dest_dir, ".git"])
     if fs::exists(git_dir) then
-        fs::delete(git_dir, recursive = true) catch return GitError.IoFailed
+        fs::delete(git_dir, recursive = true) catch e then
+            return GitError.IoFailed(e)
+        end
     end
 end
 
@@ -199,13 +231,12 @@ func has_whitespace_or_control(text: string) -> bool
 end
 
 func run_git(args: []string, cwd: string) -> GitError!void
-    let res = process::run(args, cwd = cwd) catch return GitError.CommandFailed
+    let res = process::run(args, cwd = cwd) catch e then
+        return GitError.CommandFailed("${e}")
+    end
     if !res.is_success() then
-        let err_msg = res.stderr_text() catch ""
-        if str::len(err_msg) > 0 then
-            io::eprintln(str::trim(err_msg))
-        end
-        return GitError.CommandFailed
+        let err_msg = str::trim(res.stderr_text() catch "")
+        return GitError.CommandFailed(err_msg)
     end
 end
 

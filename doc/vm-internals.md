@@ -112,7 +112,7 @@ How Dusky types map to values (`valueTypeFromTypeId` in `codegen.zig`):
 | Dusky type | Runtime value |
 |---|---|
 | `int`, `byte`, enums | `int64` |
-| error set `E`, `?E` | `(id << 1) \| 1` for a bare error, a pointer to a two-field `Struct` (`variant_id`, `payload`; `v.ErrorPayloadField`) for a payload variant, zero for null. Heap pointers are even, so `Value.isHeapReference` tells the two apart and `Value.errorId` reads the id from either. `variant_id` holds the raw id (often even), so it must never be read as a pointer: only `payload` is in the struct's heap bitmap (when the payload is a heap type), and anything that walks struct fields must go through that bitmap |
+| error set `E`, `?E` | `Value.error_tag` (`ErrorTag`: low bit `is_bare_error` set, `id` in the other 63 bits) for a bare error, a pointer to a `PayloadError` (`variant_id`, `payload`, `payload_kind`) for a payload variant, zero for null. Heap pointers are even, so `Value.isHeapReference` tells the two apart and `Value.toErrorId` reads the id from either. The GC and `copy()` follow `payload` only when `payload_kind` is a heap type |
 | `float` | `float64` |
 | `bool` | `bool` |
 | `void`, `null` | `0` |
@@ -142,7 +142,7 @@ Every heap object starts with the same header:
 
 ```zig
 HeapValue = extern struct {
-    kind: HeapValueType,         // array, struct, string, buffer, union, null_box, closure, cell, task, map, map_storage, resource, bytes_view
+    kind: HeapValueType,         // array, struct, string, buffer, union, null_box, closure, cell, task, map, map_storage, resource, bytes_view, payload_error
     gc_forward: ?*HeapValue,     // set during a GC: where this object was copied
 }
 ```
@@ -352,6 +352,8 @@ Mixed int/float arithmetic is lowered with `I_TO_F` on the int operand first (`g
 | `TAIL_CALL R[a] FN[bEx]` | reuse the current frame for a call to a Dusky function |
 | `RETURN R[a]` | return `R[a]` |
 | `ERROR_ID R[a] R[b]` | decode an error word to its dense variant ID for a jump table |
+| `ERROR_INIT R[a] R[b] K[c]` | replace the bare error in `R[a]` with a `PayloadError` of the same variant holding payload `R[b]` of `ValueType` `c` |
+| `ERROR_PAYLOAD R[a] R[b]` | load the payload of the `PayloadError` in `R[b]` |
 | `RETURN_ERR R[a]` | forward the error word in `R[a]` |
 | `PANIC_ERR R[a]` | stop the program: unhandled error `R[a]` |
 | `JUMP I[aEx]` | jump |
@@ -516,7 +518,7 @@ LOAD       R[1] R[2]     ; success path
   - `catch value`: the fallback value is loaded into the same register.
   - `catch e then ... end`: the block runs with `e` bound to the register.
 
-This is why only `CALL` and `CALL_CLOSURE` can fail (`OpCode.canFail`), and codegen asserts that a `JUMP` always follows one. Error ids are global: each variant gets the next id, starting at 1, as its error set is registered (`TypeTable`), so 0 is never an error. Bare errors are encoded in one word as `(id << 1) | 1` (leaving `0` for `null` in `?E`, so nullable bare errors need no `NullBox`), while payload variants allocate a 2-field `Struct` wrapper (`variant_id`, `payload`, always 8-byte aligned so its low bit is `0`, distinguishing it from bare errors and `null`). `Program.error_names` maps an id back to its name, and `Program.error_payload_formats` gives the payload's `FormatType` id for formatting and unhandled-error messages.
+This is why only `CALL` and `CALL_CLOSURE` can fail (`OpCode.canFail`), and codegen asserts that a `JUMP` always follows one. Error ids are global: each variant gets the next id, starting at 1, as its error set is registered (`TypeTable`), so 0 is never an error. Bare errors are encoded in one word as `(id << 1) | 1` (`Value.fromErrorId`, read through `Value.error_tag`; leaving `0` for `null` in `?E`, so nullable bare errors need no `NullBox`), while payload variants allocate a `PayloadError` (`variant_id`, `payload`, `payload_kind`; always 8-byte aligned so its low bit is `0`, distinguishing it from bare errors and `null`). Codegen builds one by loading the bare variant into the target register and then `ERROR_INIT`, so the register holds a valid error word if the allocation collects. `Program.error_names` maps an id back to its name, and `Program.error_payload_formats` gives the payload's `FormatType` id for formatting and unhandled-error messages.
 
 A full example, from `let x = twice(3) catch 0` in `main`:
 
@@ -568,7 +570,7 @@ Values have no runtime tag, so the GC can't tell by looking whether a register h
 HeapMap { pc: u16, bitmap: u256 }      // bit i set: R[i] holds a pointer at this instruction
 ```
 
-After emitting such an instruction, codegen calls `recordHeapMap()`. That computes the bitmap from `register_types` at that moment (`computeHeapBitmap`). The instructions that can allocate are listed in `OpCode.canTriggerGc`: array, struct, union and null box creation, `UNION_LOAD`, string building, `BYTES_NEW`, `DEEP_COPY`, `MAKE_CLOSURE`, `CELL_NEW`, `TASK_SPAWN`, and calls. Calls count because the callee, or a native, can allocate.
+After emitting such an instruction, codegen calls `recordHeapMap()`. That computes the bitmap from `register_types` at that moment (`computeHeapBitmap`). The instructions that can allocate are listed in `OpCode.canTriggerGc`: array, struct, union and null box creation, `UNION_LOAD`, string building, `BYTES_NEW`, `DEEP_COPY`, `MAKE_CLOSURE`, `CELL_NEW`, `ERROR_INIT`, `TASK_SPAWN`, and calls. Calls count because the callee, or a native, can allocate.
 
 `Heap.collect` builds a `Collector` for one collection (the heap, the program and the new arena). The running task's stack and frames are already saved into its `TaskState`. It first copies the **temporary roots** (`Heap.temporary_roots`), then scans **globals** (iterating set bits of `Program.global_heap_bitmap` with `@ctz` to copy each heap slot in `VM.globals` — `copyHeapValue` skips `raw == 0`, string pool entries and static closures, so uninitialized slots during `$main` startup are safe), then visits every task (`copyTaskRoots`): its `wake_result` if a heap value is waiting there (section 11.3), and, for a task that isn't done, its `stack[0]` (the entry closure) and every frame:
 

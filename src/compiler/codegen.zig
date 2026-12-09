@@ -43,7 +43,6 @@ pub const BytecodeGen = struct {
 
     chunk_heap_maps: std.ArrayList(bc.HeapMap),
     struct_descriptors: std.ArrayList(bc.StructDescriptor),
-    error_descriptor_ids: [2]?u16 = .{ null, null },
     type_id_to_struct_descriptor_idx: std.AutoHashMap(tt.TypeId, u16),
     union_descriptors: std.ArrayList(bc.UnionDescriptor),
     type_id_to_union_descriptor_idx: std.AutoHashMap(tt.TypeId, u16),
@@ -423,21 +422,17 @@ pub const BytecodeGen = struct {
             .error_init => |constructor| {
                 const payload_reg = try self.genValue(constructor.payload, try self.consumeRegister());
                 defer self.freeRegister();
-                const descriptor = try self.errorDescriptor(valueTypeFromTypeId(self.type_table, constructor.payload.type_id));
-                var allocation = bc.Instruction{ .op = .STRUCT_INIT, .a = target_reg };
-                allocation.putBEx(descriptor);
-                try self.chunk_instructions.append(self.allocator, allocation);
-                try self.recordHeapMap();
+                const payload_kind = valueTypeFromTypeId(self.type_table, constructor.payload.type_id);
+                try self.genLoadConst(.{ .type = .error_value, .value = v.Value.fromErrorId(constructor.variant_id) }, target_reg);
                 self.register_types[target_reg] = value.type_id;
-                try self.chunk_instructions.append(self.allocator, .{ .op = .STRUCT_STORE, .a = target_reg, .b = @intFromEnum(v.ErrorPayloadField.payload), .c = payload_reg });
-                try self.genLoadConst(.{ .type = .int64, .value = .{ .int64 = constructor.variant_id } }, payload_reg);
-                try self.chunk_instructions.append(self.allocator, .{ .op = .STRUCT_STORE, .a = target_reg, .b = @intFromEnum(v.ErrorPayloadField.variant_id), .c = payload_reg });
+                try self.chunk_instructions.append(self.allocator, .{ .op = .ERROR_INIT, .a = target_reg, .b = payload_reg, .c = @intFromEnum(payload_kind) });
+                try self.recordHeapMap();
             },
 
             .error_payload => |subject| {
                 const error_reg = try self.genValue(subject, try self.consumeRegister());
                 defer self.freeRegister();
-                try self.genStructLoad(target_reg, error_reg, @intFromEnum(v.ErrorPayloadField.payload));
+                try self.chunk_instructions.append(self.allocator, .{ .op = .ERROR_PAYLOAD, .a = target_reg, .b = error_reg });
                 self.register_types[target_reg] = value.type_id;
             },
 
@@ -1093,21 +1088,6 @@ pub const BytecodeGen = struct {
         defer self.freeRegisterN(2);
         try self.chunk_instructions.append(self.allocator, .{ .op = .MAP_SET, .a = map_reg, .b = key_reg, .c = value_reg });
         try self.recordHeapMap();
-    }
-
-    fn errorDescriptor(self: *Self, payload_kind: v.ValueType) !u16 {
-        const has_heap_payload = payload_kind.isHeapType();
-        const index = @intFromBool(has_heap_payload);
-
-        if (self.error_descriptor_ids[index]) |descriptor| return descriptor;
-
-        const descriptor: u16 = @intCast(self.struct_descriptors.items.len);
-        try self.struct_descriptors.append(self.allocator, .{
-            .field_count = std.enums.values(v.ErrorPayloadField).len,
-            .heap_bitmap = if (has_heap_payload) 1 << @intFromEnum(v.ErrorPayloadField.payload) else 0,
-        });
-        self.error_descriptor_ids[index] = descriptor;
-        return descriptor;
     }
 
     fn genStructInit(self: *Self, value: *const ir.Value, target_reg: u8) !void {

@@ -14,8 +14,6 @@ pub const FALSE_VALUE = Value{
     .bool = false,
 };
 
-pub const ErrorPayloadField = enum(u8) { variant_id, payload };
-
 pub const Value = extern union {
     const Self = @This();
 
@@ -24,23 +22,42 @@ pub const Value = extern union {
     bool: bool,
     null: void,
     heap_obj: *HeapValue,
+    error_tag: ErrorTag,
 
-    pub fn fromErrorId(id: i64) Value {
-        std.debug.assert(id > 0 and id <= std.math.maxInt(i64) >> 1);
-        return .{ .int64 = (id << 1) | 1 };
+    pub fn isNull(self: Value) bool {
+        return @as(u64, @bitCast(self)) == 0;
     }
 
     pub fn isHeapReference(self: Value) bool {
-        return self.int64 != 0 and self.int64 & 1 == 0;
+        return !self.isNull() and !self.error_tag.is_bare_error;
     }
 
-    pub fn errorId(self: Value) i64 {
-        if (self.isHeapReference()) {
-            const wrapper = HeapValue.getParentPtr(Struct, self.heap_obj);
-            return wrapper.get(@intFromEnum(ErrorPayloadField.variant_id)).int64;
-        }
+    pub fn fromErrorId(id: i64) Value {
+        std.debug.assert(id > 0 and id <= std.math.maxInt(i63));
+        return .{ .error_tag = .{ .is_bare_error = true, .id = @intCast(id) } };
+    }
 
-        return self.int64 >> 1;
+    pub fn toErrorId(self: Value) i64 {
+        if (!self.isHeapReference()) {
+            return self.error_tag.id;
+        }
+        return HeapValue.getParentPtr(PayloadError, self.heap_obj).variant_id;
+    }
+};
+
+pub const HeapValue = extern struct {
+    const Self = @This();
+
+    kind: HeapValueType,
+    gc_forward: ?*HeapValue = null,
+
+    pub fn getParentPtr(comptime T: type, ptr: *Self) *T {
+        return @as(*T, @fieldParentPtr("obj", ptr));
+    }
+
+    pub fn followRelocated(ptr: *Self) *Self {
+        if (ptr.kind != .array) return ptr;
+        return &getParentPtr(Array, ptr).newestCopy().obj;
     }
 };
 
@@ -58,22 +75,12 @@ const HeapValueType = enum(u8) {
     map_storage,
     resource,
     bytes_view,
+    payload_error,
 };
 
-pub const HeapValue = extern struct {
-    const Self = @This();
-
-    kind: HeapValueType,
-    gc_forward: ?*HeapValue = null,
-
-    pub fn getParentPtr(comptime T: type, ptr: *Self) *T {
-        return @as(*T, @fieldParentPtr("obj", ptr));
-    }
-
-    pub fn followRelocated(ptr: *Self) *Self {
-        if (ptr.kind != .array) return ptr;
-        return &getParentPtr(Array, ptr).newestCopy().obj;
-    }
+pub const ErrorTag = packed struct(u64) {
+    is_bare_error: bool,
+    id: i63,
 };
 
 pub const Struct = extern struct {
@@ -347,7 +354,7 @@ pub const Map = extern struct {
 
     pub fn hashKey(self: *const Self, key: Value) u32 {
         const raw: u64 = switch (self.key_type) {
-            .payload_error => @bitCast(key.errorId()),
+            .payload_error => @bitCast(key.toErrorId()),
             .int64, .error_value => @bitCast(key.int64),
             .bool => @intFromBool(key.bool),
             .string => std.hash.Wyhash.hash(self.seed, Bytes.of(key.heap_obj)),
@@ -461,7 +468,7 @@ pub const MapStorage = extern struct {
 
     fn areKeysEqual(self: *const Self, a: Value, b: Value) bool {
         return switch (self.key_type) {
-            .payload_error => a.errorId() == b.errorId(),
+            .payload_error => a.toErrorId() == b.toErrorId(),
             .int64, .error_value => a.int64 == b.int64,
             .bool => a.bool == b.bool,
             .string => a.heap_obj == b.heap_obj or std.mem.eql(u8, Bytes.of(a.heap_obj), Bytes.of(b.heap_obj)),
@@ -782,6 +789,29 @@ pub const Task = extern struct {
 
     pub fn clone(self: *Self, allocator: std.mem.Allocator) !*Self {
         return Self.init(allocator, self.state);
+    }
+
+    pub fn calc_size() usize {
+        return @sizeOf(Self);
+    }
+};
+
+pub const PayloadError = extern struct {
+    const Self = @This();
+
+    obj: HeapValue,
+    payload_kind: ValueType,
+    variant_id: i64,
+    payload: Value,
+
+    pub fn init(allocator: std.mem.Allocator, variant_id: i64, payload: Value, payload_kind: ValueType) !*Self {
+        const ptr = try allocator.create(Self);
+        ptr.* = .{ .obj = .{ .kind = .payload_error }, .payload_kind = payload_kind, .variant_id = variant_id, .payload = payload };
+        return ptr;
+    }
+
+    pub fn clone(self: *const Self, allocator: std.mem.Allocator) !*Self {
+        return Self.init(allocator, self.variant_id, self.payload, self.payload_kind);
     }
 
     pub fn calc_size() usize {

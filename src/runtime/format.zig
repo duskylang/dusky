@@ -251,7 +251,7 @@ const Printer = struct {
     }
 
     fn printError(self: *Self, value: v.Value) Error!void {
-        const id = value.errorId();
+        const id = value.toErrorId();
         const names = self.program.error_names;
         const is_known = id > 0 and id < names.len;
         if (!is_known) {
@@ -265,8 +265,7 @@ const Printer = struct {
         const payload_format = payload_formats[@intCast(id)] orelse return;
         if (!try self.enterErrorObject(value.heap_obj)) return;
         defer self.leaveObject();
-        const wrapper = v.HeapValue.getParentPtr(v.Struct, value.heap_obj);
-        const payload = wrapper.get(@intFromEnum(v.ErrorPayloadField.payload));
+        const payload = v.HeapValue.getParentPtr(v.PayloadError, value.heap_obj).payload;
         try self.writer.writeByte('(');
         try self.print(payload, payload_format, true);
         try self.writer.writeByte(')');

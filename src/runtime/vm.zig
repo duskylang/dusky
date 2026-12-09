@@ -812,7 +812,16 @@ pub const VM = struct {
                 },
 
                 .ERROR_ID => {
-                    stack[stack_base + inst.a] = .{ .int64 = stack[stack_base + inst.b].errorId() };
+                    stack[stack_base + inst.a] = .{ .int64 = stack[stack_base + inst.b].toErrorId() };
+                },
+
+                .ERROR_INIT => {
+                    current_frame.cur_inst = cur_instruction;
+                    try self.newPayloadError(stack_base + inst.a, stack_base + inst.b, @enumFromInt(inst.c));
+                },
+
+                .ERROR_PAYLOAD => {
+                    stack[stack_base + inst.a] = v.HeapValue.getParentPtr(v.PayloadError, stack[stack_base + inst.b].heap_obj).payload;
                 },
 
                 .PANIC_ERR => {
@@ -831,7 +840,7 @@ pub const VM = struct {
     fn formatErrorText(self: *Self, value: v.Value) []const u8 {
         self.scratch.clearRetainingCapacity();
         format.printErrorValue(&self.scratch.writer, self.program, value, .{}) catch {
-            return self.program.error_names[@intCast(value.errorId())];
+            return self.program.error_names[@intCast(value.toErrorId())];
         };
         return self.scratch.written();
     }
@@ -1094,6 +1103,12 @@ pub const VM = struct {
                         }
                     }
                 },
+                .payload_error => {
+                    const payload_error = v.HeapValue.getParentPtr(v.PayloadError, copy);
+                    if (payload_error.payload_kind.isHeapType()) {
+                        try self.deepCopySlot(&payload_error.payload, &copies, &pending);
+                    }
+                },
                 .string, .buffer, .null_box, .closure, .cell, .task, .resource, .bytes_view => {},
             }
         }
@@ -1220,6 +1235,15 @@ pub const VM = struct {
         const cell = try v.Cell.init(self.getCurrentHeapAllocator(), self.stack[source_index], kind);
         self.increaseHeapAllocationCount(size);
         self.stack[target_index] = .{ .heap_obj = &cell.obj };
+    }
+
+    noinline fn newPayloadError(self: *Self, target_index: usize, payload_index: usize, payload_kind: v.ValueType) !void {
+        const size = v.PayloadError.calc_size();
+        try self.maybeCollectGarbage(size);
+        const variant_id = self.stack[target_index].toErrorId();
+        const payload_error = try v.PayloadError.init(self.getCurrentHeapAllocator(), variant_id, self.stack[payload_index], payload_kind);
+        self.increaseHeapAllocationCount(size);
+        self.stack[target_index] = .{ .heap_obj = &payload_error.obj };
     }
 
     fn leaveTask(self: *Self) void {

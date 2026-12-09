@@ -472,8 +472,8 @@ const result = try native(vm, args);
 if (result.is_parked) return;               // the task waits (section 11.3)
 stack[stack_base + a] = result.value;
 if (result.has_failed) {
-    if (error_base != 0) {
-        stack[stack_base + a] = Value.fromErrorId(error_base + result.value.int64);
+    if (error_base_id != 0) {
+        stack[stack_base + a] = Value.fromErrorId(error_base_id + result.value.int64);
     }
 
     cur_instruction += 1;
@@ -511,7 +511,7 @@ LOAD       R[1] R[2]     ; success path
 
 - `RETURN R[a]` resumes the caller at `cur_inst`, which is the `JUMP`, so the success path runs.
 - `RETURN_ERR R[a]` resumes the caller at `cur_inst + 1`, skipping the `JUMP` and landing on the handler.
-- A native returns `fail(Set.Variant)` (`has_failed = true`), and the VM skips the `JUMP` the same way. The native only knows the variant's position in its error set (a Zig enum mirroring the `.dsk` set); the VM adds the set's first ID (`error_base`) and encodes the result as an error word. A native forwarding an existing error (`await`) has base 0 and returns the word directly.
+- A native returns `fail(Set.Variant)` (`has_failed = true`), and the VM skips the `JUMP` the same way. The native only knows the variant's position in its error set (a Zig enum mirroring the `.dsk` set); the VM adds the set's first ID (`error_base_id`) and encodes the result as an error word. A native forwarding an existing error (`await`) has base 0 and returns the word directly.
 - The handler depends on the form (`genFailingCall`):
   - `try` inside a function: `RETURN_ERR`.
   - `try` at the top level: `PANIC_ERR`, which ends the program with "unhandled error".
@@ -696,7 +696,7 @@ WakeResult {                    // src/runtime/tasks/scheduler.zig
 
 - **Why the value waits** instead of going straight into the register: other tasks run in between, and any of them can start a collection. The `CALL`'s target register isn't in its heap map (section 9.2), so a pointer written there early wouldn't be kept alive. A heap `value` (an `await` result) is a GC root while it waits.
 - **Payloads.** A result produced off the VM's thread (an fs job, KDF/password job or local timezone job) can't be a GC value yet, since only the VM thread allocates in the heap. It comes as a payload in C memory, and `finishParkedCall` builds the Dusky value from it (`buildWakeValue`: a string or buffer for `bytes` / `secret_bytes` depending on `kind`, an `[]int` for `ints`, a `[]string` for `names`, or installs the snapshot into `VM.timezones` for `local_timezone`), then frees the C memory (zeroing `secret_bytes` with `secureZero` before freeing). Like `str::split`, it sizes everything first and calls `maybeCollectGarbage` once, so no collection runs between its allocations, and it writes the register only after allocating. A collection there is safe for the same reason as during a native call: the parked frame's `cur_inst` points after its `CALL`. An unconsumed payload is freed with its `TaskState`.
-- **Error ids.** A native that fails right away returns a variant of its own error set, and the `CALL` handler adds the extern's `error_base`. A parked native's error arrives later through `wake`, so `outcome` says which kind it is: async stdlib jobs send `.error_variant` (via `WakeResult.fail`), and `finishParkedCall` adds the native's `error_base` and encodes the result; an `await` wake sends `.error_value`, which already carries the awaited task's encoded error value.
+- **Error ids.** A native that fails right away returns a variant of its own error set, and the `CALL` handler adds the extern's `error_base_id`. A parked native's error arrives later through `wake`, so `outcome` says which kind it is: async stdlib jobs send `.error_variant` (via `WakeResult.fail`), and `finishParkedCall` adds the native's `error_base_id` and encodes the result; an `await` wake sends `.error_value`, which already carries the awaited task's encoded error value.
 
 | Native | What it does |
 |---|---|

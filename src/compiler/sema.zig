@@ -328,12 +328,12 @@ pub const SemaAnalyzer = struct {
                 .identifier = func.identifier,
                 .params = func.params,
                 .binding = binding,
-                .error_base = self.declaredErrorBase(func.return_type_id),
+                .error_base_id = self.declaredErrorBaseId(func.return_type_id),
             });
         }
     }
 
-    fn declaredErrorBase(self: *Self, return_type_id: tt.TypeId) i64 {
+    fn declaredErrorBaseId(self: *Self, return_type_id: tt.TypeId) i64 {
         const return_type = self.type_table.getTypePtrById(return_type_id);
         if (return_type.kind != .error_union) return 0;
         const set = self.errorSetOf(return_type.kind.error_union.error_set);
@@ -357,7 +357,7 @@ pub const SemaAnalyzer = struct {
             .identifier = generic.func_stmt.identifier,
             .params = func.params,
             .binding = binding,
-            .error_base = self.declaredErrorBase(func.return_type_id),
+            .error_base_id = self.declaredErrorBaseId(func.return_type_id),
         };
     }
 

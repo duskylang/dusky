@@ -151,8 +151,8 @@ pub const VM = struct {
         switch (wake_result.outcome) {
             .ok => {},
             .error_variant => {
-                const error_base = self.program.functions[call.bEx()].kind.native.error_base;
-                result = v.Value.fromErrorId(error_base + result.int64);
+                const error_base_id = self.program.functions[call.bEx()].kind.native.error_base_id;
+                result = v.Value.fromErrorId(error_base_id + result.int64);
                 frame.cur_inst += 1;
             },
             .error_value => {
@@ -708,8 +708,8 @@ pub const VM = struct {
                             stack[stack_base + inst.a] = result.value;
 
                             if (result.has_failed) {
-                                if (n.error_base != 0) {
-                                    stack[stack_base + inst.a] = v.Value.fromErrorId(n.error_base + result.value.int64);
+                                if (n.error_base_id != 0) {
+                                    stack[stack_base + inst.a] = v.Value.fromErrorId(n.error_base_id + result.value.int64);
                                 }
 
                                 cur_instruction += 1;

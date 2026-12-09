@@ -179,7 +179,7 @@ pub const BytecodeGen = struct {
     fn bindExtern(self: *Self, ext: ir.Extern) !bc.Function {
         const num_args: u8 = @intCast(ext.params.len);
         const kind: bc.FunctionKind = switch (ext.binding) {
-            .native => |func| .{ .native = .{ .func = func, .num_args = num_args, .error_base = ext.error_base } },
+            .native => |func| .{ .native = .{ .func = func, .num_args = num_args, .error_base_id = ext.error_base_id } },
             .intrinsic => |intrinsic| blk: {
                 try self.intrinsic_by_uid.put(ext.uid, intrinsic);
                 break :blk .{ .intrinsic = intrinsic };

@@ -1,0 +1,114 @@
+import "std/str"
+
+error GitError
+    CloneFailed: string
+    AuthFailed
+    Timeout
+
+    func label(self: @) -> string
+        when self
+            GitError.CloneFailed: repo then return "clone:$repo" end
+            GitError.AuthFailed then return "auth" end
+            GitError.Timeout then return "timeout" end
+        end
+    end
+end
+
+error ManifestError
+    NotFound
+    BadToml: int
+
+    func label(self: @) -> string
+        when self
+            ManifestError.NotFound then return "missing" end
+            ManifestError.BadToml: line then return "toml:$line" end
+        end
+    end
+end
+
+error NetError
+    Offline
+    Reset
+end
+
+error InnerError = GitError | ManifestError
+error PkgError = InnerError | NetError | str::StringError
+
+func describe_pkg(e: PkgError) -> string
+    when e
+        GitError.AuthFailed then return "special-auth" end
+        GitError: ge then return ge.label() end
+        ManifestError: me then return me.label() end
+        str::StringError: se then return "str:$se" end
+        NetError then return "net" end
+    end
+end
+
+func describe_nested(e: PkgError) -> string
+    return when e
+        InnerError: ie then
+            when ie
+                GitError: ge then "inner-git:${ge.label()}" end
+                ManifestError: me then "inner-manifest:${me.label()}" end
+            end
+        end
+        NetError, str::StringError then "other" end
+    end
+end
+
+func describe_nullable(e: ?PkgError) -> string
+    return when e
+        null then "none" end
+        GitError: _ then "git" end
+        ManifestError, NetError, str::StringError then "non-git" end
+    end
+end
+
+func inferred_fail(kind: int) -> !int
+    if kind == 1 then
+        return GitError.Timeout
+    end
+    if kind == 2 then
+        return ManifestError.BadToml(14)
+    end
+    if kind == 3 then
+        return NetError.Offline
+    end
+    return 42
+end
+
+func handle_inferred(kind: int) -> string
+    let v = inferred_fail(kind) catch e then
+        when e
+            GitError: ge then return "inf-git:${ge.label()}" end
+            ManifestError: me then return "inf-man:${me.label()}" end
+            NetError then return "inf-net" end
+        end
+    end
+    return "ok:$v"
+end
+
+func main() -> void
+    assert(describe_pkg(GitError.AuthFailed) == "special-auth")
+    assert(describe_pkg(GitError.CloneFailed("dusk")) == "clone:dusk")
+    assert(describe_pkg(GitError.Timeout) == "timeout")
+    assert(describe_pkg(ManifestError.NotFound) == "missing")
+    assert(describe_pkg(ManifestError.BadToml(7)) == "toml:7")
+    assert(describe_pkg(str::StringError.OutOfRange) == "str:str::StringError.OutOfRange")
+    assert(describe_pkg(NetError.Offline) == "net")
+    assert(describe_pkg(NetError.Reset) == "net")
+
+    assert(describe_nested(GitError.CloneFailed("x")) == "inner-git:clone:x")
+    assert(describe_nested(ManifestError.NotFound) == "inner-manifest:missing")
+    assert(describe_nested(NetError.Reset) == "other")
+    assert(describe_nested(str::StringError.InvalidUtf8) == "other")
+
+    assert(describe_nullable(null) == "none")
+    assert(describe_nullable(GitError.Timeout) == "git")
+    assert(describe_nullable(NetError.Offline) == "non-git")
+
+    assert(handle_inferred(0) == "ok:42")
+    assert(handle_inferred(1) == "inf-git:timeout")
+    assert(handle_inferred(2) == "inf-man:toml:14")
+    assert(handle_inferred(3) == "inf-net")
+end

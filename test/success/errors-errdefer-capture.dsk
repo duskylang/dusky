@@ -1,0 +1,93 @@
+import "std/array": append, len
+
+error ParseError
+    Empty
+    BadDigit: int
+
+    pub func message(self: @) -> string
+        when self
+            ParseError.Empty then return "empty" end
+            ParseError.BadDigit: pos then return "bad:$pos" end
+        end
+    end
+end
+
+func fail_direct(should_fail: bool, mut log: []string) -> ParseError!int
+    defer append(log, "defer")
+    errdefer e then
+        append(log, "err1:${e.message()}")
+    end
+    errdefer append(log, "plain-errdefer")
+    errdefer err then
+        when err
+            ParseError.Empty then append(log, "err2:empty") end
+            ParseError.BadDigit: p then append(log, "err2:pos=$p") end
+        end
+    end
+    if should_fail then
+        return ParseError.BadDigit(4)
+    end
+    return 10
+end
+
+func inner_fail() -> ParseError!int
+    return ParseError.Empty
+end
+
+func fail_via_try(mut log: []string) -> ParseError!int
+    errdefer e then
+        append(log, "try-caught:${e.message()}")
+    end
+    let v = try inner_fail()
+    return v
+end
+
+func fail_inferred(mut log: []string) -> !int
+    errdefer e then
+        append(log, "inferred:$e")
+    end
+    return try inner_fail()
+end
+
+func run_generic[T, E: error](f: func() -> E!T, mut log: []string) -> E!T
+    errdefer e then
+        append(log, "generic:$e")
+    end
+    return try f()
+end
+
+func main() -> void
+    let mut ok_log: []string = []
+    let ok_val = fail_direct(false, ok_log) catch -1
+    assert(ok_val == 10)
+    assert(len(ok_log) == 1)
+    assert(ok_log[0] == "defer")
+
+    let mut err_log: []string = []
+    assert((fail_direct(true, err_log) catch -1) == -1)
+    assert(len(err_log) == 4)
+    assert(err_log[0] == "err2:pos=4")
+    assert(err_log[1] == "plain-errdefer")
+    assert(err_log[2] == "err1:bad:4")
+    assert(err_log[3] == "defer")
+
+    let mut try_log: []string = []
+    assert((fail_via_try(try_log) catch -1) == -1)
+    assert(len(try_log) == 1)
+    assert(try_log[0] == "try-caught:empty")
+
+    let mut inf_log: []string = []
+    assert((fail_inferred(inf_log) catch -1) == -1)
+    assert(len(inf_log) == 1)
+    assert(inf_log[0] == "inferred:ParseError.Empty")
+
+    let mut gen_err_log: []string = []
+    assert((run_generic(inner_fail, gen_err_log) catch -1) == -1)
+    assert(len(gen_err_log) == 1)
+    assert(gen_err_log[0] == "generic:ParseError.Empty")
+
+    let mut gen_ok_log: []string = []
+    let plain_res = run_generic(func() -> return 99, gen_ok_log)
+    assert(plain_res == 99)
+    assert(len(gen_ok_log) == 0)
+end

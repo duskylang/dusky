@@ -1,0 +1,99 @@
+error A
+    One
+
+    pub func message(self: @) -> string
+        return "a"
+    end
+end
+
+error B
+    Two: int
+
+    pub func message(self: @) -> string
+        when self
+            B.Two: n then return "b:$n" end
+        end
+    end
+end
+
+error C
+    Three
+
+    pub func message(self: @) -> string
+        return "c"
+    end
+end
+
+error AB = A | B
+
+trait Describable
+    func message(self: @) -> string
+end
+
+func fail_inline(which: int) -> (A | B)!int
+    if which == 0 then
+        return A.One
+    end
+    if which == 1 then
+        return B.Two(9)
+    end
+    return 42
+end
+
+func fail_nested(which: int) -> (AB | C)!int
+    if which == 0 then
+        return try fail_inline(1)
+    end
+    return C.Three
+end
+
+func fail_dedup() -> (A | A | none)!int
+    return A.One
+end
+
+func apply(f: func(int) -> (A | B)!int, n: int) -> string
+    let v = f(n) catch e then
+        when e
+            A: a then return "A:${a.message()}" end
+            B: b then return "B:${b.message()}" end
+        end
+    end
+    return "ok:$v"
+end
+
+func run_desc[T, E: error + Describable](f: func() -> E!T) -> string
+    let _ = f() catch e then
+        return e.message()
+    end
+    return "ok"
+end
+
+func main() -> void
+    assert(apply(fail_inline, 0) == "A:a")
+    assert(apply(fail_inline, 1) == "B:b:9")
+    assert(apply(fail_inline, 2) == "ok:42")
+
+    let cb: func(int) -> (A | B)!int = func(x: int) -> (A | B)!int
+        if x < 0 then
+            return B.Two(x)
+        end
+        return x
+    end
+    assert(apply(cb, -3) == "B:b:-3")
+
+    let mut nested_msg = ""
+    let _ = fail_nested(0) catch e then
+        nested_msg = e.message()
+        let _ = fail_nested(1) catch e2 then
+            assert(e2.message() == "c")
+            assert(nested_msg == "b:9")
+            let _ = fail_dedup() catch e3 then
+                assert(e3 == A.One)
+                assert(run_desc(func() -> (A | B)!int return B.Two(5) end) == "b:5")
+                return
+            end
+            return
+        end
+        return
+    end
+end

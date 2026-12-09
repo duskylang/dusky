@@ -1,0 +1,22 @@
+error PlainError
+    Failed
+end
+
+trait Describable
+    func message(self: @) -> string
+end
+
+func run_logged[T, E: error + Describable](f: func() -> E!T) -> string
+    let _ = f() catch e then
+        return e.message()
+    end
+    return "ok"
+end
+
+func fail_plain() -> PlainError!int
+    return PlainError.Failed
+end
+
+func main() -> void
+    let _ = run_logged(fail_plain)
+end

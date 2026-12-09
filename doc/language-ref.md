@@ -990,12 +990,15 @@ end
 - Deferred code can't leave early or fail on its own: `return`, a `break` or `continue` out of it, `try` and `errdefer` are compile errors (`ExitInsideDefer`, `TryInsideDefer`, `ErrdeferInsideDefer`), so handle errors there with `catch`. A loop written inside the deferred statement can use `break` and `continue` as usual.
 - A [runtime error](#runtime-errors) stops the program without running deferred code.
 
-`errdefer` is the same, but runs only when the function leaves with an error: a failed `try`, `return SomeError.X`, or a `catch` block that returns an error. It undoes a half-finished setup, while the success path keeps what it built:
+`errdefer` is the same, but runs only when the function leaves with an error: a failed `try`, `return SomeError.X`, or a `catch` block that returns an error. It undoes a half-finished setup, while the success path keeps what it built. Use `errdefer e then ... end` to inspect the error being returned:
 
 ```nim
 func open_pair(a: string, b: string) -> fs::FsError!Pair
     let first = try fs::open(a)
-    errdefer first.close() catch e then end     # only if opening b fails
+    errdefer first.close() catch then end       # only if opening b fails
+    errdefer e then
+        io::eprintln("open failed: $e")
+    end
     let second = try fs::open(b)
     return Pair(first = first, second = second)
 end
@@ -1499,6 +1502,7 @@ io::println("${map(["1", "x"], parse) catch []}")                    # []
 - An error slot that nothing constrains defaults to `none`, so `App.init(void)` on `App[S, E: error]` infers `App[void, none]` without explicit type arguments.
 - A function with an error slot fails only with `E`: `try str::to_int(s)` in its body is an error (`'ConversionError.Invalid' is not in error E`). Catch other errors there.
 - When `E` is already bound (for example on `self` in a generic struct method), a function whose error set is a subset of `E` (including `none`) fits `E` while inferring the remaining slots. Unrelated or wider error sets are still an error.
+- An error slot can carry trait bounds with `+` (`[E: error + Describable]`), allowing the function body to call those trait methods on values of `E`. Declared, merged, and inferred error sets must provide the trait's methods; `none` (and empty inferred sets) satisfy trait bounds on an error slot vacuously so non-failing functions still work. Type lists can't be combined with `: error`.
 
 `catch e then` on a call that fails with `E` gives `e` the type `E`. It can be returned, passed on, stored (`?E`, `[]E`) or printed, but not matched with `when`, since its errors depend on the call:
 
@@ -1653,7 +1657,7 @@ error InputError
 end
 ```
 
-Read a static field as `InputError.label`. A value of type `InputError` can call `failure.is_empty()`. For a compatible inferred error, use `InputError.is_empty(failure)`. Merges combine variant IDs only. Error sets and their methods take no type parameters.
+Read a static field as `InputError.label`. A value of type `InputError` (or an inferred error set whose variants come from `InputError`) can call `failure.is_empty()`, or use `InputError.is_empty(failure)`. Error sets and their methods take no type parameters.
 
 An error set can also be declared as the union of existing error sets with `= ... | ...` (no `end`), including module-qualified names and other merged error sets:
 
@@ -1667,6 +1671,10 @@ error InternalError = AppError | SecretError
 ```
 
 A merged error set contains every variant from its members, flattened and deduplicated. It works anywhere an error set is expected: return types (`AppError!void`), function types (`func(Request) -> AppError!void`), `Task[T, AppError]`, error slots (`[E: error]`), variables, fields and `when`. Inside a `-> AppError!T` function, `try` accepts any call whose errors are a subset of `AppError`, and `return ParseError.Empty` succeeds directly. An error value from a constituent set can be assigned or passed where `AppError` is expected. Variants aren't accessed through the merged set's name (`AppError.Empty` is a compile error): always reference them through their defining set, including in `when` cases (`fs::FsError.NotFound`, `ParseError.Empty`). A `pub` merged error set can't include a private error set, and merged error sets can't refer to themselves directly or indirectly.
+
+A merged error set can also be written inline before `!` in function return types and function types as `(ParseError | fs::FsError)!T`, without declaring a separate name.
+
+When every constituent error set of a merged or inferred error set declares an instance method with the same name and signature, that method can be called directly on values of that set (`failure.message()`), through `?.`, via `try`/`catch` when it can fail, or referenced as a function value (`AppError.message` for named merged sets). Parameter defaults shared by every member are preserved. Calling a method when a member is missing it or has a different signature is a compile error.
 
 ### Functions that can fail
 
@@ -1730,7 +1738,7 @@ func first_or_null[T](mut items: []T) -> ?T
 end
 ```
 
-`call catch e then ... end` runs a block with the error bound to `e`. When the result is used (`let`, assignment, argument, `return`), the block must leave with `return`, `break` or `continue`. Used as a statement, or for an `E!void` call, it can just end.
+`call catch e then ... end` runs a block with the error bound to `e`, and `call catch then ... end` runs a block without binding the error. When the result is used (`let`, assignment, argument, `return`), the block must leave with `return`, `break` or `continue`. Used as a statement, or for an `E!void` call, it can just end.
 
 ```nim
 func describe(n: int) -> int
@@ -1771,6 +1779,18 @@ end
 ```
 
 This also works when the error set is inferred (`!T`): the cases must then cover every error the function can return.
+
+A `when` case on an error set can also match a whole error set instead of listing its variants one by one, optionally capturing the error with that set's type (`SetName: capture` or `mod::SetName: capture`, or `SetA, SetB` without a capture):
+
+```nim
+when err
+    ParseError.Empty then return "empty" end
+    ParseError: pe then return pe.message() end
+    fs::FsError: fe then return "$fe" end
+end
+```
+
+A set case matches every variant of that set that is in the subject and wasn't already matched by an earlier case. Naming a set that isn't in the subject, a set with nothing left to match, a variant after its own set's case, capturing a multi-set case, or mixing sets and variants in the same case are compile errors. Set cases work on merged and inferred error sets alike.
 
 A caught error can also be passed to a function, stored in a field or assigned to a variable typed with an error set. This works when every error it can hold is in that set, for inferred sets too:
 

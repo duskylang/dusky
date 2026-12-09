@@ -18,6 +18,7 @@ pub const TypeTable = struct {
     tasks: std.AutoHashMap(TaskType, TypeId),
     maps: std.AutoHashMap(MapType, TypeId),
     error_payload_types: std.AutoHashMapUnmanaged(i64, TypeId) = .empty,
+    error_owner_sets: std.AutoHashMapUnmanaged(i64, TypeId) = .empty,
     error_names: std.ArrayList([]const u8),
 
     pub fn init(alloc: std.mem.Allocator) !Self {
@@ -586,6 +587,7 @@ pub const ErrorSet = struct {
     methods: std.StringHashMap(TypeId),
     has_payload: bool = false,
     is_merged: bool = false,
+    member_sets: []const TypeId = &.{},
     kind: Kind,
     ids: std.AutoArrayHashMapUnmanaged(i64, void) = .empty,
 

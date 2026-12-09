@@ -44,19 +44,15 @@ func run() -> PkgError!void
     end
 
     let cmd = args[0]
-    if cmd == "init" then
-        try cmd_init(args)
-    elif cmd == "add" then
-        try cmd_add(args)
-    elif cmd == "remove" then
-        try cmd_remove(args)
-    elif cmd == "fetch" then
-        try cmd_fetch(args)
-    elif cmd == "update" then
-        try cmd_update(args)
-    else
-        return CliError.Message("unknown command '${cmd}'")
-    end
+    let commands = {
+        "init": cmd_init,
+        "add": cmd_add,
+        "remove": cmd_remove,
+        "fetch": cmd_fetch,
+        "update": cmd_update,
+    }
+    let handler = commands[cmd] orelse return CliError.Message("unknown command '${cmd}'")
+    try handler(args)
 end
 
 func cmd_init(args: []string) -> PkgError!void

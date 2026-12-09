@@ -549,6 +549,32 @@ pub const SemaAnalyzer = struct {
             var seen: std.AutoHashMap(i64, void) = .init(self.allocator);
 
             for (check.when_stmt.prongs, 0..) |prong, prong_idx| {
+                const set_cases = check.set_cases[prong_idx];
+                if (set_cases.len > 0) {
+                    for (set_cases) |set_case| {
+                        const case_set = self.errorSetOf(set_case.set_type_id);
+                        var in_subject_count: usize = 0;
+                        var matched_count: usize = 0;
+                        for (case_set.ids.keys()) |id| {
+                            if (!set.has(id)) continue;
+                            in_subject_count += 1;
+                            if (seen.contains(id)) continue;
+                            try seen.put(id, {});
+                            matched_count += 1;
+                        }
+                        if (in_subject_count == 0) {
+                            return self.err_reporter.errorNotInSet(
+                                case_set.identifier,
+                                try self.type_table.name(check.set_type_id, self.allocator),
+                                set_case.loc,
+                            );
+                        }
+                        if (matched_count == 0) {
+                            return self.err_reporter.whenDuplicateCase(case_set.identifier, set_case.loc);
+                        }
+                    }
+                    continue;
+                }
                 for (check.values[prong_idx], 0..) |value, i| {
                     const id = value.data.i_int;
                     if (!set.has(id)) {
@@ -564,9 +590,13 @@ pub const SemaAnalyzer = struct {
 
             var missing: std.ArrayList(u8) = .empty;
             for (set.ids.keys()) |id| {
-                if (!seen.contains(id)) try appendMissing(self.allocator, &missing, self.type_table.error_names.items[@intCast(id)]);
+                if (!seen.contains(id)) {
+                    try appendMissing(self.allocator, &missing, self.type_table.error_names.items[@intCast(id)]);
+                }
             }
-            if (check.is_null_missing) try appendMissing(self.allocator, &missing, "null");
+            if (check.is_null_missing) {
+                try appendMissing(self.allocator, &missing, "null");
+            }
 
             if (check.when_stmt.else_block == null and missing.items.len > 0) {
                 return self.err_reporter.whenNotExhaustive(missing.items, check.when_loc);
@@ -4272,8 +4302,11 @@ pub const SemaAnalyzer = struct {
                     try branch_states.append(self.allocator, .{ .states = self.var_init_states, .is_leaving = isBlockLeaving(visited.block) });
                     continue;
                 },
-                .variant => try self.lowerWhenVariantProng(prong, subject, refs.unwrapped, result),
-                .values => try self.lowerWhenValuesProng(prong, subject, prongs.values[prong_idx], prongs.ranges[prong_idx], refs.unwrapped, result),
+                .variant => if (subject.base_kind == .error_set)
+                    try self.lowerWhenValuesProng(prong, subject, prongs.values[prong_idx], prongs.ranges[prong_idx], prongs.error_captures[prong_idx], refs.unwrapped, result)
+                else
+                    try self.lowerWhenVariantProng(prong, subject, refs.unwrapped, result),
+                .values => try self.lowerWhenValuesProng(prong, subject, prongs.values[prong_idx], prongs.ranges[prong_idx], prongs.error_captures[prong_idx], refs.unwrapped, result),
             };
             try branch_states.append(self.allocator, .{ .states = self.var_init_states, .is_leaving = isBlockLeaving(lowered.body) });
             if (unconditional_prong_idx == prong_idx) {
@@ -4314,10 +4347,16 @@ pub const SemaAnalyzer = struct {
             const case_index = case_of_prong[prong_idx];
             switch (prong.pattern) {
                 .null_case => {},
-                .variant => |variant| try entries.append(self.allocator, .{
-                    .value = @intCast(unionTagIndex(subject.base_kind.@"union", variant.name)),
-                    .case_index = case_index,
-                }),
+                .variant => |variant| if (subject.base_kind == .@"union") {
+                    try entries.append(self.allocator, .{
+                        .value = @intCast(unionTagIndex(subject.base_kind.@"union", variant.name)),
+                        .case_index = case_index,
+                    });
+                } else {
+                    for (prongs.values[prong_idx]) |value| {
+                        try entries.append(self.allocator, .{ .value = value.data.i_int, .case_index = case_index });
+                    }
+                },
                 .values => for (prongs.values[prong_idx], prongs.ranges[prong_idx]) |value, range| {
                     const bounds = range orelse {
                         try entries.append(self.allocator, .{ .value = value.data.i_int, .case_index = case_index });
@@ -4385,6 +4424,8 @@ pub const SemaAnalyzer = struct {
         var prongs: WhenProngs = .{
             .values = try self.allocator.alloc([]*ir.Value, when_stmt.prongs.len),
             .ranges = try self.allocator.alloc([]?WhenRange, when_stmt.prongs.len),
+            .set_cases = try self.allocator.alloc([]PendingWhenSetCase, when_stmt.prongs.len),
+            .error_captures = try self.allocator.alloc(?WhenErrorCapture, when_stmt.prongs.len),
             .seen_values = .init(self.allocator),
             .seen_strings = .init(self.allocator),
             .seen_variants = .init(self.allocator),
@@ -4394,6 +4435,8 @@ pub const SemaAnalyzer = struct {
         for (when_stmt.prongs, 0..) |prong, prong_idx| {
             prongs.values[prong_idx] = &.{};
             prongs.ranges[prong_idx] = &.{};
+            prongs.set_cases[prong_idx] = &.{};
+            prongs.error_captures[prong_idx] = null;
 
             switch (prong.pattern) {
                 .null_case => {
@@ -4403,10 +4446,39 @@ pub const SemaAnalyzer = struct {
                             prong.loc,
                         );
                     }
-                    if (prongs.has_null_case) return self.err_reporter.whenDuplicateCase("null", prong.loc);
+                    if (prongs.has_null_case) {
+                        return self.err_reporter.whenDuplicateCase("null", prong.loc);
+                    }
                     prongs.has_null_case = true;
                 },
                 .variant => |variant| {
+                    if (subject.base_kind == .error_set) {
+                        if (variant.is_mut) {
+                            return self.err_reporter.whenInvalidCase("error captures can't be mutable", prong.loc);
+                        }
+                        const case_set_type_id = self.errorSetTypeByName(variant.name) orelse {
+                            return self.err_reporter.whenInvalidCase(
+                                try std.fmt.allocPrint(self.allocator, "'{s}' is not an error set", .{variant.name}),
+                                prong.loc,
+                            );
+                        };
+                        var values_list: std.ArrayList(*ir.Value) = .empty;
+                        try self.collectWhenErrorSetCase(case_set_type_id, subject.base_type, &prongs.seen_values, &values_list, prong.loc);
+                        const values = try values_list.toOwnedSlice(self.allocator);
+                        const ranges = try self.allocator.alloc(?WhenRange, values.len);
+                        @memset(ranges, null);
+                        const set_cases = try self.allocator.alloc(PendingWhenSetCase, 1);
+                        set_cases[0] = .{ .set_type_id = case_set_type_id, .loc = prong.loc };
+                        prongs.values[prong_idx] = values;
+                        prongs.ranges[prong_idx] = ranges;
+                        prongs.set_cases[prong_idx] = set_cases;
+                        prongs.error_captures[prong_idx] = .{
+                            .name = variant.capture,
+                            .type_id = case_set_type_id,
+                            .is_whole_set = true,
+                        };
+                        continue;
+                    }
                     if (subject.base_kind != .@"union") {
                         return self.err_reporter.whenInvalidCase(
                             try std.fmt.allocPrint(self.allocator, "'variant: capture' cases are only for unions, found '{s}'", .{subject.type_name}),
@@ -4422,16 +4494,66 @@ pub const SemaAnalyzer = struct {
                             prong.loc,
                         );
                     }
-                    if (prongs.seen_variants.contains(variant.name)) return self.err_reporter.whenDuplicateCase(variant.name, prong.loc);
+                    if (prongs.seen_variants.contains(variant.name)) {
+                        return self.err_reporter.whenDuplicateCase(variant.name, prong.loc);
+                    }
                     try prongs.seen_variants.put(variant.name, {});
                 },
                 .values => |exps| {
+                    if (prong.error_capture != null and !self.type_table.isErrorSet(subject.base_type)) {
+                        return self.err_reporter.whenInvalidCase("a capture requires an error set or one or more qualified payload error variants", prong.loc);
+                    }
+
+                    if (subject.base_kind == .error_set) {
+                        var has_set = false;
+                        var has_non_set = false;
+                        var mixed_loc = prong.loc;
+                        for (exps) |exp| {
+                            if (self.errorSetTypeOf(exp) != null) {
+                                has_set = true;
+                                if (has_non_set) {
+                                    mixed_loc = exp.loc;
+                                }
+                            } else {
+                                has_non_set = true;
+                                if (has_set) {
+                                    mixed_loc = exp.loc;
+                                }
+                            }
+                        }
+                        if (has_set and has_non_set) {
+                            return self.err_reporter.whenInvalidCase("can't mix error sets and variants in one case", mixed_loc);
+                        }
+                        if (has_set) {
+                            if (prong.error_capture != null and exps.len > 1) {
+                                return self.err_reporter.whenInvalidCase("can't capture a case with multiple error sets", prong.loc);
+                            }
+                            var values_list: std.ArrayList(*ir.Value) = .empty;
+                            const set_cases = try self.allocator.alloc(PendingWhenSetCase, exps.len);
+                            for (exps, 0..) |exp, i| {
+                                const case_set_type_id = self.errorSetTypeOf(exp).?;
+                                try self.collectWhenErrorSetCase(case_set_type_id, subject.base_type, &prongs.seen_values, &values_list, exp.loc);
+                                set_cases[i] = .{ .set_type_id = case_set_type_id, .loc = exp.loc };
+                            }
+                            const values = try values_list.toOwnedSlice(self.allocator);
+                            const ranges = try self.allocator.alloc(?WhenRange, values.len);
+                            @memset(ranges, null);
+                            prongs.values[prong_idx] = values;
+                            prongs.ranges[prong_idx] = ranges;
+                            prongs.set_cases[prong_idx] = set_cases;
+                            if (prong.error_capture) |capture| {
+                                prongs.error_captures[prong_idx] = .{
+                                    .name = capture,
+                                    .type_id = set_cases[0].set_type_id,
+                                    .is_whole_set = true,
+                                };
+                            }
+                            continue;
+                        }
+                    }
+
                     const values = try self.allocator.alloc(*ir.Value, exps.len);
                     const ranges = try self.allocator.alloc(?WhenRange, exps.len);
-
-                    if (prong.error_capture != null and !self.type_table.isErrorSet(subject.base_type)) {
-                        return self.err_reporter.whenInvalidCase("a capture requires one or more qualified payload error variants", prong.loc);
-                    }
 
                     if (subject.base_kind == .@"union") {
                         const union_def = subject.base_kind.@"union";
@@ -4516,17 +4638,103 @@ pub const SemaAnalyzer = struct {
                             return self.err_reporter.whenDuplicateCase(self.err_reporter.src[exp.loc.start .. exp.loc.end + 1], exp.loc);
                         }
 
-                        if (subject.base_kind == .int or subject.base_kind == .byte) try self.checkWhenRangeOverlap(&prongs, .{ .start = value, .end = value }, exp.loc);
+                        if (subject.base_kind == .int or subject.base_kind == .byte) {
+                            try self.checkWhenRangeOverlap(&prongs, .{ .start = value, .end = value }, exp.loc);
+                        }
                         try prongs.seen_values.put(key, {});
                     }
 
                     prongs.values[prong_idx] = values;
                     prongs.ranges[prong_idx] = ranges;
+                    if (prong.error_capture) |capture| {
+                        prongs.error_captures[prong_idx] = .{
+                            .name = capture,
+                            .type_id = expected_capture_payload.?,
+                            .is_whole_set = false,
+                        };
+                    }
                 },
             }
         }
 
         return prongs;
+    }
+
+    fn errorSetTypeByName(self: *Self, name: []const u8) ?tt.TypeId {
+        const sym = self.scope.symbol_table.get(name) orelse return null;
+        if (sym.kind != .defined_type) return null;
+        const type_id = sym.kind.defined_type.blueprint_type_id;
+        if (!self.type_table.isErrorSet(type_id)) return null;
+        return type_id;
+    }
+
+    fn errorSetTypeOf(self: *Self, exp: *const ast.ExpNode) ?tt.TypeId {
+        const type_id = self.definedTypeOf(exp) orelse return null;
+        if (!self.type_table.isErrorSet(type_id)) return null;
+        return type_id;
+    }
+
+    fn collectWhenErrorSetCase(
+        self: *Self,
+        case_set_type_id: tt.TypeId,
+        subject_type_id: tt.TypeId,
+        seen_values: *std.AutoHashMap(i64, void),
+        values_list: *std.ArrayList(*ir.Value),
+        loc: err.Loc,
+    ) CompileError!void {
+        const case_set = self.errorSetOf(case_set_type_id);
+        if (case_set.kind == .slot) {
+            return self.err_reporter.cantMatchSlotErrors(case_set.identifier, loc);
+        }
+
+        const subject_set = self.errorSetOf(subject_type_id);
+        if (subject_set.kind == .inferred) {
+            if (case_set.ids.count() == 0) {
+                return self.err_reporter.errorNotInSet(
+                    case_set.identifier,
+                    try self.type_table.name(subject_type_id, self.allocator),
+                    loc,
+                );
+            }
+            var matched_count: usize = 0;
+            for (case_set.ids.keys()) |id| {
+                if (seen_values.contains(id)) continue;
+                try seen_values.put(id, {});
+                try values_list.append(self.allocator, try ir.Value.init(self.allocator, .{
+                    .data = .{ .i_int = id },
+                    .type_id = subject_type_id,
+                }));
+                matched_count += 1;
+            }
+            if (matched_count == 0) {
+                return self.err_reporter.whenDuplicateCase(case_set.identifier, loc);
+            }
+            return;
+        }
+
+        var in_subject_count: usize = 0;
+        var matched_count: usize = 0;
+        for (case_set.ids.keys()) |id| {
+            if (!subject_set.has(id)) continue;
+            in_subject_count += 1;
+            if (seen_values.contains(id)) continue;
+            try seen_values.put(id, {});
+            try values_list.append(self.allocator, try ir.Value.init(self.allocator, .{
+                .data = .{ .i_int = id },
+                .type_id = subject_type_id,
+            }));
+            matched_count += 1;
+        }
+        if (in_subject_count == 0) {
+            return self.err_reporter.errorNotInSet(
+                case_set.identifier,
+                try self.type_table.name(subject_type_id, self.allocator),
+                loc,
+            );
+        }
+        if (matched_count == 0) {
+            return self.err_reporter.whenDuplicateCase(case_set.identifier, loc);
+        }
     }
 
     fn isNumericWhenSubject(subject: WhenSubject) bool {
@@ -4597,6 +4805,7 @@ pub const SemaAnalyzer = struct {
             try self.pending_when_checks.append(self.allocator, .{
                 .when_stmt = when_stmt,
                 .values = prongs.values,
+                .set_cases = prongs.set_cases,
                 .set_type_id = subject.base_type,
                 .is_null_missing = subject.is_nullable and !prongs.has_null_case,
                 .when_loc = when_loc,
@@ -4697,15 +4906,30 @@ pub const SemaAnalyzer = struct {
             .type_id = self.type_table.getPrimitive(.int),
         }));
 
-        return self.lowerCapturedProng(prong, subject, unwrapped_ref, result, condition, variant.capture, variant.is_mut, variant_type_id);
+        return self.lowerCapturedProng(prong, subject, unwrapped_ref, result, condition, variant.capture, variant.is_mut, variant_type_id, .union_payload);
     }
 
-    fn lowerCapturedProng(self: *Self, prong: *const ast.WhenProng, subject: WhenSubject, unwrapped_ref: *ir.Value, result: ?*BranchResult, condition: *ir.Value, capture: []const u8, is_mut: bool, variant_type_id: tt.TypeId) CompileError!LoweredProng {
+    fn lowerCapturedProng(
+        self: *Self,
+        prong: *const ast.WhenProng,
+        subject: WhenSubject,
+        unwrapped_ref: *ir.Value,
+        result: ?*BranchResult,
+        condition: *ir.Value,
+        capture: []const u8,
+        is_mut: bool,
+        variant_type_id: tt.TypeId,
+        capture_kind: WhenCaptureKind,
+    ) CompileError!LoweredProng {
         var body: std.ArrayList(ir.Instruction) = .empty;
         const is_ignored = std.mem.eql(u8, capture, "_");
         if (is_mut) {
-            if (!self.canBeMutable(variant_type_id)) return self.err_reporter.primitiveCaptureCantBeMutable(capture, prong.loc);
-            if (!subject.is_mutable) return self.err_reporter.unwrappedValueCantBeMutable(capture, prong.loc);
+            if (!self.canBeMutable(variant_type_id)) {
+                return self.err_reporter.primitiveCaptureCantBeMutable(capture, prong.loc);
+            }
+            if (!subject.is_mutable) {
+                return self.err_reporter.unwrappedValueCantBeMutable(capture, prong.loc);
+            }
         }
         const captured_symbol = Symbol{
             .uid = self.scope.genUid(),
@@ -4715,26 +4939,48 @@ pub const SemaAnalyzer = struct {
         };
 
         if (!is_ignored) {
+            const capture_value = switch (capture_kind) {
+                .union_payload => try ir.Value.init(self.allocator, .{
+                    .data = .{ .union_payload = unwrapped_ref },
+                    .type_id = variant_type_id,
+                }),
+                .error_payload => try ir.Value.init(self.allocator, .{
+                    .data = .{ .error_payload = unwrapped_ref },
+                    .type_id = variant_type_id,
+                }),
+                .error_set => try ir.Value.init(self.allocator, .{
+                    .data = unwrapped_ref.data,
+                    .type_id = variant_type_id,
+                }),
+            };
             try body.append(self.allocator, .{ .store_var = .{
                 .uid = captured_symbol.uid,
                 .identifier = captured_symbol.identifier,
                 .type_id = variant_type_id,
-                .value = try ir.Value.init(self.allocator, .{
-                    .data = if (prong.error_capture != null) .{ .error_payload = unwrapped_ref } else .{ .union_payload = unwrapped_ref },
-                    .type_id = variant_type_id,
-                }),
+                .value = capture_value,
             } });
         }
 
         try self.scope.enter(self.scope.return_type_id);
         defer self.scope.exit(self.scope.return_type_id);
-        if (!is_ignored) try self.scope.symbol_table.put(captured_symbol);
+        if (!is_ignored) {
+            try self.scope.symbol_table.put(captured_symbol);
+        }
 
         try body.appendSlice(self.allocator, (try self.visitBranchBlock(&prong.body, result)).block);
         return .{ .condition = condition, .body = try body.toOwnedSlice(self.allocator) };
     }
 
-    fn lowerWhenValuesProng(self: *Self, prong: *const ast.WhenProng, subject: WhenSubject, values: []const *ir.Value, ranges: []const ?WhenRange, unwrapped_ref: *ir.Value, result: ?*BranchResult) CompileError!LoweredProng {
+    fn lowerWhenValuesProng(
+        self: *Self,
+        prong: *const ast.WhenProng,
+        subject: WhenSubject,
+        values: []const *ir.Value,
+        ranges: []const ?WhenRange,
+        error_capture: ?WhenErrorCapture,
+        unwrapped_ref: *ir.Value,
+        result: ?*BranchResult,
+    ) CompileError!LoweredProng {
         const compare_ref = if (subject.base_kind == .@"union") try ir.Value.init(self.allocator, .{
             .data = .{ .union_tag = unwrapped_ref },
             .type_id = self.type_table.getPrimitive(.int),
@@ -4753,9 +4999,9 @@ pub const SemaAnalyzer = struct {
             }) else matches_pattern;
         }
 
-        if (prong.error_capture) |capture| {
-            const payload_type = self.type_table.error_payload_types.get(values[0].data.i_int).?;
-            return self.lowerCapturedProng(prong, subject, unwrapped_ref, result, condition.?, capture, false, payload_type);
+        if (error_capture) |capture| {
+            const capture_kind: WhenCaptureKind = if (capture.is_whole_set) .error_set else .error_payload;
+            return self.lowerCapturedProng(prong, subject, unwrapped_ref, result, condition.?, capture.name, false, capture.type_id, capture_kind);
         }
 
         return .{ .condition = condition.?, .body = (try self.visitBranchBlock(&prong.body, result)).block };
@@ -10859,9 +11105,15 @@ const PendingCopy = struct {
     copy: usize,
 };
 
+const PendingWhenSetCase = struct {
+    set_type_id: tt.TypeId,
+    loc: err.Loc,
+};
+
 const PendingWhenCheck = struct {
     when_stmt: ast.WhenStmt,
     values: [][]*ir.Value,
+    set_cases: [][]PendingWhenSetCase,
     set_type_id: tt.TypeId,
     is_null_missing: bool,
     when_loc: err.Loc,
@@ -10873,9 +11125,23 @@ const WhenRange = struct {
     end: *ir.Value,
 };
 
+const WhenCaptureKind = enum {
+    union_payload,
+    error_payload,
+    error_set,
+};
+
+const WhenErrorCapture = struct {
+    name: []const u8,
+    type_id: tt.TypeId,
+    is_whole_set: bool,
+};
+
 const WhenProngs = struct {
     values: [][]*ir.Value,
     ranges: [][]?WhenRange,
+    set_cases: [][]PendingWhenSetCase,
+    error_captures: []?WhenErrorCapture,
     seen_ranges: std.ArrayList(WhenRange) = .empty,
     seen_values: std.AutoHashMap(i64, void),
     seen_strings: std.StringHashMap(void),

@@ -4306,6 +4306,17 @@ test "errors: typed constructors, capture and propagation across collection" {
     try runCase("errors-typed-payloads.dsk");
 }
 
+test "errors: set cases in when" {
+    try runCase("errors-when-set-cases.dsk");
+    try runCaseError("sema/errors-when-set-empty.dsk", error.WhenDuplicateCase);
+    try runCaseError("sema/errors-when-set-not-in-subject.dsk", error.ErrorNotInSet);
+    try runCaseError("sema/errors-when-variant-after-set.dsk", error.WhenDuplicateCase);
+    try runCaseError("sema/errors-when-multi-set-capture.dsk", error.WhenInvalidCase);
+    try runCaseError("sema/errors-when-mix-set-and-variant.dsk", error.WhenInvalidCase);
+    try runCaseError("sema/errors-when-set-not-in-inferred.dsk", error.ErrorNotInSet);
+    try runCaseError("sema/errors-when-set-empty-inferred.dsk", error.WhenDuplicateCase);
+}
+
 test "errors: reject generic declarations, invalid constructors and invalid captures" {
     try runCaseError("parser/generic-error-set.dsk", error.ParserError);
     try runCaseError("sema/error-payload-without-argument.dsk", error.InvalidExpression);

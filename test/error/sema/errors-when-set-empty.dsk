@@ -1,0 +1,23 @@
+error A
+    One
+    Two
+end
+
+error B
+    Three
+end
+
+error All = A | B
+
+func check(e: All) -> int
+    when e
+        A.One then return 1 end
+        A.Two then return 2 end
+        A then return 3 end
+        B then return 4 end
+    end
+end
+
+func main() -> void
+    let _ = check(A.One)
+end

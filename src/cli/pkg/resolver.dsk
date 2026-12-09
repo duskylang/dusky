@@ -30,7 +30,6 @@ end
 
 pub error ResolveError
     InvalidDependency: string
-    GitFailed: git::GitError
     DownloadFailed: string
     ExtractFailed: ExtractFailure
     HashMismatch: HashMismatchInfo
@@ -41,9 +40,6 @@ pub error ResolveError
         when self
             ResolveError.InvalidDependency: detail then
                 return detail
-            end
-            ResolveError.GitFailed: cause then
-                return cause.message()
             end
             ResolveError.DownloadFailed: detail then
                 return detail
@@ -127,7 +123,7 @@ pub func cache_dir() -> string
     return ".dusky-cache"
 end
 
-pub func resolve_and_fetch(project_dir: string, doc: manifest::ManifestDoc, existing_lock: ?manifest::LockfileDoc, prefetched: ?manifest::LockedPackage = null) -> ResolveError!manifest::LockfileDoc
+pub func resolve_and_fetch(project_dir: string, doc: manifest::ManifestDoc, existing_lock: ?manifest::LockfileDoc, prefetched: ?manifest::LockedPackage = null) -> (ResolveError | git::GitError)!manifest::LockfileDoc
     let cache = cache_dir()
     let mut locked_by_id: map[string, manifest::LockedPackage] = {}
     if existing_lock: lock_doc then
@@ -236,7 +232,7 @@ pub func fetch_url_meta(url: string, expected_hash: ?string) -> ResolveError!Fet
     return try read_fetched_meta(pkg_dir, url)
 end
 
-pub func fetch_git_meta(url: string, rev: string) -> ResolveError!FetchedMeta
+pub func fetch_git_meta(url: string, rev: string) -> (ResolveError | git::GitError)!FetchedMeta
     let cache = cache_dir()
     let pkg_dir = try ensure_git_cached(cache, url, rev, null)
     return try read_fetched_meta(pkg_dir, url)
@@ -273,7 +269,7 @@ func enqueue_local_deps(base_dir: string, deps: map[string, manifest::DepSpec], 
     end
 end
 
-func process_dep(dep: manifest::DepSpec, alias: string, is_from_network: bool, cache: string, locked_by_id: map[string, manifest::LockedPackage], mut selected: map[string, SelectedPkg], mut queue: []WorkItem) -> ResolveError!void
+func process_dep(dep: manifest::DepSpec, alias: string, is_from_network: bool, cache: string, locked_by_id: map[string, manifest::LockedPackage], mut selected: map[string, SelectedPkg], mut queue: []WorkItem) -> (ResolveError | git::GitError)!void
     if dep.git: raw_git then
         if !git::is_valid_url(raw_git) then
             return ResolveError.InvalidDependency("dependency '${alias}' has invalid git URL '${raw_git}'")
@@ -310,9 +306,7 @@ func process_dep(dep: manifest::DepSpec, alias: string, is_from_network: bool, c
                 end
             end
             if str::len(rev) == 0 then
-                let tag_ref = git::find_version_tag(url, norm_ver) catch e then
-                    return ResolveError.GitFailed(e)
-                end
+                let tag_ref = try git::find_version_tag(url, norm_ver)
                 rev = tag_ref.rev
             end
 
@@ -444,7 +438,7 @@ func dep_id_for_spec(dep: manifest::DepSpec) -> ?string
     return null
 end
 
-func ensure_git_cached(cache: string, url: string, rev: string, expected_hash: ?string) -> ResolveError!string
+func ensure_git_cached(cache: string, url: string, rev: string, expected_hash: ?string) -> (ResolveError | git::GitError)!string
     if expected_hash: exp then
         if !dirhash::is_valid_hash(exp) then
             return ResolveError.InvalidDependency("invalid package hash '${exp}'")
@@ -457,11 +451,8 @@ func ensure_git_cached(cache: string, url: string, rev: string, expected_hash: ?
     end
 
     let staging = try make_staging_dir(cache)
-    git::fetch_into_dir(url, rev, staging) catch e then
-        fs::delete(staging, recursive = true) catch _ then
-        end
-        return ResolveError.GitFailed(e)
-    end
+    errdefer cleanup_staging(staging)
+    try git::fetch_into_dir(url, rev, staging)
     return try finalize_cached_dir(cache, staging, expected_hash, url)
 end
 
@@ -485,9 +476,8 @@ func ensure_url_cached(cache: string, url: string, expected_hash: ?string) -> Re
     end
 
     let staging = try make_staging_dir(cache)
+    errdefer cleanup_staging(staging)
     tar::extract_tar_gz(response.body, staging) catch e then
-        fs::delete(staging, recursive = true) catch _ then
-        end
         return ResolveError.ExtractFailed(ExtractFailure(url = url, cause = e))
     end
     return try finalize_cached_dir(cache, staging, expected_hash, url)
@@ -495,16 +485,12 @@ end
 
 func finalize_cached_dir(cache: string, staging: string, expected_hash: ?string, label: string) -> ResolveError!string
     let actual_hash = dirhash::hash_dir(staging) catch e then
-        fs::delete(staging, recursive = true) catch _ then
-        end
         return ResolveError.IoFailed("failed to hash '${staging}' (${e})")
     end
     if expected_hash: exp then
         let exp_hex = dirhash::strip_prefix(exp)
         let actual_hex = dirhash::strip_prefix(actual_hash)
         if exp_hex != actual_hex then
-            fs::delete(staging, recursive = true) catch _ then
-            end
             return ResolveError.HashMismatch(HashMismatchInfo(label = label, expected = exp, actual = actual_hash))
         end
     end
@@ -516,14 +502,12 @@ func finalize_cached_dir(cache: string, staging: string, expected_hash: ?string,
     end
     let target = path::join([pkg_parent, hex])
     if fs::exists(target) then
-        fs::delete(staging, recursive = true) catch _ then
-        end
+        cleanup_staging(staging)
         return target
     end
     fs::rename(staging, target) catch e then
-        fs::delete(staging, recursive = true) catch _ then
-        end
         if fs::exists(target) then
+            cleanup_staging(staging)
             return target
         end
         return ResolveError.IoFailed("failed to move '${staging}' into cache '${target}' (${e})")
@@ -549,4 +533,9 @@ func make_staging_dir(cache: string) -> ResolveError!string
         attempt = attempt + 1
     end
     return ResolveError.IoFailed("failed to allocate a staging directory in '${tmp_root}'")
+end
+
+func cleanup_staging(staging: string) -> void
+    fs::delete(staging, recursive = true) catch then
+    end
 end

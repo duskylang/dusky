@@ -12,6 +12,14 @@ import "@/resolver"
 
 error CliError
     Message: string
+
+    pub func message(self: @) -> string
+        when self
+            CliError.Message: msg then
+                return msg
+            end
+        end
+    end
 end
 
 error PkgError =
@@ -22,7 +30,7 @@ error PkgError =
 
 func main() -> void
     run() catch e then
-        io::eprintln("error: ${format_error(e)}")
+        io::eprintln("error: ${e.message()}")
         set_fail()
     end
 end
@@ -369,7 +377,7 @@ func is_tarball_url(source: string) -> bool
     return str::ends_with(lower, ".tar.gz") or str::ends_with(lower, ".tgz") or str::ends_with(lower, ".tar")
 end
 
-func find_current_project(dir_override: ?string) -> PkgError!string
+func find_current_project(dir_override: ?string) -> CliError!string
     let start_dir = if dir_override: d then
         d
     else
@@ -381,62 +389,6 @@ func find_current_project(dir_override: ?string) -> PkgError!string
         return found
     end
     return CliError.Message("no dusky.toml found in this directory or its parents")
-end
-
-func format_error(e: PkgError) -> string
-    when e
-        CliError.Message: msg then
-            return msg
-        end
-        manifest::ManifestError.NotFound: file_path then
-            return manifest::ManifestError.NotFound(file_path).message()
-        end
-        manifest::ManifestError.InvalidToml: info then
-            return manifest::ManifestError.InvalidToml(info).message()
-        end
-        manifest::ManifestError.IoFailed: info then
-            return manifest::ManifestError.IoFailed(info).message()
-        end
-        git::GitError.CommandFailed: detail then
-            return git::GitError.CommandFailed(detail).message()
-        end
-        git::GitError.InvalidUrl: url then
-            return git::GitError.InvalidUrl(url).message()
-        end
-        git::GitError.InvalidRev: rev then
-            return git::GitError.InvalidRev(rev).message()
-        end
-        git::GitError.TagNotFound: info then
-            return git::GitError.TagNotFound(info).message()
-        end
-        git::GitError.NoVersionTags: url then
-            return git::GitError.NoVersionTags(url).message()
-        end
-        git::GitError.IoFailed: cause then
-            return git::GitError.IoFailed(cause).message()
-        end
-        resolver::ResolveError.InvalidDependency: detail then
-            return resolver::ResolveError.InvalidDependency(detail).message()
-        end
-        resolver::ResolveError.GitFailed: cause then
-            return resolver::ResolveError.GitFailed(cause).message()
-        end
-        resolver::ResolveError.DownloadFailed: detail then
-            return resolver::ResolveError.DownloadFailed(detail).message()
-        end
-        resolver::ResolveError.ExtractFailed: info then
-            return resolver::ResolveError.ExtractFailed(info).message()
-        end
-        resolver::ResolveError.HashMismatch: info then
-            return resolver::ResolveError.HashMismatch(info).message()
-        end
-        resolver::ResolveError.ManifestFailed: info then
-            return resolver::ResolveError.ManifestFailed(info).message()
-        end
-        resolver::ResolveError.IoFailed: detail then
-            return resolver::ResolveError.IoFailed(detail).message()
-        end
-    end
 end
 
 func set_fail() -> void

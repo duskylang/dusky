@@ -25,7 +25,7 @@ const LastDiagnostic = struct {
     }
 
     fn clear(self: *LastDiagnostic) void {
-        self.path.clearRetainingCapacity();
+        self.path.clearAndFree(std.heap.c_allocator);
         self.has_value = false;
     }
 };

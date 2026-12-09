@@ -423,5 +423,5 @@ const OperationQueue = struct {
 };
 
 pub fn failed(failure: SqliteError) WakeResult {
-    return .{ .value = .{ .int64 = @intFromEnum(failure) }, .kind = .int64, .has_failed = true, .error_is_relative = true };
+    return WakeResult.fail(failure);
 }

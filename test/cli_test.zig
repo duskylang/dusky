@@ -207,6 +207,39 @@ fn expectLine(file: std.Io.File, expected: []const u8) !void {
     try testing.expectEqualStrings(expected, line[0..length]);
 }
 
+test "errors CLI: unhandled errors print their payload" {
+    var cli: Cli = undefined;
+    try cli.init();
+    defer cli.deinit();
+    const failing_main = try cli.run(
+        \\error ParseError
+        \\    At: Pos
+        \\end
+        \\struct Pos
+        \\    line: int
+        \\end
+        \\func parse() -> !int
+        \\    return ParseError.At(Pos(line = 3))
+        \\end
+        \\func main() -> !void
+        \\    let value = try parse()
+        \\end
+    , &.{}, null);
+    try expectExit(failing_main, 1);
+    try testing.expect(std.mem.indexOf(u8, failing_main.stderr, "unhandled error ParseError.At(Pos(line = 3))") != null);
+
+    const failing_task = try cli.run(
+        \\error ParseError
+        \\    Detail: string
+        \\end
+        \\func main() -> void
+        \\    let task = spawn(func() -> return ParseError.Detail("in task"))
+        \\end
+    , &.{}, null);
+    try expectExit(failing_task, 1);
+    try testing.expect(std.mem.indexOf(u8, failing_task.stderr, "unhandled error in task: ParseError.Detail(\"in task\")") != null);
+}
+
 test "process CLI: the program waits for children, keeps output order, and kills children when it fails" {
     var cli: Cli = undefined;
     try cli.init();

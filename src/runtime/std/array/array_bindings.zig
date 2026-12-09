@@ -131,12 +131,13 @@ fn findItem(args: []v.Value) ?usize {
 
 fn isSameItem(kind: v.ValueType, left: v.Value, right: v.Value) bool {
     return switch (kind) {
+        .payload_error => left.toErrorId() == right.toErrorId(),
         .int64 => left.int64 == right.int64,
         .float64 => left.float64 == right.float64,
         .bool => left.bool == right.bool,
         .string => areStringsEqual(left, right),
         .array => areArraysEqual(left, right),
-        .nullable => areNullBoxesEqual(left, right),
+        .null_box => areNullBoxesEqual(left, right),
         else => @as(u64, @bitCast(left)) == @as(u64, @bitCast(right)),
     };
 }

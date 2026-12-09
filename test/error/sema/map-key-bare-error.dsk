@@ -1,0 +1,8 @@
+error IoFail
+    Closed
+end
+
+func main() -> void
+    let mut labels: map[IoFail, string] = {}
+    labels[IoFail.Closed] = "closed"
+end

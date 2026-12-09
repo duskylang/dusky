@@ -150,7 +150,7 @@ pub const Extern = struct {
     identifier: []const u8,
     params: []const TypedIdentifier,
     binding: Binding,
-    error_base: i64 = 0,
+    error_base_id: i64 = 0,
 };
 
 pub const Func = struct {
@@ -318,6 +318,8 @@ pub const Value = struct {
         capture_ref: CaptureRef,
         capture_raw: u8,
         var_cell: usize,
+        error_init: struct { variant_id: i64, payload: *Value },
+        error_payload: *Value,
         struct_init: StructInit,
         union_init: UnionInit,
         null_box_init: NullBoxInit,

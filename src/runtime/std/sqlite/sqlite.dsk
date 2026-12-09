@@ -9,6 +9,46 @@ let CELL_FLOAT = 2
 let CELL_TEXT = 3
 
 pub error SqliteError
+    CantOpen: Diagnostic
+    ReadOnly: Diagnostic
+    Busy: Diagnostic
+    Constraint: Diagnostic
+    InvalidSql: Diagnostic
+    MissingParameter: Diagnostic
+    UnknownParameter: Diagnostic
+    TypeMismatch: Diagnostic
+    MissingColumn: Diagnostic
+    TooLarge: Diagnostic
+    TimedOut: Diagnostic
+    Full: Diagnostic
+    Corrupt: Diagnostic
+    Closed: Diagnostic
+    Other: Diagnostic
+
+    pub func diagnostic(self: @) -> Diagnostic
+        when self
+            SqliteError.CantOpen,
+            SqliteError.ReadOnly,
+            SqliteError.Busy,
+            SqliteError.Constraint,
+            SqliteError.InvalidSql,
+            SqliteError.MissingParameter,
+            SqliteError.UnknownParameter,
+            SqliteError.TypeMismatch,
+            SqliteError.MissingColumn,
+            SqliteError.TooLarge,
+            SqliteError.TimedOut,
+            SqliteError.Full,
+            SqliteError.Corrupt,
+            SqliteError.Closed,
+            SqliteError.Other: diag then
+                return diag
+            end
+        end
+    end
+end
+
+error RawSqliteError
     CantOpen
     ReadOnly
     Busy
@@ -44,38 +84,38 @@ end
 pub struct Tx
     ~database_id: int
 
-    pub func execute(self: @, sql: string, timeout: ?time::Duration = null, mut diagnostic: ?Diagnostic = null) -> SqliteError!Changes
-        return try run_execute(self.database_id, sql, true, timeout_ms(timeout), diagnostic)
+    pub func execute(self: @, sql: string, timeout: ?time::Duration = null) -> SqliteError!Changes
+        return try run_execute(self.database_id, sql, true, timeout_ms(timeout))
     end
 
-    pub func execute_with[P, S: schema](self: @, sql: string, params: P, timeout: ?time::Duration = null, mut diagnostic: ?Diagnostic = null) -> SqliteError!Changes
-        return try run_execute_with[P, S](self.database_id, sql, params, true, timeout_ms(timeout), diagnostic)
+    pub func execute_with[P, S: schema](self: @, sql: string, params: P, timeout: ?time::Duration = null) -> SqliteError!Changes
+        return try run_execute_with[P, S](self.database_id, sql, params, true, timeout_ms(timeout))
     end
 
-    pub func execute_many[P, S: schema](self: @, sql: string, rows: []P, timeout: ?time::Duration = null, mut diagnostic: ?Diagnostic = null) -> SqliteError!Changes
-        return try run_execute_many[P, S](self.database_id, sql, rows, true, timeout_ms(timeout), diagnostic)
+    pub func execute_many[P, S: schema](self: @, sql: string, rows: []P, timeout: ?time::Duration = null) -> SqliteError!Changes
+        return try run_execute_many[P, S](self.database_id, sql, rows, true, timeout_ms(timeout))
     end
 
-    pub func query[T, S: schema](self: @, sql: string, timeout: ?time::Duration = null, max_bytes: int = DEFAULT_MAX_BYTES, mut diagnostic: ?Diagnostic = null) -> SqliteError![]T
-        let result_id = try run_query(self.database_id, sql, ParamWriter(), max_bytes, true, timeout_ms(timeout), diagnostic)
-        return try decode_rows[T, S](result_id, -1, diagnostic)
+    pub func query[T, S: schema](self: @, sql: string, timeout: ?time::Duration = null, max_bytes: int = DEFAULT_MAX_BYTES) -> SqliteError![]T
+        let result_id = try run_query(self.database_id, sql, ParamWriter(), max_bytes, true, timeout_ms(timeout))
+        return try decode_rows[T, S](result_id, -1)
     end
 
-    pub func query_with[T, S: schema, P](self: @, sql: string, params: P, timeout: ?time::Duration = null, max_bytes: int = DEFAULT_MAX_BYTES, mut diagnostic: ?Diagnostic = null) -> SqliteError![]T
-        let writer = try params_of[P, S](params, diagnostic)
-        let result_id = try run_query(self.database_id, sql, writer, max_bytes, true, timeout_ms(timeout), diagnostic)
-        return try decode_rows[T, S](result_id, -1, diagnostic)
+    pub func query_with[T, S: schema, P](self: @, sql: string, params: P, timeout: ?time::Duration = null, max_bytes: int = DEFAULT_MAX_BYTES) -> SqliteError![]T
+        let writer = try params_of[P, S](params)
+        let result_id = try run_query(self.database_id, sql, writer, max_bytes, true, timeout_ms(timeout))
+        return try decode_rows[T, S](result_id, -1)
     end
 
-    pub func query_one[T, S: schema](self: @, sql: string, timeout: ?time::Duration = null, max_bytes: int = DEFAULT_MAX_BYTES, mut diagnostic: ?Diagnostic = null) -> SqliteError!?T
-        let result_id = try run_query(self.database_id, sql, ParamWriter(), max_bytes, true, timeout_ms(timeout), diagnostic)
-        return try decode_first_row[T, S](result_id, diagnostic)
+    pub func query_one[T, S: schema](self: @, sql: string, timeout: ?time::Duration = null, max_bytes: int = DEFAULT_MAX_BYTES) -> SqliteError!?T
+        let result_id = try run_query(self.database_id, sql, ParamWriter(), max_bytes, true, timeout_ms(timeout))
+        return try decode_first_row[T, S](result_id)
     end
 
-    pub func query_one_with[T, S: schema, P](self: @, sql: string, params: P, timeout: ?time::Duration = null, max_bytes: int = DEFAULT_MAX_BYTES, mut diagnostic: ?Diagnostic = null) -> SqliteError!?T
-        let writer = try params_of[P, S](params, diagnostic)
-        let result_id = try run_query(self.database_id, sql, writer, max_bytes, true, timeout_ms(timeout), diagnostic)
-        return try decode_first_row[T, S](result_id, diagnostic)
+    pub func query_one_with[T, S: schema, P](self: @, sql: string, params: P, timeout: ?time::Duration = null, max_bytes: int = DEFAULT_MAX_BYTES) -> SqliteError!?T
+        let writer = try params_of[P, S](params)
+        let result_id = try run_query(self.database_id, sql, writer, max_bytes, true, timeout_ms(timeout))
+        return try decode_first_row[T, S](result_id)
     end
 end
 
@@ -83,54 +123,51 @@ pub struct Database
     ~database_id: int
     ~owner: resource
 
-    pub func execute(self: @, sql: string, timeout: ?time::Duration = null, mut diagnostic: ?Diagnostic = null) -> SqliteError!Changes
-        return try run_execute(self.database_id, sql, false, timeout_ms(timeout), diagnostic)
+    pub func execute(self: @, sql: string, timeout: ?time::Duration = null) -> SqliteError!Changes
+        return try run_execute(self.database_id, sql, false, timeout_ms(timeout))
     end
 
-    pub func execute_with[P, S: schema](self: @, sql: string, params: P, timeout: ?time::Duration = null, mut diagnostic: ?Diagnostic = null) -> SqliteError!Changes
-        return try run_execute_with[P, S](self.database_id, sql, params, false, timeout_ms(timeout), diagnostic)
+    pub func execute_with[P, S: schema](self: @, sql: string, params: P, timeout: ?time::Duration = null) -> SqliteError!Changes
+        return try run_execute_with[P, S](self.database_id, sql, params, false, timeout_ms(timeout))
     end
 
-    pub func execute_many[P, S: schema](self: @, sql: string, rows: []P, timeout: ?time::Duration = null, mut diagnostic: ?Diagnostic = null) -> SqliteError!Changes
-        return try run_execute_many[P, S](self.database_id, sql, rows, false, timeout_ms(timeout), diagnostic)
+    pub func execute_many[P, S: schema](self: @, sql: string, rows: []P, timeout: ?time::Duration = null) -> SqliteError!Changes
+        return try run_execute_many[P, S](self.database_id, sql, rows, false, timeout_ms(timeout))
     end
 
-    pub func query[T, S: schema](self: @, sql: string, timeout: ?time::Duration = null, max_bytes: int = DEFAULT_MAX_BYTES, mut diagnostic: ?Diagnostic = null) -> SqliteError![]T
-        let result_id = try run_query(self.database_id, sql, ParamWriter(), max_bytes, false, timeout_ms(timeout), diagnostic)
-        return try decode_rows[T, S](result_id, -1, diagnostic)
+    pub func query[T, S: schema](self: @, sql: string, timeout: ?time::Duration = null, max_bytes: int = DEFAULT_MAX_BYTES) -> SqliteError![]T
+        let result_id = try run_query(self.database_id, sql, ParamWriter(), max_bytes, false, timeout_ms(timeout))
+        return try decode_rows[T, S](result_id, -1)
     end
 
-    pub func query_with[T, S: schema, P](self: @, sql: string, params: P, timeout: ?time::Duration = null, max_bytes: int = DEFAULT_MAX_BYTES, mut diagnostic: ?Diagnostic = null) -> SqliteError![]T
-        let writer = try params_of[P, S](params, diagnostic)
-        let result_id = try run_query(self.database_id, sql, writer, max_bytes, false, timeout_ms(timeout), diagnostic)
-        return try decode_rows[T, S](result_id, -1, diagnostic)
+    pub func query_with[T, S: schema, P](self: @, sql: string, params: P, timeout: ?time::Duration = null, max_bytes: int = DEFAULT_MAX_BYTES) -> SqliteError![]T
+        let writer = try params_of[P, S](params)
+        let result_id = try run_query(self.database_id, sql, writer, max_bytes, false, timeout_ms(timeout))
+        return try decode_rows[T, S](result_id, -1)
     end
 
-    pub func query_one[T, S: schema](self: @, sql: string, timeout: ?time::Duration = null, max_bytes: int = DEFAULT_MAX_BYTES, mut diagnostic: ?Diagnostic = null) -> SqliteError!?T
-        let result_id = try run_query(self.database_id, sql, ParamWriter(), max_bytes, false, timeout_ms(timeout), diagnostic)
-        return try decode_first_row[T, S](result_id, diagnostic)
+    pub func query_one[T, S: schema](self: @, sql: string, timeout: ?time::Duration = null, max_bytes: int = DEFAULT_MAX_BYTES) -> SqliteError!?T
+        let result_id = try run_query(self.database_id, sql, ParamWriter(), max_bytes, false, timeout_ms(timeout))
+        return try decode_first_row[T, S](result_id)
     end
 
-    pub func query_one_with[T, S: schema, P](self: @, sql: string, params: P, timeout: ?time::Duration = null, max_bytes: int = DEFAULT_MAX_BYTES, mut diagnostic: ?Diagnostic = null) -> SqliteError!?T
-        let writer = try params_of[P, S](params, diagnostic)
-        let result_id = try run_query(self.database_id, sql, writer, max_bytes, false, timeout_ms(timeout), diagnostic)
-        return try decode_first_row[T, S](result_id, diagnostic)
+    pub func query_one_with[T, S: schema, P](self: @, sql: string, params: P, timeout: ?time::Duration = null, max_bytes: int = DEFAULT_MAX_BYTES) -> SqliteError!?T
+        let writer = try params_of[P, S](params)
+        let result_id = try run_query(self.database_id, sql, writer, max_bytes, false, timeout_ms(timeout))
+        return try decode_first_row[T, S](result_id)
     end
 
-    pub func transaction[T](self: @, body: func(Tx) -> SqliteError!T, mut diagnostic: ?Diagnostic = null) -> SqliteError!T
+    pub func transaction[T](self: @, body: func(Tx) -> SqliteError!T) -> SqliteError!T
         db_begin(self.database_id) catch e then
-            describe_failure(diagnostic)
-            return e
+            return wrap_sqlite_error(e, take_diagnostic())
         end
         let value = body(Tx(database_id = self.database_id)) catch e then
             db_rollback(self.database_id)
-            describe_failure(diagnostic)
             return e
         end
         db_commit(self.database_id) catch e then
             db_rollback(self.database_id)
-            describe_failure(diagnostic)
-            return e
+            return wrap_sqlite_error(e, take_diagnostic())
         end
         return value
     end
@@ -202,10 +239,9 @@ struct ParamWriter
     end
 end
 
-pub func open(path: string, journal: Journal = Journal.Wal, foreign_keys: bool = true, busy_timeout: ?time::Duration = time::seconds(5), read_only: bool = false, create: bool = true, mut diagnostic: ?Diagnostic = null) -> SqliteError!Database
+pub func open(path: string, journal: Journal = Journal.Wal, foreign_keys: bool = true, busy_timeout: ?time::Duration = time::seconds(5), read_only: bool = false, create: bool = true) -> SqliteError!Database
     let database_id = db_open(path, journal, foreign_keys, timeout_ms(busy_timeout), read_only, create) catch e then
-        describe_failure(diagnostic)
-        return e
+        return wrap_sqlite_error(e, take_diagnostic())
     end
     return Database(database_id = database_id, owner = own(6, database_id))
 end
@@ -369,67 +405,61 @@ struct Rows
     end
 end
 
-func run_execute(database_id: int, sql: string, is_in_transaction: bool, timeout_ms: int, mut diagnostic: ?Diagnostic) -> SqliteError!Changes
+func run_execute(database_id: int, sql: string, is_in_transaction: bool, timeout_ms: int) -> SqliteError!Changes
     let numbers = db_execute(database_id, sql, is_in_transaction, timeout_ms) catch e then
-        describe_failure(diagnostic)
-        return e
+        return wrap_sqlite_error(e, take_diagnostic())
     end
     return Changes(rows = numbers[0], last_id = numbers[1])
 end
 
-func run_execute_with[P, S: schema](database_id: int, sql: string, params: P, is_in_transaction: bool, timeout_ms: int, mut diagnostic: ?Diagnostic) -> SqliteError!Changes
-    let writer = try params_of[P, S](params, diagnostic)
+func run_execute_with[P, S: schema](database_id: int, sql: string, params: P, is_in_transaction: bool, timeout_ms: int) -> SqliteError!Changes
+    let writer = try params_of[P, S](params)
     let numbers = db_execute_with(database_id, sql, writer.names, writer.kinds, writer.ints, writer.floats, writer.texts, is_in_transaction, timeout_ms) catch e then
-        describe_failure(diagnostic)
-        return e
+        return wrap_sqlite_error(e, take_diagnostic())
     end
     return Changes(rows = numbers[0], last_id = numbers[1])
 end
 
-func run_execute_many[P, S: schema](database_id: int, sql: string, rows: []P, is_in_transaction: bool, timeout_ms: int, mut diagnostic: ?Diagnostic) -> SqliteError!Changes
+func run_execute_many[P, S: schema](database_id: int, sql: string, rows: []P, is_in_transaction: bool, timeout_ms: int) -> SqliteError!Changes
     let mut writer = ParamWriter()
     let mut counts: []int = []
     for rows: row do
         let before = len(writer.kinds)
         serialization::encode[P, ParamWriter, S](row, writer) catch e then
-            describe_message(diagnostic, "parameters must be a struct whose fields are ints, floats, bools, strings, enums or nullables of them")
-            return SqliteError.TypeMismatch
+            return SqliteError.TypeMismatch(Diagnostic(message = "parameters must be a struct whose fields are ints, floats, bools, strings, enums or nullables of them"))
         end
         append(counts, len(writer.kinds) - before)
     end
     let numbers = db_execute_many(database_id, sql, writer.names, writer.kinds, writer.ints, writer.floats, writer.texts, counts, is_in_transaction, timeout_ms) catch e then
-        describe_failure(diagnostic)
-        return e
+        return wrap_sqlite_error(e, take_diagnostic())
     end
     return Changes(rows = numbers[0], last_id = numbers[1])
 end
 
-func params_of[P, S: schema](params: P, mut diagnostic: ?Diagnostic) -> SqliteError!ParamWriter
+func params_of[P, S: schema](params: P) -> SqliteError!ParamWriter
     let mut writer = ParamWriter()
     serialization::encode[P, ParamWriter, S](params, writer) catch e then
-        describe_message(diagnostic, "parameters must be a struct whose fields are ints, floats, bools, strings, enums or nullables of them")
-        return SqliteError.TypeMismatch
+        return SqliteError.TypeMismatch(Diagnostic(message = "parameters must be a struct whose fields are ints, floats, bools, strings, enums or nullables of them"))
     end
     return writer
 end
 
-func run_query(database_id: int, sql: string, writer: ParamWriter, max_bytes: int, is_in_transaction: bool, timeout_ms: int, mut diagnostic: ?Diagnostic) -> SqliteError!int
+func run_query(database_id: int, sql: string, writer: ParamWriter, max_bytes: int, is_in_transaction: bool, timeout_ms: int) -> SqliteError!int
     let result_id = db_query(database_id, sql, writer.names, writer.kinds, writer.ints, writer.floats, writer.texts, max_bytes, is_in_transaction, timeout_ms) catch e then
-        describe_failure(diagnostic)
-        return e
+        return wrap_sqlite_error(e, take_diagnostic())
     end
     return result_id
 end
 
-func decode_first_row[T, S: schema](result_id: int, mut diagnostic: ?Diagnostic) -> SqliteError!?T
-    let items = try decode_rows[T, S](result_id, 1, diagnostic)
+func decode_first_row[T, S: schema](result_id: int) -> SqliteError!?T
+    let items = try decode_rows[T, S](result_id, 1)
     if len(items) == 0 then
         return null
     end
     return items[0]
 end
 
-func decode_rows[T, S: schema](result_id: int, limit: int, mut diagnostic: ?Diagnostic) -> SqliteError![]T
+func decode_rows[T, S: schema](result_id: int, limit: int) -> SqliteError![]T
     defer result_free(result_id)
     let mut rows = Rows(result_id = result_id, row_count = result_rows(result_id), columns = result_columns(result_id))
     let mut items: []T = []
@@ -439,51 +469,60 @@ func decode_rows[T, S: schema](result_id: int, limit: int, mut diagnostic: ?Diag
             break
         end
         let mut item = serialization::decode[T, Rows, S](rows) catch e then
-            describe_message(diagnostic, rows.problem)
-            return sqlite_error_of(e)
+            return sqlite_error_of(e, Diagnostic(message = rows.problem))
         end
         append(items, item)
     end
     return items
 end
 
-func sqlite_error_of(failure: serialization::SerializationError) -> SqliteError
+func sqlite_error_of(failure: serialization::SerializationError, diag: Diagnostic) -> SqliteError
     if failure == serialization::SerializationError.MissingField then
-        return SqliteError.MissingColumn
+        return SqliteError.MissingColumn(diag)
     end
-    return SqliteError.TypeMismatch
+    return SqliteError.TypeMismatch(diag)
 end
 
-func describe_message(mut diagnostic: ?Diagnostic, message: string) -> void
-    if diagnostic: mut found then
-        found.message = message
-        found.offset = null
+func take_diagnostic() -> Diagnostic
+    if !has_failure() then
+        return Diagnostic()
     end
+    let offset = error_offset()
+    let message = take_error_message()
+    if offset >= 0 then
+        return Diagnostic(message = message, offset = offset)
+    end
+    return Diagnostic(message = message)
 end
 
-func describe_failure(mut diagnostic: ?Diagnostic) -> void
-    if diagnostic: mut found then
-        if !has_failure() then
-            return
-        end
-        let offset = error_offset()
-        let message = take_error_message()
-        found.message = message
-        found.offset = null
-        if offset >= 0 then
-            found.offset = offset
-        end
+func wrap_sqlite_error(raw: RawSqliteError, diag: Diagnostic) -> SqliteError
+    when raw
+        RawSqliteError.CantOpen then return SqliteError.CantOpen(diag) end
+        RawSqliteError.ReadOnly then return SqliteError.ReadOnly(diag) end
+        RawSqliteError.Busy then return SqliteError.Busy(diag) end
+        RawSqliteError.Constraint then return SqliteError.Constraint(diag) end
+        RawSqliteError.InvalidSql then return SqliteError.InvalidSql(diag) end
+        RawSqliteError.MissingParameter then return SqliteError.MissingParameter(diag) end
+        RawSqliteError.UnknownParameter then return SqliteError.UnknownParameter(diag) end
+        RawSqliteError.TypeMismatch then return SqliteError.TypeMismatch(diag) end
+        RawSqliteError.MissingColumn then return SqliteError.MissingColumn(diag) end
+        RawSqliteError.TooLarge then return SqliteError.TooLarge(diag) end
+        RawSqliteError.TimedOut then return SqliteError.TimedOut(diag) end
+        RawSqliteError.Full then return SqliteError.Full(diag) end
+        RawSqliteError.Corrupt then return SqliteError.Corrupt(diag) end
+        RawSqliteError.Closed then return SqliteError.Closed(diag) end
+        RawSqliteError.Other then return SqliteError.Other(diag) end
     end
 end
 
 pub extern func version() -> string
-extern func db_open(path: string, journal: Journal, foreign_keys: bool, busy_timeout_ms: int, read_only: bool, create: bool) -> SqliteError!int
-extern func db_execute(database_id: int, sql: string, is_in_transaction: bool, timeout_ms: int) -> SqliteError![]int
-extern func db_execute_with(database_id: int, sql: string, names: []string, kinds: []int, ints: []int, floats: []float, texts: []string, is_in_transaction: bool, timeout_ms: int) -> SqliteError![]int
-extern func db_execute_many(database_id: int, sql: string, names: []string, kinds: []int, ints: []int, floats: []float, texts: []string, row_counts: []int, is_in_transaction: bool, timeout_ms: int) -> SqliteError![]int
-extern func db_query(database_id: int, sql: string, names: []string, kinds: []int, ints: []int, floats: []float, texts: []string, max_bytes: int, is_in_transaction: bool, timeout_ms: int) -> SqliteError!int
-extern func db_begin(database_id: int) -> SqliteError!void
-extern func db_commit(database_id: int) -> SqliteError!void
+extern func db_open(path: string, journal: Journal, foreign_keys: bool, busy_timeout_ms: int, read_only: bool, create: bool) -> RawSqliteError!int
+extern func db_execute(database_id: int, sql: string, is_in_transaction: bool, timeout_ms: int) -> RawSqliteError![]int
+extern func db_execute_with(database_id: int, sql: string, names: []string, kinds: []int, ints: []int, floats: []float, texts: []string, is_in_transaction: bool, timeout_ms: int) -> RawSqliteError![]int
+extern func db_execute_many(database_id: int, sql: string, names: []string, kinds: []int, ints: []int, floats: []float, texts: []string, row_counts: []int, is_in_transaction: bool, timeout_ms: int) -> RawSqliteError![]int
+extern func db_query(database_id: int, sql: string, names: []string, kinds: []int, ints: []int, floats: []float, texts: []string, max_bytes: int, is_in_transaction: bool, timeout_ms: int) -> RawSqliteError!int
+extern func db_begin(database_id: int) -> RawSqliteError!void
+extern func db_commit(database_id: int) -> RawSqliteError!void
 extern func db_rollback(database_id: int) -> void
 extern func result_rows(result_id: int) -> int
 extern func result_columns(result_id: int) -> []string

@@ -436,6 +436,54 @@ pub const CompileErrorReporter = struct {
         return error.InvalidStructField;
     }
 
+    pub fn invalidErrorSetFunction(self: *Self, set_name: []const u8, function: []const u8, loc: Loc) CompileError {
+        self.log(
+            try allocPrint(
+                self.allocator,
+                "Function '{s}' does not exist on error set '{s}'",
+                .{ function, set_name },
+            ),
+            loc,
+        );
+        return error.InvalidErrorSetFunction;
+    }
+
+    pub fn invalidErrorVariant(self: *Self, set_name: []const u8, variant: []const u8, loc: Loc) CompileError {
+        self.log(
+            try allocPrint(
+                self.allocator,
+                "error set '{s}' has no variant '{s}'",
+                .{ set_name, variant },
+            ),
+            loc,
+        );
+        return error.InvalidErrorVariant;
+    }
+
+    pub fn mergedErrorSetHasNoVariants(self: *Self, set_name: []const u8, variant: []const u8, loc: Loc) CompileError {
+        self.log(
+            try allocPrint(
+                self.allocator,
+                "merged error set '{s}' has no variant '{s}'; use the defining error set",
+                .{ set_name, variant },
+            ),
+            loc,
+        );
+        return error.InvalidErrorVariant;
+    }
+
+    pub fn invalidVariantAccess(self: *Self, kind_name: []const u8, type_name: []const u8, variant: []const u8, loc: Loc) CompileError {
+        self.log(
+            try allocPrint(
+                self.allocator,
+                "cannot access variant '{s}' on a value of {s} '{s}'",
+                .{ variant, kind_name, type_name },
+            ),
+            loc,
+        );
+        return error.InvalidVariantAccess;
+    }
+
     pub fn invalidUnionVariant(self: *Self, union_name: []const u8, variant: []const u8, loc: Loc) CompileError {
         self.log(
             try allocPrint(
@@ -580,6 +628,11 @@ pub const CompileErrorReporter = struct {
 
     pub fn cantCompareTasks(self: *Self, op: []const u8, loc: Loc) CompileError {
         self.log(try allocPrint(self.allocator, "'{s}' can't compare tasks", .{op}), loc);
+        return error.CantCompare;
+    }
+
+    pub fn cantCompareErrorPayload(self: *Self, op: []const u8, variant: []const u8, loc: Loc) CompileError {
+        self.log(try allocPrint(self.allocator, "'{s}' compares only the error variant, never its payload: write '{s}' without a payload, or match it in 'when' to compare the payload", .{ op, variant }), loc);
         return error.CantCompare;
     }
 
@@ -1338,6 +1391,9 @@ pub const CompileError = error{
     NullableMustBeUnwrapped,
     InvalidParameterType,
     InvalidEnumFunction,
+    InvalidErrorSetFunction,
+    InvalidErrorVariant,
+    InvalidVariantAccess,
     InvalidUnionVariant,
     InvalidUnionMember,
     InvalidUnionFunction,

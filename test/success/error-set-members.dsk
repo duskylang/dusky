@@ -1,0 +1,25 @@
+error ParseError
+    let default_error = ParseError.Empty
+    pub let label = "parse"
+    let mut count = 0
+
+    Empty
+    Invalid
+
+    pub func is_empty(self: @) -> bool
+        return self == ParseError.default_error
+    end
+
+    func record() -> void
+        ParseError.count = ParseError.count + 1
+    end
+end
+
+func main() -> void
+    let check: func(ParseError) -> bool = ParseError.is_empty
+    assert(check(ParseError.Empty))
+    assert(!ParseError.Invalid.is_empty())
+    assert(ParseError.label == "parse")
+    ParseError.record()
+    assert(ParseError.count == 1)
+end

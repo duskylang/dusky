@@ -148,11 +148,16 @@ pub const VM = struct {
         var result = try self.buildWakeValue(wake_result);
         const frame = &task.frames[task.frame_count - 1];
         const call = frame.function.kind.dusky.instructions[frame.cur_inst - 1];
-        if (wake_result.has_failed) {
-            if (wake_result.error_is_relative) {
-                result.int64 += self.program.functions[call.bEx()].kind.native.error_base;
-            }
-            frame.cur_inst += 1;
+        switch (wake_result.outcome) {
+            .ok => {},
+            .error_variant => {
+                const error_base_id = self.program.functions[call.bEx()].kind.native.error_base_id;
+                result = v.Value.fromErrorId(error_base_id + result.int64);
+                frame.cur_inst += 1;
+            },
+            .error_value => {
+                frame.cur_inst += 1;
+            },
         }
         task.stack[frame.stack_offset + call.a] = result;
     }
@@ -703,7 +708,10 @@ pub const VM = struct {
                             stack[stack_base + inst.a] = result.value;
 
                             if (result.has_failed) {
-                                stack[stack_base + inst.a].int64 += n.error_base;
+                                if (n.error_base_id != 0) {
+                                    stack[stack_base + inst.a] = v.Value.fromErrorId(n.error_base_id + result.value.int64);
+                                }
+
                                 cur_instruction += 1;
                             }
                         },
@@ -803,8 +811,21 @@ pub const VM = struct {
                     stack_base = current_frame.stack_offset;
                 },
 
+                .ERROR_ID => {
+                    stack[stack_base + inst.a] = .{ .int64 = stack[stack_base + inst.b].toErrorId() };
+                },
+
+                .ERROR_INIT => {
+                    current_frame.cur_inst = cur_instruction;
+                    try self.newPayloadError(stack_base + inst.a, stack_base + inst.b, @enumFromInt(inst.c));
+                },
+
+                .ERROR_PAYLOAD => {
+                    stack[stack_base + inst.a] = v.HeapValue.getParentPtr(v.PayloadError, stack[stack_base + inst.b].heap_obj).payload;
+                },
+
                 .PANIC_ERR => {
-                    return RuntimeErrorReporter.unhandledError(self.program.error_names[@intCast(stack[stack_base + inst.a].int64)]);
+                    return RuntimeErrorReporter.unhandledError(self.formatErrorText(stack[stack_base + inst.a]));
                 },
             }
         }
@@ -814,6 +835,14 @@ pub const VM = struct {
         self.scratch.clearRetainingCapacity();
         format.printValue(&self.scratch.writer, self.program, value, format_id, options) catch return error.OutOfMemory;
         return self.stringFromScratch();
+    }
+
+    fn formatErrorText(self: *Self, value: v.Value) []const u8 {
+        self.scratch.clearRetainingCapacity();
+        format.printErrorValue(&self.scratch.writer, self.program, value, .{}) catch {
+            return self.program.error_names[@intCast(value.toErrorId())];
+        };
+        return self.scratch.written();
     }
 
     pub fn stringFromScratch(self: *Self) !v.Value {
@@ -946,7 +975,7 @@ pub const VM = struct {
     fn readMapEntry(self: *Self, map_slot: *const v.Value, key_slot: *const v.Value) !v.Value {
         const map = mapInSlot(map_slot);
         const value = map.get(key_slot.*) orelse return v.NULL_VALUE;
-        if (map.value_type.isHeapType()) {
+        if (!map.value_type.needsNullBox()) {
             return value;
         }
         return self.allocNullBox(value, map.value_type);
@@ -1020,7 +1049,7 @@ pub const VM = struct {
     }
 
     noinline fn deepCopy(self: *Self, source_index: usize) !v.Value {
-        if (@as(u64, @bitCast(self.stack[source_index])) == 0) {
+        if (!self.stack[source_index].isHeapReference()) {
             return self.stack[source_index];
         }
         const source = self.stack[source_index].heap_obj.followRelocated();
@@ -1065,13 +1094,19 @@ pub const VM = struct {
                     const has_heap_keys = storage.key_type.isHeapType();
                     const has_heap_values = storage.value_type.isHeapType();
                     for (storage.usedEntries()) |*entry| {
-                        const is_view_key = has_heap_keys and @as(u64, @bitCast(entry.key)) != 0 and entry.key.heap_obj.kind == .bytes_view;
+                        const is_view_key = has_heap_keys and entry.key.isHeapReference() and entry.key.heap_obj.kind == .bytes_view;
                         if (is_view_key) {
                             try self.copyViewedBytes(&entry.key, entry.key.heap_obj, &copies);
                         }
                         if (has_heap_values) {
                             try self.deepCopySlot(&entry.value, &copies, &pending);
                         }
+                    }
+                },
+                .payload_error => {
+                    const payload_error = v.HeapValue.getParentPtr(v.PayloadError, copy);
+                    if (payload_error.payload_kind.isHeapType()) {
+                        try self.deepCopySlot(&payload_error.payload, &copies, &pending);
                     }
                 },
                 .string, .buffer, .null_box, .closure, .cell, .task, .resource, .bytes_view => {},
@@ -1081,7 +1116,7 @@ pub const VM = struct {
     }
 
     fn deepCopySlot(self: *Self, slot: *v.Value, copies: *std.AutoHashMapUnmanaged(*v.HeapValue, *v.HeapValue), pending: *std.ArrayList(*v.HeapValue)) !void {
-        if (@as(u64, @bitCast(slot.*)) == 0) return;
+        if (!slot.isHeapReference()) return;
         const current = slot.heap_obj.followRelocated();
         if (current.kind == .bytes_view) {
             try self.copyViewedBytes(slot, current, copies);
@@ -1202,6 +1237,15 @@ pub const VM = struct {
         self.stack[target_index] = .{ .heap_obj = &cell.obj };
     }
 
+    noinline fn newPayloadError(self: *Self, target_index: usize, payload_index: usize, payload_kind: v.ValueType) !void {
+        const size = v.PayloadError.calc_size();
+        try self.maybeCollectGarbage(size);
+        const variant_id = self.stack[target_index].toErrorId();
+        const payload_error = try v.PayloadError.init(self.getCurrentHeapAllocator(), variant_id, self.stack[payload_index], payload_kind);
+        self.increaseHeapAllocationCount(size);
+        self.stack[target_index] = .{ .heap_obj = &payload_error.obj };
+    }
+
     fn leaveTask(self: *Self) void {
         self.saveCurrentTask();
         self.running_task = null;
@@ -1213,7 +1257,7 @@ pub const VM = struct {
         for (self.scheduler.tasks.items) |task| {
             if (!task.hasUnhandledFailure()) continue;
             self.event_loop.console.restoreTerminal();
-            failure = RuntimeErrorReporter.unhandledTaskError(self.program.error_names[@intCast(task.result.int64)]);
+            failure = RuntimeErrorReporter.unhandledTaskError(self.formatErrorText(task.result));
         }
         if (failure) |found| return found;
     }

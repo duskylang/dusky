@@ -5,6 +5,7 @@ const EventLoop = @import("../../tasks/event_loop.zig").EventLoop;
 const HandleOwner = @import("../../tasks/loop/handle_owner.zig").HandleOwner;
 const Scheduler = @import("../../tasks/scheduler.zig").Scheduler;
 const TaskState = @import("../../tasks/scheduler.zig").TaskState;
+const WakeResult = @import("../../tasks/scheduler.zig").WakeResult;
 const v = @import("../../value.zig");
 const OsError = @import("os.zig").OsError;
 
@@ -77,7 +78,7 @@ pub const Subscription = struct {
             self.waiter = null;
             self.event_loop.pending_operations -= 1;
             if (!self.event_loop.is_shutting_down) {
-                self.scheduler.wake(task, .{ .value = .{ .int64 = @intFromEnum(OsError.Closed) }, .kind = .int64, .has_failed = true, .error_is_relative = true }) catch |failure| {
+                self.scheduler.wake(task, WakeResult.fail(OsError.Closed)) catch |failure| {
                     self.event_loop.callback_failure = failure;
                 };
             }

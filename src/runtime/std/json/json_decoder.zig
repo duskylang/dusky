@@ -12,6 +12,26 @@ const Number = json_lexer.Number;
 const Position = json_lexer.Position;
 const ValueKind = json_lexer.ValueKind;
 
+const LastDiagnostic = struct {
+    path: std.ArrayListUnmanaged(u8) = .empty,
+    position: Position = .{ .offset = 0, .line = 1, .column = 1 },
+    has_value: bool = false,
+
+    fn save(self: *LastDiagnostic, path: []const u8, position: Position) !void {
+        self.path.clearRetainingCapacity();
+        try self.path.appendSlice(std.heap.c_allocator, path);
+        self.position = position;
+        self.has_value = true;
+    }
+
+    fn clear(self: *LastDiagnostic) void {
+        self.path.clearAndFree(std.heap.c_allocator);
+        self.has_value = false;
+    }
+};
+
+var last_diagnostic: LastDiagnostic = .{};
+
 pub fn decode(vm: *VM, args: []v.Value) anyerror!native.NativeResult {
     return decodeDocument(vm, args, false);
 }
@@ -20,10 +40,20 @@ pub fn decodeProxied(vm: *VM, args: []v.Value) anyerror!native.NativeResult {
     return decodeDocument(vm, args, true);
 }
 
-pub fn describeStep(vm: *VM, args: []v.Value) anyerror!native.NativeResult {
-    if (@as(u64, @bitCast(args[2])) == 0) {
+pub fn fillDiagnostic(vm: *VM, args: []v.Value) anyerror!native.NativeResult {
+    if (!last_diagnostic.has_value) {
         return native.ok(.{ .null = {} });
     }
+    defer last_diagnostic.clear();
+    const root_base = vm.heap.temporary_roots.items.len;
+    defer vm.heap.restoreRootCount(root_base);
+    const diagnostic = try vm.heap.protectValue(args[0], .@"struct");
+    const path_value = try vm.allocBytesValue(last_diagnostic.path.items, .string);
+    try writeDiagnosticFields(vm, diagnostic, path_value, last_diagnostic.position);
+    return native.ok(.{ .null = {} });
+}
+
+pub fn describeStep(vm: *VM, args: []v.Value) anyerror!native.NativeResult {
     defer codec.releaseScratch();
     defer json_lexer.releaseUnescaped();
     const allocator = codec.scratchAllocator();
@@ -33,15 +63,15 @@ pub fn describeStep(vm: *VM, args: []v.Value) anyerror!native.NativeResult {
     const offset: usize = @intCast(closure.captures()[closure.capture_count - 1].int64);
     const source = codec.bytes(args[1]);
     const position = Position.at(source, offset);
-    const diagnostic = try vm.heap.protectValue(args[2], .nullable);
+    const diagnostic = try vm.heap.protectValue(args[2], .@"struct");
     var decoder = Decoder{
         .vm = vm,
         .allocator = allocator,
         .source = source,
         .lexer = .{ .source = source },
-        .diagnostic = diagnostic,
         .max_depth = 512,
         .should_reject_unknown_fields = false,
+        .should_track_path = true,
         .steps = 0,
     };
     decoder.findPath(@intCast(args[3].int64), offset) catch |failure| {
@@ -60,28 +90,46 @@ fn decodeDocument(vm: *VM, args: []v.Value, has_holder: bool) anyerror!native.Na
     const allocator = codec.scratchAllocator();
     const root_base = vm.heap.temporary_roots.items.len;
     defer vm.heap.restoreRootCount(root_base);
-    const diagnostic = try vm.heap.protectValue(args[1], .nullable);
-    const steps = try vm.heap.protectValue(args[4], .array);
-    const holder = if (has_holder) try vm.heap.protectValue(args[5], .array) else null;
+    const steps = try vm.heap.protectValue(args[3], .array);
+    const holder = if (has_holder) try vm.heap.protectValue(args[4], .array) else null;
+    const decode_root_base = vm.heap.temporary_roots.items.len;
     const source = try allocator.dupe(u8, codec.bytes(args[0]));
-    const options = v.HeapValue.getParentPtr(v.Struct, args[2].heap_obj);
+    const options = v.HeapValue.getParentPtr(v.Struct, args[1].heap_obj);
     const max_depth = options.get(1).int64;
     var decoder = Decoder{
         .vm = vm,
         .allocator = allocator,
         .source = source,
         .lexer = .{ .source = source },
-        .diagnostic = diagnostic,
         .max_depth = if (codec.isValidDepth(max_depth)) @intCast(max_depth) else 0,
         .should_reject_unknown_fields = options.get(0).bool,
+        .should_track_path = false,
         .steps = steps,
     };
-    try decoder.resetDiagnostic();
-    const result = decoder.decodeRoot(@intCast(args[3].int64), holder) catch |failure| {
+    last_diagnostic.clear();
+    const result = decoder.decodeRoot(@intCast(args[2].int64), holder) catch |failure| {
         if (failure == error.OutOfMemory) {
             return failure;
         }
-        try decoder.writeDiagnostic();
+        vm.heap.restoreRootCount(decode_root_base);
+        var diag_decoder = Decoder{
+            .vm = vm,
+            .allocator = allocator,
+            .source = source,
+            .lexer = .{ .source = source },
+            .max_depth = decoder.max_depth,
+            .should_reject_unknown_fields = decoder.should_reject_unknown_fields,
+            .should_track_path = true,
+            .steps = steps,
+        };
+        _ = diag_decoder.decodeRoot(@intCast(args[2].int64), holder) catch |diag_failure| {
+            if (diag_failure == error.OutOfMemory) {
+                return diag_failure;
+            }
+            try last_diagnostic.save(diag_decoder.path.items, Position.at(diag_decoder.source, diag_decoder.lexer.token_start));
+            return native.fail(std.meta.stringToEnum(codec.JsonError, @errorName(failure)) orelse .InvalidJson);
+        };
+        try last_diagnostic.save(decoder.path.items, Position.at(decoder.source, decoder.lexer.token_start));
         return native.fail(std.meta.stringToEnum(codec.JsonError, @errorName(failure)) orelse .InvalidJson);
     };
     return native.ok(result);
@@ -170,9 +218,9 @@ const Decoder = struct {
     allocator: std.mem.Allocator,
     source: []const u8,
     lexer: Lexer,
-    diagnostic: usize,
     max_depth: usize,
     should_reject_unknown_fields: bool,
+    should_track_path: bool = false,
     path: std.ArrayList(u8) = .empty,
     steps: usize,
     key_seed: ?u64 = null,
@@ -204,18 +252,18 @@ const Decoder = struct {
         if (plan.shape == .nullable) {
             if (self.lexer.peekKind() == .literal_null) {
                 try self.lexer.readLiteral("null");
-                return self.vm.heap.protectValue(v.NULL_VALUE, .nullable);
+                return self.vm.heap.protectValue(v.NULL_VALUE, .null_box);
             }
             const child_base = self.vm.heap.temporary_roots.items.len;
             const child = try self.decodeValue(plan.shape.nullable, depth);
             const inner = self.vm.program.serialization_plans[plan.shape.nullable];
-            if (inner.kind.isHeapType()) {
+            if (!inner.kind.needsNullBox()) {
                 return child;
             }
             const raw_child = self.vm.heap.protectedValue(child);
             self.vm.heap.restoreRootCount(child_base);
             const boxed = try self.vm.allocNullBox(raw_child, inner.kind);
-            return self.vm.heap.protectValue(boxed, .nullable);
+            return self.vm.heap.protectValue(boxed, .null_box);
         }
         switch (plan.shape) {
             .int, .byte => {
@@ -448,7 +496,7 @@ const Decoder = struct {
             .int => |number| self.vm.heap.protectValue(.{ .int64 = number }, .int64),
             .float => |number| self.vm.heap.protectValue(.{ .float64 = number }, .float64),
             .boolean => |flag| self.vm.heap.protectValue(.{ .bool = flag }, .bool),
-            .null => self.vm.heap.protectValue(v.NULL_VALUE, .nullable),
+            .null => self.vm.heap.protectValue(v.NULL_VALUE, .null_box),
             .string => |id| self.vm.heap.protectValue(self.vm.program.string_pool.values[id], .string),
             .array => |array| blk: {
                 const root = try codec.allocRootedArray(self.vm, array.kind, @max(array.items.len, 1));
@@ -595,14 +643,10 @@ const Decoder = struct {
     }
 
     fn appendIndexPath(self: *Decoder, index: usize) !void {
-        if (!self.hasDiagnostic()) return;
+        if (!self.should_track_path) return;
         var buffer: [24]u8 = undefined;
         const formatted = std.fmt.bufPrint(&buffer, "[{d}]", .{index}) catch unreachable;
         try self.path.appendSlice(self.allocator, formatted);
-    }
-
-    fn hasDiagnostic(self: *Decoder) bool {
-        return @as(u64, @bitCast(self.vm.heap.protectedValue(self.diagnostic))) != 0;
     }
 
     fn keySeedContext(self: *Decoder) SeededKeyContext {
@@ -613,7 +657,7 @@ const Decoder = struct {
     }
 
     fn appendFieldPath(self: *Decoder, name: []const u8, is_map_key: bool) !void {
-        if (!self.hasDiagnostic()) return;
+        if (!self.should_track_path) return;
         const can_use_identifier = !is_map_key and isIdentifier(name);
         if (can_use_identifier) {
             if (self.path.items.len > 0) {
@@ -652,22 +696,6 @@ const Decoder = struct {
 
     fn rootedStruct(self: *Decoder, root: usize) *v.Struct {
         return v.HeapValue.getParentPtr(v.Struct, self.vm.heap.protectedValue(root).heap_obj);
-    }
-
-    fn resetDiagnostic(self: *Decoder) !void {
-        if (@as(u64, @bitCast(self.vm.heap.protectedValue(self.diagnostic))) == 0) return;
-        const empty = try self.vm.allocBytesValue("", .string);
-        const diagnostic = self.rootedStruct(self.diagnostic);
-        diagnostic.set(0, empty);
-        for (1..4) |i| {
-            diagnostic.set(i, v.NULL_VALUE);
-        }
-    }
-
-    fn writeDiagnostic(self: *Decoder) !void {
-        if (!self.hasDiagnostic()) return;
-        const path = try self.vm.allocBytesValue(self.path.items, .string);
-        try writeDiagnosticFields(self.vm, self.diagnostic, path, Position.at(self.source, self.lexer.token_start));
     }
 
     fn findPath(self: *Decoder, plan_index: u32, target_offset: usize) anyerror!void {

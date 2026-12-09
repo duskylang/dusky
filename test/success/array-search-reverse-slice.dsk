@@ -6,6 +6,16 @@ struct Point
 end
 
 func main() -> !void
+    let n = 1
+    let maybe_names: []?string = [null, "abcdefgh-X-$n"]
+    let other: ?string = "abcdefgh-Y-$n"
+    let same: ?string = "abcdefgh-X-$n"
+    assert(!contains(maybe_names, other))
+    assert(index_of(maybe_names, other) == null)
+    assert(contains(maybe_names, same))
+    assert(index_of(maybe_names, same) == 1)
+    assert(index_of(maybe_names, null) == 0)
+
     let mut xs = [1, 2, 3, 4]
     reverse(xs)
     assert(xs[0] == 4 and xs[3] == 1)

@@ -1,0 +1,205 @@
+import "std/array": contains
+import "std/time"
+import "std/task"
+
+error ParseError
+    Empty
+    Detail: string
+    Offset: int
+    Missing: ?int
+
+    pub func text(self: @) -> string
+        when self
+            ParseError.Empty then
+                return "empty"
+            end
+            ParseError.Detail: message then
+                return message
+            end
+            ParseError.Offset: offset then
+                return "offset $offset"
+            end
+            ParseError.Missing: _ then
+                return "missing"
+            end
+        end
+    end
+end
+
+error RecordError
+    Invalid: Record
+end
+
+struct Record
+    values: []int
+end
+
+func first_value(failure: RecordError) -> int
+    when failure
+        RecordError.Invalid: record then
+            return record.values[0]
+        end
+    end
+end
+
+error ReadError
+    Closed
+    Message: string
+end
+
+error SpanError
+    Start: int
+    Stop: int
+    Limit: int
+    Step: int
+    Bare
+
+    pub func value(self: @) -> ?int
+        when self
+            SpanError.Start, SpanError.Stop, SpanError.Limit, SpanError.Step: n then
+                return n
+            end
+            SpanError.Bare then
+                return null
+            end
+        end
+    end
+end
+
+error InputError = ReadError | ParseError
+
+let mut last: ?InputError = null
+let initial = ParseError.Offset(31)
+
+func churn() -> void
+    for 0..15000: i do
+        let garbage = [i, i]
+    end
+end
+
+func fail(offset: int) -> !int
+    return ParseError.Detail("at $offset")
+end
+
+func forward(offset: int) -> InputError!int
+    errdefer churn()
+    return try fail(offset)
+end
+
+func classify() -> ReadError!ParseError
+    return ParseError.Offset(7)
+end
+
+func overwrite_first(mut values: []int) -> int
+    values[0] = 99
+    return 0
+end
+
+func main() -> void
+    assert(initial.text() == "offset 31")
+    let mut record = Record(values = [7])
+    let original = RecordError.Invalid(record)
+    let snapshot = copy(original)
+    record.values[0] = 8
+    churn()
+    assert(first_value(original) == 8)
+    assert(first_value(snapshot) == 7)
+
+    let first = ParseError.Detail("first")
+    let second = ParseError.Detail("second")
+    assert(first == second)
+    assert(first == ParseError.Detail)
+    assert(ParseError.Detail == first)
+    assert(first != ParseError.Offset)
+    assert(first != ParseError.Empty)
+    assert(ParseError.Empty != ParseError.Detail)
+    assert(first.text() == "first")
+    assert(contains([first, ParseError.Empty], second))
+    assert(ParseError.Missing(null).text() == "missing")
+    assert((classify() catch ParseError.Empty).text() == "offset 7")
+
+    assert("${ParseError.Empty}" == "ParseError.Empty")
+    assert("${ParseError.Offset(12)}" == "ParseError.Offset(12)")
+    assert("$first" == "ParseError.Detail(\"first\")")
+    assert("${ParseError.Missing(null)}" == "ParseError.Missing(null)")
+    assert("${RecordError.Invalid(Record(values = [7]))}" == "RecordError.Invalid(Record(values = [7]))")
+
+    let app_offset: InputError = ParseError.Offset(12)
+    assert(app_offset == ParseError.Offset)
+    assert(app_offset != ReadError.Closed)
+    let mut maybe_app: ?InputError = null
+    assert(maybe_app != ParseError.Offset)
+    maybe_app = ParseError.Offset(5)
+    assert(maybe_app == ParseError.Offset)
+    assert("$maybe_app" == "ParseError.Offset(5)")
+
+    let grouped = when app_offset
+        ParseError.Empty, ParseError.Offset then "empty-or-offset" end
+        ParseError.Detail then "detail" end
+        ParseError.Missing then "missing" end
+        ReadError.Closed, ReadError.Message then "read" end
+    end
+    assert(grouped == "empty-or-offset")
+
+    let merged_a: InputError = ParseError.Detail("from-parse")
+    let merged_b: InputError = ReadError.Message("from-read")
+    let captured_a = when merged_a
+        ParseError.Detail, ReadError.Message: text then text end
+        else then "other" end
+    end
+    let captured_b = when merged_b
+        ParseError.Detail, ReadError.Message: text then text end
+        else then "other" end
+    end
+    assert(captured_a == "from-parse")
+    assert(captured_b == "from-read")
+
+    let ignored = when merged_b
+        ParseError.Detail, ReadError.Message: _ then "matched" end
+        else then "other" end
+    end
+    assert(ignored == "matched")
+
+    assert(SpanError.Start(1).value() == 1)
+    assert(SpanError.Stop(2).value() == 2)
+    assert(SpanError.Limit(3).value() == 3)
+    assert(SpanError.Step(4).value() == 4)
+    assert(SpanError.Bare.value() == null)
+
+    last = first
+    churn()
+    assert(last == second)
+
+    let mut caught = 0
+    let pending = spawn(func() -> return try forward(19))
+    await(pending) catch failure then
+        churn()
+        when failure
+            ParseError.Detail: message then
+                assert(message == "at 19")
+                caught = caught + 1
+            end
+            else then
+                assert(false)
+            end
+        end
+    end
+
+    let done = spawn(func() -> return try fail(23))
+    task::sleep(time::milliseconds(1))
+    churn()
+    await(done) catch failure then
+        when failure
+            ParseError.Detail: message then
+                assert(message == "at 23")
+                caught = caught + 1
+            end
+        end
+    end
+    assert(caught == 2)
+
+    let mut values = [5, 6]
+    let shared = RecordError.Invalid(Record(values=values))
+    let text = "$shared ${overwrite_first(values)}"
+    assert(text == "RecordError.Invalid(Record(values = [5, 6])) 0")
+end

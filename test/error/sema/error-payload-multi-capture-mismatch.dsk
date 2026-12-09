@@ -1,0 +1,12 @@
+error Failure
+    Detail: string
+    Offset: int
+end
+
+func main() -> void
+    when Failure.Detail("x")
+        Failure.Detail, Failure.Offset: value then
+            return
+        end
+    end
+end

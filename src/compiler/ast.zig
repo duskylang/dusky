@@ -88,6 +88,8 @@ pub const UnionStmt = struct {
 };
 
 pub const ErrorSetStmt = struct {
+    static_fields: []const Field = &.{},
+    funcs: []const StatementNode = &.{},
     identifier: []const u8,
     variants: []const ErrorVariant = &.{},
     members: []const *TypeAnnotation = &.{},
@@ -159,6 +161,7 @@ pub const TraitStmt = struct {
 };
 
 pub const ErrorVariant = struct {
+    payload: ?*TypeAnnotation = null,
     identifier: []const u8,
     loc: err.Loc,
 };
@@ -192,6 +195,7 @@ pub const WhenStmt = struct {
 };
 
 pub const WhenProng = struct {
+    error_capture: ?[]const u8 = null,
     pattern: union(enum) {
         values: []const *ExpNode,
         variant: struct { name: []const u8, capture: []const u8, is_mut: bool },

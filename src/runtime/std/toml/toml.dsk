@@ -10,6 +10,43 @@ import "std/json"
 let INT64_MAX = 9223372036854775807
 
 pub error TomlError
+    InvalidToml: Diagnostic
+    TypeMismatch: Diagnostic
+    MissingField: Diagnostic
+    UnknownField: Diagnostic
+    DuplicateKey: Diagnostic
+    NumberOutOfRange: Diagnostic
+    UnknownVariant: Diagnostic
+    InvalidUnion: Diagnostic
+    DepthExceeded: Diagnostic
+    CycleDetected
+    InvalidOptions
+    InvalidValue: Diagnostic
+    InvalidRoot
+    NullNotSupported
+
+    pub func diagnostic(self: @) -> ?Diagnostic
+        when self
+            TomlError.InvalidToml,
+            TomlError.TypeMismatch,
+            TomlError.MissingField,
+            TomlError.UnknownField,
+            TomlError.DuplicateKey,
+            TomlError.NumberOutOfRange,
+            TomlError.UnknownVariant,
+            TomlError.InvalidUnion,
+            TomlError.DepthExceeded,
+            TomlError.InvalidValue: diag then
+                return diag
+            end
+            TomlError.CycleDetected, TomlError.InvalidOptions, TomlError.InvalidRoot, TomlError.NullNotSupported then
+                return null
+            end
+        end
+    end
+end
+
+error RawTomlError
     InvalidToml
     TypeMismatch
     MissingField
@@ -42,22 +79,19 @@ pub struct EncodeOptions
     max_depth: int = 128
 end
 
-pub func decode[T, S: schema](text: string, mut diagnostic: ?Diagnostic = null, options: DecodeOptions = @()) -> TomlError!T
-    clear_diagnostic(diagnostic)
+pub func decode[T, S: schema](text: string, options: DecodeOptions = @()) -> TomlError!T
     if !is_valid_max_depth(options.max_depth) then
         return TomlError.InvalidOptions
     end
     let mut parser = Parser(text = text, data = buffer::from_string(text), max_depth = options.max_depth)
     let mut root = parser.parse_document() catch e then
-        apply_parser_diagnostic(diagnostic, parser)
-        return e
+        return wrap_toml_error(e, parser_diagnostic(parser))
     end
     let mut root_node = TomlNode(value = TomlValue(table_val = root), span = root.span, key_span = root.span)
     let mut reader = TomlReader(current = root_node, should_reject_unknown_fields = options.should_reject_unknown_fields)
     let value = serialization::decode_document[T, TomlReader, S](reader) catch e then
-        let err = reader.error_kind orelse map_serialization_error(e)
-        apply_reader_diagnostic(diagnostic, reader)
-        return err
+        let raw = reader.error_kind orelse map_serialization_error(e)
+        return wrap_toml_error(raw, reader_diagnostic(reader))
     end
     return value
 end
@@ -68,8 +102,8 @@ pub func encode[T, S: schema](value: T, options: EncodeOptions = @()) -> TomlErr
     end
     let mut writer = TomlWriter(max_depth = options.max_depth)
     serialization::encode[T, TomlWriter, S](value, writer) catch e then
-        let err = writer.error_kind orelse map_serialization_error(e)
-        return err
+        let raw = writer.error_kind orelse map_serialization_error(e)
+        return wrap_toml_error(raw, Diagnostic())
     end
     let root_node = writer.root orelse return TomlError.InvalidRoot
     when root_node.value
@@ -86,47 +120,58 @@ func is_valid_max_depth(max_depth: int) -> bool
     return max_depth >= 1 and max_depth <= serialization::MAX_DEPTH
 end
 
-func clear_diagnostic(mut diagnostic: ?Diagnostic) -> void
-    if diagnostic: mut diag then
-        diag.path = ""
-        diag.byte_offset = null
-        diag.line = null
-        diag.column = null
+func parser_diagnostic(parser: Parser) -> Diagnostic
+    return Diagnostic(
+        path = parser.error_path,
+        byte_offset = parser.error_span.offset,
+        line = parser.error_span.line,
+        column = parser.error_span.column,
+    )
+end
+
+func reader_diagnostic(reader: TomlReader) -> Diagnostic
+    if reader.error_span: span then
+        return Diagnostic(
+            path = reader.error_path,
+            byte_offset = span.offset,
+            line = span.line,
+            column = span.column,
+        )
+    end
+    return Diagnostic(path = reader.error_path)
+end
+
+func wrap_toml_error(raw: RawTomlError, diag: Diagnostic) -> TomlError
+    when raw
+        RawTomlError.InvalidToml then return TomlError.InvalidToml(diag) end
+        RawTomlError.TypeMismatch then return TomlError.TypeMismatch(diag) end
+        RawTomlError.MissingField then return TomlError.MissingField(diag) end
+        RawTomlError.UnknownField then return TomlError.UnknownField(diag) end
+        RawTomlError.DuplicateKey then return TomlError.DuplicateKey(diag) end
+        RawTomlError.NumberOutOfRange then return TomlError.NumberOutOfRange(diag) end
+        RawTomlError.UnknownVariant then return TomlError.UnknownVariant(diag) end
+        RawTomlError.InvalidUnion then return TomlError.InvalidUnion(diag) end
+        RawTomlError.DepthExceeded then return TomlError.DepthExceeded(diag) end
+        RawTomlError.CycleDetected then return TomlError.CycleDetected end
+        RawTomlError.InvalidOptions then return TomlError.InvalidOptions end
+        RawTomlError.InvalidValue then return TomlError.InvalidValue(diag) end
+        RawTomlError.InvalidRoot then return TomlError.InvalidRoot end
+        RawTomlError.NullNotSupported then return TomlError.NullNotSupported end
     end
 end
 
-func apply_parser_diagnostic(mut diagnostic: ?Diagnostic, parser: Parser) -> void
-    if diagnostic: mut diag then
-        diag.path = parser.error_path
-        diag.byte_offset = parser.error_span.offset
-        diag.line = parser.error_span.line
-        diag.column = parser.error_span.column
-    end
-end
-
-func apply_reader_diagnostic(mut diagnostic: ?Diagnostic, reader: TomlReader) -> void
-    if diagnostic: mut diag then
-        diag.path = reader.error_path
-        if reader.error_span: span then
-            diag.byte_offset = span.offset
-            diag.line = span.line
-            diag.column = span.column
-        end
-    end
-end
-
-func map_serialization_error(err: serialization::SerializationError) -> TomlError
+func map_serialization_error(err: serialization::SerializationError) -> RawTomlError
     when err
-        serialization::SerializationError.InvalidInput then return TomlError.InvalidToml end
-        serialization::SerializationError.TypeMismatch then return TomlError.TypeMismatch end
-        serialization::SerializationError.MissingField then return TomlError.MissingField end
-        serialization::SerializationError.UnknownField then return TomlError.UnknownField end
-        serialization::SerializationError.DuplicateField then return TomlError.DuplicateKey end
-        serialization::SerializationError.OutOfRange then return TomlError.NumberOutOfRange end
-        serialization::SerializationError.InvalidValue then return TomlError.InvalidValue end
-        serialization::SerializationError.UnknownVariant then return TomlError.UnknownVariant end
-        serialization::SerializationError.DepthExceeded then return TomlError.DepthExceeded end
-        serialization::SerializationError.CycleDetected then return TomlError.CycleDetected end
+        serialization::SerializationError.InvalidInput then return RawTomlError.InvalidToml end
+        serialization::SerializationError.TypeMismatch then return RawTomlError.TypeMismatch end
+        serialization::SerializationError.MissingField then return RawTomlError.MissingField end
+        serialization::SerializationError.UnknownField then return RawTomlError.UnknownField end
+        serialization::SerializationError.DuplicateField then return RawTomlError.DuplicateKey end
+        serialization::SerializationError.OutOfRange then return RawTomlError.NumberOutOfRange end
+        serialization::SerializationError.InvalidValue then return RawTomlError.InvalidValue end
+        serialization::SerializationError.UnknownVariant then return RawTomlError.UnknownVariant end
+        serialization::SerializationError.DepthExceeded then return RawTomlError.DepthExceeded end
+        serialization::SerializationError.CycleDetected then return RawTomlError.CycleDetected end
     end
 end
 
@@ -187,9 +232,9 @@ struct Parser
     error_span: Span = Span()
     error_path: string = ""
 
-    func parse_document(mut self: @) -> TomlError!TomlTable
+    func parse_document(mut self: @) -> RawTomlError!TomlTable
         str::from_bytes(self.data) catch e then
-            return self.fail_at(TomlError.InvalidToml, Span())
+            return self.fail_at(RawTomlError.InvalidToml, Span())
         end
         let mut root = TomlTable(origin = TableOrigin.Root, span = Span())
         let mut current = root
@@ -218,19 +263,19 @@ struct Parser
         return root
     end
 
-    func parse_table_header(mut self: @, mut root: TomlTable) -> TomlError!TableTarget
+    func parse_table_header(mut self: @, mut root: TomlTable) -> RawTomlError!TableTarget
         let start_span = self.current_span()
         self.advance()
         self.skip_ws()
         let keys = try self.parse_dotted_key()
         self.skip_ws()
         if self.is_eof() or self.peek_byte() != ']' then
-            return self.fail(TomlError.InvalidToml)
+            return self.fail(RawTomlError.InvalidToml)
         end
         self.advance()
         try self.expect_line_end()
         if array::len(keys) > self.max_depth then
-            return self.fail_at(TomlError.DepthExceeded, start_span)
+            return self.fail_at(RawTomlError.DepthExceeded, start_span)
         end
         let mut target = root
         let mut path: []string = []
@@ -251,10 +296,10 @@ struct Parser
                         tbl.origin = TableOrigin.Explicit
                         return TableTarget(table = tbl, path = path)
                     end
-                    return self.fail_with_path(TomlError.DuplicateKey, last.span, format_string_path(path))
+                    return self.fail_with_path(RawTomlError.DuplicateKey, last.span, format_string_path(path))
                 end
                 else then
-                    return self.fail_with_path(TomlError.DuplicateKey, last.span, format_string_path(path))
+                    return self.fail_with_path(RawTomlError.DuplicateKey, last.span, format_string_path(path))
                 end
             end
         end
@@ -263,7 +308,7 @@ struct Parser
         return TableTarget(table = created, path = path)
     end
 
-    func parse_array_table_header(mut self: @, mut root: TomlTable) -> TomlError!TableTarget
+    func parse_array_table_header(mut self: @, mut root: TomlTable) -> RawTomlError!TableTarget
         let start_span = self.current_span()
         self.advance()
         self.advance()
@@ -272,13 +317,13 @@ struct Parser
         self.skip_ws()
         let has_double_close = !self.is_eof() and self.peek_byte() == ']' and self.peek_at(1) == ']'
         if !has_double_close then
-            return self.fail(TomlError.InvalidToml)
+            return self.fail(RawTomlError.InvalidToml)
         end
         self.advance()
         self.advance()
         try self.expect_line_end()
         if array::len(keys) + 1 > self.max_depth then
-            return self.fail_at(TomlError.DepthExceeded, start_span)
+            return self.fail_at(RawTomlError.DepthExceeded, start_span)
         end
         let mut target = root
         let mut path: []string = []
@@ -298,13 +343,13 @@ struct Parser
             when existing.value
                 array_val: mut arr then
                     if !arr.is_table_array then
-                        return self.fail_with_path(TomlError.DuplicateKey, last.span, format_string_path(path))
+                        return self.fail_with_path(RawTomlError.DuplicateKey, last.span, format_string_path(path))
                     end
                     array::append(arr.items, element_node)
                     return TableTarget(table = element, path = path)
                 end
                 else then
-                    return self.fail_with_path(TomlError.DuplicateKey, last.span, format_string_path(path))
+                    return self.fail_with_path(RawTomlError.DuplicateKey, last.span, format_string_path(path))
                 end
             end
         end
@@ -314,18 +359,18 @@ struct Parser
         return TableTarget(table = element, path = path)
     end
 
-    func descend_header_intermediate(mut self: @, mut parent: TomlTable, seg: KeySegment, path: []string) -> TomlError!TomlTable
+    func descend_header_intermediate(mut self: @, mut parent: TomlTable, seg: KeySegment, path: []string) -> RawTomlError!TomlTable
         if parent.entries[seg.name]: mut existing then
             when existing.value
                 table_val: mut tbl then
                     if tbl.origin == TableOrigin.Inline then
-                        return self.fail_with_path(TomlError.DuplicateKey, seg.span, format_string_path(path))
+                        return self.fail_with_path(RawTomlError.DuplicateKey, seg.span, format_string_path(path))
                     end
                     return tbl
                 end
                 array_val: mut arr then
                     if !arr.is_table_array or array::len(arr.items) == 0 then
-                        return self.fail_with_path(TomlError.DuplicateKey, seg.span, format_string_path(path))
+                        return self.fail_with_path(RawTomlError.DuplicateKey, seg.span, format_string_path(path))
                     end
                     let mut last_item = arr.items[array::len(arr.items) - 1]
                     when last_item.value
@@ -333,12 +378,12 @@ struct Parser
                             return tbl
                         end
                         else then
-                            return self.fail_with_path(TomlError.InvalidToml, seg.span, format_string_path(path))
+                            return self.fail_with_path(RawTomlError.InvalidToml, seg.span, format_string_path(path))
                         end
                     end
                 end
                 else then
-                    return self.fail_with_path(TomlError.DuplicateKey, seg.span, format_string_path(path))
+                    return self.fail_with_path(RawTomlError.DuplicateKey, seg.span, format_string_path(path))
                 end
             end
         end
@@ -347,17 +392,17 @@ struct Parser
         return created
     end
 
-    func parse_key_value(mut self: @, mut table: TomlTable, base_path: []string, depth: int, is_in_inline: bool) -> TomlError!void
+    func parse_key_value(mut self: @, mut table: TomlTable, base_path: []string, depth: int, is_in_inline: bool) -> RawTomlError!void
         let keys = try self.parse_dotted_key()
         self.skip_ws()
         if self.is_eof() or self.peek_byte() != '=' then
-            return self.fail(TomlError.InvalidToml)
+            return self.fail(RawTomlError.InvalidToml)
         end
         self.advance()
         self.skip_ws()
         let key_depth = depth + array::len(keys) - 1
         if key_depth > self.max_depth then
-            return self.fail_at(TomlError.DepthExceeded, keys[0].span)
+            return self.fail_at(RawTomlError.DepthExceeded, keys[0].span)
         end
         let mut path = copy(base_path)
         let mut target = table
@@ -371,7 +416,7 @@ struct Parser
                     table_val: mut tbl then
                         let can_traverse = tbl.origin == TableOrigin.Dotted or tbl.origin == TableOrigin.Implicit
                         if !can_traverse then
-                            return self.fail_with_path(TomlError.DuplicateKey, seg.span, format_string_path(path))
+                            return self.fail_with_path(RawTomlError.DuplicateKey, seg.span, format_string_path(path))
                         end
                         if tbl.origin == TableOrigin.Implicit then
                             tbl.origin = TableOrigin.Dotted
@@ -379,7 +424,7 @@ struct Parser
                         target = tbl
                     end
                     else then
-                        return self.fail_with_path(TomlError.DuplicateKey, seg.span, format_string_path(path))
+                        return self.fail_with_path(RawTomlError.DuplicateKey, seg.span, format_string_path(path))
                     end
                 end
             else
@@ -392,14 +437,14 @@ struct Parser
         let last = keys[count - 1]
         array::append(path, last.name)
         if map::has(target.entries, last.name) then
-            return self.fail_with_path(TomlError.DuplicateKey, last.span, format_string_path(path))
+            return self.fail_with_path(RawTomlError.DuplicateKey, last.span, format_string_path(path))
         end
         let mut node = try self.parse_value(key_depth, is_in_inline)
         node.key_span = copy(last.span)
         target.entries[last.name] = node
     end
 
-    func parse_dotted_key(mut self: @) -> TomlError![]KeySegment
+    func parse_dotted_key(mut self: @) -> RawTomlError![]KeySegment
         let mut parts: []KeySegment = []
         array::append(parts, try self.parse_simple_key())
         for true do
@@ -414,16 +459,16 @@ struct Parser
         return parts
     end
 
-    func parse_simple_key(mut self: @) -> TomlError!KeySegment
+    func parse_simple_key(mut self: @) -> RawTomlError!KeySegment
         if self.is_eof() then
-            return self.fail(TomlError.InvalidToml)
+            return self.fail(RawTomlError.InvalidToml)
         end
         let span = self.current_span()
         let c = self.peek_byte()
         if c == '"' then
             let is_multiline = self.peek_at(1) == '"' and self.peek_at(2) == '"'
             if is_multiline then
-                return self.fail_at(TomlError.InvalidToml, span)
+                return self.fail_at(RawTomlError.InvalidToml, span)
             end
             let name = try self.parse_basic_string()
             return KeySegment(name = name, span = span)
@@ -431,7 +476,7 @@ struct Parser
         if c == '\'' then
             let is_multiline = self.peek_at(1) == '\'' and self.peek_at(2) == '\''
             if is_multiline then
-                return self.fail_at(TomlError.InvalidToml, span)
+                return self.fail_at(RawTomlError.InvalidToml, span)
             end
             let name = try self.parse_literal_string()
             return KeySegment(name = name, span = span)
@@ -441,15 +486,15 @@ struct Parser
             self.advance()
         end
         if self.pos == start then
-            return self.fail_at(TomlError.InvalidToml, span)
+            return self.fail_at(RawTomlError.InvalidToml, span)
         end
         let name = str::slice(self.text, start, self.pos) catch ""
         return KeySegment(name = name, span = span)
     end
 
-    func parse_value(mut self: @, depth: int, is_in_inline: bool) -> TomlError!TomlNode
+    func parse_value(mut self: @, depth: int, is_in_inline: bool) -> RawTomlError!TomlNode
         if self.is_eof() then
-            return self.fail(TomlError.InvalidToml)
+            return self.fail(RawTomlError.InvalidToml)
         end
         let mut span = self.current_span()
         let c = self.peek_byte()
@@ -483,10 +528,10 @@ struct Parser
         return try self.parse_number_or_datetime(span)
     end
 
-    func parse_array(mut self: @, depth: int, is_in_inline: bool) -> TomlError!TomlNode
+    func parse_array(mut self: @, depth: int, is_in_inline: bool) -> RawTomlError!TomlNode
         let mut span = self.current_span()
         if depth + 1 > self.max_depth then
-            return self.fail_at(TomlError.DepthExceeded, span)
+            return self.fail_at(RawTomlError.DepthExceeded, span)
         end
         self.advance()
         let mut arr = TomlArray(is_table_array = false, span = copy(span))
@@ -497,7 +542,7 @@ struct Parser
                 try self.skip_ws_and_comments_and_newlines()
             end
             if self.is_eof() then
-                return self.fail(TomlError.InvalidToml)
+                return self.fail(RawTomlError.InvalidToml)
             end
             if self.peek_byte() == ']' then
                 self.advance()
@@ -511,7 +556,7 @@ struct Parser
                 try self.skip_ws_and_comments_and_newlines()
             end
             if self.is_eof() then
-                return self.fail(TomlError.InvalidToml)
+                return self.fail(RawTomlError.InvalidToml)
             end
             let next_c = self.peek_byte()
             if next_c == ',' then
@@ -522,14 +567,14 @@ struct Parser
                 self.advance()
                 return TomlNode(value = TomlValue(array_val = arr), span = span, key_span = span)
             end
-            return self.fail(TomlError.InvalidToml)
+            return self.fail(RawTomlError.InvalidToml)
         end
     end
 
-    func parse_inline_table(mut self: @, depth: int) -> TomlError!TomlNode
+    func parse_inline_table(mut self: @, depth: int) -> RawTomlError!TomlNode
         let mut span = self.current_span()
         if depth + 1 > self.max_depth then
-            return self.fail_at(TomlError.DepthExceeded, span)
+            return self.fail_at(RawTomlError.DepthExceeded, span)
         end
         self.advance()
         self.skip_ws()
@@ -543,14 +588,14 @@ struct Parser
             try self.parse_key_value(tbl, empty_path, depth + 1, true)
             self.skip_ws()
             if self.is_eof() then
-                return self.fail(TomlError.InvalidToml)
+                return self.fail(RawTomlError.InvalidToml)
             end
             let c = self.peek_byte()
             if c == ',' then
                 self.advance()
                 self.skip_ws()
                 if self.is_eof() or self.peek_byte() == '}' then
-                    return self.fail(TomlError.InvalidToml)
+                    return self.fail(RawTomlError.InvalidToml)
                 end
                 continue
             end
@@ -559,18 +604,18 @@ struct Parser
                 freeze_inline_table(tbl)
                 return TomlNode(value = TomlValue(table_val = tbl), span = span, key_span = span)
             end
-            return self.fail(TomlError.InvalidToml)
+            return self.fail(RawTomlError.InvalidToml)
         end
     end
 
-    func parse_bool(mut self: @, span: Span) -> TomlError!TomlNode
+    func parse_bool(mut self: @, span: Span) -> RawTomlError!TomlNode
         if self.matches_keyword("true") then
             return TomlNode(value = TomlValue(bool_val = true), span = copy(span), key_span = copy(span))
         end
         if self.matches_keyword("false") then
             return TomlNode(value = TomlValue(bool_val = false), span = copy(span), key_span = copy(span))
         end
-        return self.fail_at(TomlError.InvalidToml, span)
+        return self.fail_at(RawTomlError.InvalidToml, span)
     end
 
     func matches_keyword(mut self: @, word: string) -> bool
@@ -593,7 +638,7 @@ struct Parser
         return true
     end
 
-    func parse_basic_string(mut self: @) -> TomlError!string
+    func parse_basic_string(mut self: @) -> RawTomlError!string
         self.advance()
         let mut parts: []string = []
         let mut chunk_start = self.pos
@@ -617,26 +662,26 @@ struct Parser
                 continue
             end
             if is_disallowed_basic_string_byte(c) then
-                return self.fail(TomlError.InvalidToml)
+                return self.fail(RawTomlError.InvalidToml)
             end
             self.advance()
         end
-        return self.fail(TomlError.InvalidToml)
+        return self.fail(RawTomlError.InvalidToml)
     end
 
-    func parse_multiline_basic_string(mut self: @, is_in_inline: bool) -> TomlError!string
+    func parse_multiline_basic_string(mut self: @, is_in_inline: bool) -> RawTomlError!string
         self.advance()
         self.advance()
         self.advance()
         if !self.is_eof() then
             if self.peek_byte() == '\n' then
                 if is_in_inline then
-                    return self.fail(TomlError.InvalidToml)
+                    return self.fail(RawTomlError.InvalidToml)
                 end
                 self.advance_newline()
             elif self.peek_byte() == '\r' and self.peek_at(1) == '\n' then
                 if is_in_inline then
-                    return self.fail(TomlError.InvalidToml)
+                    return self.fail(RawTomlError.InvalidToml)
                 end
                 self.advance_newline()
             end
@@ -655,7 +700,7 @@ struct Parser
                     quote_count = quote_count + 1
                 end
                 if quote_count > 5 then
-                    return self.fail(TomlError.InvalidToml)
+                    return self.fail(RawTomlError.InvalidToml)
                 end
                 let extra = quote_count - 3
                 if extra == 1 then
@@ -672,7 +717,7 @@ struct Parser
                 self.advance()
                 if self.is_line_ending_backslash() then
                     if is_in_inline then
-                        return self.fail(TomlError.InvalidToml)
+                        return self.fail(RawTomlError.InvalidToml)
                     end
                     try self.skip_trimmed_line_continuation()
                     chunk_start = self.pos
@@ -685,7 +730,7 @@ struct Parser
             end
             if c == '\r' then
                 if is_in_inline or self.peek_at(1) != '\n' then
-                    return self.fail(TomlError.InvalidToml)
+                    return self.fail(RawTomlError.InvalidToml)
                 end
                 if self.pos > chunk_start then
                     array::append(parts, str::slice(self.text, chunk_start, self.pos) catch "")
@@ -697,17 +742,17 @@ struct Parser
             end
             if c == '\n' then
                 if is_in_inline then
-                    return self.fail(TomlError.InvalidToml)
+                    return self.fail(RawTomlError.InvalidToml)
                 end
                 self.advance_newline()
                 continue
             end
             if is_disallowed_multiline_byte(c) then
-                return self.fail(TomlError.InvalidToml)
+                return self.fail(RawTomlError.InvalidToml)
             end
             self.advance()
         end
-        return self.fail(TomlError.InvalidToml)
+        return self.fail(RawTomlError.InvalidToml)
     end
 
     func is_line_ending_backslash(self: @) -> bool
@@ -730,7 +775,7 @@ struct Parser
         return false
     end
 
-    func skip_trimmed_line_continuation(mut self: @) -> TomlError!void
+    func skip_trimmed_line_continuation(mut self: @) -> RawTomlError!void
         for !self.is_eof() do
             let c = self.peek_byte()
             if c == ' ' or c == '\t' then
@@ -743,7 +788,7 @@ struct Parser
             end
             if c == '\r' then
                 if self.peek_at(1) != '\n' then
-                    return self.fail(TomlError.InvalidToml)
+                    return self.fail(RawTomlError.InvalidToml)
                 end
                 self.advance_newline()
                 continue
@@ -752,9 +797,9 @@ struct Parser
         end
     end
 
-    func parse_escape(mut self: @) -> TomlError!string
+    func parse_escape(mut self: @) -> RawTomlError!string
         if self.is_eof() then
-            return self.fail(TomlError.InvalidToml)
+            return self.fail(RawTomlError.InvalidToml)
         end
         let c = self.peek_byte()
         self.advance()
@@ -785,19 +830,19 @@ struct Parser
         if c == 'U' then
             return try self.parse_unicode_escape(8)
         end
-        return self.fail(TomlError.InvalidToml)
+        return self.fail(RawTomlError.InvalidToml)
     end
 
-    func parse_unicode_escape(mut self: @, digits: int) -> TomlError!string
+    func parse_unicode_escape(mut self: @, digits: int) -> RawTomlError!string
         let mut codepoint = 0
         let mut i = 0
         for i < digits do
             if self.is_eof() then
-                return self.fail(TomlError.InvalidToml)
+                return self.fail(RawTomlError.InvalidToml)
             end
             let digit = hex_value(self.peek_byte())
             if digit < 0 then
-                return self.fail(TomlError.InvalidToml)
+                return self.fail(RawTomlError.InvalidToml)
             end
             codepoint = codepoint * 16 + digit
             self.advance()
@@ -806,15 +851,15 @@ struct Parser
         let is_surrogate = codepoint >= 0xD800 and codepoint <= 0xDFFF
         let is_out_of_unicode = codepoint > 0x10FFFF
         if is_surrogate or is_out_of_unicode then
-            return self.fail(TomlError.InvalidToml)
+            return self.fail(RawTomlError.InvalidToml)
         end
         let ch = str::from_codepoint(codepoint) catch e then
-            return self.fail(TomlError.InvalidToml)
+            return self.fail(RawTomlError.InvalidToml)
         end
         return ch
     end
 
-    func parse_literal_string(mut self: @) -> TomlError!string
+    func parse_literal_string(mut self: @) -> RawTomlError!string
         self.advance()
         let start = self.pos
         for !self.is_eof() do
@@ -825,26 +870,26 @@ struct Parser
                 return s
             end
             if is_disallowed_basic_string_byte(c) then
-                return self.fail(TomlError.InvalidToml)
+                return self.fail(RawTomlError.InvalidToml)
             end
             self.advance()
         end
-        return self.fail(TomlError.InvalidToml)
+        return self.fail(RawTomlError.InvalidToml)
     end
 
-    func parse_multiline_literal_string(mut self: @, is_in_inline: bool) -> TomlError!string
+    func parse_multiline_literal_string(mut self: @, is_in_inline: bool) -> RawTomlError!string
         self.advance()
         self.advance()
         self.advance()
         if !self.is_eof() then
             if self.peek_byte() == '\n' then
                 if is_in_inline then
-                    return self.fail(TomlError.InvalidToml)
+                    return self.fail(RawTomlError.InvalidToml)
                 end
                 self.advance_newline()
             elif self.peek_byte() == '\r' and self.peek_at(1) == '\n' then
                 if is_in_inline then
-                    return self.fail(TomlError.InvalidToml)
+                    return self.fail(RawTomlError.InvalidToml)
                 end
                 self.advance_newline()
             end
@@ -863,7 +908,7 @@ struct Parser
                     quote_count = quote_count + 1
                 end
                 if quote_count > 5 then
-                    return self.fail(TomlError.InvalidToml)
+                    return self.fail(RawTomlError.InvalidToml)
                 end
                 let extra = quote_count - 3
                 if extra == 1 then
@@ -875,7 +920,7 @@ struct Parser
             end
             if c == '\r' then
                 if is_in_inline or self.peek_at(1) != '\n' then
-                    return self.fail(TomlError.InvalidToml)
+                    return self.fail(RawTomlError.InvalidToml)
                 end
                 if self.pos > chunk_start then
                     array::append(parts, str::slice(self.text, chunk_start, self.pos) catch "")
@@ -887,20 +932,20 @@ struct Parser
             end
             if c == '\n' then
                 if is_in_inline then
-                    return self.fail(TomlError.InvalidToml)
+                    return self.fail(RawTomlError.InvalidToml)
                 end
                 self.advance_newline()
                 continue
             end
             if is_disallowed_multiline_byte(c) then
-                return self.fail(TomlError.InvalidToml)
+                return self.fail(RawTomlError.InvalidToml)
             end
             self.advance()
         end
-        return self.fail(TomlError.InvalidToml)
+        return self.fail(RawTomlError.InvalidToml)
     end
 
-    func parse_number_or_datetime(mut self: @, span: Span) -> TomlError!TomlNode
+    func parse_number_or_datetime(mut self: @, span: Span) -> RawTomlError!TomlNode
         if self.looks_like_date() then
             return try self.parse_date_or_datetime(span)
         end
@@ -913,7 +958,7 @@ struct Parser
         end
         let raw = str::slice(self.text, start, self.pos) catch ""
         if str::len(raw) == 0 then
-            return self.fail_at(TomlError.InvalidToml, span)
+            return self.fail_at(RawTomlError.InvalidToml, span)
         end
         if raw == "inf" or raw == "+inf" then
             return TomlNode(value = TomlValue(float_val = math::inf), span = copy(span), key_span = copy(span))
@@ -957,13 +1002,13 @@ struct Parser
         return is_digit(d[p]) and is_digit(d[p + 1]) and d[p + 2] == ':' and is_digit(d[p + 3]) and is_digit(d[p + 4]) and d[p + 5] == ':' and is_digit(d[p + 6]) and is_digit(d[p + 7])
     end
 
-    func parse_date_or_datetime(mut self: @, span: Span) -> TomlError!TomlNode
+    func parse_date_or_datetime(mut self: @, span: Span) -> RawTomlError!TomlNode
         let start = self.pos
         let year = read_digits_at(self.data, self.pos, 4)
         let month = read_digits_at(self.data, self.pos + 5, 2)
         let day = read_digits_at(self.data, self.pos + 8, 2)
         if !is_valid_calendar_date(year, month, day) then
-            return self.fail_at(TomlError.InvalidToml, span)
+            return self.fail_at(RawTomlError.InvalidToml, span)
         end
         let mut i = 0
         for i < 10 do
@@ -979,7 +1024,7 @@ struct Parser
         let is_space_time = sep == ' ' and self.has_time_at(self.pos + 1)
         if !is_t_sep and !is_space_time then
             if !is_value_delimiter(sep) then
-                return self.fail_at(TomlError.InvalidToml, span)
+                return self.fail_at(RawTomlError.InvalidToml, span)
             end
             return TomlNode(value = TomlValue(datetime_val = date_text), span = copy(span), key_span = copy(span))
         end
@@ -996,16 +1041,16 @@ struct Parser
             end
         end
         if !self.is_eof() and !is_value_delimiter(self.peek_byte()) then
-            return self.fail_at(TomlError.InvalidToml, span)
+            return self.fail_at(RawTomlError.InvalidToml, span)
         end
         let normalized = "${date_text}T${time_text}${offset_text}"
         return TomlNode(value = TomlValue(datetime_val = normalized), span = copy(span), key_span = copy(span))
     end
 
-    func parse_local_time(mut self: @, span: Span) -> TomlError!TomlNode
+    func parse_local_time(mut self: @, span: Span) -> RawTomlError!TomlNode
         let time_text = try self.read_time_part(span)
         if !self.is_eof() and !is_value_delimiter(self.peek_byte()) then
-            return self.fail_at(TomlError.InvalidToml, span)
+            return self.fail_at(RawTomlError.InvalidToml, span)
         end
         return TomlNode(value = TomlValue(datetime_val = time_text), span = copy(span), key_span = copy(span))
     end
@@ -1019,9 +1064,9 @@ struct Parser
         return is_digit(d[offset]) and is_digit(d[offset + 1]) and d[offset + 2] == ':' and is_digit(d[offset + 3]) and is_digit(d[offset + 4]) and d[offset + 5] == ':' and is_digit(d[offset + 6]) and is_digit(d[offset + 7])
     end
 
-    func read_time_part(mut self: @, span: Span) -> TomlError!string
+    func read_time_part(mut self: @, span: Span) -> RawTomlError!string
         if !self.has_time_at(self.pos) then
-            return self.fail_at(TomlError.InvalidToml, span)
+            return self.fail_at(RawTomlError.InvalidToml, span)
         end
         let start = self.pos
         let hour = read_digits_at(self.data, self.pos, 2)
@@ -1029,7 +1074,7 @@ struct Parser
         let second = read_digits_at(self.data, self.pos + 6, 2)
         let is_valid_time = hour <= 23 and minute <= 59 and second <= 59
         if !is_valid_time then
-            return self.fail_at(TomlError.InvalidToml, span)
+            return self.fail_at(RawTomlError.InvalidToml, span)
         end
         let mut i = 0
         for i < 8 do
@@ -1043,27 +1088,27 @@ struct Parser
                 self.advance()
             end
             if self.pos == frac_start then
-                return self.fail_at(TomlError.InvalidToml, span)
+                return self.fail_at(RawTomlError.InvalidToml, span)
             end
         end
         return str::slice(self.text, start, self.pos) catch ""
     end
 
-    func read_offset_part(mut self: @, span: Span) -> TomlError!string
+    func read_offset_part(mut self: @, span: Span) -> RawTomlError!string
         let n = buffer::len(self.data)
         if self.pos + 6 > n then
-            return self.fail_at(TomlError.InvalidToml, span)
+            return self.fail_at(RawTomlError.InvalidToml, span)
         end
         let d = self.data
         let p = self.pos
         let is_valid_shape = is_digit(d[p + 1]) and is_digit(d[p + 2]) and d[p + 3] == ':' and is_digit(d[p + 4]) and is_digit(d[p + 5])
         if !is_valid_shape then
-            return self.fail_at(TomlError.InvalidToml, span)
+            return self.fail_at(RawTomlError.InvalidToml, span)
         end
         let hour = read_digits_at(d, p + 1, 2)
         let minute = read_digits_at(d, p + 4, 2)
         if hour > 23 or minute > 59 then
-            return self.fail_at(TomlError.InvalidToml, span)
+            return self.fail_at(RawTomlError.InvalidToml, span)
         end
         let start = self.pos
         let mut i = 0
@@ -1074,11 +1119,11 @@ struct Parser
         return str::slice(self.text, start, self.pos) catch ""
     end
 
-    func parse_prefixed_int(mut self: @, raw: string, span: Span) -> TomlError!int
+    func parse_prefixed_int(mut self: @, raw: string, span: Span) -> RawTomlError!int
         let bytes = buffer::from_string(raw)
         let n = buffer::len(bytes)
         if n < 3 then
-            return self.fail_at(TomlError.InvalidToml, span)
+            return self.fail_at(RawTomlError.InvalidToml, span)
         end
         let prefix = bytes[1]
         let base = if prefix == 'x' then 16 elif prefix == 'o' then 8 else 2 end
@@ -1090,7 +1135,7 @@ struct Parser
             let c = bytes[i]
             if c == '_' then
                 if !had_digit or prev_was_underscore then
-                    return self.fail_at(TomlError.InvalidToml, span)
+                    return self.fail_at(RawTomlError.InvalidToml, span)
                 end
                 prev_was_underscore = true
                 i = i + 1
@@ -1098,10 +1143,10 @@ struct Parser
             end
             let digit = radix_digit(c, base)
             if digit < 0 then
-                return self.fail_at(TomlError.InvalidToml, span)
+                return self.fail_at(RawTomlError.InvalidToml, span)
             end
             if value > (INT64_MAX - digit) // base then
-                return self.fail_at(TomlError.NumberOutOfRange, span)
+                return self.fail_at(RawTomlError.NumberOutOfRange, span)
             end
             value = value * base + digit
             had_digit = true
@@ -1109,12 +1154,12 @@ struct Parser
             i = i + 1
         end
         if !had_digit or prev_was_underscore then
-            return self.fail_at(TomlError.InvalidToml, span)
+            return self.fail_at(RawTomlError.InvalidToml, span)
         end
         return value
     end
 
-    func parse_decimal_int(mut self: @, raw: string, span: Span) -> TomlError!int
+    func parse_decimal_int(mut self: @, raw: string, span: Span) -> RawTomlError!int
         let bytes = buffer::from_string(raw)
         let n = buffer::len(bytes)
         let mut i = 0
@@ -1126,10 +1171,10 @@ struct Parser
             i = 1
         end
         if i >= n then
-            return self.fail_at(TomlError.InvalidToml, span)
+            return self.fail_at(RawTomlError.InvalidToml, span)
         end
         if bytes[i] == '0' and i + 1 < n then
-            return self.fail_at(TomlError.InvalidToml, span)
+            return self.fail_at(RawTomlError.InvalidToml, span)
         end
         let mut value = 0
         let mut had_digit = false
@@ -1138,26 +1183,26 @@ struct Parser
             let c = bytes[i]
             if c == '_' then
                 if !had_digit or prev_was_underscore then
-                    return self.fail_at(TomlError.InvalidToml, span)
+                    return self.fail_at(RawTomlError.InvalidToml, span)
                 end
                 prev_was_underscore = true
                 i = i + 1
                 continue
             end
             if !is_digit(c) then
-                return self.fail_at(TomlError.InvalidToml, span)
+                return self.fail_at(RawTomlError.InvalidToml, span)
             end
             let digit = c - '0'
             if is_negative then
                 let will_overflow = value < -922337203685477580 or (value == -922337203685477580 and digit > 8)
                 if will_overflow then
-                    return self.fail_at(TomlError.NumberOutOfRange, span)
+                    return self.fail_at(RawTomlError.NumberOutOfRange, span)
                 end
                 value = value * 10 - digit
             else
                 let will_overflow = value > 922337203685477580 or (value == 922337203685477580 and digit > 7)
                 if will_overflow then
-                    return self.fail_at(TomlError.NumberOutOfRange, span)
+                    return self.fail_at(RawTomlError.NumberOutOfRange, span)
                 end
                 value = value * 10 + digit
             end
@@ -1166,12 +1211,12 @@ struct Parser
             i = i + 1
         end
         if !had_digit or prev_was_underscore then
-            return self.fail_at(TomlError.InvalidToml, span)
+            return self.fail_at(RawTomlError.InvalidToml, span)
         end
         return value
     end
 
-    func parse_toml_float(mut self: @, raw: string, span: Span) -> TomlError!float
+    func parse_toml_float(mut self: @, raw: string, span: Span) -> RawTomlError!float
         let bytes = buffer::from_string(raw)
         let n = buffer::len(bytes)
         let mut i = 0
@@ -1179,10 +1224,10 @@ struct Parser
             i = 1
         end
         if i >= n or !is_digit(bytes[i]) then
-            return self.fail_at(TomlError.InvalidToml, span)
+            return self.fail_at(RawTomlError.InvalidToml, span)
         end
         if bytes[i] == '0' and i + 1 < n and bytes[i + 1] != '.' and bytes[i + 1] != 'e' and bytes[i + 1] != 'E' then
-            return self.fail_at(TomlError.InvalidToml, span)
+            return self.fail_at(RawTomlError.InvalidToml, span)
         end
         i = try self.scan_digit_group(bytes, i, span)
         let mut has_fraction = false
@@ -1201,19 +1246,19 @@ struct Parser
             i = try self.scan_digit_group(bytes, i, span)
         end
         if i != n or (!has_fraction and !has_exponent) then
-            return self.fail_at(TomlError.InvalidToml, span)
+            return self.fail_at(RawTomlError.InvalidToml, span)
         end
         let mut cleaned = str::replace(raw, "_", "")
         if str::starts_with(cleaned, "+") then
             cleaned = str::slice(cleaned, 1, str::len(cleaned)) catch ""
         end
         let value = json::decode[float](cleaned) catch e then
-            return self.fail_at(TomlError.NumberOutOfRange, span)
+            return self.fail_at(RawTomlError.NumberOutOfRange, span)
         end
         return value
     end
 
-    func scan_digit_group(mut self: @, bytes: buffer, start: int, span: Span) -> TomlError!int
+    func scan_digit_group(mut self: @, bytes: buffer, start: int, span: Span) -> RawTomlError!int
         let n = buffer::len(bytes)
         let mut i = start
         let mut had_digit = false
@@ -1222,7 +1267,7 @@ struct Parser
             let c = bytes[i]
             if c == '_' then
                 if !had_digit or prev_was_underscore then
-                    return self.fail_at(TomlError.InvalidToml, span)
+                    return self.fail_at(RawTomlError.InvalidToml, span)
                 end
                 prev_was_underscore = true
                 i = i + 1
@@ -1236,7 +1281,7 @@ struct Parser
             i = i + 1
         end
         if !had_digit or prev_was_underscore then
-            return self.fail_at(TomlError.InvalidToml, span)
+            return self.fail_at(RawTomlError.InvalidToml, span)
         end
         return i
     end
@@ -1252,7 +1297,7 @@ struct Parser
         end
     end
 
-    func skip_comment(mut self: @) -> TomlError!void
+    func skip_comment(mut self: @) -> RawTomlError!void
         self.advance()
         for !self.is_eof() do
             let c = self.peek_byte()
@@ -1261,18 +1306,18 @@ struct Parser
             end
             if c == '\r' then
                 if self.peek_at(1) != '\n' then
-                    return self.fail(TomlError.InvalidToml)
+                    return self.fail(RawTomlError.InvalidToml)
                 end
                 break
             end
             if is_disallowed_basic_string_byte(c) then
-                return self.fail(TomlError.InvalidToml)
+                return self.fail(RawTomlError.InvalidToml)
             end
             self.advance()
         end
     end
 
-    func skip_ws_and_comments_and_newlines(mut self: @) -> TomlError!void
+    func skip_ws_and_comments_and_newlines(mut self: @) -> RawTomlError!void
         for !self.is_eof() do
             let c = self.peek_byte()
             if c == ' ' or c == '\t' then
@@ -1285,7 +1330,7 @@ struct Parser
             end
             if c == '\r' then
                 if self.peek_at(1) != '\n' then
-                    return self.fail(TomlError.InvalidToml)
+                    return self.fail(RawTomlError.InvalidToml)
                 end
                 self.advance_newline()
                 continue
@@ -1298,7 +1343,7 @@ struct Parser
         end
     end
 
-    func expect_line_end(mut self: @) -> TomlError!void
+    func expect_line_end(mut self: @) -> RawTomlError!void
         self.skip_ws()
         if self.is_eof() then
             return
@@ -1317,12 +1362,12 @@ struct Parser
         end
         if end_c == '\r' then
             if self.peek_at(1) != '\n' then
-                return self.fail(TomlError.InvalidToml)
+                return self.fail(RawTomlError.InvalidToml)
             end
             self.advance_newline()
             return
         end
-        return self.fail(TomlError.InvalidToml)
+        return self.fail(RawTomlError.InvalidToml)
     end
 
     func is_eof(self: @) -> bool
@@ -1361,19 +1406,19 @@ struct Parser
         return Span(offset = self.pos, line = self.line, column = self.column)
     end
 
-    func fail(mut self: @, err: TomlError) -> TomlError
+    func fail(mut self: @, err: RawTomlError) -> RawTomlError
         self.error_span = self.current_span()
         self.error_path = ""
         return err
     end
 
-    func fail_at(mut self: @, err: TomlError, span: Span) -> TomlError
+    func fail_at(mut self: @, err: RawTomlError, span: Span) -> RawTomlError
         self.error_span = copy(span)
         self.error_path = ""
         return err
     end
 
-    func fail_with_path(mut self: @, err: TomlError, span: Span, path: string) -> TomlError
+    func fail_with_path(mut self: @, err: RawTomlError, span: Span, path: string) -> RawTomlError
         self.error_span = copy(span)
         self.error_path = path
         return err
@@ -1514,7 +1559,7 @@ struct TomlReader
     should_reject_unknown_fields: bool = false
     frames: []ReaderFrame = []
     path: []PathSegment = []
-    error_kind: ?TomlError = null
+    error_kind: ?RawTomlError = null
     error_span: ?Span = null
     error_path: string = ""
 
@@ -1524,7 +1569,7 @@ struct TomlReader
                 return n
             end
             else then
-                return self.fail_current(TomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)
+                return self.fail_current(RawTomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)
             end
         end
     end
@@ -1538,7 +1583,7 @@ struct TomlReader
                 return to_float(n)
             end
             else then
-                return self.fail_current(TomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)
+                return self.fail_current(RawTomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)
             end
         end
     end
@@ -1549,7 +1594,7 @@ struct TomlReader
                 return b
             end
             else then
-                return self.fail_current(TomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)
+                return self.fail_current(RawTomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)
             end
         end
     end
@@ -1563,7 +1608,7 @@ struct TomlReader
                 return dt
             end
             else then
-                return self.fail_current(TomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)
+                return self.fail_current(RawTomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)
             end
         end
     end
@@ -1579,7 +1624,7 @@ struct TomlReader
                 array::append(self.frames, ReaderFrame(table_frame = frame))
             end
             else then
-                return self.fail_current(TomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)
+                return self.fail_current(RawTomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)
             end
         end
     end
@@ -1605,7 +1650,7 @@ struct TomlReader
                     end
                     if self.should_reject_unknown_fields then
                         array::append(self.path, PathSegment(key = key))
-                        return self.fail_at(TomlError.UnknownField, serialization::SerializationError.UnknownField, node.key_span)
+                        return self.fail_at(RawTomlError.UnknownField, serialization::SerializationError.UnknownField, node.key_span)
                     end
                 end
                 let popped = array::pop(self.frames) catch e then
@@ -1614,7 +1659,7 @@ struct TomlReader
                 return -1
             end
             else then
-                return self.fail_current(TomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)
+                return self.fail_current(RawTomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)
             end
         end
     end
@@ -1622,7 +1667,7 @@ struct TomlReader
     pub func missing_field(mut self: @, fields: int, index: int) -> serialization::SerializationError!void
         let name = serialization::field_name(fields, index)
         array::append(self.path, PathSegment(key = name))
-        return self.fail_at(TomlError.MissingField, serialization::SerializationError.MissingField, self.current.span)
+        return self.fail_at(RawTomlError.MissingField, serialization::SerializationError.MissingField, self.current.span)
     end
 
     pub func begin_array(mut self: @) -> serialization::SerializationError!void
@@ -1632,7 +1677,7 @@ struct TomlReader
                 array::append(self.frames, ReaderFrame(array_frame = frame))
             end
             else then
-                return self.fail_current(TomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)
+                return self.fail_current(RawTomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)
             end
         end
     end
@@ -1659,7 +1704,7 @@ struct TomlReader
                 return true
             end
             else then
-                return self.fail_current(TomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)
+                return self.fail_current(RawTomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)
             end
         end
     end
@@ -1671,7 +1716,7 @@ struct TomlReader
                 array::append(self.frames, ReaderFrame(table_frame = frame))
             end
             else then
-                return self.fail_current(TomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)
+                return self.fail_current(RawTomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)
             end
         end
     end
@@ -1701,7 +1746,7 @@ struct TomlReader
                 return null
             end
             else then
-                return self.fail_current(TomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)
+                return self.fail_current(RawTomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)
             end
         end
     end
@@ -1711,12 +1756,12 @@ struct TomlReader
             string_val: name then
                 let index = serialization::find_variant(variants, name)
                 if index < 0 then
-                    return self.fail_current(TomlError.UnknownVariant, serialization::SerializationError.UnknownVariant)
+                    return self.fail_current(RawTomlError.UnknownVariant, serialization::SerializationError.UnknownVariant)
                 end
                 return index
             end
             else then
-                return self.fail_current(TomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)
+                return self.fail_current(RawTomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)
             end
         end
     end
@@ -1726,29 +1771,29 @@ struct TomlReader
             string_val: name then
                 let index = serialization::find_variant(variants, name)
                 if index < 0 then
-                    return self.fail_current(TomlError.UnknownVariant, serialization::SerializationError.UnknownVariant)
+                    return self.fail_current(RawTomlError.UnknownVariant, serialization::SerializationError.UnknownVariant)
                 end
                 if serialization::variant_has_payload(variants, index) then
-                    return self.fail_current(TomlError.InvalidUnion, serialization::SerializationError.InvalidValue)
+                    return self.fail_current(RawTomlError.InvalidUnion, serialization::SerializationError.InvalidValue)
                 end
                 array::append(self.frames, ReaderFrame(union_frame = UnionReaderFrame(has_pushed_path = false)))
                 return index
             end
             table_val: mut tbl then
                 if map::len(tbl.entries) != 1 then
-                    return self.fail_current(TomlError.InvalidUnion, serialization::SerializationError.InvalidValue)
+                    return self.fail_current(RawTomlError.InvalidUnion, serialization::SerializationError.InvalidValue)
                 end
                 let keys = map::keys(tbl.entries)
                 let key = keys[0]
-                let mut payload_node = tbl.entries[key] orelse return self.fail_current(TomlError.InvalidUnion, serialization::SerializationError.InvalidValue)
+                let mut payload_node = tbl.entries[key] orelse return self.fail_current(RawTomlError.InvalidUnion, serialization::SerializationError.InvalidValue)
                 let index = serialization::find_variant(variants, key)
                 if index < 0 then
                     array::append(self.path, PathSegment(key = key))
-                    return self.fail_at(TomlError.UnknownVariant, serialization::SerializationError.UnknownVariant, payload_node.key_span)
+                    return self.fail_at(RawTomlError.UnknownVariant, serialization::SerializationError.UnknownVariant, payload_node.key_span)
                 end
                 if !serialization::variant_has_payload(variants, index) then
                     array::append(self.path, PathSegment(key = key))
-                    return self.fail_at(TomlError.InvalidUnion, serialization::SerializationError.InvalidValue, payload_node.key_span)
+                    return self.fail_at(RawTomlError.InvalidUnion, serialization::SerializationError.InvalidValue, payload_node.key_span)
                 end
                 array::append(self.path, PathSegment(key = key))
                 self.current = payload_node
@@ -1756,7 +1801,7 @@ struct TomlReader
                 return index
             end
             else then
-                return self.fail_current(TomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)
+                return self.fail_current(RawTomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)
             end
         end
     end
@@ -1785,11 +1830,11 @@ struct TomlReader
         end
     end
 
-    func fail_current(mut self: @, kind: TomlError, err: serialization::SerializationError) -> serialization::SerializationError
+    func fail_current(mut self: @, kind: RawTomlError, err: serialization::SerializationError) -> serialization::SerializationError
         return self.fail_at(kind, err, self.current.span)
     end
 
-    func fail_at(mut self: @, kind: TomlError, err: serialization::SerializationError, span: Span) -> serialization::SerializationError
+    func fail_at(mut self: @, kind: RawTomlError, err: serialization::SerializationError, span: Span) -> serialization::SerializationError
         if self.error_kind == null then
             self.error_kind = kind
             self.error_span = copy(span)
@@ -1872,7 +1917,7 @@ struct TomlWriter
     max_depth: int = 128
     frames: []WriterFrame = []
     root: ?TomlNode = null
-    error_kind: ?TomlError = null
+    error_kind: ?RawTomlError = null
 
     pub func write_int(mut self: @, value: int) -> serialization::SerializationError!void
         self.attach(TomlNode(value = TomlValue(int_val = value)))
@@ -1888,7 +1933,7 @@ struct TomlWriter
 
     pub func write_string(mut self: @, value: string) -> serialization::SerializationError!void
         str::from_bytes(buffer::from_string(value)) catch e then
-            self.error_kind = TomlError.InvalidValue
+            self.error_kind = RawTomlError.InvalidValue
             return serialization::SerializationError.InvalidValue
         end
         self.attach(TomlNode(value = TomlValue(string_val = value)))
@@ -1896,7 +1941,7 @@ struct TomlWriter
 
     pub func write_null(mut self: @) -> serialization::SerializationError!void
         if array::len(self.frames) == 0 then
-            self.error_kind = TomlError.NullNotSupported
+            self.error_kind = RawTomlError.NullNotSupported
             return serialization::SerializationError.InvalidValue
         end
         let top_idx = array::len(self.frames) - 1
@@ -1905,7 +1950,7 @@ struct TomlWriter
                 frame.pending_key = null
             end
             else then
-                self.error_kind = TomlError.NullNotSupported
+                self.error_kind = RawTomlError.NullNotSupported
                 return serialization::SerializationError.InvalidValue
             end
         end
@@ -1934,7 +1979,7 @@ struct TomlWriter
 
     pub func key(mut self: @, name: string) -> serialization::SerializationError!void
         str::from_bytes(buffer::from_string(name)) catch e then
-            self.error_kind = TomlError.InvalidValue
+            self.error_kind = RawTomlError.InvalidValue
             return serialization::SerializationError.InvalidValue
         end
         try self.set_pending_key(name)
@@ -2003,7 +2048,7 @@ struct TomlWriter
 
     func check_depth(mut self: @) -> serialization::SerializationError!void
         if array::len(self.frames) >= self.max_depth then
-            self.error_kind = TomlError.DepthExceeded
+            self.error_kind = RawTomlError.DepthExceeded
             return serialization::SerializationError.DepthExceeded
         end
     end

@@ -38,16 +38,14 @@ func worker() -> !void
     assert(decoded[5999].items[0] == 1)
     let bad_repeated = try str::repeat("$row,", 6000)
     let bad = "[${bad_repeated}null]"
-    let mut diagnostic = json::Diagnostic()
     for 0..3: _ do
-        json::decode[[]Entry](bad, diagnostic) catch e then
+        json::decode[[]Entry](bad) catch e then
             assert(e == json::JsonError.TypeMismatch)
-            assert(diagnostic.path == "[6000]")
+            assert((e.diagnostic() orelse json::Diagnostic()).path == "[6000]")
         end
     end
-    let empty = try json::decode[[]Entry]("[]", diagnostic)
+    let empty = try json::decode[[]Entry]("[]")
     assert(array::len(empty) == 0)
-    assert(diagnostic.byte_offset == null)
     task::sleep(time::milliseconds(0))
     assert(entries[5999].value == 7)
 end

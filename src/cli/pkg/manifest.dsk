@@ -1,5 +1,5 @@
-import "std/toml"
-import "std/fs"
+import "std/toml": TomlError
+import "std/fs": FsError
 import "std/path"
 import "std/str"
 import "std/array"
@@ -7,12 +7,12 @@ import "std/map"
 
 pub struct TomlFailure
     path: string
-    cause: toml::TomlError
+    cause: TomlError
 end
 
 pub struct ManifestIoFailure
     path: string
-    cause: fs::FsError
+    cause: FsError
 end
 
 pub error ManifestError

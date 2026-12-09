@@ -6,9 +6,9 @@ import "std/str"
 import "std/array"
 import "std/map"
 import "@/semver"
-import "@/git"
-import "@/manifest"
-import "@/resolver"
+import "@/git": GitError
+import "@/manifest": ManifestError
+import "@/resolver": ResolveError
 
 error CliError
     Message: string
@@ -24,9 +24,9 @@ end
 
 error PkgError =
     CliError
-    | manifest::ManifestError
-    | git::GitError
-    | resolver::ResolveError
+    | ManifestError
+    | GitError
+    | ResolveError
 
 func main() -> void
     run() catch e then

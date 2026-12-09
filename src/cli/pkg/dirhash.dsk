@@ -1,11 +1,11 @@
-import "std/fs"
+import "std/fs": FsError
 import "std/path"
 import "std/array"
 import "std/str"
 import "std/crypto"
 import "std/encoding"
 
-pub func hash_dir(root_dir: string) -> fs::FsError!string
+pub func hash_dir(root_dir: string) -> FsError!string
     let mut rel_files: []string = []
     try collect_files(root_dir, "", rel_files)
     array::sort(rel_files)
@@ -61,7 +61,7 @@ pub func strip_prefix(hash: string) -> string
     return hash
 end
 
-func collect_files(root_dir: string, rel_dir: string, mut out: []string) -> fs::FsError!void
+func collect_files(root_dir: string, rel_dir: string, mut out: []string) -> FsError!void
     let current_dir = if str::len(rel_dir) == 0 then root_dir else path::join([root_dir, rel_dir]) end
     let entries = try fs::read_dir(current_dir)
     for entries: name do

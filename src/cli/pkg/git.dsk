@@ -1,7 +1,7 @@
 import "std/process"
 import "std/str"
 import "std/array"
-import "std/fs"
+import "std/fs": FsError
 import "std/path"
 import "@/semver"
 
@@ -16,7 +16,7 @@ pub error GitError
     InvalidRev: string
     TagNotFound: TagNotFoundInfo
     NoVersionTags: string
-    IoFailed: fs::FsError
+    IoFailed: FsError
 
     pub func message(self: @) -> string
         when self

@@ -8,9 +8,9 @@ import "std/map"
 import "std/random"
 import "@/semver"
 import "@/dirhash"
-import "@/tar"
-import "@/git"
-import "@/manifest"
+import "@/tar": TarError
+import "@/git": GitError
+import "@/manifest": ManifestError
 
 pub struct HashMismatchInfo
     label: string
@@ -20,12 +20,12 @@ end
 
 pub struct ExtractFailure
     url: string
-    cause: tar::TarError
+    cause: TarError
 end
 
 pub struct ManifestFailure
     label: string
-    cause: manifest::ManifestError
+    cause: ManifestError
 end
 
 pub error ResolveError
@@ -123,7 +123,7 @@ pub func cache_dir() -> string
     return ".dusky-cache"
 end
 
-pub func resolve_and_fetch(project_dir: string, doc: manifest::ManifestDoc, existing_lock: ?manifest::LockfileDoc, prefetched: ?manifest::LockedPackage = null) -> (ResolveError | git::GitError)!manifest::LockfileDoc
+pub func resolve_and_fetch(project_dir: string, doc: manifest::ManifestDoc, existing_lock: ?manifest::LockfileDoc, prefetched: ?manifest::LockedPackage = null) -> (ResolveError | GitError)!manifest::LockfileDoc
     let cache = cache_dir()
     let mut locked_by_id: map[string, manifest::LockedPackage] = {}
     if existing_lock: lock_doc then
@@ -232,7 +232,7 @@ pub func fetch_url_meta(url: string, expected_hash: ?string) -> ResolveError!Fet
     return try read_fetched_meta(pkg_dir, url)
 end
 
-pub func fetch_git_meta(url: string, rev: string) -> (ResolveError | git::GitError)!FetchedMeta
+pub func fetch_git_meta(url: string, rev: string) -> (ResolveError | GitError)!FetchedMeta
     let cache = cache_dir()
     let pkg_dir = try ensure_git_cached(cache, url, rev, null)
     return try read_fetched_meta(pkg_dir, url)
@@ -269,7 +269,7 @@ func enqueue_local_deps(base_dir: string, deps: map[string, manifest::DepSpec], 
     end
 end
 
-func process_dep(dep: manifest::DepSpec, alias: string, is_from_network: bool, cache: string, locked_by_id: map[string, manifest::LockedPackage], mut selected: map[string, SelectedPkg], mut queue: []WorkItem) -> (ResolveError | git::GitError)!void
+func process_dep(dep: manifest::DepSpec, alias: string, is_from_network: bool, cache: string, locked_by_id: map[string, manifest::LockedPackage], mut selected: map[string, SelectedPkg], mut queue: []WorkItem) -> (ResolveError | GitError)!void
     if dep.git: raw_git then
         if !git::is_valid_url(raw_git) then
             return ResolveError.InvalidDependency("dependency '${alias}' has invalid git URL '${raw_git}'")
@@ -438,7 +438,7 @@ func dep_id_for_spec(dep: manifest::DepSpec) -> ?string
     return null
 end
 
-func ensure_git_cached(cache: string, url: string, rev: string, expected_hash: ?string) -> (ResolveError | git::GitError)!string
+func ensure_git_cached(cache: string, url: string, rev: string, expected_hash: ?string) -> (ResolveError | GitError)!string
     if expected_hash: exp then
         if !dirhash::is_valid_hash(exp) then
             return ResolveError.InvalidDependency("invalid package hash '${exp}'")

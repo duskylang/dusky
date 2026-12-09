@@ -1,6 +1,6 @@
 import "std/buffer"
 import "std/compression"
-import "std/fs"
+import "std/fs": FsError
 import "std/path"
 import "std/str"
 import "std/array"
@@ -9,7 +9,7 @@ let MAX_ENTRIES = 10000
 
 pub struct TarIoFailure
     path: string
-    cause: fs::FsError
+    cause: FsError
 end
 
 pub error TarError

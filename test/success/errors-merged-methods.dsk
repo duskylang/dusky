@@ -15,7 +15,7 @@ error GitError
         end
     end
 
-    pub func format(self: @, prefix: string) -> string
+    pub func format(self: @, prefix: string = "err") -> string
         return "$prefix:${self.message()}"
     end
 
@@ -42,7 +42,7 @@ error ManifestError
         end
     end
 
-    pub func format(self: @, label: string) -> string
+    pub func format(self: @, label: string = "err") -> string
         return "$label:${self.message()}"
     end
 
@@ -65,7 +65,7 @@ error NetError
         return "net:offline"
     end
 
-    pub func format(self: @, tag: string) -> string
+    pub func format(self: @, tag: string = "err") -> string
         return "$tag:net"
     end
 
@@ -109,6 +109,9 @@ func main() -> void
     assert(e1.format("err") == "err:git:clone:dusk")
     assert(e2.format("err") == "err:manifest:line:12")
     assert(e3.format("err") == "err:net")
+    assert(e1.format() == "err:git:clone:dusk")
+    assert(e2.format() == "err:manifest:line:12")
+    assert(e3.format() == "err:net")
 
     let c1 = run_short_code(e1, 2) catch "fail"
     let c2 = run_short_code(e2, 5) catch "fail"

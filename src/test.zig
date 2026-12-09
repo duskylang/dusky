@@ -4315,6 +4315,7 @@ test "errors: set cases in when" {
     try runCaseError("sema/errors-when-mix-set-and-variant.dsk", error.WhenInvalidCase);
     try runCaseError("sema/errors-when-set-not-in-inferred.dsk", error.ErrorNotInSet);
     try runCaseError("sema/errors-when-set-empty-inferred.dsk", error.WhenDuplicateCase);
+    try runCaseError("sema/errors-when-mut-qualified-set.dsk", error.WhenInvalidCase);
 }
 
 test "errors: methods on merged sets" {
@@ -4324,6 +4325,7 @@ test "errors: methods on merged sets" {
     try runCaseError("sema/errors-merged-method-mismatch-params.dsk", error.InvalidErrorSetFunction);
     try runCaseError("sema/errors-merged-method-static.dsk", error.InvalidErrorSetFunction);
     try runCaseError("sema/errors-inferred-method.dsk", error.InvalidErrorSetFunction);
+    try runCaseError("sema/errors-merged-trait-missing.dsk", error.DoesntFitTrait);
 }
 
 test "errors: reject generic declarations, invalid constructors and invalid captures" {

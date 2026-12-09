@@ -3790,9 +3790,24 @@ pub const SemaAnalyzer = struct {
     fn checkMethodFits(self: *Self, slot: ast.Slot, method: TraitMethod, type_id: tt.TypeId, loc: err.Loc) CompileError!void {
         const name = method.func_stmt.identifier;
         const required = self.type_table.getTypePtrById(try self.traitMethodType(method, type_id)).kind.function;
-        const actual_type_id = self.methodOf(type_id, name) orelse try self.resolveMergedErrorMethod(type_id, name, loc) orelse {
-            const reason = try allocPrint(self.allocator, "it has no method '{s}'", .{name});
-            return self.err_reporter.doesntFitTrait(try self.fitTypeText(type_id), try self.constraintText(slot), reason, loc);
+        const actual_type_id = self.methodOf(type_id, name) orelse switch (try self.resolveMergedErrorMethodResult(type_id, name, loc)) {
+            .found => |fn_type_id| fn_type_id,
+            .none => {
+                const reason = try allocPrint(self.allocator, "it has no method '{s}'", .{name});
+                return self.err_reporter.doesntFitTrait(try self.fitTypeText(type_id), try self.constraintText(slot), reason, loc);
+            },
+            .missing_member => |member_name| {
+                const reason = try allocPrint(self.allocator, "member error set '{s}' has no method '{s}'", .{ member_name, name });
+                return self.err_reporter.doesntFitTrait(try self.fitTypeText(type_id), try self.constraintText(slot), reason, loc);
+            },
+            .static_member => |member_name| {
+                const reason = try allocPrint(self.allocator, "member error set '{s}' declares '{s}' without 'self'", .{ member_name, name });
+                return self.err_reporter.doesntFitTrait(try self.fitTypeText(type_id), try self.constraintText(slot), reason, loc);
+            },
+            .mismatch => |info| {
+                const reason = try allocPrint(self.allocator, "members have different signatures for '{s}': '{s}' has {s}, '{s}' has {s}", .{ name, info.first_member, info.first_sig, info.other_member, info.other_sig });
+                return self.err_reporter.doesntFitTrait(try self.fitTypeText(type_id), try self.constraintText(slot), reason, loc);
+            },
         };
         const is_hidden_method = self.file_only_methods.contains(actual_type_id) and self.isOutsideTypeModule(type_id);
         if (is_hidden_method) {
@@ -4492,7 +4507,7 @@ pub const SemaAnalyzer = struct {
                         }
                         const case_set_type_id = self.errorSetTypeByName(variant.name) orelse {
                             return self.err_reporter.whenInvalidCase(
-                                try std.fmt.allocPrint(self.allocator, "'{s}' is not an error set", .{variant.name}),
+                                try std.fmt.allocPrint(self.allocator, "'{s}' is not an error set: write 'ErrorSet: capture' or 'ErrorSet.Variant: capture'", .{variant.name}),
                                 prong.loc,
                             );
                         };
@@ -4536,6 +4551,9 @@ pub const SemaAnalyzer = struct {
                 .values => |exps| {
                     if (prong.error_capture != null and !self.type_table.isErrorSet(subject.base_type)) {
                         return self.err_reporter.whenInvalidCase("a capture requires an error set or one or more qualified payload error variants", prong.loc);
+                    }
+                    if (prong.error_capture_is_mut) {
+                        return self.err_reporter.whenInvalidCase("error captures can't be mutable", prong.loc);
                     }
 
                     if (subject.base_kind == .error_set) {
@@ -8821,13 +8839,38 @@ pub const SemaAnalyzer = struct {
         };
     }
 
+    const MergedMethodResult = union(enum) {
+        found: tt.TypeId,
+        none,
+        missing_member: []const u8,
+        static_member: []const u8,
+        mismatch: struct {
+            first_member: []const u8,
+            first_sig: []const u8,
+            other_member: []const u8,
+            other_sig: []const u8,
+        },
+    };
+
     fn resolveMergedErrorMethod(self: *Self, type_id: tt.TypeId, name: []const u8, loc: err.Loc) CompileError!?tt.TypeId {
+        const result = try self.resolveMergedErrorMethodResult(type_id, name, loc);
+        const set_name = if (self.type_table.isErrorSet(type_id)) self.errorSetOf(type_id).identifier else "";
+        return switch (result) {
+            .found => |fn_type_id| fn_type_id,
+            .none => null,
+            .missing_member => |member_name| self.err_reporter.mergedErrorSetMissingMethod(set_name, member_name, name, loc),
+            .static_member => |member_name| self.err_reporter.mergedErrorSetStaticMethod(set_name, member_name, name, loc),
+            .mismatch => |info| self.err_reporter.mergedErrorSetMethodMismatch(set_name, name, info.first_member, info.first_sig, info.other_member, info.other_sig, loc),
+        };
+    }
+
+    fn resolveMergedErrorMethodResult(self: *Self, type_id: tt.TypeId, name: []const u8, loc: err.Loc) CompileError!MergedMethodResult {
         const type_ptr = self.type_table.getTypePtrById(type_id);
-        if (type_ptr.kind != .error_set) return null;
+        if (type_ptr.kind != .error_set) return .none;
         const set = type_ptr.kind.error_set;
-        if (!set.is_merged) return null;
-        if (set.methods.get(name)) |existing| return existing;
-        if (set.member_sets.len == 0) return null;
+        if (!set.is_merged) return .none;
+        if (set.methods.get(name)) |existing| return .{ .found = existing };
+        if (set.member_sets.len == 0) return .none;
 
         var any_has_method = false;
         var first_missing_member: ?tt.TypeId = null;
@@ -8839,14 +8882,9 @@ pub const SemaAnalyzer = struct {
                 first_missing_member = member_id;
             }
         }
-        if (!any_has_method) return null;
+        if (!any_has_method) return .none;
         if (first_missing_member) |missing_id| {
-            return self.err_reporter.mergedErrorSetMissingMethod(
-                set.identifier,
-                self.errorSetOf(missing_id).identifier,
-                name,
-                loc,
-            );
+            return .{ .missing_member = self.errorSetOf(missing_id).identifier };
         }
 
         const owner_module = self.type_modules.get(type_id) orelse self.module;
@@ -8858,7 +8896,7 @@ pub const SemaAnalyzer = struct {
 
         const first_takes_self = first_func.params.len > 0 and first_func.params[0].type_id == first_member_id;
         if (!first_takes_self) {
-            return self.err_reporter.mergedErrorSetStaticMethod(set.identifier, first_member_set.identifier, name, loc);
+            return .{ .static_member = first_member_set.identifier };
         }
 
         {
@@ -8881,25 +8919,22 @@ pub const SemaAnalyzer = struct {
             const member_func = self.type_table.getTypePtrById(member_fn_type_id).kind.function;
             const member_takes_self = member_func.params.len > 0 and member_func.params[0].type_id == member_id;
             if (!member_takes_self) {
-                return self.err_reporter.mergedErrorSetStaticMethod(set.identifier, member_set.identifier, name, loc);
+                return .{ .static_member = member_set.identifier };
             }
             if (!self.doMergedMemberMethodsMatch(first_func, member_func)) {
-                return self.err_reporter.mergedErrorSetMethodMismatch(
-                    set.identifier,
-                    name,
-                    first_member_set.identifier,
-                    try self.signatureText(first_func),
-                    member_set.identifier,
-                    try self.signatureText(member_func),
-                    loc,
-                );
+                return .{ .mismatch = .{
+                    .first_member = first_member_set.identifier,
+                    .first_sig = try self.signatureText(first_func),
+                    .other_member = member_set.identifier,
+                    .other_sig = try self.signatureText(member_func),
+                } };
             }
         }
 
         const fn_type_id = try self.buildMergedErrorMethod(type_id, name, first_func, owner_module, is_any_file_only);
         try set.methods.put(name, fn_type_id);
         self.type_table.syncNullableCopy(type_id);
-        return fn_type_id;
+        return .{ .found = fn_type_id };
     }
 
     fn doMergedMemberMethodsMatch(self: *Self, first: tt.Func, other: tt.Func) bool {
@@ -8942,6 +8977,7 @@ pub const SemaAnalyzer = struct {
         const display_name = try allocPrint(self.allocator, "{s}.{s}", .{ set.identifier, method_name });
         const fn_symbol = try self.createEmptyFuncSymbol(display_name);
         try self.fulfillFuncType(fn_symbol, &stmt.data.func.def, null, stmt.loc);
+        try self.copyMatchingMergedMethodDefaults(set, method_name, template_func, fn_symbol.type_id);
         if (is_file_only) {
             try self.file_only_methods.put(self.allocator, fn_symbol.type_id, {});
         }
@@ -8952,6 +8988,49 @@ pub const SemaAnalyzer = struct {
             .module = gen_module,
         });
         return fn_symbol.type_id;
+    }
+
+    fn copyMatchingMergedMethodDefaults(
+        self: *Self,
+        set: *const tt.ErrorSet,
+        method_name: []const u8,
+        template_func: tt.Func,
+        dispatcher_type_id: tt.TypeId,
+    ) CompileError!void {
+        const func_ptr = &self.type_table.getTypePtrById(dispatcher_type_id).kind.function;
+        const updated_params = try self.allocator.dupe(tt.TypedIdentifier, func_ptr.params);
+        for (template_func.params[1..], 1..) |param, idx| {
+            const first_default = param.default_value orelse continue;
+            var all_match = true;
+            for (set.member_sets[1..]) |member_id| {
+                const member_fn = self.type_table.getTypePtrById(self.errorSetOf(member_id).methods.get(method_name).?).kind.function;
+                const other_default = member_fn.params[idx].default_value orelse {
+                    all_match = false;
+                    break;
+                };
+                if (!areConstantDefaultValuesEqual(first_default, other_default)) {
+                    all_match = false;
+                    break;
+                }
+            }
+            if (all_match) {
+                updated_params[idx].default_value = first_default;
+            }
+        }
+        func_ptr.params = updated_params;
+    }
+
+    fn areConstantDefaultValuesEqual(left: *const ir.Value, right: *const ir.Value) bool {
+        if (left.type_id != right.type_id) return false;
+        return switch (left.data) {
+            .i_int => |a| right.data == .i_int and a == right.data.i_int,
+            .i_float => |a| right.data == .i_float and @as(u64, @bitCast(a)) == @as(u64, @bitCast(right.data.i_float)),
+            .i_bool => |a| right.data == .i_bool and a == right.data.i_bool,
+            .i_string => |a| right.data == .i_string and std.mem.eql(u8, a, right.data.i_string),
+            .i_null => right.data == .i_null,
+            .i_void => right.data == .i_void,
+            else => false,
+        };
     }
 
     fn mergedMethodSource(

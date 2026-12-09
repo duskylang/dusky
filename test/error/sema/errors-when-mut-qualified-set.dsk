@@ -1,0 +1,18 @@
+import "std/str"
+
+error A
+    One
+end
+
+error All = A | str::StringError
+
+func check(e: All) -> void
+    when e
+        A then return end
+        str::StringError: mut se then return end
+    end
+end
+
+func main() -> void
+    check(A.One)
+end

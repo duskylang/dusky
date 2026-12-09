@@ -196,6 +196,7 @@ pub const WhenStmt = struct {
 
 pub const WhenProng = struct {
     error_capture: ?[]const u8 = null,
+    error_capture_is_mut: bool = false,
     pattern: union(enum) {
         values: []const *ExpNode,
         variant: struct { name: []const u8, capture: []const u8, is_mut: bool },

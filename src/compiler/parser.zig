@@ -840,7 +840,12 @@ pub const Parser = struct {
                 break :blk .{ .values = try values.toOwnedSlice(self.allocator) };
             };
 
-            const error_capture = if (pattern == .values and self.match(.colon)) (try self.expect(.identifier)).value(self.src) else null;
+            var error_capture: ?[]const u8 = null;
+            var error_capture_is_mut = false;
+            if (pattern == .values and self.match(.colon)) {
+                error_capture_is_mut = self.match(.mut_kw);
+                error_capture = (try self.expect(.identifier)).value(self.src);
+            }
             const pattern_end = self.tokens[self.cur_index - 1].loc.end;
             _ = try self.expect(.then_kw);
             const body = try self.parseBranchBlock(&.{.else_kw});
@@ -849,6 +854,7 @@ pub const Parser = struct {
             try prongs.append(self.allocator, .{
                 .pattern = pattern,
                 .error_capture = error_capture,
+                .error_capture_is_mut = error_capture_is_mut,
                 .body = body,
                 .loc = .{ .start = tk.loc.start, .end = pattern_end },
             });

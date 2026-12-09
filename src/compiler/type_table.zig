@@ -17,6 +17,7 @@ pub const TypeTable = struct {
     func_types: std.StringHashMap(TypeId),
     tasks: std.AutoHashMap(TaskType, TypeId),
     maps: std.AutoHashMap(MapType, TypeId),
+    error_payload_types: std.AutoHashMapUnmanaged(i64, TypeId) = .empty,
     error_names: std.ArrayList([]const u8),
 
     pub fn init(alloc: std.mem.Allocator) !Self {
@@ -95,9 +96,9 @@ pub const TypeTable = struct {
             }
         }
 
-        if (self.isErrorSet(from) and self.isErrorSet(to)) {
-            const from_set = type_from.kind.@"enum".error_set.?;
-            const to_set = type_to.kind.@"enum".error_set.?;
+        if (type_from.kind == .error_set and type_to.kind == .error_set) {
+            const from_set = type_from.kind.error_set;
+            const to_set = type_to.kind.error_set;
             if (from_set.kind == .inferred or to_set.kind == .inferred) return false;
             return from_set.isSubsetOf(to_set);
         }
@@ -228,6 +229,7 @@ pub const TypeTable = struct {
             .task => |task| self.taskTypeText(task, allocator),
             .@"struct" => |s| s.identifier,
             .@"enum" => |e| e.identifier,
+            .error_set => |set| set.identifier,
             .@"union" => |u| u.identifier,
             .slot => |s| s.identifier,
             .schema => |s| s.identifier,
@@ -269,13 +271,13 @@ pub const TypeTable = struct {
                 return std.fmt.allocPrint(allocator, "{s}struct {s}", .{ prefix, s.identifier });
             },
             .@"enum" => |e| {
-                if (e.error_set) |set| {
-                    if (set.kind == .inferred) {
-                        return std.fmt.allocPrint(allocator, "{s}error set of '{s}'", .{ prefix, e.identifier });
-                    }
-                    return std.fmt.allocPrint(allocator, "{s}error {s}", .{ prefix, e.identifier });
-                }
                 return std.fmt.allocPrint(allocator, "{s}enum {s}", .{ prefix, e.identifier });
+            },
+            .error_set => |set| {
+                if (set.kind == .inferred) {
+                    return std.fmt.allocPrint(allocator, "{s}error set of '{s}'", .{ prefix, set.identifier });
+                }
+                return std.fmt.allocPrint(allocator, "{s}error {s}", .{ prefix, set.identifier });
             },
             .error_union => |eu| {
                 return std.fmt.allocPrint(allocator, "{s}!{s}", .{ try self.errorSetSyntaxName(eu.error_set, allocator), try self.name(eu.payload, allocator) });
@@ -313,14 +315,14 @@ pub const TypeTable = struct {
     }
 
     fn taskTypeText(self: *Self, task: TaskType, allocator: std.mem.Allocator) error{OutOfMemory}![]const u8 {
-        const set = self.getTypePtrById(task.error_set).kind.@"enum";
+        const set = self.getTypePtrById(task.error_set).kind.error_set;
         return std.fmt.allocPrint(allocator, "Task[{s}, {s}]", .{ try self.syntaxName(task.payload, allocator), set.identifier });
     }
 
     fn errorSetSyntaxName(self: *Self, error_set: TypeId, allocator: std.mem.Allocator) error{OutOfMemory}![]const u8 {
-        const set = self.getTypePtrById(error_set).kind.@"enum";
-        if (set.error_set.?.kind != .inferred) return set.identifier;
-        return self.inferredErrorsText(set.error_set.?, allocator);
+        const set = self.getTypePtrById(error_set).kind.error_set;
+        if (set.kind != .inferred) return set.identifier;
+        return self.inferredErrorsText(set, allocator);
     }
 
     fn inferredErrorsText(self: *Self, error_set: *const ErrorSet, allocator: std.mem.Allocator) error{OutOfMemory}![]const u8 {
@@ -339,12 +341,30 @@ pub const TypeTable = struct {
     }
 
     pub fn isErrorSet(self: *Self, id: TypeId) bool {
-        const t = self.getTypePtrById(id);
-        return t.kind == .@"enum" and t.kind.@"enum".error_set != null;
+        return self.getTypePtrById(id).kind == .error_set;
     }
 
     pub fn isErrorUnion(self: *Self, id: TypeId) bool {
         return self.getTypePtrById(id).kind == .error_union;
+    }
+
+    pub fn finalizeErrorPayloadKinds(self: *Self) void {
+        for (self.types.items) |resolved| {
+            if (resolved.kind != .error_set) continue;
+            const set = resolved.kind.error_set;
+
+            for (set.ids.keys()) |id| {
+                if (self.error_payload_types.contains(id)) {
+                    set.has_payload = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    pub fn hasErrorPayload(self: *Self, type_id: TypeId) bool {
+        const ty = self.getTypePtrById(type_id);
+        return ty.kind == .error_set and ty.kind.error_set.has_payload;
     }
 
     pub fn addErrorName(self: *Self, set_name: []const u8, variant: []const u8) !i64 {
@@ -556,10 +576,16 @@ pub const Enum = struct {
     variants_in_order: []const []const u8 = &.{},
     static_fields: std.StringHashMap(TypedIdentifier),
     methods: std.StringHashMap(TypeId),
-    error_set: ?*ErrorSet = null,
 };
 
 pub const ErrorSet = struct {
+    identifier: []const u8,
+    variants: std.StringHashMap(i64),
+    variants_in_order: []const []const u8 = &.{},
+    static_fields: std.StringHashMap(TypedIdentifier),
+    methods: std.StringHashMap(TypeId),
+    has_payload: bool = false,
+    is_merged: bool = false,
     kind: Kind,
     ids: std.AutoArrayHashMapUnmanaged(i64, void) = .empty,
 
@@ -646,6 +672,7 @@ pub const Type = struct {
         map: MapType,
         @"struct": Struct,
         @"enum": Enum,
+        error_set: *ErrorSet,
         @"union": Union,
         error_union: ErrorUnion,
         slot: Slot,

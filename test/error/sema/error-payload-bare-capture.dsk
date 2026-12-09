@@ -1,0 +1,15 @@
+error Failure
+    Empty
+    Detail: string
+end
+
+func main() -> void
+    when Failure.Empty
+        Failure.Empty: name then
+            return
+        end
+        else then
+            return
+        end
+    end
+end

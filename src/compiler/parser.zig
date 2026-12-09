@@ -653,12 +653,25 @@ pub const Parser = struct {
 
         var variants: std.ArrayList(ast.ErrorVariant) = .empty;
 
+        var static_fields: std.ArrayList(ast.Field) = .empty;
+        var funcs: std.ArrayList(ast.StatementNode) = .empty;
+        var order: MemberOrder = .{ .instance_members = "variants" };
+
         while (true) {
             const tk = self.peekCurrent();
+            try self.checkMemberOrder(&order, tk);
+
             switch (tk.tag) {
                 .identifier => {
                     self.walk();
-                    try variants.append(self.allocator, .{ .identifier = tk.value(self.src), .loc = tk.loc });
+                    const payload = if (self.match(.colon)) try self.parseTypeAnnotation(true) else null;
+                    try variants.append(self.allocator, .{ .identifier = tk.value(self.src), .loc = tk.loc, .payload = payload });
+                },
+                .let_kw => try static_fields.append(self.allocator, try self.parseStaticField(true)),
+                .func_kw => try funcs.append(self.allocator, try self.parseMethod(true)),
+                .pub_kw => switch (try self.parsePublicMember(.variant)) {
+                    .static_field => |field| try static_fields.append(self.allocator, field),
+                    .method => |method| try funcs.append(self.allocator, method),
                 },
                 .end_kw => {
                     self.walk();
@@ -671,6 +684,8 @@ pub const Parser = struct {
 
         return ast.ErrorSetStmt{
             .identifier = identifier,
+            .static_fields = try static_fields.toOwnedSlice(self.allocator),
+            .funcs = try funcs.toOwnedSlice(self.allocator),
             .variants = try variants.toOwnedSlice(self.allocator),
             .is_file_only = is_file_only,
         };
@@ -825,6 +840,7 @@ pub const Parser = struct {
                 break :blk .{ .values = try values.toOwnedSlice(self.allocator) };
             };
 
+            const error_capture = if (pattern == .values and self.match(.colon)) (try self.expect(.identifier)).value(self.src) else null;
             const pattern_end = self.tokens[self.cur_index - 1].loc.end;
             _ = try self.expect(.then_kw);
             const body = try self.parseBranchBlock(&.{.else_kw});
@@ -832,6 +848,7 @@ pub const Parser = struct {
 
             try prongs.append(self.allocator, .{
                 .pattern = pattern,
+                .error_capture = error_capture,
                 .body = body,
                 .loc = .{ .start = tk.loc.start, .end = pattern_end },
             });
@@ -2211,7 +2228,6 @@ pub const Parser = struct {
 
         return self.tokens[self.cur_index + n];
     }
-
 };
 
 const MemberOrder = struct {

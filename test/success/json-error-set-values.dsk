@@ -1,0 +1,38 @@
+import "std/json"
+
+error State
+    Missing
+    Closed
+end
+
+func to_code(state: State) -> int
+    if state == State.Missing then
+        return 1
+    end
+
+    return 2
+end
+
+func from_code(code: int) -> State
+    if code == 1 then
+        return State.Missing
+    end
+
+    return State.Closed
+end
+
+schema Api
+    State: via(to_code, from_code)
+end
+
+struct Record
+    state: State = State.Missing
+end
+
+func main() -> !void
+    let record = try json::decode[Record, Api]("{}")
+    assert(record.state == State.Missing)
+    let state: ?State = State.Closed
+    assert((try json::encode[?State, Api](state)) == "2")
+    assert((try json::decode[?State, Api]("1")) == State.Missing)
+end

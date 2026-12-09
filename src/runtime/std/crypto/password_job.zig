@@ -164,7 +164,7 @@ pub const PasswordJob = struct {
 
     fn takeWakeResult(self: *Self) !WakeResult {
         if (self.failure) |failure| {
-            return .{ .value = .{ .int64 = @intFromEnum(failure) }, .kind = .int64, .has_failed = true, .error_is_relative = true };
+            return WakeResult.fail(failure);
         }
         if (self.request == .verify) {
             return .{ .value = .{ .bool = self.is_match }, .kind = .bool };

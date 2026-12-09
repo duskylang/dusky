@@ -386,7 +386,7 @@ end
 ```
 
 - A field needs a type, a default value, or both (`auth_method = "DUSK"` infers `string`).
-- `@` means "the type being defined" and works in any type position inside a struct, enum, union or trait: method parameters (`self: @`, `mut self: @`, `other: @`), return types (`-> @`, `-> ?@`, `-> !@`, `-> SomeError!@`), local annotations (`let p: @ = @(...)`), compound types (`?@`, `[]@`, `map[string, @]`, `func(@) -> @`, `Task[@]`), and recursive fields or union payloads (`next: ?@`). Inside a generic type (`struct Stack[T]`), `@` refers to the parameterized type (`Stack[T]`). Using `@` as a type outside a struct, enum, union or trait (including inside a nested inline struct) is an error.
+- `@` means "the type being defined" and works in any type position inside a struct, enum, error set, union or trait: method parameters (`self: @`, `mut self: @`, `other: @`), return types (`-> @`, `-> ?@`, `-> !@`, `-> SomeError!@`), local annotations (`let p: @ = @(...)`), compound types (`?@`, `[]@`, `map[string, @]`, `func(@) -> @`, `Task[@]`), and recursive fields or union/error payloads (`next: ?@`). Inside a generic type (`struct Stack[T]`), `@` refers to the parameterized type (`Stack[T]`). Using `@` as a type outside a struct, enum, error set, union or trait (including inside a nested inline struct) is an error.
 
 ### Creating and using structs
 
@@ -1611,16 +1611,49 @@ A function that can fail says so in its return type. Errors are values: the call
 
 ### Error sets
 
-An error set lists the errors a function can return. Errors have no payload.
+An error set lists the errors a function can return. A variant can carry one typed value.
 
 ```nim
 error ParseError
     Empty
     BadDigit
+    BadOffset: int
 end
 ```
 
-An error is written like an enum variant (`ParseError.Empty`). It can be stored in variables, fields, arrays and nullables (`?ParseError`), passed around, and compared with `==` and `!=`, also against errors from other sets. Interpolating an error gives its set and name: `ParseError.Empty`, or `fs::FsError.NotFound` for a set from a module.
+Declare a payload with `BadOffset: int` inside an error set and construct it with `ParseError.BadOffset(position)`. A qualified `when` case binds the payload to a read-only name (`ParseError.BadOffset: position`, or across multiple variants with the same payload type like `ParseError.BadOffset, ParseError.BadLength: position`), discards it with `_`, or omits the capture (`ParseError.BadOffset then`, including in multi-variant cases like `ParseError.Empty, ParseError.BadOffset then`). Variants are referenced through their defining error set, not on an error value (`failure.BadOffset` and `failure.Empty` are compile errors): use `when` to match and unpack variants, or `==` / `!=` to compare error values.
+
+```nim
+when failure
+    ParseError.BadOffset: position then
+        return "bad offset $position"
+    end
+    else then
+        return "invalid input"
+    end
+end
+```
+
+Equality and array search compare the defining variant. Two `BadOffset` errors compare equal even if their positions differ, and `==` / `!=` also accept a bare payload variant name (`failure == ParseError.BadOffset`, `app != ParseError.BadOffset`). Error sets can't be used as map keys. Only constructing a payload variant allocates an error object. Bare variants occupy one VM word, including in mixed and nullable sets.
+
+A bare error is written through its defining set (`ParseError.Empty`). It can be stored in variables, fields, arrays and nullables (`?ParseError`), passed around, and compared with `==` and `!=`, also against errors from other sets. Interpolating an error gives its set and name (`ParseError.Empty`, or `fs::FsError.NotFound` for a set from a module), followed by its formatted payload when it carries one (`ParseError.BadOffset(12)`). Error sets are distinct from enums and aren't accepted by `std/enum` or `enum` schema blocks.
+
+A block-form error set can declare static fields before its variants and methods after them. They follow enum visibility and initializer rules. For example:
+
+```nim
+error InputError
+    pub let label = "input"
+
+    Empty
+    Invalid
+
+    pub func is_empty(self: @) -> bool
+        return self == InputError.Empty
+    end
+end
+```
+
+Read a static field as `InputError.label`. A value of type `InputError` can call `failure.is_empty()`. For a compatible inferred error, use `InputError.is_empty(failure)`. Merges combine variant IDs only. Error sets and their methods take no type parameters.
 
 An error set can also be declared as the union of existing error sets with `= ... | ...` (no `end`), including module-qualified names and other merged error sets:
 
@@ -1633,7 +1666,7 @@ error AppError =
 error InternalError = AppError | SecretError
 ```
 
-A merged error set contains every variant from its members, flattened and deduplicated. It works anywhere an error set is expected: return types (`AppError!void`), function types (`func(Request) -> AppError!void`), `Task[T, AppError]`, error slots (`[E: error]`), variables, fields and `when`. Inside a `-> AppError!T` function, `try` accepts any call whose errors are a subset of `AppError`, and `return ParseError.Empty` succeeds directly. An error value from a constituent set can be assigned or passed where `AppError` is expected. In an exhaustive `when` on a merged error, each case names its defining set (`fs::FsError.NotFound`, `ParseError.Empty`). A `pub` merged error set can't include a private error set, and merged error sets can't refer to themselves directly or indirectly.
+A merged error set contains every variant from its members, flattened and deduplicated. It works anywhere an error set is expected: return types (`AppError!void`), function types (`func(Request) -> AppError!void`), `Task[T, AppError]`, error slots (`[E: error]`), variables, fields and `when`. Inside a `-> AppError!T` function, `try` accepts any call whose errors are a subset of `AppError`, and `return ParseError.Empty` succeeds directly. An error value from a constituent set can be assigned or passed where `AppError` is expected. Variants aren't accessed through the merged set's name (`AppError.Empty` is a compile error): always reference them through their defining set, including in `when` cases (`fs::FsError.NotFound`, `ParseError.Empty`). A `pub` merged error set can't include a private error set, and merged error sets can't refer to themselves directly or indirectly.
 
 ### Functions that can fail
 
@@ -1987,7 +2020,7 @@ end
 - Variants follow their type, and a trait's methods follow the trait. `main` needs no `pub`: the file passed to `dusky` runs its own `main`.
 - From another file, a private name is a `NotVisible` error, through `::`, a selective import, a field read or write, or a method call. Inside its own file it works like any other name.
 - Another file can build a struct only through its public fields: a `~` field with a default value gets it, and a `~` field without one makes the struct impossible to build outside its file (`CantBuildOutsideModule`; give the file a function that builds it).
-- A `pub` declaration can't mention a private type: a `pub` function's parameters, return type and error set, a public field or `pub` static field, a `pub` method, a union variant (`PrivateTypeInPublicSignature`). Mark the type `pub` too, or keep both private.
+- A `pub` declaration can't mention a private type: a `pub` function's parameters, return type and error set, a public field or `pub` static field, a `pub` method, a union variant or an error variant payload (`PrivateTypeInPublicSignature`). Mark the type `pub` too, or keep both private.
 - A method without `pub` doesn't count for a trait outside its file. A struct passed to a generic function from another module (a `std/io` `Reader`, a `std/serialization` format) needs `pub` on the methods the trait asks for.
 
 ### Rules
@@ -2017,7 +2050,7 @@ The **prelude** is always available. Everything else is in the **standard librar
 
 The prelude also declares the error set `ConversionError` (`Invalid`, `Overflow`).
 
-`copy(x)` copies everything reachable from `x`: nested arrays, map values, struct fields, union payloads and buffers, so changing the copy never changes the original (shared references inside `x`, including cycles, are kept shared within the copy). Map keys aren't copied: a struct key stays the same struct, so it still finds its entry in the copy. Strings and nullable primitives are immutable, so they are shared instead of copied, and `copy` of an `int`, `float`, `bool`, `byte`, string or enum returns the value itself. The exception is a slice from `str::slice` or `buffer::slice`: `copy` turns it into a new string or buffer holding only the sliced bytes, so it no longer shares writes with (or keeps alive) the original. This also happens for slices inside the copied value, map keys included.
+`copy(x)` copies everything reachable from `x`: nested arrays, map values, struct fields, union and error payloads, and buffers, so changing the copy never changes the original (shared references inside `x`, including cycles, are kept shared within the copy). Map keys aren't copied: a struct key stays the same struct, so it still finds its entry in the copy. Strings and nullable primitives are immutable, so they are shared instead of copied, and `copy` of an `int`, `float`, `bool`, `byte`, string or enum returns the value itself. The exception is a slice from `str::slice` or `buffer::slice`: `copy` turns it into a new string or buffer holding only the sliced bytes, so it no longer shares writes with (or keeps alive) the original. This also happens for slices inside the copied value, map keys included.
 
 ### Errors from the prelude
 

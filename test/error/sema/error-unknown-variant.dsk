@@ -1,0 +1,8 @@
+error ParseError
+    Empty
+    BadOffset: int
+end
+
+func main() -> void
+    let _ = ParseError.Nope
+end

@@ -28,6 +28,11 @@ pub fn printValue(writer: *std.Io.Writer, program: *const bc.Program, value: v.V
     try printer.print(value, format_id, options.should_quote_top_string);
 }
 
+pub fn printErrorValue(writer: *std.Io.Writer, program: *const bc.Program, value: v.Value, options: Options) Error!void {
+    var printer = Printer{ .writer = writer, .program = program, .options = options };
+    try printer.printError(value);
+}
+
 const Layout = enum { flat, lines, filled };
 
 const Printer = struct {
@@ -49,12 +54,12 @@ const Printer = struct {
             .value => |kind| return self.printPlain(value, kind, is_nested),
             .void_value => return self.writer.writeAll("void"),
             .enumeration => |names| return self.printEnum(value.int64, names),
-            .error_value => return self.printError(value.int64),
+            .error_value => return self.printError(value),
             .opaque_type => |name| return self.printOpaque(value, name),
             .nullable => |inner| return self.printNullable(value, inner, is_nested),
             .array, .map, .structure, .tagged_union => {},
         }
-        if (isNull(value)) {
+        if (value.isNull()) {
             try self.writer.writeAll("null");
             return;
         }
@@ -65,11 +70,12 @@ const Printer = struct {
         const w = self.writer;
         switch (kind) {
             .int64 => try w.print("{d}", .{value.int64}),
+            .payload_error, .error_value => try self.printError(value),
             .float64 => try w.print("{d}", .{value.float64}),
             .bool => try w.print("{}", .{value.bool}),
             .null => try w.writeAll("null"),
             .string => {
-                if (isNull(value)) {
+                if (value.isNull()) {
                     try w.writeAll("null");
                     return;
                 }
@@ -81,15 +87,15 @@ const Printer = struct {
                 try self.printQuoted(text);
             },
             .buffer => {
-                if (isNull(value)) {
+                if (value.isNull()) {
                     try w.writeAll("null");
                     return;
                 }
                 try self.printBuffer(v.Bytes.of(value.heap_obj));
             },
-            .resource => try w.writeAll(if (isNull(value)) "null" else "<resource>"),
+            .resource => try w.writeAll(if (value.isNull()) "null" else "<resource>"),
             .task => {
-                if (isNull(value)) {
+                if (value.isNull()) {
                     try w.writeAll("null");
                     return;
                 }
@@ -97,7 +103,7 @@ const Printer = struct {
                 try w.writeAll(if (task.state.status == .done) "<task done>" else "<task>");
             },
             .function => {
-                if (isNull(value)) {
+                if (value.isNull()) {
                     try w.writeAll("null");
                     return;
                 }
@@ -108,7 +114,7 @@ const Printer = struct {
                 }
                 try w.print("<func {s}>", .{name});
             },
-            .array, .map, .@"struct", .@"union", .nullable, .cell => @panic("printPlain: composite kinds have their own format"),
+            .array, .map, .@"struct", .@"union", .null_box, .cell => @panic("printPlain: composite kinds have their own format"),
         }
     }
 
@@ -244,7 +250,8 @@ const Printer = struct {
         try self.writer.print("{d}", .{number});
     }
 
-    fn printError(self: *Self, id: i64) Error!void {
+    fn printError(self: *Self, value: v.Value) Error!void {
+        const id = value.toErrorId();
         const names = self.program.error_names;
         const is_known = id > 0 and id < names.len;
         if (!is_known) {
@@ -252,10 +259,36 @@ const Printer = struct {
             return;
         }
         try self.writer.writeAll(names[@intCast(id)]);
+        if (!value.isHeapReference()) return;
+        const payload_formats = self.program.error_payload_formats;
+        if (@as(usize, @intCast(id)) >= payload_formats.len) return;
+        const payload_format = payload_formats[@intCast(id)] orelse return;
+        if (!try self.enterErrorObject(value.heap_obj)) return;
+        defer self.leaveObject();
+        const payload = v.HeapValue.getParentPtr(v.PayloadError, value.heap_obj).payload;
+        try self.writer.writeByte('(');
+        try self.print(payload, payload_format, true);
+        try self.writer.writeByte(')');
+    }
+
+    fn enterErrorObject(self: *Self, obj: *const v.HeapValue) Error!bool {
+        for (self.ancestors[0..self.depth]) |ancestor| {
+            if (ancestor != obj) continue;
+            try self.writer.writeAll("(<cycle>)");
+            return false;
+        }
+        const depth_limit = @min(self.options.depth, max_depth);
+        if (self.depth >= depth_limit) {
+            try self.writer.writeAll("(...)");
+            return false;
+        }
+        self.ancestors[self.depth] = obj;
+        self.depth += 1;
+        return true;
     }
 
     fn printOpaque(self: *Self, value: v.Value, name: []const u8) Error!void {
-        if (isNull(value)) {
+        if (value.isNull()) {
             try self.writer.writeAll("null");
             return;
         }
@@ -263,10 +296,14 @@ const Printer = struct {
     }
 
     fn printNullable(self: *Self, value: v.Value, inner: u16, is_nested: bool) Error!void {
-        if (isNull(value)) {
+        if (value.isNull()) {
             try self.writer.writeAll("null");
             return;
         }
+        if (self.program.format_types[inner] == .error_value) {
+            return self.printError(value);
+        }
+
         if (value.heap_obj.kind == .null_box) {
             const box = v.HeapValue.getParentPtr(v.NullBox, value.heap_obj);
             try self.print(box.value, inner, is_nested);
@@ -423,11 +460,6 @@ fn compositeObject(value: v.Value, format_type: bc.FormatType) *const v.HeapValu
         return &v.HeapValue.getParentPtr(v.Array, value.heap_obj).newestCopy().obj;
     }
     return value.heap_obj;
-}
-
-fn isNull(value: v.Value) bool {
-    const raw: u64 = @bitCast(value);
-    return raw == 0;
 }
 
 fn writeQuoted(w: *std.Io.Writer, text: []const u8) Error!void {

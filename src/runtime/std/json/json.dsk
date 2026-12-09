@@ -2,6 +2,42 @@ import "std/serialization"
 import "std/array"
 
 pub error JsonError
+    InvalidJson: Diagnostic
+    TypeMismatch: Diagnostic
+    MissingField: Diagnostic
+    UnknownField: Diagnostic
+    DuplicateKey: Diagnostic
+    NumberOutOfRange: Diagnostic
+    UnknownVariant: Diagnostic
+    InvalidUnion: Diagnostic
+    NonFiniteNumber
+    DepthExceeded: Diagnostic
+    CycleDetected
+    InvalidOptions
+    InvalidValue: Diagnostic
+
+    pub func diagnostic(self: @) -> ?Diagnostic
+        when self
+            JsonError.InvalidJson,
+            JsonError.TypeMismatch,
+            JsonError.MissingField,
+            JsonError.UnknownField,
+            JsonError.DuplicateKey,
+            JsonError.NumberOutOfRange,
+            JsonError.UnknownVariant,
+            JsonError.InvalidUnion,
+            JsonError.DepthExceeded,
+            JsonError.InvalidValue: diag then
+                return diag
+            end
+            JsonError.NonFiniteNumber, JsonError.CycleDetected, JsonError.InvalidOptions then
+                return null
+            end
+        end
+    end
+end
+
+error RawJsonError
     InvalidJson
     TypeMismatch
     MissingField
@@ -33,19 +69,22 @@ pub struct EncodeOptions
     max_depth: int = 128
 end
 
-extern func encode_value[T](value: T, options: EncodeOptions, plan: int) -> JsonError!string
-extern func encode_with_proxy_sites[T](value: T, options: EncodeOptions, plan: int, roots: []func() -> void) -> JsonError!string
-extern func collect_proxy_sites[T](value: T, options: EncodeOptions, plan: int, mut roots: []func() -> void, mut queue: []func() -> void) -> JsonError!void
-extern func collect_nested(mut queue: []func() -> void, start: int, stop: int, options: EncodeOptions) -> JsonError!void
-extern func decode_value[T](text: string, mut diagnostic: ?Diagnostic, options: DecodeOptions, plan: int, mut steps: []func() -> bool) -> JsonError!T
-extern func decode_proxied[T](text: string, mut diagnostic: ?Diagnostic, options: DecodeOptions, plan: int, mut steps: []func() -> bool, mut result: []T) -> JsonError!void
-extern func describe_step(step: func() -> bool, text: string, mut diagnostic: ?Diagnostic, plan: int) -> void
+extern func encode_value[T](value: T, options: EncodeOptions, plan: int) -> RawJsonError!string
+extern func encode_with_proxy_sites[T](value: T, options: EncodeOptions, plan: int, roots: []func() -> void) -> RawJsonError!string
+extern func collect_proxy_sites[T](value: T, options: EncodeOptions, plan: int, mut roots: []func() -> void, mut queue: []func() -> void) -> RawJsonError!void
+extern func collect_nested(mut queue: []func() -> void, start: int, stop: int, options: EncodeOptions) -> RawJsonError!void
+extern func decode_value[T](text: string, options: DecodeOptions, plan: int, mut steps: []func() -> bool) -> RawJsonError!T
+extern func decode_proxied[T](text: string, options: DecodeOptions, plan: int, mut steps: []func() -> bool, mut result: []T) -> RawJsonError!void
+extern func describe_step(step: func() -> bool, text: string, mut diagnostic: Diagnostic, plan: int) -> void
+extern func fill_diagnostic(mut diagnostic: Diagnostic) -> void
 
 pub func encode[T, S: schema](value: T, options: EncodeOptions = @()) -> JsonError!string
     if serialization::has_proxies[T, S]() then
         let mut roots: []func() -> void = []
         let mut queue: []func() -> void = []
-        try collect_proxy_sites[T](value, options, serialization::plan_of[T, S](), roots, queue)
+        collect_proxy_sites[T](value, options, serialization::plan_of[T, S](), roots, queue) catch e then
+            return wrap_json_error(e, Diagnostic())
+        end
         let mut start = 0
         for start < array::len(queue) do
             let stop = array::len(queue)
@@ -54,35 +93,70 @@ pub func encode[T, S: schema](value: T, options: EncodeOptions = @()) -> JsonErr
                 queue[i]()
                 i = i + 1
             end
-            try collect_nested(queue, start, stop, options)
+            collect_nested(queue, start, stop, options) catch e then
+                return wrap_json_error(e, Diagnostic())
+            end
             start = stop
         end
-        return try encode_with_proxy_sites(value, options, serialization::plan_of[T, S](), roots)
+        let encoded = encode_with_proxy_sites(value, options, serialization::plan_of[T, S](), roots) catch e then
+            return wrap_json_error(e, Diagnostic())
+        end
+        return encoded
     end
-    return try encode_value(value, options, serialization::plan_of[T, S]())
+    let encoded = encode_value(value, options, serialization::plan_of[T, S]()) catch e then
+        return wrap_json_error(e, Diagnostic())
+    end
+    return encoded
 end
 
-pub func decode[T, S: schema](text: string, mut diagnostic: ?Diagnostic = null, options: DecodeOptions = @()) -> JsonError!T
+pub func decode[T, S: schema](text: string, options: DecodeOptions = @()) -> JsonError!T
     let mut steps: []func() -> bool = []
     let plan = serialization::plan_of[T, S]()
     if serialization::is_proxied[T, S]() then
         let mut result: []T = []
-        try decode_proxied[T](text, diagnostic, options, plan, steps, result)
-        try run_steps(steps, text, diagnostic, plan)
+        decode_proxied[T](text, options, plan, steps, result) catch e then
+            let mut diag = Diagnostic()
+            fill_diagnostic(diag)
+            return wrap_json_error(e, diag)
+        end
+        try run_steps(steps, text, plan)
         return result[0]
     end
-    let value = try decode_value[T](text, diagnostic, options, plan, steps)
+    let value = decode_value[T](text, options, plan, steps) catch e then
+        let mut diag = Diagnostic()
+        fill_diagnostic(diag)
+        return wrap_json_error(e, diag)
+    end
     if array::len(steps) > 0 then
-        try run_steps(steps, text, diagnostic, plan)
+        try run_steps(steps, text, plan)
     end
     return value
 end
 
-func run_steps(steps: []func() -> bool, text: string, mut diagnostic: ?Diagnostic, plan: int) -> JsonError!void
+func run_steps(steps: []func() -> bool, text: string, plan: int) -> JsonError!void
     for steps: step do
         if !step() then
-            describe_step(step, text, diagnostic, plan)
-            return JsonError.InvalidValue
+            let mut diag = Diagnostic()
+            describe_step(step, text, diag, plan)
+            return JsonError.InvalidValue(diag)
         end
+    end
+end
+
+func wrap_json_error(raw: RawJsonError, diag: Diagnostic) -> JsonError
+    when raw
+        RawJsonError.InvalidJson then return JsonError.InvalidJson(diag) end
+        RawJsonError.TypeMismatch then return JsonError.TypeMismatch(diag) end
+        RawJsonError.MissingField then return JsonError.MissingField(diag) end
+        RawJsonError.UnknownField then return JsonError.UnknownField(diag) end
+        RawJsonError.DuplicateKey then return JsonError.DuplicateKey(diag) end
+        RawJsonError.NumberOutOfRange then return JsonError.NumberOutOfRange(diag) end
+        RawJsonError.UnknownVariant then return JsonError.UnknownVariant(diag) end
+        RawJsonError.InvalidUnion then return JsonError.InvalidUnion(diag) end
+        RawJsonError.NonFiniteNumber then return JsonError.NonFiniteNumber end
+        RawJsonError.DepthExceeded then return JsonError.DepthExceeded(diag) end
+        RawJsonError.CycleDetected then return JsonError.CycleDetected end
+        RawJsonError.InvalidOptions then return JsonError.InvalidOptions end
+        RawJsonError.InvalidValue then return JsonError.InvalidValue(diag) end
     end
 end

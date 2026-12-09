@@ -139,10 +139,10 @@ pub const FsJob = struct {
     pub fn takeWakeResult(self: *Self) WakeResult {
         const is_stream_failure = self.failure != null and self.kind == .file_size;
         if (is_stream_failure) {
-            return .{ .value = .{ .int64 = @intFromEnum(IoError.Other) }, .kind = .int64, .has_failed = true, .error_is_relative = true };
+            return WakeResult.fail(IoError.Other);
         }
         if (self.failure) |failure| {
-            return .{ .value = .{ .int64 = @intFromEnum(failure) }, .kind = .int64, .has_failed = true, .error_is_relative = true };
+            return WakeResult.fail(failure);
         }
         return switch (self.kind) {
             .exists => .{ .value = .{ .bool = self.is_found }, .kind = .bool },
@@ -152,7 +152,7 @@ pub const FsJob = struct {
                 const numbers = self.allocator.alloc(i64, 2) catch {
                     self.closeFile(self.file);
                     self.file = -1;
-                    break :result .{ .value = .{ .int64 = @intFromEnum(FsError.Other) }, .kind = .int64, .has_failed = true, .error_is_relative = true };
+                    break :result WakeResult.fail(FsError.Other);
                 };
                 numbers[0] = self.file;
                 numbers[1] = self.file_size;

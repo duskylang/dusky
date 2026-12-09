@@ -1,0 +1,10 @@
+error ParseError
+    Empty
+
+    func identity[T](self: @, value: T) -> T
+        return value
+    end
+end
+
+func main() -> void
+end

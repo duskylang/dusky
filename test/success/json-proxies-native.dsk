@@ -72,23 +72,23 @@ func iso(milliseconds: int) -> string
 end
 
 func failure_path(text: string) -> string
-    let mut diagnostic = json::Diagnostic()
-    let value = json::decode[Everything, Api](text, diagnostic) catch e then
+    let value = json::decode[Everything, Api](text) catch e then
         assert(e == json::JsonError.InvalidValue)
-        assert(diagnostic.line == 1)
-        assert(diagnostic.byte_offset != null)
-        return diagnostic.path
+        let diag = e.diagnostic() orelse json::Diagnostic()
+        assert(diag.line == 1)
+        assert(diag.byte_offset != null)
+        return diag.path
     end
     return "no failure"
 end
 
 func top_failure() -> ?json::JsonError
-    let mut diagnostic = json::Diagnostic()
-    let stamp = json::decode[Stamp, Api](" \"later\"", diagnostic) catch e then
-        assert(diagnostic.path == "")
-        assert(diagnostic.byte_offset == 1)
-        assert(diagnostic.line == 1)
-        assert(diagnostic.column == 2)
+    let stamp = json::decode[Stamp, Api](" \"later\"") catch e then
+        let diag = e.diagnostic() orelse json::Diagnostic()
+        assert(diag.path == "")
+        assert(diag.byte_offset == 1)
+        assert(diag.line == 1)
+        assert(diag.column == 2)
         return e
     end
     return null
@@ -310,11 +310,10 @@ func main() -> !void
     assert(failure_path(good) == "no failure")
     assert(top_failure() == json::JsonError.InvalidValue)
 
-    let mut nested_diag = json::Diagnostic()
     let mut nested_failed = false
-    json::decode[Node, Api]("{\"label\":\"r\",\"children\":[{\"label\":\"c\",\"children\":[{\"label\":\"leaf\",\"seen\":\"bad\"}]}]}", nested_diag) catch e then
+    json::decode[Node, Api]("{\"label\":\"r\",\"children\":[{\"label\":\"c\",\"children\":[{\"label\":\"leaf\",\"seen\":\"bad\"}]}]}") catch e then
         assert(e == json::JsonError.InvalidValue)
-        assert(nested_diag.path == "children[0].children[0].seen")
+        assert((e.diagnostic() orelse json::Diagnostic()).path == "children[0].children[0].seen")
         nested_failed = true
     end
     assert(nested_failed)

@@ -176,7 +176,7 @@ test "json: native entry points reject invalid UTF-8" {
     decode_options.set(1, .{ .int64 = 128 });
     const invalid_document = try vm.allocBytesValue(&.{ '"', 0xff, '"' }, .string);
     const steps = try value.Array.init(vm.getCurrentHeapAllocator(), .function, 8);
-    var decode_args = [_]value.Value{ invalid_document, value.NULL_VALUE, .{ .heap_obj = &decode_options.obj }, .{ .int64 = @intCast(plan_index) }, .{ .heap_obj = &steps.obj } };
+    var decode_args = [_]value.Value{ invalid_document, .{ .heap_obj = &decode_options.obj }, .{ .int64 = @intCast(plan_index) }, .{ .heap_obj = &steps.obj } };
     const decoded = try json.decode(&vm, &decode_args);
     try testing.expect(decoded.has_failed);
     try testing.expectEqual(@as(usize, 0), vm.heap.temporary_roots.items.len);
@@ -4264,8 +4264,67 @@ test "errors: inferred sets" {
     try runCase("errors-inferred.dsk");
 }
 
+test "errors: methods and static fields" {
+    try runCase("error-set-members.dsk");
+    try runCaseError("sema/error-method-generic.dsk", error.InvalidExpression);
+    try runCaseError("sema/error-variant-member-collision.dsk", error.AlreadyDefined);
+}
+
 test "errors: values" {
     try runCase("errors-values.dsk");
+}
+
+test "errors: bare and nullable failures use one word and allocate no heap objects" {
+    try testing.expectEqual(@as(usize, 8), @sizeOf(@import("runtime/value.zig").Value));
+    try expectErrorObjectCount("test/success/errors-immediate.dsk", 0);
+}
+
+test "errors: one payload allocation across rethrow and nullable storage" {
+    try expectErrorObjectCount("test/success/error-payload-allocation.dsk", 1);
+}
+
+fn expectErrorObjectCount(file_path: []const u8, expected: usize) !void {
+    const VM = @import("runtime/vm.zig").VM;
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const source = try std.Io.Dir.cwd().readFileAlloc(testing.io, file_path, arena.allocator(), .unlimited);
+    var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+    const program = try dusky.compile(source);
+    var vm = VM.init(&program, .{}, testing.io);
+    defer vm.deinit();
+    vm.heap.threshold = std.math.maxInt(usize);
+    try vm.run();
+    try testing.expectEqual(expected, vm.heap.object_count);
+}
+
+test "json: error set constants and nullable proxies" {
+    try runCase("json-error-set-values.dsk");
+}
+
+test "errors: typed constructors, capture and propagation across collection" {
+    try runCase("errors-typed-payloads.dsk");
+}
+
+test "errors: reject generic declarations, invalid constructors and invalid captures" {
+    try runCaseError("parser/generic-error-set.dsk", error.ParserError);
+    try runCaseError("sema/error-payload-without-argument.dsk", error.InvalidExpression);
+    try runCaseError("sema/error-payload-wrong-type.dsk", error.InvalidType);
+    try runCaseError("sema/error-payload-extra-argument.dsk", error.InvalidExpression);
+    try runCaseError("sema/error-payload-bare-capture.dsk", error.WhenInvalidCase);
+    try runCaseError("sema/error-payload-multi-capture-mismatch.dsk", error.WhenInvalidCase);
+    try runCaseError("sema/error-payload-multi-capture-bare.dsk", error.WhenInvalidCase);
+    try runCaseError("sema/error-unknown-variant.dsk", error.InvalidErrorVariant);
+    try runCaseError("sema/error-merged-variant-lookup.dsk", error.InvalidErrorVariant);
+    try runCaseError("sema/error-variant-on-value.dsk", error.InvalidVariantAccess);
+    try runCaseError("sema/error-payload-variant-on-value.dsk", error.InvalidVariantAccess);
+    try runCaseError("sema/enum-variant-on-value.dsk", error.InvalidVariantAccess);
+    try runCaseError("sema/error-unknown-method.dsk", error.InvalidErrorSetFunction);
+    try runCaseError("sema/schema-error-set-as-enum.dsk", error.InvalidSchema);
+    try runCaseError("sema/map-key-bare-error.dsk", error.InvalidMapKey);
+    try runCaseError("sema/map-key-payload-error.dsk", error.InvalidMapKey);
+    try runCaseError("sema/map-key-merged-payload-error.dsk", error.InvalidMapKey);
+    try runCaseError("sema/error-payload-constructed-comparison.dsk", error.CantCompare);
 }
 
 test "gc: errors" {
@@ -4452,8 +4511,8 @@ test "parser error: error set missing end" {
     try runCaseError("parser/errors-set-missing-end.dsk", error.ParserError);
 }
 
-test "parser error: error variant with payload" {
-    try runCaseError("parser/errors-set-variant-payload.dsk", error.ParserError);
+test "parser error: missing error payload type" {
+    try runCaseError("parser/error-payload-missing-type.dsk", error.ParserError);
 }
 
 test "parser error: error union type in let" {

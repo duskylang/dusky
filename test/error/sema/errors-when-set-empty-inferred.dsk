@@ -1,0 +1,25 @@
+error A
+    One
+    Two
+end
+
+error B
+    Three
+end
+
+func fail(flag: bool) -> !int
+    if flag then
+        return A.One
+    end
+    return B.Three
+end
+
+func main() -> void
+    let _ = fail(true) catch e then
+        when e
+            A.One then return end
+            A then return end
+            B then return end
+        end
+    end
+end

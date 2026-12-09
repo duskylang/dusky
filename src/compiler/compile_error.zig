@@ -448,6 +448,63 @@ pub const CompileErrorReporter = struct {
         return error.InvalidErrorSetFunction;
     }
 
+    pub fn inferredErrorSetMethod(self: *Self, function: []const u8, loc: Loc) CompileError {
+        self.log(
+            try allocPrint(
+                self.allocator,
+                "cannot call method '{s}' on an inferred error set: name the error set to use methods",
+                .{function},
+            ),
+            loc,
+        );
+        return error.InvalidErrorSetFunction;
+    }
+
+    pub fn mergedErrorSetMissingMethod(self: *Self, merged_name: []const u8, member_name: []const u8, function: []const u8, loc: Loc) CompileError {
+        self.log(
+            try allocPrint(
+                self.allocator,
+                "error set '{s}' in merged set '{s}' has no method '{s}'",
+                .{ member_name, merged_name, function },
+            ),
+            loc,
+        );
+        return error.InvalidErrorSetFunction;
+    }
+
+    pub fn mergedErrorSetStaticMethod(self: *Self, merged_name: []const u8, member_name: []const u8, function: []const u8, loc: Loc) CompileError {
+        self.log(
+            try allocPrint(
+                self.allocator,
+                "method '{s}' on '{s}' must take 'self' to be called on merged error set '{s}'",
+                .{ function, member_name, merged_name },
+            ),
+            loc,
+        );
+        return error.InvalidErrorSetFunction;
+    }
+
+    pub fn mergedErrorSetMethodMismatch(
+        self: *Self,
+        merged_name: []const u8,
+        function: []const u8,
+        first_member: []const u8,
+        first_sig: []const u8,
+        other_member: []const u8,
+        other_sig: []const u8,
+        loc: Loc,
+    ) CompileError {
+        self.log(
+            try allocPrint(
+                self.allocator,
+                "method '{s}' on merged error set '{s}' has different signatures: '{s}' has {s}, '{s}' has {s}",
+                .{ function, merged_name, first_member, first_sig, other_member, other_sig },
+            ),
+            loc,
+        );
+        return error.InvalidErrorSetFunction;
+    }
+
     pub fn invalidErrorVariant(self: *Self, set_name: []const u8, variant: []const u8, loc: Loc) CompileError {
         self.log(
             try allocPrint(

@@ -1,0 +1,76 @@
+error A
+    One
+    Detail: string
+
+    func message(self: @, prefix: string = "err") -> string
+        when self
+            A.One then return "$prefix:a" end
+            A.Detail: text then return "$prefix:$text" end
+        end
+    end
+end
+
+error B
+    Two: int
+
+    func message(self: @, prefix: string = "err") -> string
+        when self
+            B.Two: code then return "$prefix:b:$code" end
+        end
+    end
+end
+
+trait Describable
+    func message(self: @, prefix: string = "err") -> string
+end
+
+func fail_a(flag: bool) -> !int
+    if flag then
+        return A.One
+    end
+    return A.Detail("bad")
+end
+
+func fail_both(flag: bool) -> !int
+    if flag then
+        return try fail_a(false)
+    end
+    return B.Two(7)
+end
+
+func fail_one() -> !int
+    return A.One
+end
+
+func run_logged[T, E: error + Describable](f: func() -> E!T) -> string
+    let _ = f() catch e then
+        return e.message("log")
+    end
+    return "ok"
+end
+
+func check_a(flag: bool) -> string
+    let _ = fail_a(flag) catch e then
+        return "${e.message()}|${e.message("p")}"
+    end
+    return "ok"
+end
+
+func check_both(flag: bool) -> string
+    let _ = fail_both(flag) catch e then
+        return e.message("x")
+    end
+    return "ok"
+end
+
+func main() -> void
+    assert(check_a(true) == "err:a|p:a")
+    assert(check_a(false) == "err:bad|p:bad")
+    assert(check_both(true) == "x:bad")
+    assert(check_both(false) == "x:b:7")
+
+    assert(run_logged(fail_one) == "log:a")
+    assert(run_logged(func() -> return try fail_a(false)) == "log:bad")
+    assert(run_logged(func() -> return try fail_both(false)) == "log:b:7")
+    assert(run_logged(func() -> return 42) == "ok")
+end

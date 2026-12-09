@@ -274,7 +274,22 @@ pub const Parser = struct {
             },
             .defer_kw, .errdefer_kw => {
                 self.walk();
+                const is_error_only = tk.tag == .errdefer_kw;
                 const next = self.peekCurrent();
+                if (is_error_only and next.tag == .identifier and self.peekNext().tag == .then_kw) {
+                    const capture = next.value(self.src);
+                    self.walk();
+                    self.walk();
+                    const body = try self.parseBlock(&.{});
+                    const end_tk = try self.expect(.end_kw);
+                    return ast.StatementNode{
+                        .data = .{ .@"defer" = .{
+                            .body = .{ .block = .{ .capture = capture, .body = body } },
+                            .is_error_only = true,
+                        } },
+                        .loc = .{ .start = tk.loc.start, .end = end_tk.loc.end },
+                    };
+                }
                 const can_defer = switch (next.tag) {
                     .enum_kw => self.peekNext().tag == .double_colon,
                     .defer_kw, .errdefer_kw, .return_kw, .break_kw, .continue_kw, .pub_kw, .let_kw, .func_kw, .extern_kw, .struct_kw, .union_kw, .error_kw, .schema_kw, .trait_kw, .import_kw, .end_kw, .eof => false,
@@ -286,7 +301,7 @@ pub const Parser = struct {
                 const statement = try self.allocator.create(ast.StatementNode);
                 statement.* = try self.parseStmt();
                 return ast.StatementNode{
-                    .data = .{ .@"defer" = .{ .statement = statement, .is_error_only = tk.tag == .errdefer_kw } },
+                    .data = .{ .@"defer" = .{ .body = .{ .statement = statement }, .is_error_only = is_error_only } },
                     .loc = .{ .start = tk.loc.start, .end = statement.loc.end },
                 };
             },
@@ -414,7 +429,8 @@ pub const Parser = struct {
             return .{ .identifier = identifier, .loc = slot_token.loc };
         }
         if (self.match(.error_kw)) {
-            return .{ .identifier = identifier, .is_error_set = true, .loc = slot_token.loc };
+            const constraint = if (self.match(.plus)) try self.parseConstraint() else &.{};
+            return .{ .identifier = identifier, .is_error_set = true, .constraint = constraint, .loc = slot_token.loc };
         }
         if (self.match(.schema_kw)) {
             return .{ .identifier = identifier, .is_schema = true, .loc = slot_token.loc };
@@ -840,7 +856,12 @@ pub const Parser = struct {
                 break :blk .{ .values = try values.toOwnedSlice(self.allocator) };
             };
 
-            const error_capture = if (pattern == .values and self.match(.colon)) (try self.expect(.identifier)).value(self.src) else null;
+            var error_capture: ?[]const u8 = null;
+            var error_capture_is_mut = false;
+            if (pattern == .values and self.match(.colon)) {
+                error_capture_is_mut = self.match(.mut_kw);
+                error_capture = (try self.expect(.identifier)).value(self.src);
+            }
             const pattern_end = self.tokens[self.cur_index - 1].loc.end;
             _ = try self.expect(.then_kw);
             const body = try self.parseBranchBlock(&.{.else_kw});
@@ -849,6 +870,7 @@ pub const Parser = struct {
             try prongs.append(self.allocator, .{
                 .pattern = pattern,
                 .error_capture = error_capture,
+                .error_capture_is_mut = error_capture_is_mut,
                 .body = body,
                 .loc = .{ .start = tk.loc.start, .end = pattern_end },
             });
@@ -1268,12 +1290,32 @@ pub const Parser = struct {
         error_set: ?ast.FnErrorSet,
     };
 
+    fn parseInlineMergedErrorSet(self: *Self) CompileError!ast.FnErrorSet {
+        _ = try self.expect(.l_paren);
+        const types = try self.parseTypeList();
+        _ = try self.expect(.r_paren);
+        _ = try self.expect(.not);
+        var members: std.ArrayList(ast.ErrorSetRef) = .empty;
+        for (types) |member| {
+            if (member.type != .@"struct" or member.is_nullable or member.args.len != 0) {
+                return self.err_reporter.invalidSyntax("error set name", .{ .tag = .identifier, .loc = member.loc });
+            }
+            try members.append(self.allocator, .{ .identifier = member.type.@"struct", .loc = member.loc });
+        }
+        if (members.items.len == 1) {
+            return .{ .named = members.items[0] };
+        }
+        return .{ .merged = try members.toOwnedSlice(self.allocator) };
+    }
+
     fn parseFnResult(self: *Self) CompileError!FnResult {
         const tk = self.peekCurrent();
         var error_set: ?ast.FnErrorSet = null;
         if (tk.tag == .not) {
             self.walk();
             error_set = .{ .inferred = tk.loc };
+        } else if (tk.tag == .l_paren) {
+            error_set = try self.parseInlineMergedErrorSet();
         }
 
         var return_type = try self.parseTypeAnnotation(false);
@@ -1496,15 +1538,20 @@ pub const Parser = struct {
         self.walk();
         const tk = self.peekCurrent();
 
-        if (!self.is_parsing_condition and tk.tag == .identifier and self.peekNext().tag == .then_kw) {
-            self.walk();
+        const has_named_catch_block = !self.is_parsing_condition and tk.tag == .identifier and self.peekNext().tag == .then_kw;
+        const has_bare_catch_block = !self.is_parsing_condition and tk.tag == .then_kw;
+        if (has_named_catch_block or has_bare_catch_block) {
+            const capture: ?[]const u8 = if (has_named_catch_block) tk.value(self.src) else null;
+            if (has_named_catch_block) {
+                self.walk();
+            }
             self.walk();
             const body = try self.parseBlock(&.{});
             const end_tk = try self.expect(.end_kw);
             return ast.ExpNode.init(self.allocator, .{
                 .data = .{ .catch_exp = .{
                     .operand = operand,
-                    .fallback = .{ .block = .{ .capture = tk.value(self.src), .body = body } },
+                    .fallback = .{ .block = .{ .capture = capture, .body = body } },
                 } },
                 .loc = .{ .start = operand.loc.start, .end = end_tk.loc.end },
             });
@@ -2164,16 +2211,20 @@ pub const Parser = struct {
         _ = try self.expect(.r_paren);
         _ = try self.expect(.arrow);
 
-        if (self.peekCurrent().tag == .not) {
-            return self.err_reporter.invalidSyntax("a named error set before '!' (function types can't infer errors)", self.peekCurrent());
+        const tk = self.peekCurrent();
+        if (tk.tag == .not) {
+            return self.err_reporter.invalidSyntax("a named error set before '!' (function types can't infer errors)", tk);
+        }
+        var error_set: ?ast.FnErrorSet = null;
+        if (tk.tag == .l_paren) {
+            error_set = try self.parseInlineMergedErrorSet();
         }
         var return_type = try self.parseTypeAnnotation(false);
-        var error_set: ?[]const u8 = null;
-        if (self.peekCurrent().tag == .not) {
+        if (error_set == null and self.peekCurrent().tag == .not) {
             if (return_type.type != .@"struct" or return_type.is_nullable) {
                 return self.err_reporter.invalidSyntax("error set name before '!'", self.peekCurrent());
             }
-            error_set = return_type.type.@"struct";
+            error_set = .{ .named = .{ .identifier = return_type.type.@"struct", .loc = tk.loc } };
             self.walk();
             return_type = try self.parseTypeAnnotation(false);
         }

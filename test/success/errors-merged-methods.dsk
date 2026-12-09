@@ -1,0 +1,141 @@
+import "std/array"
+
+error FormatError
+    TooShort
+end
+
+error GitError
+    CloneFailed: string
+    Timeout
+
+    pub func message(self: @) -> string
+        when self
+            GitError.CloneFailed: repo then return "git:clone:$repo" end
+            GitError.Timeout then return "git:timeout" end
+        end
+    end
+
+    pub func format(self: @, prefix: string) -> string
+        return "$prefix:${self.message()}"
+    end
+
+    pub func short_code(self: @, min_len: int) -> FormatError!string
+        if min_len > 3 then
+            return FormatError.TooShort
+        end
+        return "git"
+    end
+
+    pub func record(self: @, mut out: []string) -> void
+        array::append(out, self.message())
+    end
+end
+
+error ManifestError
+    NotFound
+    BadToml: int
+
+    pub func message(self: @) -> string
+        when self
+            ManifestError.NotFound then return "manifest:missing" end
+            ManifestError.BadToml: line then return "manifest:line:$line" end
+        end
+    end
+
+    pub func format(self: @, label: string) -> string
+        return "$label:${self.message()}"
+    end
+
+    pub func short_code(self: @, min_len: int) -> FormatError!string
+        if min_len > 3 then
+            return FormatError.TooShort
+        end
+        return "man"
+    end
+
+    pub func record(self: @, mut out: []string) -> void
+        array::append(out, self.message())
+    end
+end
+
+error NetError
+    Offline
+
+    pub func message(self: @) -> string
+        return "net:offline"
+    end
+
+    pub func format(self: @, tag: string) -> string
+        return "$tag:net"
+    end
+
+    pub func short_code(self: @, min_len: int) -> FormatError!string
+        if min_len > 3 then
+            return FormatError.TooShort
+        end
+        return "net"
+    end
+
+    pub func record(self: @, mut out: []string) -> void
+        array::append(out, self.message())
+    end
+end
+
+error Left = GitError | ManifestError
+error Right = GitError | NetError
+error PkgError = Left | Right
+
+trait Describable
+    func message(self: @) -> string
+end
+
+func describe[T: Describable](item: T) -> string
+    return item.message()
+end
+
+func run_short_code(e: PkgError, min_len: int) -> FormatError!string
+    return try e.short_code(min_len)
+end
+
+func main() -> void
+    let e1: PkgError = GitError.CloneFailed("dusk")
+    let e2: PkgError = ManifestError.BadToml(12)
+    let e3: PkgError = NetError.Offline
+
+    assert(e1.message() == "git:clone:dusk")
+    assert(e2.message() == "manifest:line:12")
+    assert(e3.message() == "net:offline")
+
+    assert(e1.format("err") == "err:git:clone:dusk")
+    assert(e2.format("err") == "err:manifest:line:12")
+    assert(e3.format("err") == "err:net")
+
+    let c1 = run_short_code(e1, 2) catch "fail"
+    let c2 = run_short_code(e2, 5) catch "fail"
+    let c3 = e3.short_code(1) catch "fail"
+    assert(c1 == "git")
+    assert(c2 == "fail")
+    assert(c3 == "net")
+
+    let mut log: []string = []
+    e1.record(log)
+    e2.record(log)
+    e3.record(log)
+    assert(array::len(log) == 3)
+    assert(log[0] == "git:clone:dusk")
+    assert(log[1] == "manifest:line:12")
+    assert(log[2] == "net:offline")
+
+    let maybe_none: ?PkgError = null
+    let maybe_some: ?PkgError = e2
+    assert((maybe_none?.message() orelse "none") == "none")
+    assert((maybe_some?.message() orelse "none") == "manifest:line:12")
+
+    let fn_val: func(PkgError) -> string = PkgError.message
+    assert(fn_val(e1) == "git:clone:dusk")
+    assert(PkgError.message(e3) == "net:offline")
+    assert("$fn_val" == "<func PkgError.message>")
+
+    assert(describe(e1) == "git:clone:dusk")
+    assert(describe(e2) == "manifest:line:12")
+end

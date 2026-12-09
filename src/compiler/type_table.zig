@@ -586,6 +586,7 @@ pub const ErrorSet = struct {
     methods: std.StringHashMap(TypeId),
     has_payload: bool = false,
     is_merged: bool = false,
+    member_sets: []const TypeId = &.{},
     kind: Kind,
     ids: std.AutoArrayHashMapUnmanaged(i64, void) = .empty,
 

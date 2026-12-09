@@ -1653,7 +1653,7 @@ error InputError
 end
 ```
 
-Read a static field as `InputError.label`. A value of type `InputError` can call `failure.is_empty()`. For a compatible inferred error, use `InputError.is_empty(failure)`. Merges combine variant IDs only. Error sets and their methods take no type parameters.
+Read a static field as `InputError.label`. A value of type `InputError` can call `failure.is_empty()`. For a compatible inferred error, name the error set or use `InputError.is_empty(failure)`. Error sets and their methods take no type parameters.
 
 An error set can also be declared as the union of existing error sets with `= ... | ...` (no `end`), including module-qualified names and other merged error sets:
 
@@ -1667,6 +1667,8 @@ error InternalError = AppError | SecretError
 ```
 
 A merged error set contains every variant from its members, flattened and deduplicated. It works anywhere an error set is expected: return types (`AppError!void`), function types (`func(Request) -> AppError!void`), `Task[T, AppError]`, error slots (`[E: error]`), variables, fields and `when`. Inside a `-> AppError!T` function, `try` accepts any call whose errors are a subset of `AppError`, and `return ParseError.Empty` succeeds directly. An error value from a constituent set can be assigned or passed where `AppError` is expected. Variants aren't accessed through the merged set's name (`AppError.Empty` is a compile error): always reference them through their defining set, including in `when` cases (`fs::FsError.NotFound`, `ParseError.Empty`). A `pub` merged error set can't include a private error set, and merged error sets can't refer to themselves directly or indirectly.
+
+When every constituent error set of a merged error set declares an instance method with the same name and signature, that method can be called directly on values of the merged set (`failure.message()`), through `?.`, via `try`/`catch` when it can fail, or referenced as a function value (`AppError.message`). Calling a method when a member is missing it or has a different signature is a compile error. Methods aren't dispatched on inferred error sets: name the error set to use methods.
 
 ### Functions that can fail
 
@@ -1771,6 +1773,18 @@ end
 ```
 
 This also works when the error set is inferred (`!T`): the cases must then cover every error the function can return.
+
+A `when` case on an error set can also match a whole error set instead of listing its variants one by one, optionally capturing the error with that set's type (`SetName: capture` or `mod::SetName: capture`, or `SetA, SetB` without a capture):
+
+```nim
+when err
+    ParseError.Empty then return "empty" end
+    ParseError: pe then return pe.message() end
+    fs::FsError: fe then return "$fe" end
+end
+```
+
+A set case matches every variant of that set that is in the subject and wasn't already matched by an earlier case. Naming a set that isn't in the subject, a set with nothing left to match, a variant after its own set's case, capturing a multi-set case, or mixing sets and variants in the same case are compile errors. Set cases work on merged and inferred error sets alike.
 
 A caught error can also be passed to a function, stored in a field or assigned to a variable typed with an error set. This works when every error it can hold is in that set, for inferred sets too:
 

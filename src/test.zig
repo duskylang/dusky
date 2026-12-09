@@ -4317,6 +4317,15 @@ test "errors: set cases in when" {
     try runCaseError("sema/errors-when-set-empty-inferred.dsk", error.WhenDuplicateCase);
 }
 
+test "errors: methods on merged sets" {
+    try runCase("errors-merged-methods.dsk");
+    try runCaseError("sema/errors-merged-method-missing.dsk", error.InvalidErrorSetFunction);
+    try runCaseError("sema/errors-merged-method-mismatch-return.dsk", error.InvalidErrorSetFunction);
+    try runCaseError("sema/errors-merged-method-mismatch-params.dsk", error.InvalidErrorSetFunction);
+    try runCaseError("sema/errors-merged-method-static.dsk", error.InvalidErrorSetFunction);
+    try runCaseError("sema/errors-inferred-method.dsk", error.InvalidErrorSetFunction);
+}
+
 test "errors: reject generic declarations, invalid constructors and invalid captures" {
     try runCaseError("parser/generic-error-set.dsk", error.ParserError);
     try runCaseError("sema/error-payload-without-argument.dsk", error.InvalidExpression);

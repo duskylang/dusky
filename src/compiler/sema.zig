@@ -72,6 +72,7 @@ pub const SemaAnalyzer = struct {
     pending_trait_checks: std.ArrayList(PendingTraitCheck) = .empty,
     copied_types: std.AutoHashMapUnmanaged(tt.TypeId, TypeCopy) = .empty,
     pending_copies: std.ArrayList(PendingCopy) = .empty,
+    pending_merged_methods: std.ArrayList(PendingMergedMethod) = .empty,
     copy_depth: usize = 0,
     is_lowering_copy: bool = false,
     has_none_error_slot: bool = false,
@@ -1025,6 +1026,8 @@ pub const SemaAnalyzer = struct {
         defer self.scope.symbol_table = saved_table;
 
         const target_set = self.errorSetOf(type_id);
+        var member_sets: std.ArrayList(tt.TypeId) = .empty;
+        var seen_members: std.AutoHashMapUnmanaged(tt.TypeId, void) = .empty;
         for (entry.stmt.members) |member| {
             const is_plain_name = member.type == .@"struct" and !member.is_nullable and member.args.len == 0;
             if (!is_plain_name) {
@@ -1047,7 +1050,19 @@ pub const SemaAnalyzer = struct {
             for (member_set.ids.keys()) |id| {
                 try target_set.ids.put(self.allocator, id, {});
             }
+            if (member_set.is_merged) {
+                for (member_set.member_sets) |leaf_id| {
+                    if (!(try seen_members.getOrPut(self.allocator, leaf_id)).found_existing) {
+                        try member_sets.append(self.allocator, leaf_id);
+                    }
+                }
+            } else if (member_set.kind != .none) {
+                if (!(try seen_members.getOrPut(self.allocator, member_type_id)).found_existing) {
+                    try member_sets.append(self.allocator, member_type_id);
+                }
+            }
         }
+        target_set.member_sets = try member_sets.toOwnedSlice(self.allocator);
 
         entry.is_resolving = false;
         entry.is_resolved = true;
@@ -3413,29 +3428,48 @@ pub const SemaAnalyzer = struct {
     }
 
     fn lowerPendingCopies(self: *Self) CompileError!void {
-        var next: usize = 0;
-        while (next < self.pending_copies.items.len) : (next += 1) {
-            const pending = self.pending_copies.items[next];
-            if (pending.kind == .type) {
-                try self.lowerTypeCopy(pending);
-                continue;
+        var next_copy: usize = 0;
+        var next_merged: usize = 0;
+        while (next_copy < self.pending_copies.items.len or next_merged < self.pending_merged_methods.items.len) {
+            while (next_copy < self.pending_copies.items.len) : (next_copy += 1) {
+                const pending = self.pending_copies.items[next_copy];
+                if (pending.kind == .type) {
+                    try self.lowerTypeCopy(pending);
+                    continue;
+                }
+                const generic = self.generic_functions.items[pending.generic];
+                const copy = generic.copies.items[pending.copy];
+
+                const saved_lowering = self.enterCopyLowering(copy, generic.module, generic.outer_args);
+                defer self.exitCopyLowering(saved_lowering);
+                const saved_table = try self.enterGenericScope(generic, copy.args);
+                defer self.scope.symbol_table = saved_table;
+                const saved_enclosing_type = self.enclosing_type_id;
+                self.enclosing_type_id = if (generic.owner) |owner| owner.kind.defined_type.blueprint_type_id else null;
+                defer self.enclosing_type_id = saved_enclosing_type;
+
+                const metadata = self.type_table.getTypePtrById(copy.symbol.type_id).kind.function;
+                const func = try self.visitFnDef(&generic.func_stmt.def, metadata.uid, metadata, null, generic.loc);
+                try self.functions.append(self.allocator, func);
             }
-            const generic = self.generic_functions.items[pending.generic];
-            const copy = generic.copies.items[pending.copy];
+            while (next_merged < self.pending_merged_methods.items.len) : (next_merged += 1) {
+                const pending = self.pending_merged_methods.items[next_merged];
+                const saved_module = self.enterModuleContext(pending.module);
+                defer self.exitModuleContext(saved_module);
+                const saved_table = self.scope.symbol_table;
+                self.scope.symbol_table = pending.module.root;
+                defer self.scope.symbol_table = saved_table;
+                const saved_enclosing_type = self.enclosing_type_id;
+                self.enclosing_type_id = null;
+                defer self.enclosing_type_id = saved_enclosing_type;
 
-            const saved_lowering = self.enterCopyLowering(copy, generic.module, generic.outer_args);
-            defer self.exitCopyLowering(saved_lowering);
-            const saved_table = try self.enterGenericScope(generic, copy.args);
-            defer self.scope.symbol_table = saved_table;
-            const saved_enclosing_type = self.enclosing_type_id;
-            self.enclosing_type_id = if (generic.owner) |owner| owner.kind.defined_type.blueprint_type_id else null;
-            defer self.enclosing_type_id = saved_enclosing_type;
-
-            const metadata = self.type_table.getTypePtrById(copy.symbol.type_id).kind.function;
-            const func = try self.visitFnDef(&generic.func_stmt.def, metadata.uid, metadata, null, generic.loc);
-            try self.functions.append(self.allocator, func);
+                const metadata = self.type_table.getTypePtrById(pending.fn_type_id).kind.function;
+                const func = try self.visitFnDef(&pending.func_stmt.def, metadata.uid, metadata, null, pending.loc);
+                try self.functions.append(self.allocator, func);
+            }
         }
         self.pending_copies.clearRetainingCapacity();
+        self.pending_merged_methods.clearRetainingCapacity();
     }
 
     fn lowerTypeCopy(self: *Self, pending: PendingCopy) CompileError!void {
@@ -3756,7 +3790,7 @@ pub const SemaAnalyzer = struct {
     fn checkMethodFits(self: *Self, slot: ast.Slot, method: TraitMethod, type_id: tt.TypeId, loc: err.Loc) CompileError!void {
         const name = method.func_stmt.identifier;
         const required = self.type_table.getTypePtrById(try self.traitMethodType(method, type_id)).kind.function;
-        const actual_type_id = self.methodOf(type_id, name) orelse {
+        const actual_type_id = self.methodOf(type_id, name) orelse try self.resolveMergedErrorMethod(type_id, name, loc) orelse {
             const reason = try allocPrint(self.allocator, "it has no method '{s}'", .{name});
             return self.err_reporter.doesntFitTrait(try self.fitTypeText(type_id), try self.constraintText(slot), reason, loc);
         };
@@ -3814,7 +3848,7 @@ pub const SemaAnalyzer = struct {
         const member_name = indexed.index.data.identifier;
         var is_void = false;
         var needs_mut_self = false;
-        if (self.methodOf(base_type, member_name)) |method_type| {
+        if (self.methodOf(base_type, member_name) orelse try self.resolveMergedErrorMethod(base_type, member_name, fn_call.target.loc)) |method_type| {
             const metadata = self.type_table.getTypePtrById(method_type).kind.function;
             is_void = metadata.return_type_id == self.type_table.getPrimitive(.void);
             needs_mut_self = metadata.params.len > 0 and metadata.params[0].is_mut;
@@ -8769,10 +8803,14 @@ pub const SemaAnalyzer = struct {
 
     fn methodOrError(self: *Self, type_id: tt.TypeId, name: []const u8, loc: err.Loc) CompileError!tt.TypeId {
         if (self.methodOf(type_id, name)) |method| return method;
+        if (try self.resolveMergedErrorMethod(type_id, name, loc)) |method| return method;
         return switch (self.type_table.getTypePtrById(type_id).kind) {
             .@"struct" => |s| self.err_reporter.invalidStructFunction(s.identifier, name, loc),
             .@"enum" => |e| self.err_reporter.invalidEnumFunction(e.identifier, name, loc),
-            .error_set => |set| self.err_reporter.invalidErrorSetFunction(set.identifier, name, loc),
+            .error_set => |set| if (set.kind == .inferred)
+                self.err_reporter.inferredErrorSetMethod(name, loc)
+            else
+                self.err_reporter.invalidErrorSetFunction(set.identifier, name, loc),
             .@"union" => |u| self.err_reporter.invalidUnionFunction(u.identifier, name, loc),
             .slot => |slot| self.err_reporter.slotHasNoMethod(slot.identifier, name, loc),
             else => self.err_reporter.invalidType(
@@ -8781,6 +8819,271 @@ pub const SemaAnalyzer = struct {
                 loc,
             ),
         };
+    }
+
+    fn resolveMergedErrorMethod(self: *Self, type_id: tt.TypeId, name: []const u8, loc: err.Loc) CompileError!?tt.TypeId {
+        const type_ptr = self.type_table.getTypePtrById(type_id);
+        if (type_ptr.kind != .error_set) return null;
+        const set = type_ptr.kind.error_set;
+        if (!set.is_merged) return null;
+        if (set.methods.get(name)) |existing| return existing;
+        if (set.member_sets.len == 0) return null;
+
+        var any_has_method = false;
+        var first_missing_member: ?tt.TypeId = null;
+        for (set.member_sets) |member_id| {
+            const member_set = self.errorSetOf(member_id);
+            if (member_set.methods.contains(name)) {
+                any_has_method = true;
+            } else if (first_missing_member == null) {
+                first_missing_member = member_id;
+            }
+        }
+        if (!any_has_method) return null;
+        if (first_missing_member) |missing_id| {
+            return self.err_reporter.mergedErrorSetMissingMethod(
+                set.identifier,
+                self.errorSetOf(missing_id).identifier,
+                name,
+                loc,
+            );
+        }
+
+        const owner_module = self.type_modules.get(type_id) orelse self.module;
+        var is_any_file_only = false;
+        const first_member_id = set.member_sets[0];
+        const first_member_set = self.errorSetOf(first_member_id);
+        const first_fn_type_id = first_member_set.methods.get(name).?;
+        const first_func = self.type_table.getTypePtrById(first_fn_type_id).kind.function;
+
+        const first_takes_self = first_func.params.len > 0 and first_func.params[0].type_id == first_member_id;
+        if (!first_takes_self) {
+            return self.err_reporter.mergedErrorSetStaticMethod(set.identifier, first_member_set.identifier, name, loc);
+        }
+
+        {
+            const saved_module = self.enterModuleContext(owner_module);
+            defer self.exitModuleContext(saved_module);
+            for (set.member_sets) |member_id| {
+                const member_set = self.errorSetOf(member_id);
+                const member_fn_type_id = member_set.methods.get(name).?;
+                const is_member_file_only = self.file_only_methods.contains(member_fn_type_id);
+                try self.checkMemberVisible(member_id, name, is_member_file_only, loc);
+                if (is_member_file_only) {
+                    is_any_file_only = true;
+                }
+            }
+        }
+
+        for (set.member_sets[1..]) |member_id| {
+            const member_set = self.errorSetOf(member_id);
+            const member_fn_type_id = member_set.methods.get(name).?;
+            const member_func = self.type_table.getTypePtrById(member_fn_type_id).kind.function;
+            const member_takes_self = member_func.params.len > 0 and member_func.params[0].type_id == member_id;
+            if (!member_takes_self) {
+                return self.err_reporter.mergedErrorSetStaticMethod(set.identifier, member_set.identifier, name, loc);
+            }
+            if (!self.doMergedMemberMethodsMatch(first_func, member_func)) {
+                return self.err_reporter.mergedErrorSetMethodMismatch(
+                    set.identifier,
+                    name,
+                    first_member_set.identifier,
+                    try self.signatureText(first_func),
+                    member_set.identifier,
+                    try self.signatureText(member_func),
+                    loc,
+                );
+            }
+        }
+
+        const fn_type_id = try self.buildMergedErrorMethod(type_id, name, first_func, owner_module, is_any_file_only);
+        try set.methods.put(name, fn_type_id);
+        self.type_table.syncNullableCopy(type_id);
+        return fn_type_id;
+    }
+
+    fn doMergedMemberMethodsMatch(self: *Self, first: tt.Func, other: tt.Func) bool {
+        if (first.params.len != other.params.len) return false;
+        if (first.params[0].is_mut != other.params[0].is_mut) return false;
+        for (first.params[1..], other.params[1..]) |first_param, other_param| {
+            if (first_param.is_mut != other_param.is_mut) return false;
+            if (!self.isSameType(first_param.type_id, other_param.type_id)) return false;
+        }
+        return self.isSameType(first.return_type_id, other.return_type_id);
+    }
+
+    fn buildMergedErrorMethod(
+        self: *Self,
+        set_type_id: tt.TypeId,
+        method_name: []const u8,
+        template_func: tt.Func,
+        owner_module: *ModuleScope,
+        is_file_only: bool,
+    ) CompileError!tt.TypeId {
+        const set = self.errorSetOf(set_type_id);
+        const gen_table = try SymbolTable.init(self.allocator, owner_module.root, null);
+        const gen_module = try self.allocator.create(ModuleScope);
+        gen_module.* = owner_module.*;
+        gen_module.root = gen_table;
+        gen_module.file_path = "generated merged error method";
+
+        const source = try self.mergedMethodSource(set_type_id, method_name, template_func, gen_table);
+        gen_module.src = source;
+
+        const saved_module = self.enterModuleContext(gen_module);
+        defer self.exitModuleContext(saved_module);
+        const saved_table = self.scope.symbol_table;
+        self.scope.symbol_table = gen_table;
+        defer self.scope.symbol_table = saved_table;
+
+        const root = try self.allocator.create(ast.Root);
+        root.* = try modules.ModuleLoader.parse(self.allocator, source);
+        const stmt = &root.statements.items[0];
+        const display_name = try allocPrint(self.allocator, "{s}.{s}", .{ set.identifier, method_name });
+        const fn_symbol = try self.createEmptyFuncSymbol(display_name);
+        try self.fulfillFuncType(fn_symbol, &stmt.data.func.def, null, stmt.loc);
+        if (is_file_only) {
+            try self.file_only_methods.put(self.allocator, fn_symbol.type_id, {});
+        }
+        try self.pending_merged_methods.append(self.allocator, .{
+            .fn_type_id = fn_symbol.type_id,
+            .func_stmt = &stmt.data.func,
+            .loc = stmt.loc,
+            .module = gen_module,
+        });
+        return fn_symbol.type_id;
+    }
+
+    fn mergedMethodSource(
+        self: *Self,
+        set_type_id: tt.TypeId,
+        method_name: []const u8,
+        template_func: tt.Func,
+        table: *SymbolTable,
+    ) CompileError![]const u8 {
+        const set = self.errorSetOf(set_type_id);
+        var out: std.ArrayList(u8) = .empty;
+        const self_type_name = try self.mergedMethodTypeName(table, set_type_id);
+        const param_names = try self.allocator.alloc([]const u8, template_func.params.len - 1);
+
+        try self.emit(&out, "func merged_method_{d}(self: {s}", .{ self.pending_merged_methods.items.len, self_type_name });
+        for (template_func.params[1..], 0..) |param, idx| {
+            var all_same_name = !std.mem.eql(u8, param.identifier, "self") and !std.mem.eql(u8, param.identifier, "__m");
+            if (all_same_name) {
+                for (set.member_sets[1..]) |member_id| {
+                    const member_fn = self.type_table.getTypePtrById(self.errorSetOf(member_id).methods.get(method_name).?).kind.function;
+                    if (!std.mem.eql(u8, member_fn.params[idx + 1].identifier, param.identifier)) {
+                        all_same_name = false;
+                        break;
+                    }
+                }
+            }
+            const param_name = if (all_same_name) param.identifier else try allocPrint(self.allocator, "__a{d}", .{idx});
+            param_names[idx] = param_name;
+            const mut_prefix = if (param.is_mut) "mut " else "";
+            const param_type_text = try self.mergedMethodTypeText(table, param.type_id);
+            try self.emit(&out, ", {s}{s}: {s}", .{ mut_prefix, param_name, param_type_text });
+        }
+
+        const ret_type_text = try self.mergedMethodTypeText(table, template_func.return_type_id);
+        try self.emit(&out, ") -> {s}\nwhen self\n", .{ret_type_text});
+
+        const ret_ptr = self.type_table.getTypePtrById(template_func.return_type_id);
+        const void_type = self.type_table.getPrimitive(.void);
+        const is_failing = ret_ptr.kind == .error_union;
+        const payload_type = if (is_failing) ret_ptr.kind.error_union.payload else template_func.return_type_id;
+        const is_void_payload = payload_type == void_type;
+
+        for (set.member_sets) |member_id| {
+            const member_type_name = try self.mergedMethodTypeName(table, member_id);
+            try self.emit(&out, "{s}: __m then ", .{member_type_name});
+            if (!is_void_payload) {
+                try out.appendSlice(self.allocator, "return ");
+            }
+            if (is_failing) {
+                try out.appendSlice(self.allocator, "try ");
+            }
+            try self.emit(&out, "__m.{s}(", .{method_name});
+            for (param_names, 0..) |param_name, idx| {
+                if (idx > 0) {
+                    try out.appendSlice(self.allocator, ", ");
+                }
+                try out.appendSlice(self.allocator, param_name);
+            }
+            try out.appendSlice(self.allocator, ") end\n");
+        }
+        try out.appendSlice(self.allocator, "end\nend\n");
+        return out.items;
+    }
+
+    fn mergedMethodTypeText(self: *Self, table: *SymbolTable, type_id: tt.TypeId) CompileError![]const u8 {
+        const type_ptr = self.type_table.getTypePtrById(type_id);
+        if (type_ptr.is_nullable) {
+            const base = self.type_table.typeIdByNullableTypeId.get(type_id) orelse type_id;
+            return allocPrint(self.allocator, "?{s}", .{try self.mergedMethodTypeText(table, base)});
+        }
+        return switch (type_ptr.kind) {
+            .int => "int",
+            .float => "float",
+            .boolean => "bool",
+            .string => "string",
+            .byte => "byte",
+            .buffer => "buffer",
+            .void => "void",
+            .array => |item_type| allocPrint(self.allocator, "[]{s}", .{try self.mergedMethodTypeText(table, item_type)}),
+            .map => |map| allocPrint(self.allocator, "map[{s}, {s}]", .{
+                try self.mergedMethodTypeText(table, map.key),
+                try self.mergedMethodTypeText(table, map.value),
+            }),
+            .task => |task| blk: {
+                const payload_text = try self.mergedMethodTypeText(table, task.payload);
+                const err_set = self.errorSetOf(task.error_set);
+                if (err_set.kind == .none) {
+                    break :blk try allocPrint(self.allocator, "Task[{s}]", .{payload_text});
+                }
+                break :blk try allocPrint(self.allocator, "Task[{s}, {s}]", .{
+                    payload_text,
+                    try self.mergedMethodTypeText(table, task.error_set),
+                });
+            },
+            .error_union => |eu| allocPrint(self.allocator, "{s}!{s}", .{
+                try self.mergedMethodTypeText(table, eu.error_set),
+                try self.mergedMethodTypeText(table, eu.payload),
+            }),
+            .func_type => |ft| blk: {
+                var text: std.ArrayList(u8) = .empty;
+                try text.appendSlice(self.allocator, "func(");
+                for (ft.params, 0..) |param, idx| {
+                    if (idx > 0) {
+                        try text.appendSlice(self.allocator, ", ");
+                    }
+                    if (param.is_mut) {
+                        try text.appendSlice(self.allocator, "mut ");
+                    }
+                    try text.appendSlice(self.allocator, try self.mergedMethodTypeText(table, param.type_id));
+                }
+                try text.appendSlice(self.allocator, ") -> ");
+                try text.appendSlice(self.allocator, try self.mergedMethodTypeText(table, ft.return_type_id));
+                break :blk try text.toOwnedSlice(self.allocator);
+            },
+            .@"struct", .@"enum", .error_set, .@"union" => self.mergedMethodTypeName(table, type_id),
+            else => @panic("mergedMethodTypeText: unsupported type"),
+        };
+    }
+
+    fn mergedMethodTypeName(self: *Self, table: *SymbolTable, type_id: tt.TypeId) CompileError![]const u8 {
+        const name = try allocPrint(self.allocator, "__merged_type_{d}", .{type_id});
+        if (table.symbols.contains(name)) {
+            return name;
+        }
+        try table.put(.{
+            .identifier = name,
+            .uid = self.scope.genUid(),
+            .type_id = self.type_table.getPrimitive(.meta),
+            .kind = .{ .defined_type = .{ .blueprint_type_id = type_id } },
+            .is_file_only = true,
+        });
+        return name;
     }
 
     fn evalExpectedStructInit(self: *Self, exp: *const ast.ExpNode, type_id: tt.TypeId) CompileError!*ir.Value {
@@ -8979,7 +9282,7 @@ pub const SemaAnalyzer = struct {
                 if (set.static_fields.get(member_name)) |field| {
                     return self.evalStaticFieldValue(owner_type_id, field, loc);
                 }
-                if (set.methods.get(member_name)) |fn_type_id| {
+                if (set.methods.get(member_name) orelse try self.resolveMergedErrorMethod(owner_type_id, member_name, loc)) |fn_type_id| {
                     return self.evalUnboundMethodRef(owner_type_id, member_name, fn_type_id, loc);
                 }
                 if (self.genericMethodOf(owner_type_id, member_name) != null) {
@@ -9029,7 +9332,7 @@ pub const SemaAnalyzer = struct {
             try self.checkMemberVisible(owner_type_id, member_name, generic.func_stmt.is_file_only, exp.loc);
             return try self.evalGenericFuncRef(exp, generic_method_index, func_type);
         }
-        const fn_type_id = self.methodTypeOf(owner_type_id, member_name) orelse return null;
+        const fn_type_id = self.methodTypeOf(owner_type_id, member_name) orelse try self.resolveMergedErrorMethod(owner_type_id, member_name, exp.loc) orelse return null;
         return try self.evalUnboundMethodRef(owner_type_id, member_name, fn_type_id, exp.loc);
     }
 
@@ -9347,7 +9650,7 @@ pub const SemaAnalyzer = struct {
                             return self.evalStaticFieldValue(target_type, field, exp.loc);
                         }
 
-                        if (set.methods.get(member_name)) |fn_type_id| {
+                        if (set.methods.get(member_name) orelse try self.resolveMergedErrorMethod(target_type, member_name, exp.loc)) |fn_type_id| {
                             if (self.definedTypeOf(indexed_exp.target) != null) {
                                 return self.evalUnboundMethodRef(target_type, member_name, fn_type_id, exp.loc);
                             }
@@ -11103,6 +11406,13 @@ const PendingCopy = struct {
     kind: enum { function, type },
     generic: usize,
     copy: usize,
+};
+
+const PendingMergedMethod = struct {
+    fn_type_id: tt.TypeId,
+    func_stmt: *const ast.FuncStmt,
+    loc: err.Loc,
+    module: *ModuleScope,
 };
 
 const PendingWhenSetCase = struct {

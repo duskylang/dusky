@@ -1,0 +1,9 @@
+error A
+    One
+end
+
+func main() -> void
+    if 42 is A then
+        return
+    end
+end

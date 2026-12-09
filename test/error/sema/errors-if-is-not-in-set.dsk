@@ -1,0 +1,14 @@
+error A
+    One
+end
+
+error B
+    Two
+end
+
+func main() -> void
+    let e: A = A.One
+    if e is B then
+        return
+    end
+end

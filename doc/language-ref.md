@@ -1499,6 +1499,7 @@ io::println("${map(["1", "x"], parse) catch []}")                    # []
 - An error slot that nothing constrains defaults to `none`, so `App.init(void)` on `App[S, E: error]` infers `App[void, none]` without explicit type arguments.
 - A function with an error slot fails only with `E`: `try str::to_int(s)` in its body is an error (`'ConversionError.Invalid' is not in error E`). Catch other errors there.
 - When `E` is already bound (for example on `self` in a generic struct method), a function whose error set is a subset of `E` (including `none`) fits `E` while inferring the remaining slots. Unrelated or wider error sets are still an error.
+- An error slot can carry trait bounds with `+` (`[E: error + Describable]`), allowing the function body to call those trait methods on values of `E`. Declared and merged error sets must provide the trait's methods; `none` satisfies trait bounds on an error slot vacuously so non-failing functions still work. Type lists can't be combined with `: error`.
 
 `catch e then` on a call that fails with `E` gives `e` the type `E`. It can be returned, passed on, stored (`?E`, `[]E`) or printed, but not matched with `when`, since its errors depend on the call:
 
@@ -1668,7 +1669,7 @@ error InternalError = AppError | SecretError
 
 A merged error set contains every variant from its members, flattened and deduplicated. It works anywhere an error set is expected: return types (`AppError!void`), function types (`func(Request) -> AppError!void`), `Task[T, AppError]`, error slots (`[E: error]`), variables, fields and `when`. Inside a `-> AppError!T` function, `try` accepts any call whose errors are a subset of `AppError`, and `return ParseError.Empty` succeeds directly. An error value from a constituent set can be assigned or passed where `AppError` is expected. Variants aren't accessed through the merged set's name (`AppError.Empty` is a compile error): always reference them through their defining set, including in `when` cases (`fs::FsError.NotFound`, `ParseError.Empty`). A `pub` merged error set can't include a private error set, and merged error sets can't refer to themselves directly or indirectly.
 
-When every constituent error set of a merged error set declares an instance method with the same name and signature, that method can be called directly on values of the merged set (`failure.message()`), through `?.`, via `try`/`catch` when it can fail, or referenced as a function value (`AppError.message`). Calling a method when a member is missing it or has a different signature is a compile error. Methods aren't dispatched on inferred error sets: name the error set to use methods.
+When every constituent error set of a merged error set declares an instance method with the same name and signature, that method can be called directly on values of the merged set (`failure.message()`), through `?.`, via `try`/`catch` when it can fail, or referenced as a function value (`AppError.message`). Parameter defaults shared by every member are preserved. Calling a method when a member is missing it or has a different signature is a compile error. Methods aren't dispatched on inferred error sets: name the error set to use methods.
 
 ### Functions that can fail
 
@@ -1785,6 +1786,18 @@ end
 ```
 
 A set case matches every variant of that set that is in the subject and wasn't already matched by an earlier case. Naming a set that isn't in the subject, a set with nothing left to match, a variant after its own set's case, capturing a multi-set case, or mixing sets and variants in the same case are compile errors. Set cases work on merged and inferred error sets alike.
+
+To check or narrow a single error set or variant without writing an exhaustive `when`, use `if err is Pattern[: capture] then ... [else ...] end`:
+
+```nim
+if err is ParseError: pe then
+    io::eprintln(pe.message())
+end
+
+let offset = if err is ParseError.BadOffset: pos then pos else -1 end
+```
+
+`is` works with a whole error set (binding `capture` with that set's type) or a qualified variant (binding `capture` with its payload type when it has one, or matching without a capture), including on inferred error sets. It also works as an expression when `else` is present.
 
 A caught error can also be passed to a function, stored in a field or assigned to a variable typed with an error set. This works when every error it can hold is in that set, for inferred sets too:
 

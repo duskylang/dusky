@@ -90,6 +90,11 @@ func classify() -> ReadError!ParseError
     return ParseError.Offset(7)
 end
 
+func overwrite_first(mut values: []int) -> int
+    values[0] = 99
+    return 0
+end
+
 func main() -> void
     assert(initial.text() == "offset 31")
     let mut record = Record(values = [7])
@@ -192,4 +197,9 @@ func main() -> void
         end
     end
     assert(caught == 2)
+
+    let mut values = [5, 6]
+    let shared = RecordError.Invalid(Record(values=values))
+    let text = "$shared ${overwrite_first(values)}"
+    assert(text == "RecordError.Invalid(Record(values = [5, 6])) 0")
 end

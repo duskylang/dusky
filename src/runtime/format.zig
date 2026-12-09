@@ -59,7 +59,7 @@ const Printer = struct {
             .nullable => |inner| return self.printNullable(value, inner, is_nested),
             .array, .map, .structure, .tagged_union => {},
         }
-        if (isNull(value)) {
+        if (value.isNull()) {
             try self.writer.writeAll("null");
             return;
         }
@@ -75,7 +75,7 @@ const Printer = struct {
             .bool => try w.print("{}", .{value.bool}),
             .null => try w.writeAll("null"),
             .string => {
-                if (isNull(value)) {
+                if (value.isNull()) {
                     try w.writeAll("null");
                     return;
                 }
@@ -87,15 +87,15 @@ const Printer = struct {
                 try self.printQuoted(text);
             },
             .buffer => {
-                if (isNull(value)) {
+                if (value.isNull()) {
                     try w.writeAll("null");
                     return;
                 }
                 try self.printBuffer(v.Bytes.of(value.heap_obj));
             },
-            .resource => try w.writeAll(if (isNull(value)) "null" else "<resource>"),
+            .resource => try w.writeAll(if (value.isNull()) "null" else "<resource>"),
             .task => {
-                if (isNull(value)) {
+                if (value.isNull()) {
                     try w.writeAll("null");
                     return;
                 }
@@ -103,7 +103,7 @@ const Printer = struct {
                 try w.writeAll(if (task.state.status == .done) "<task done>" else "<task>");
             },
             .function => {
-                if (isNull(value)) {
+                if (value.isNull()) {
                     try w.writeAll("null");
                     return;
                 }
@@ -288,7 +288,7 @@ const Printer = struct {
     }
 
     fn printOpaque(self: *Self, value: v.Value, name: []const u8) Error!void {
-        if (isNull(value)) {
+        if (value.isNull()) {
             try self.writer.writeAll("null");
             return;
         }
@@ -296,7 +296,7 @@ const Printer = struct {
     }
 
     fn printNullable(self: *Self, value: v.Value, inner: u16, is_nested: bool) Error!void {
-        if (isNull(value)) {
+        if (value.isNull()) {
             try self.writer.writeAll("null");
             return;
         }
@@ -460,11 +460,6 @@ fn compositeObject(value: v.Value, format_type: bc.FormatType) *const v.HeapValu
         return &v.HeapValue.getParentPtr(v.Array, value.heap_obj).newestCopy().obj;
     }
     return value.heap_obj;
-}
-
-fn isNull(value: v.Value) bool {
-    const raw: u64 = @bitCast(value);
-    return raw == 0;
 }
 
 fn writeQuoted(w: *std.Io.Writer, text: []const u8) Error!void {

@@ -2262,6 +2262,8 @@ Supported types, at the root and inside other values, are the ones `std/serializ
 
 Concrete generic and recursive types work. A union built as `Response(success = value)` uses `{"success": ...}`, and a payload-less variant like `Token(eof)` uses `"eof"`. Static fields and methods do not participate.
 
+**Polymorphic JSON.** A union is always written with its variant name as the key. Other shapes are not supported yet: a tag field inside the object (`{"type": "circle", "radius": 2.5}`), a tag and a content field (`{"type": "circle", "data": {...}}`), or no tag at all, where the variant depends on the value's shape (`"api"` or `["api", "web"]`). To read a tag field inside the object, decode into a struct holding the tag and every variant's fields as nullable, and build the union from it with a `via` proxy or by hand.
+
 **Fields and numbers.** Missing fields and defaults follow `std/serialization`: an absent field uses its declared default or fails with `MissingField`, and defaults that call functions run only after the whole document passed. Explicit JSON null is accepted only for nullable fields, regardless of defaults.
 
 Unknown fields are ignored by default, but their values must still be valid JSON. Duplicate keys fail everywhere, including ignored objects; escaped spellings of the same key, and two accepted names of the same field, count as duplicates. String input must be valid UTF-8, with valid escape sequences and paired surrogate escapes. Encoding also rejects invalid UTF-8.

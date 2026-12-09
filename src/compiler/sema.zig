@@ -445,9 +445,24 @@ pub const SemaAnalyzer = struct {
             try self.checkPublicAnnotation(declaration, return_type);
         }
         const error_set = def.error_set orelse return;
-        if (error_set != .named) return;
-        if (self.isFileOnlyName(error_set.named.identifier)) {
-            return self.err_reporter.privateTypeInPublicSignature(error_set.named.identifier, declaration, error_set.named.loc);
+        try self.checkPublicFnErrorSet(declaration, error_set);
+    }
+
+    fn checkPublicFnErrorSet(self: *Self, declaration: []const u8, error_set: ast.FnErrorSet) CompileError!void {
+        switch (error_set) {
+            .inferred => {},
+            .named => |named| {
+                if (self.isFileOnlyName(named.identifier)) {
+                    return self.err_reporter.privateTypeInPublicSignature(named.identifier, declaration, named.loc);
+                }
+            },
+            .merged => |members| {
+                for (members) |member| {
+                    if (self.isFileOnlyName(member.identifier)) {
+                        return self.err_reporter.privateTypeInPublicSignature(member.identifier, declaration, member.loc);
+                    }
+                }
+            },
         }
     }
 
@@ -464,10 +479,8 @@ pub const SemaAnalyzer = struct {
             .function => |func| {
                 for (func.params) |param| try self.checkPublicAnnotation(declaration, param.type);
                 try self.checkPublicAnnotation(declaration, func.return_type);
-                const set_name = func.error_set orelse return;
-                if (self.isFileOnlyName(set_name)) {
-                    return self.err_reporter.privateTypeInPublicSignature(set_name, declaration, annotation.loc);
-                }
+                const error_set = func.error_set orelse return;
+                try self.checkPublicFnErrorSet(declaration, error_set);
             },
             else => {},
         }
@@ -642,6 +655,9 @@ pub const SemaAnalyzer = struct {
             .kind = .{ .error_set = error_set },
             .is_nullable = false,
         });
+        for (error_set.ids.keys()) |id| {
+            try self.type_table.error_owner_sets.put(self.allocator, id, blueprint_type_id);
+        }
 
         return Symbol{
             .identifier = stmt.identifier,
@@ -685,7 +701,75 @@ pub const SemaAnalyzer = struct {
                 }
                 return symbol.kind.defined_type.blueprint_type_id;
             },
+            .merged => |members| return self.resolveInlineMergedErrorSet(members),
         }
+    }
+
+    fn resolveInlineMergedErrorSet(self: *Self, members: []const ast.ErrorSetRef) CompileError!tt.TypeId {
+        var ids: std.AutoArrayHashMapUnmanaged(i64, void) = .empty;
+        var member_sets: std.ArrayList(tt.TypeId) = .empty;
+        var has_payload = false;
+        var display_name: std.ArrayList(u8) = .empty;
+        try display_name.append(self.allocator, '(');
+
+        for (members, 0..) |member, i| {
+            if (i > 0) {
+                try display_name.appendSlice(self.allocator, " | ");
+            }
+            try display_name.appendSlice(self.allocator, member.identifier);
+
+            const member_type_id = try self.resolveFnErrorSet(.{ .named = member }, "");
+            const member_set = self.errorSetOf(member_type_id);
+            if (member_set.kind == .slot) {
+                return self.err_reporter.notAnErrorSet(member.identifier, member.loc);
+            }
+            if (member_set.kind == .none) continue;
+
+            if (member_set.has_payload) {
+                has_payload = true;
+            }
+            for (member_set.ids.keys()) |id| {
+                try ids.put(self.allocator, id, {});
+            }
+            if (member_set.is_merged) {
+                for (member_set.member_sets) |leaf_id| {
+                    if (std.mem.indexOfScalar(tt.TypeId, member_sets.items, leaf_id) == null) {
+                        try member_sets.append(self.allocator, leaf_id);
+                    }
+                }
+            } else {
+                if (std.mem.indexOfScalar(tt.TypeId, member_sets.items, member_type_id) == null) {
+                    try member_sets.append(self.allocator, member_type_id);
+                }
+            }
+        }
+        try display_name.append(self.allocator, ')');
+
+        if (member_sets.items.len == 0) {
+            return self.none_error_set;
+        }
+        if (member_sets.items.len == 1) {
+            return member_sets.items[0];
+        }
+
+        const error_set = try self.allocator.create(tt.ErrorSet);
+        error_set.* = .{
+            .identifier = try display_name.toOwnedSlice(self.allocator),
+            .variants = std.StringHashMap(i64).init(self.allocator),
+            .static_fields = std.StringHashMap(tt.TypedIdentifier).init(self.allocator),
+            .methods = std.StringHashMap(tt.TypeId).init(self.allocator),
+            .has_payload = has_payload,
+            .is_merged = true,
+            .member_sets = try member_sets.toOwnedSlice(self.allocator),
+            .kind = .declared,
+            .ids = ids,
+        };
+        const type_id = try self.type_table.addType(.{
+            .kind = .{ .error_set = error_set },
+            .is_nullable = false,
+        });
+        try self.type_modules.put(self.allocator, type_id, self.module);
+        return type_id;
     }
 
     fn canCoerce(self: *Self, from: tt.TypeId, to: tt.TypeId, loc: err.Loc) !bool {
@@ -2274,7 +2358,7 @@ pub const SemaAnalyzer = struct {
             is_leaving = isBlockLeaving(&.{i});
         }
         if (!isBlockLeaving(instructions.items)) {
-            try instructions.appendSlice(self.allocator, try self.deferredCleanup(self.defer_scopes.items.len - 1, false));
+            try instructions.appendSlice(self.allocator, try self.deferredCleanup(self.defer_scopes.items.len - 1, null));
         }
 
         if (result != null) {
@@ -2319,15 +2403,59 @@ pub const SemaAnalyzer = struct {
         }
         const saved_init_states = try self.snapshotInitStates();
         defer self.var_init_states = saved_init_states;
-        var statements: std.ArrayList(ast.StatementNode) = .empty;
-        try statements.append(self.allocator, defer_stmt.statement.*);
-        const lowered = try self.visitBlock(&.{ .statements = statements });
         const scope = &self.defer_scopes.items[self.defer_scopes.items.len - 1];
-        try scope.items.append(self.allocator, .{ .block = lowered.block, .is_error_only = defer_stmt.is_error_only });
+        switch (defer_stmt.body) {
+            .statement => |statement| {
+                var statements: std.ArrayList(ast.StatementNode) = .empty;
+                try statements.append(self.allocator, statement.*);
+                const lowered = try self.visitBlock(&.{ .statements = statements });
+                try scope.items.append(self.allocator, .{ .block = lowered.block, .is_error_only = defer_stmt.is_error_only });
+            },
+            .block => |block| {
+                const error_set_type_id = if (self.activeReturnInference()) |context_index|
+                    try self.lambdaErrorSet(context_index)
+                else if (self.type_table.isErrorUnion(self.scope.return_type_id))
+                    self.type_table.getTypePtrById(self.scope.return_type_id).kind.error_union.error_set
+                else
+                    self.none_error_set;
+                const capture_uid = self.scope.genUid();
+                try self.scope.enter(self.scope.return_type_id);
+                defer self.scope.exit(self.scope.return_type_id);
+                try self.scope.symbol_table.put(.{
+                    .uid = capture_uid,
+                    .identifier = block.capture,
+                    .type_id = error_set_type_id,
+                    .kind = .{ .variable = .{ .is_mut = false } },
+                });
+                const lowered = try self.visitBlock(&block.body);
+                try scope.items.append(self.allocator, .{
+                    .block = lowered.block,
+                    .is_error_only = true,
+                    .capture = .{
+                        .uid = capture_uid,
+                        .identifier = block.capture,
+                        .type_id = error_set_type_id,
+                    },
+                });
+            },
+        }
         return null;
     }
 
-    fn deferredCleanup(self: *Self, first_scope: usize, includes_error_only: bool) CompileError!ir.Block {
+    fn hasDeferredCleanup(self: *const Self, first_scope: usize, includes_error_only: bool) bool {
+        var index = self.defer_scopes.items.len;
+        while (index > first_scope) {
+            index -= 1;
+            for (self.defer_scopes.items[index].items.items) |deferred| {
+                if (deferred.is_error_only and !includes_error_only) continue;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    fn deferredCleanup(self: *Self, first_scope: usize, error_value: ?*ir.Value) CompileError!ir.Block {
+        const includes_error_only = error_value != null;
         var cleanup: std.ArrayList(ir.Instruction) = .empty;
         var index = self.defer_scopes.items.len;
         while (index > first_scope) {
@@ -2338,6 +2466,14 @@ pub const SemaAnalyzer = struct {
                 item_index -= 1;
                 const deferred = items[item_index];
                 if (deferred.is_error_only and !includes_error_only) continue;
+                if (deferred.capture) |capture| {
+                    try cleanup.append(self.allocator, .{ .store_var = .{
+                        .uid = capture.uid,
+                        .identifier = capture.identifier,
+                        .type_id = capture.type_id,
+                        .value = error_value.?,
+                    } });
+                }
                 try cleanup.append(self.allocator, .{ .block = deferred.block });
             }
         }
@@ -2353,7 +2489,7 @@ pub const SemaAnalyzer = struct {
         if (exit == .break_stmt) {
             self.loop_starts.items[self.loop_starts.items.len - 1].has_break = true;
         }
-        const cleanup = try self.deferredCleanup(loop_start.defer_scope_index, false);
+        const cleanup = try self.deferredCleanup(loop_start.defer_scope_index, null);
         if (cleanup.len == 0) {
             return exit;
         }
@@ -2365,8 +2501,7 @@ pub const SemaAnalyzer = struct {
 
     fn withReturnCleanup(self: *Self, exit: ir.Instruction) CompileError!ir.Instruction {
         const is_error = exit == .return_error;
-        const cleanup = try self.deferredCleanup(self.defer_base, is_error);
-        if (cleanup.len == 0) {
+        if (!self.hasDeferredCleanup(self.defer_base, is_error)) {
             return exit;
         }
         var instructions: std.ArrayList(ir.Instruction) = .empty;
@@ -2376,6 +2511,7 @@ pub const SemaAnalyzer = struct {
             else => @panic("withReturnCleanup: instruction isn't a return"),
         };
         const kept: ?*ir.Value = if (value) |returned| try self.storeTemporaryValue(&instructions, "returned value", returned) else null;
+        const cleanup = try self.deferredCleanup(self.defer_base, if (is_error) kept else null);
         try instructions.appendSlice(self.allocator, cleanup);
         try instructions.append(self.allocator, switch (exit) {
             .return_stmt => .{ .return_stmt = .{ .value = kept } },
@@ -2590,9 +2726,19 @@ pub const SemaAnalyzer = struct {
             try self.addErrorEdge(error_union.error_set, current_set, exp.loc);
         }
 
-        const cleanup = if (is_top_level) &.{} else try self.deferredCleanup(self.defer_base, true);
+        var cleanup: ir.Block = &.{};
+        var error_uid: ?usize = null;
+        if (!is_top_level and self.hasDeferredCleanup(self.defer_base, true)) {
+            const uid = self.scope.genUid();
+            const error_ref = try ir.Value.init(self.allocator, .{
+                .data = .{ .identifier = .{ .uid = uid, .name = "try error" } },
+                .type_id = error_union.error_set,
+            });
+            cleanup = try self.deferredCleanup(self.defer_base, error_ref);
+            error_uid = uid;
+        }
         return ir.Value.init(self.allocator, .{
-            .data = .{ .try_call = .{ .call = call, .is_top_level = is_top_level, .cleanup = cleanup } },
+            .data = .{ .try_call = .{ .call = call, .is_top_level = is_top_level, .cleanup = cleanup, .error_uid = error_uid } },
             .type_id = error_union.payload,
         });
     }
@@ -2650,16 +2796,19 @@ pub const SemaAnalyzer = struct {
                 });
             },
             .block => |block| {
-                const captured_symbol = Symbol{
-                    .uid = self.scope.genUid(),
-                    .identifier = block.capture,
-                    .type_id = error_union.error_set,
-                    .kind = .{ .variable = .{ .is_mut = false } },
-                };
+                const capture_uid = self.scope.genUid();
+                const capture_identifier = block.capture orelse "caught error";
 
                 try self.scope.enter(self.scope.return_type_id);
                 defer self.scope.exit(self.scope.return_type_id);
-                try self.scope.symbol_table.put(captured_symbol);
+                if (block.capture) |capture_name| {
+                    try self.scope.symbol_table.put(.{
+                        .uid = capture_uid,
+                        .identifier = capture_name,
+                        .type_id = error_union.error_set,
+                        .kind = .{ .variable = .{ .is_mut = false } },
+                    });
+                }
 
                 const before_catch = try self.snapshotInitStates();
                 const body = try self.visitBlock(&block.body);
@@ -2678,9 +2827,9 @@ pub const SemaAnalyzer = struct {
                     .data = .{ .catch_call = .{
                         .call = call,
                         .fallback = .{ .block = .{
-                            .capture_uid = captured_symbol.uid,
-                            .capture_identifier = captured_symbol.identifier,
-                            .capture_type_id = captured_symbol.type_id,
+                            .capture_uid = capture_uid,
+                            .capture_identifier = capture_identifier,
+                            .capture_type_id = error_union.error_set,
                             .instructions = body.block,
                         } },
                     } },
@@ -2994,6 +3143,7 @@ pub const SemaAnalyzer = struct {
     }
 
     fn lambdaHints(self: *Self, annotation: *const ast.TypeAnnotation, slots: []const ast.Slot, bindings: []const ?tt.TypeId, pinned: ?[]const bool, declaring_module: *ModuleScope, owner_type_id: ?tt.TypeId, loc: err.Loc) CompileError!?LambdaHints {
+        _ = loc;
         if (annotation.type != .function) {
             return null;
         }
@@ -3008,11 +3158,11 @@ pub const SemaAnalyzer = struct {
             if (!areMentionedSlotsBound(param.type, slots, bindings)) continue;
             hint.* = .{ .type_id = try self.resolveTypeAnnotation(param.type, owner_type_id), .is_mut = param.is_mut };
         }
-        const error_set = if (func.error_set) |set_name| blk: {
-            if (!isErrorSetFinal(set_name, slots, bindings, pinned)) {
+        const error_set = if (func.error_set) |fn_error_set| blk: {
+            if (!isErrorSetFinal(fn_error_set, slots, bindings, pinned)) {
                 break :blk null;
             }
-            break :blk try self.resolveFnErrorSet(.{ .named = .{ .identifier = set_name, .loc = loc } }, "");
+            break :blk try self.resolveFnErrorSet(fn_error_set, "");
         } else null;
         const return_type_id = if (error_set != null and areMentionedSlotsBound(func.return_type, slots, bindings))
             try self.errorUnionType(error_set.?, try self.resolveTypeAnnotation(func.return_type, owner_type_id))
@@ -3199,10 +3349,11 @@ pub const SemaAnalyzer = struct {
         );
     }
 
-    fn slotIndex(name: ?[]const u8, slots: []const ast.Slot) ?usize {
-        const identifier = name orelse return null;
+    fn slotIndex(error_set: ?ast.FnErrorSet, slots: []const ast.Slot) ?usize {
+        const set = error_set orelse return null;
+        if (set != .named) return null;
         for (slots, 0..) |slot, i| {
-            if (std.mem.eql(u8, slot.identifier, identifier)) return i;
+            if (std.mem.eql(u8, slot.identifier, set.named.identifier)) return i;
         }
         return null;
     }
@@ -3457,7 +3608,7 @@ pub const SemaAnalyzer = struct {
                 const saved_module = self.enterModuleContext(pending.module);
                 defer self.exitModuleContext(saved_module);
                 const saved_table = self.scope.symbol_table;
-                self.scope.symbol_table = pending.module.root;
+                self.scope.symbol_table = pending.table;
                 defer self.scope.symbol_table = saved_table;
                 const saved_enclosing_type = self.enclosing_type_id;
                 self.enclosing_type_id = null;
@@ -3781,7 +3932,8 @@ pub const SemaAnalyzer = struct {
         if (slot.is_error_set and !is_error_set) {
             return self.err_reporter.slotNeedsErrorSet(slot.identifier, try self.type_table.syntaxName(type_id, self.allocator), loc);
         }
-        if (slot.is_error_set and type_id == self.none_error_set) return;
+        const is_empty_inferred = is_error_set and self.errorSetOf(type_id).kind == .inferred and self.errorSetOf(type_id).ids.count() == 0;
+        if (slot.is_error_set and (type_id == self.none_error_set or is_empty_inferred)) return;
         if (!slot.is_error_set and type_id == self.none_error_set) {
             return self.err_reporter.invalidSlotType(slot.identifier, none_error_set_name, loc);
         }
@@ -4085,7 +4237,7 @@ pub const SemaAnalyzer = struct {
         };
     }
 
-    fn isErrorSetBound(error_set: ?[]const u8, slots: []const ast.Slot, bindings: []const ?tt.TypeId) bool {
+    fn isErrorSetBound(error_set: ?ast.FnErrorSet, slots: []const ast.Slot, bindings: []const ?tt.TypeId) bool {
         const slot_index = slotIndex(error_set, slots) orelse return true;
         return bindings[slot_index] != null;
     }
@@ -4115,7 +4267,7 @@ pub const SemaAnalyzer = struct {
         };
     }
 
-    fn isErrorSetFinal(error_set: ?[]const u8, slots: []const ast.Slot, bindings: []const ?tt.TypeId, pinned: ?[]const bool) bool {
+    fn isErrorSetFinal(error_set: ?ast.FnErrorSet, slots: []const ast.Slot, bindings: []const ?tt.TypeId, pinned: ?[]const bool) bool {
         const slot_index = slotIndex(error_set, slots) orelse return true;
         return bindings[slot_index] != null and isSlotPinned(pinned, slot_index);
     }
@@ -8885,17 +9037,29 @@ pub const SemaAnalyzer = struct {
         };
     }
 
+    fn inferredErrorMemberSets(self: *Self, set: *const tt.ErrorSet) CompileError![]const tt.TypeId {
+        var member_sets: std.ArrayList(tt.TypeId) = .empty;
+        for (set.ids.keys()) |id| {
+            const owner_id = self.type_table.error_owner_sets.get(id) orelse continue;
+            if (std.mem.indexOfScalar(tt.TypeId, member_sets.items, owner_id) == null) {
+                try member_sets.append(self.allocator, owner_id);
+            }
+        }
+        return member_sets.toOwnedSlice(self.allocator);
+    }
+
     fn resolveMergedErrorMethodResult(self: *Self, type_id: tt.TypeId, name: []const u8, loc: err.Loc) CompileError!MergedMethodResult {
         const type_ptr = self.type_table.getTypePtrById(type_id);
         if (type_ptr.kind != .error_set) return .none;
         const set = type_ptr.kind.error_set;
-        if (!set.is_merged) return .none;
+        if (!set.is_merged and set.kind != .inferred) return .none;
         if (set.methods.get(name)) |existing| return .{ .found = existing };
-        if (set.member_sets.len == 0) return .none;
+        const member_sets = if (set.is_merged) set.member_sets else try self.inferredErrorMemberSets(set);
+        if (member_sets.len == 0) return .none;
 
         var any_has_method = false;
         var first_missing_member: ?tt.TypeId = null;
-        for (set.member_sets) |member_id| {
+        for (member_sets) |member_id| {
             const member_set = self.errorSetOf(member_id);
             if (member_set.methods.contains(name)) {
                 any_has_method = true;
@@ -8910,7 +9074,7 @@ pub const SemaAnalyzer = struct {
 
         const owner_module = self.type_modules.get(type_id) orelse self.module;
         var is_any_file_only = false;
-        const first_member_id = set.member_sets[0];
+        const first_member_id = member_sets[0];
         const first_member_set = self.errorSetOf(first_member_id);
         const first_fn_type_id = first_member_set.methods.get(name).?;
         const first_func = self.type_table.getTypePtrById(first_fn_type_id).kind.function;
@@ -8923,7 +9087,7 @@ pub const SemaAnalyzer = struct {
         {
             const saved_module = self.enterModuleContext(owner_module);
             defer self.exitModuleContext(saved_module);
-            for (set.member_sets) |member_id| {
+            for (member_sets) |member_id| {
                 const member_set = self.errorSetOf(member_id);
                 const member_fn_type_id = member_set.methods.get(name).?;
                 const is_member_file_only = self.file_only_methods.contains(member_fn_type_id);
@@ -8934,7 +9098,7 @@ pub const SemaAnalyzer = struct {
             }
         }
 
-        for (set.member_sets[1..]) |member_id| {
+        for (member_sets[1..]) |member_id| {
             const member_set = self.errorSetOf(member_id);
             const member_fn_type_id = member_set.methods.get(name).?;
             const member_func = self.type_table.getTypePtrById(member_fn_type_id).kind.function;
@@ -8952,7 +9116,7 @@ pub const SemaAnalyzer = struct {
             }
         }
 
-        const fn_type_id = try self.buildMergedErrorMethod(type_id, name, first_func, owner_module, is_any_file_only);
+        const fn_type_id = try self.buildMergedErrorMethod(type_id, member_sets, name, first_func, owner_module, is_any_file_only);
         try set.methods.put(name, fn_type_id);
         self.type_table.syncNullableCopy(type_id);
         return .{ .found = fn_type_id };
@@ -8971,6 +9135,7 @@ pub const SemaAnalyzer = struct {
     fn buildMergedErrorMethod(
         self: *Self,
         set_type_id: tt.TypeId,
+        member_sets: []const tt.TypeId,
         method_name: []const u8,
         template_func: tt.Func,
         owner_module: *ModuleScope,
@@ -8978,15 +9143,9 @@ pub const SemaAnalyzer = struct {
     ) CompileError!tt.TypeId {
         const set = self.errorSetOf(set_type_id);
         const gen_table = try SymbolTable.init(self.allocator, owner_module.root, null);
-        const gen_module = try self.allocator.create(ModuleScope);
-        gen_module.* = owner_module.*;
-        gen_module.root = gen_table;
-        gen_module.file_path = "generated merged error method";
+        const source = try self.mergedMethodSource(set_type_id, member_sets, method_name, template_func, gen_table);
 
-        const source = try self.mergedMethodSource(set_type_id, method_name, template_func, gen_table);
-        gen_module.src = source;
-
-        const saved_module = self.enterModuleContext(gen_module);
+        const saved_module = self.enterModuleContext(owner_module);
         defer self.exitModuleContext(saved_module);
         const saved_table = self.scope.symbol_table;
         self.scope.symbol_table = gen_table;
@@ -8998,7 +9157,7 @@ pub const SemaAnalyzer = struct {
         const display_name = try allocPrint(self.allocator, "{s}.{s}", .{ set.identifier, method_name });
         const fn_symbol = try self.createEmptyFuncSymbol(display_name);
         try self.fulfillFuncType(fn_symbol, &stmt.data.func.def, null, stmt.loc);
-        try self.copyMatchingMergedMethodDefaults(set, method_name, template_func, fn_symbol.type_id);
+        try self.copyMatchingMergedMethodDefaults(member_sets, method_name, template_func, fn_symbol.type_id);
         if (is_file_only) {
             try self.file_only_methods.put(self.allocator, fn_symbol.type_id, {});
         }
@@ -9006,14 +9165,15 @@ pub const SemaAnalyzer = struct {
             .fn_type_id = fn_symbol.type_id,
             .func_stmt = &stmt.data.func,
             .loc = stmt.loc,
-            .module = gen_module,
+            .module = owner_module,
+            .table = gen_table,
         });
         return fn_symbol.type_id;
     }
 
     fn copyMatchingMergedMethodDefaults(
         self: *Self,
-        set: *const tt.ErrorSet,
+        member_sets: []const tt.TypeId,
         method_name: []const u8,
         template_func: tt.Func,
         dispatcher_type_id: tt.TypeId,
@@ -9023,7 +9183,7 @@ pub const SemaAnalyzer = struct {
         for (template_func.params[1..], 1..) |param, idx| {
             const first_default = param.default_value orelse continue;
             var all_match = true;
-            for (set.member_sets[1..]) |member_id| {
+            for (member_sets[1..]) |member_id| {
                 const member_fn = self.type_table.getTypePtrById(self.errorSetOf(member_id).methods.get(method_name).?).kind.function;
                 const other_default = member_fn.params[idx].default_value orelse {
                     all_match = false;
@@ -9057,11 +9217,11 @@ pub const SemaAnalyzer = struct {
     fn mergedMethodSource(
         self: *Self,
         set_type_id: tt.TypeId,
+        member_sets: []const tt.TypeId,
         method_name: []const u8,
         template_func: tt.Func,
         table: *SymbolTable,
     ) CompileError![]const u8 {
-        const set = self.errorSetOf(set_type_id);
         var out: std.ArrayList(u8) = .empty;
         const self_type_name = try self.mergedMethodTypeName(table, set_type_id);
         const param_names = try self.allocator.alloc([]const u8, template_func.params.len - 1);
@@ -9070,7 +9230,7 @@ pub const SemaAnalyzer = struct {
         for (template_func.params[1..], 0..) |param, idx| {
             var all_same_name = !std.mem.eql(u8, param.identifier, "self") and !std.mem.eql(u8, param.identifier, "__m");
             if (all_same_name) {
-                for (set.member_sets[1..]) |member_id| {
+                for (member_sets[1..]) |member_id| {
                     const member_fn = self.type_table.getTypePtrById(self.errorSetOf(member_id).methods.get(method_name).?).kind.function;
                     if (!std.mem.eql(u8, member_fn.params[idx + 1].identifier, param.identifier)) {
                         all_same_name = false;
@@ -9094,7 +9254,7 @@ pub const SemaAnalyzer = struct {
         const payload_type = if (is_failing) ret_ptr.kind.error_union.payload else template_func.return_type_id;
         const is_void_payload = payload_type == void_type;
 
-        for (set.member_sets) |member_id| {
+        for (member_sets) |member_id| {
             const member_type_name = try self.mergedMethodTypeName(table, member_id);
             try self.emit(&out, "{s}: __m then ", .{member_type_name});
             if (!is_void_payload) {
@@ -10854,9 +11014,10 @@ pub const SemaAnalyzer = struct {
     }
 
     fn resolveFuncReturnType(self: *Self, func: ast.FuncTypeAnnotation, current_defined_type_type_id: ?tt.TypeId, loc: err.Loc) CompileError!tt.TypeId {
+        _ = loc;
         const payload = try self.resolveTypeAnnotation(func.return_type, current_defined_type_type_id);
-        const set_name = func.error_set orelse return payload;
-        const error_set_type_id = try self.resolveFnErrorSet(.{ .named = .{ .identifier = set_name, .loc = loc } }, "");
+        const fn_error_set = func.error_set orelse return payload;
+        const error_set_type_id = try self.resolveFnErrorSet(fn_error_set, "");
         return self.errorUnionType(error_set_type_id, payload);
     }
 
@@ -11166,6 +11327,13 @@ const DeferScope = struct {
 const Deferred = struct {
     block: ir.Block,
     is_error_only: bool,
+    capture: ?DeferredCapture = null,
+};
+
+const DeferredCapture = struct {
+    uid: usize,
+    identifier: []const u8,
+    type_id: tt.TypeId,
 };
 
 const LoopStart = struct {
@@ -11513,6 +11681,7 @@ const PendingMergedMethod = struct {
     func_stmt: *const ast.FuncStmt,
     loc: err.Loc,
     module: *ModuleScope,
+    table: *SymbolTable,
 };
 
 const PendingWhenSetCase = struct {

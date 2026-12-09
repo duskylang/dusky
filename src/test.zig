@@ -4320,18 +4320,29 @@ test "errors: set cases in when" {
 
 test "errors: methods on merged sets" {
     try runCase("errors-merged-methods.dsk");
+    try runCase("errors-inferred-methods-and-traits.dsk");
     try runCaseError("sema/errors-merged-method-missing.dsk", error.InvalidErrorSetFunction);
     try runCaseError("sema/errors-merged-method-mismatch-return.dsk", error.InvalidErrorSetFunction);
     try runCaseError("sema/errors-merged-method-mismatch-params.dsk", error.InvalidErrorSetFunction);
     try runCaseError("sema/errors-merged-method-static.dsk", error.InvalidErrorSetFunction);
-    try runCaseError("sema/errors-inferred-method.dsk", error.InvalidErrorSetFunction);
+    try runCaseError("sema/errors-inferred-method-missing.dsk", error.InvalidErrorSetFunction);
     try runCaseError("sema/errors-merged-trait-missing.dsk", error.DoesntFitTrait);
 }
 
 test "errors: trait bounds on error slots" {
     try runCase("error-slot-traits.dsk");
     try runCaseError("sema/error-slot-trait-missing.dsk", error.DoesntFitTrait);
+    try runCaseError("sema/error-slot-inferred-trait-missing.dsk", error.DoesntFitTrait);
     try runCaseError("sema/error-slot-trait-type-list.dsk", error.TypeListWithTrait);
+}
+
+test "errors: inline merged sets, errdefer capture and bare catch then" {
+    try runCase("errors-inline-merged.dsk");
+    try runCase("errors-errdefer-capture.dsk");
+    try runCase("errors-catch-bare-then.dsk");
+    try runCaseError("sema/errors-inline-merged-non-error.dsk", error.NotAnErrorSet);
+    try runCaseError("sema/errors-errdefer-capture-outside-failing.dsk", error.ErrdeferOutsideFailingFunction);
+    try runCaseError("sema/errors-catch-bare-then-must-leave.dsk", error.CatchBlockMustLeave);
 }
 
 test "errors: reject generic declarations, invalid constructors and invalid captures" {

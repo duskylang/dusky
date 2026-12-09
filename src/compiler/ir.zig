@@ -262,6 +262,7 @@ pub const TryCall = struct {
     call: *Value,
     is_top_level: bool,
     cleanup: Block = &.{},
+    error_uid: ?usize = null,
 };
 
 pub const CatchCall = struct {

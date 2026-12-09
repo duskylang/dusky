@@ -8,10 +8,6 @@ end
 
 error B
     Two
-
-    func message(self: @) -> string
-        return "b"
-    end
 end
 
 func fail(flag: bool) -> !int

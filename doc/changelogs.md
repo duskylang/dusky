@@ -8,7 +8,8 @@
 
 - Block-form error sets accept static fields and non-generic methods, with the same visibility and member order as enums.
 - `when` on error sets accepts whole-set cases (`GitError: ge then`, `fs::FsError then`, `SetA, SetB then`) matching every remaining variant of that set in the subject (including merged and inferred error sets) and binding `ge` with the matched set's type.
-- Merged error sets dispatch shared instance methods (`err.message()`, `err?.message()`, `AppError.message`, preserving shared parameter defaults) when every constituent error set declares the method with the same signature, and error slots accept trait bounds (`[E: error + Describable]`, with `none` fitting vacuously).
+- Merged and inferred error sets dispatch shared instance methods (`err.message()`, `err?.message()`, `AppError.message`, preserving shared parameter defaults) when every constituent error set declares the method with the same signature, and error slots accept trait bounds (`[E: error + Describable]`, with `none` and empty inferred sets fitting vacuously).
+- Error handling ergonomics: inline merged error sets `(ParseError | fs::FsError)!T` in function return types and function types, `errdefer e then ... end` to inspect the error being returned, and `catch then ... end` to handle an error without binding it.
 - Breaking: `std/json`, `std/toml`, and `std/sqlite` carry `Diagnostic` directly as error variant payloads (`e.diagnostic()` or `when`) instead of taking a `mut diagnostic: ?Diagnostic = null` out-parameter.
 - Breaking: error sets can no longer be used as map keys; use `when` to map errors to values exhaustively.
 - Bare errors now fit directly in nullable error values, including merged sets. Storing a present `?E`, reading an error from a map or union, and forwarding a bare error require no heap box.

@@ -1,0 +1,14 @@
+error A
+    One
+end
+
+struct Foo
+    x: int
+end
+
+func bad() -> (A | Foo)!int
+    return 1
+end
+
+func main() -> void
+end

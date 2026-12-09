@@ -284,7 +284,18 @@ pub const TypeAnnotation = struct {
                 }
                 try text.appendSlice(alloc, ") -> ");
                 if (func.error_set) |set| {
-                    try text.print(alloc, "{s}!", .{set});
+                    switch (set) {
+                        .named => |named| try text.print(alloc, "{s}!", .{named.identifier}),
+                        .merged => |members| {
+                            try text.append(alloc, '(');
+                            for (members, 0..) |member, i| {
+                                if (i > 0) try text.appendSlice(alloc, " | ");
+                                try text.appendSlice(alloc, member.identifier);
+                            }
+                            try text.appendSlice(alloc, ")!");
+                        },
+                        .inferred => try text.append(alloc, '!'),
+                    }
                 }
                 try text.appendSlice(alloc, try func.return_type.value(alloc));
                 return text.toOwnedSlice(alloc);
@@ -296,7 +307,7 @@ pub const TypeAnnotation = struct {
 pub const FuncTypeAnnotation = struct {
     params: []const FuncTypeParam,
     return_type: *TypeAnnotation,
-    error_set: ?[]const u8,
+    error_set: ?FnErrorSet,
 };
 
 pub const FuncTypeParam = struct {
@@ -369,7 +380,7 @@ pub const CatchExp = struct {
     operand: *ExpNode,
     fallback: union(enum) {
         value: *ExpNode,
-        block: struct { capture: []const u8, body: Block },
+        block: struct { capture: ?[]const u8, body: Block },
         exit: *StatementNode,
     },
 };
@@ -405,9 +416,15 @@ pub const FnDef = struct {
     body_block: Block,
 };
 
+pub const ErrorSetRef = struct {
+    identifier: []const u8,
+    loc: err.Loc,
+};
+
 pub const FnErrorSet = union(enum) {
     inferred: err.Loc,
-    named: struct { identifier: []const u8, loc: err.Loc },
+    named: ErrorSetRef,
+    merged: []const ErrorSetRef,
 };
 
 pub const FnParam = struct {
@@ -461,7 +478,10 @@ pub const ReturnStmt = struct {
 };
 
 pub const DeferStmt = struct {
-    statement: *StatementNode,
+    body: union(enum) {
+        statement: *StatementNode,
+        block: struct { capture: []const u8, body: Block },
+    },
     is_error_only: bool,
 };
 

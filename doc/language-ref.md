@@ -1787,18 +1787,6 @@ end
 
 A set case matches every variant of that set that is in the subject and wasn't already matched by an earlier case. Naming a set that isn't in the subject, a set with nothing left to match, a variant after its own set's case, capturing a multi-set case, or mixing sets and variants in the same case are compile errors. Set cases work on merged and inferred error sets alike.
 
-To check or narrow a single error set or variant without writing an exhaustive `when`, use `if err is Pattern[: capture] then ... [else ...] end`:
-
-```nim
-if err is ParseError: pe then
-    io::eprintln(pe.message())
-end
-
-let offset = if err is ParseError.BadOffset: pos then pos else -1 end
-```
-
-`is` works with a whole error set (binding `capture` with that set's type) or a qualified variant (binding `capture` with its payload type when it has one, or matching without a capture), including on inferred error sets. It also works as an expression when `else` is present.
-
 A caught error can also be passed to a function, stored in a field or assigned to a variable typed with an error set. This works when every error it can hold is in that set, for inferred sets too:
 
 ```nim

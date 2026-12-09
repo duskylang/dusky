@@ -52,7 +52,6 @@ pub const SemaAnalyzer = struct {
     extern_uids: std.AutoHashMapUnmanaged(usize, void) = .empty,
     error_edges: std.ArrayList(ErrorEdge) = .empty,
     pending_when_checks: std.ArrayList(PendingWhenCheck) = .empty,
-    pending_if_is_checks: std.ArrayList(PendingIfIsCheck) = .empty,
     constants: std.ArrayList(Constant) = .empty,
     constant_by_exp: std.AutoHashMapUnmanaged(*const ast.ExpNode, usize) = .empty,
     globals: std.ArrayList(ir.Global) = .empty,
@@ -605,38 +604,6 @@ pub const SemaAnalyzer = struct {
             }
             if (check.when_stmt.else_block != null and missing.items.len == 0) {
                 return self.err_reporter.whenUselessElse(check.when_stmt.else_loc.?);
-            }
-        }
-        for (self.pending_if_is_checks.items) |check| {
-            _ = self.enterModuleContext(check.module);
-            const set = self.errorSetOf(check.set_type_id);
-            switch (check.pattern) {
-                .error_set => |case_set_type_id| {
-                    const case_set = self.errorSetOf(case_set_type_id);
-                    var has_match = false;
-                    for (case_set.ids.keys()) |id| {
-                        if (set.has(id)) {
-                            has_match = true;
-                            break;
-                        }
-                    }
-                    if (!has_match) {
-                        return self.err_reporter.errorNotInSet(
-                            case_set.identifier,
-                            try self.type_table.name(check.set_type_id, self.allocator),
-                            check.loc,
-                        );
-                    }
-                },
-                .variant => |variant_id| {
-                    if (!set.has(variant_id)) {
-                        return self.err_reporter.errorNotInSet(
-                            self.type_table.error_names.items[@intCast(variant_id)],
-                            try self.type_table.name(check.set_type_id, self.allocator),
-                            check.loc,
-                        );
-                    }
-                },
             }
         }
     }
@@ -1455,7 +1422,7 @@ pub const SemaAnalyzer = struct {
                 }
             },
             .type_application => {},
-            .try_exp, .catch_exp, .orelse_exp, .if_exp, .if_capture_exp, .if_is_exp, .when_exp, .lambda, .range => {
+            .try_exp, .catch_exp, .orelse_exp, .if_exp, .if_capture_exp, .when_exp, .lambda, .range => {
                 return self.err_reporter.globalInitNotAllowed("control flow, lambdas, and error handling are not allowed in a global initializer", exp.loc);
             },
         }
@@ -2551,7 +2518,6 @@ pub const SemaAnalyzer = struct {
         const value = switch (expression_stmt.data) {
             .if_exp => return self.lowerIf(expression_stmt, null),
             .if_capture_exp => return ir.Instruction{ .block = try self.lowerIfCapture(expression_stmt, null) },
-            .if_is_exp => return ir.Instruction{ .block = try self.lowerIfIs(expression_stmt, null) },
             .when_exp => return ir.Instruction{ .block = try self.lowerWhen(expression_stmt, null) },
             .fn_call, .orelse_exp => try self.evalExp(expression_stmt),
             .try_exp => try self.evalTry(expression_stmt, null),
@@ -4379,155 +4345,6 @@ pub const SemaAnalyzer = struct {
         return instructions.toOwnedSlice(self.allocator);
     }
 
-    fn lowerIfIs(self: *Self, exp: *const ast.ExpNode, result: ?*BranchResult) CompileError![]ir.Instruction {
-        const stmt = exp.data.if_is_exp;
-        if (result != null and stmt.else_block == null) {
-            return self.err_reporter.invalidExpression("else in an if expression", "if without else", exp.loc);
-        }
-        if (stmt.is_mut) {
-            return self.err_reporter.whenInvalidCase("error captures can't be mutable", exp.loc);
-        }
-        const subject = try self.evalExp(stmt.subject);
-        const subject_ptr = self.type_table.getTypePtrById(subject.type_id);
-        if (subject_ptr.is_nullable) {
-            return self.err_reporter.nullableMustBeUnwraped(try self.type_table.name(subject.type_id, self.allocator), stmt.subject.loc);
-        }
-        if (subject_ptr.kind != .error_set) {
-            return self.err_reporter.invalidType("error set", try self.type_table.name(subject.type_id, self.allocator), stmt.subject.loc);
-        }
-        const subject_set = subject_ptr.kind.error_set;
-        if (subject_set.kind == .slot) {
-            return self.err_reporter.cantMatchSlotErrors(subject_set.identifier, stmt.subject.loc);
-        }
-
-        var matched_ids: std.ArrayList(i64) = .empty;
-        var capture_type: ?tt.TypeId = null;
-        var capture_is_whole_set = false;
-
-        if (self.errorSetTypeOf(stmt.pattern)) |case_set_type_id| {
-            const case_set = self.errorSetOf(case_set_type_id);
-            if (case_set.kind == .slot) {
-                return self.err_reporter.cantMatchSlotErrors(case_set.identifier, stmt.pattern.loc);
-            }
-            if (subject_set.kind == .inferred) {
-                if (case_set.ids.count() == 0) {
-                    return self.err_reporter.errorNotInSet(
-                        case_set.identifier,
-                        try self.type_table.name(subject.type_id, self.allocator),
-                        stmt.pattern.loc,
-                    );
-                }
-                for (case_set.ids.keys()) |id| {
-                    try matched_ids.append(self.allocator, id);
-                }
-                try self.pending_if_is_checks.append(self.allocator, .{
-                    .set_type_id = subject.type_id,
-                    .pattern = .{ .error_set = case_set_type_id },
-                    .loc = stmt.pattern.loc,
-                    .module = self.module,
-                });
-            } else {
-                for (case_set.ids.keys()) |id| {
-                    if (!subject_set.has(id)) continue;
-                    try matched_ids.append(self.allocator, id);
-                }
-                if (matched_ids.items.len == 0) {
-                    return self.err_reporter.errorNotInSet(
-                        case_set.identifier,
-                        try self.type_table.name(subject.type_id, self.allocator),
-                        stmt.pattern.loc,
-                    );
-                }
-            }
-            capture_type = case_set_type_id;
-            capture_is_whole_set = true;
-        } else if (try self.resolveErrorVariantTag(stmt.pattern)) |variant_value| {
-            const checked = try self.checkWhenErrorValue(variant_value, stmt.pattern, subject.type_id);
-            const variant_id = checked.data.i_int;
-            try matched_ids.append(self.allocator, variant_id);
-            if (subject_set.kind == .inferred) {
-                try self.pending_if_is_checks.append(self.allocator, .{
-                    .set_type_id = subject.type_id,
-                    .pattern = .{ .variant = variant_id },
-                    .loc = stmt.pattern.loc,
-                    .module = self.module,
-                });
-            }
-            if (stmt.capture != null) {
-                capture_type = self.type_table.error_payload_types.get(variant_id) orelse {
-                    return self.err_reporter.whenInvalidCase("error variant has no payload", stmt.pattern.loc);
-                };
-            }
-        } else {
-            return self.err_reporter.whenInvalidCase("expected an error set or qualified error variant after 'is'", stmt.pattern.loc);
-        }
-
-        var instructions: std.ArrayList(ir.Instruction) = .empty;
-        const subject_ref = try self.storeTemporaryValue(&instructions, "if_is", subject);
-
-        var condition: ?*ir.Value = null;
-        for (matched_ids.items) |id| {
-            const id_val = try ir.Value.init(self.allocator, .{
-                .data = .{ .i_int = id },
-                .type_id = subject.type_id,
-            });
-            const eq = try self.cmpEq(subject_ref, id_val);
-            condition = if (condition) |prev| try ir.Value.init(self.allocator, .{
-                .data = .{ .binary_op = .{ .kind = .b_or, .left = prev, .right = eq } },
-                .type_id = self.type_table.getPrimitive(.boolean),
-            }) else eq;
-        }
-
-        var then_instructions: std.ArrayList(ir.Instruction) = .empty;
-        const before_if = try self.snapshotInitStates();
-        var then_leaves = false;
-        {
-            try self.scope.enter(self.scope.return_type_id);
-            defer self.scope.exit(self.scope.return_type_id);
-            if (stmt.capture) |capture_name| {
-                const is_ignored = std.mem.eql(u8, capture_name, "_");
-                if (!is_ignored) {
-                    const bound_type = capture_type.?;
-                    const captured_symbol = Symbol{
-                        .uid = self.scope.genUid(),
-                        .identifier = capture_name,
-                        .type_id = bound_type,
-                        .kind = .{ .variable = .{ .is_mut = false, .is_borrowed = true } },
-                    };
-                    const capture_value = if (capture_is_whole_set)
-                        try ir.Value.init(self.allocator, .{ .data = subject_ref.data, .type_id = bound_type })
-                    else
-                        try ir.Value.init(self.allocator, .{ .data = .{ .error_payload = subject_ref }, .type_id = bound_type });
-                    try then_instructions.append(self.allocator, .{ .store_var = .{
-                        .uid = captured_symbol.uid,
-                        .identifier = captured_symbol.identifier,
-                        .type_id = bound_type,
-                        .value = capture_value,
-                    } });
-                    try self.scope.symbol_table.put(captured_symbol);
-                }
-            }
-            const visited = try self.visitBranchBlock(&stmt.body, result);
-            then_leaves = isBlockLeaving(visited.block);
-            try then_instructions.appendSlice(self.allocator, visited.block);
-        }
-        const then_states = self.var_init_states;
-        self.var_init_states = try cloneInitStates(self.allocator, &before_if);
-        const else_instructions = if (stmt.else_block) |else_block| (try self.visitBranchBlock(&else_block, result)).block else &.{};
-        const else_states = self.var_init_states;
-        try self.mergeInitStates(&before_if, &.{
-            .{ .states = then_states, .is_leaving = then_leaves },
-            .{ .states = else_states, .is_leaving = if (stmt.else_block != null) isBlockLeaving(else_instructions) else false },
-        });
-
-        try instructions.append(self.allocator, .{ .branch_if = .{
-            .condition = condition.?,
-            .then_block = try then_instructions.toOwnedSlice(self.allocator),
-            .else_block = else_instructions,
-        } });
-        return instructions.toOwnedSlice(self.allocator);
-    }
-
     fn lowerWhen(self: *Self, exp: *const ast.ExpNode, result: ?*BranchResult) CompileError![]ir.Instruction {
         const when_stmt = exp.data.when_exp;
         const subject = try self.resolveWhenSubject(when_stmt.subject);
@@ -6178,7 +5995,7 @@ pub const SemaAnalyzer = struct {
 
     fn isConditional(exp: *const ast.ExpNode) bool {
         return switch (exp.data) {
-            .if_exp, .if_capture_exp, .if_is_exp, .when_exp, .orelse_exp => true,
+            .if_exp, .if_capture_exp, .when_exp, .orelse_exp => true,
             else => false,
         };
     }
@@ -6199,7 +6016,6 @@ pub const SemaAnalyzer = struct {
                 break :conditional instructions;
             },
             .if_capture_exp => try self.lowerIfCapture(exp, &result),
-            .if_is_exp => try self.lowerIfIs(exp, &result),
             .when_exp => try self.lowerWhen(exp, &result),
             else => @panic("evalConditionalWithContext: expression isn't a conditional"),
         };
@@ -6536,7 +6352,7 @@ pub const SemaAnalyzer = struct {
 
     fn evalExpUnrecorded(self: *Self, exp: *const ast.ExpNode) CompileError!*ir.Value {
         switch (exp.*.data) {
-            .if_exp, .if_capture_exp, .if_is_exp, .when_exp, .orelse_exp => return self.evalConditional(exp, null),
+            .if_exp, .if_capture_exp, .when_exp, .orelse_exp => return self.evalConditional(exp, null),
             .range => return self.err_reporter.invalidExpression("range in a capture loop or when case", "range value", exp.loc),
             .float_literal => {
                 return ir.Value.init(self.allocator, .{ .data = .{ .i_float = exp.data.float_literal }, .type_id = self.type_table.getPrimitive(.float) });
@@ -10257,7 +10073,6 @@ pub const SemaAnalyzer = struct {
             },
             .if_exp => |if_exp| return self.readOnlyBlockTail(&if_exp.then_block) orelse if (if_exp.else_block) |*block| self.readOnlyBlockTail(block) else null,
             .if_capture_exp => |capture| return self.readOnlyBlockTail(&capture.body) orelse if (capture.else_block) |*block| self.readOnlyBlockTail(block) else null,
-            .if_is_exp => |stmt| return self.readOnlyBlockTail(&stmt.body) orelse if (stmt.else_block) |*block| self.readOnlyBlockTail(block) else null,
             .when_exp => |when_exp| {
                 for (when_exp.prongs) |*prong| {
                     if (self.readOnlyBlockTail(&prong.body)) |source| return source;
@@ -11703,16 +11518,6 @@ const PendingMergedMethod = struct {
 const PendingWhenSetCase = struct {
     set_type_id: tt.TypeId,
     loc: err.Loc,
-};
-
-const PendingIfIsCheck = struct {
-    set_type_id: tt.TypeId,
-    pattern: union(enum) {
-        error_set: tt.TypeId,
-        variant: i64,
-    },
-    loc: err.Loc,
-    module: *ModuleScope,
 };
 
 const PendingWhenCheck = struct {

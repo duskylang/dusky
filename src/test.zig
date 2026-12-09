@@ -4334,15 +4334,6 @@ test "errors: trait bounds on error slots" {
     try runCaseError("sema/error-slot-trait-type-list.dsk", error.TypeListWithTrait);
 }
 
-test "errors: if is narrowing" {
-    try runCase("errors-if-is.dsk");
-    try runCaseError("sema/errors-if-is-not-in-set.dsk", error.ErrorNotInSet);
-    try runCaseError("sema/errors-if-is-bare-capture.dsk", error.WhenInvalidCase);
-    try runCaseError("sema/errors-if-is-non-error.dsk", error.InvalidType);
-    try runCaseError("sema/errors-if-is-mut-capture.dsk", error.WhenInvalidCase);
-    try runCaseError("sema/errors-if-is-inferred-not-in-set.dsk", error.ErrorNotInSet);
-}
-
 test "errors: reject generic declarations, invalid constructors and invalid captures" {
     try runCaseError("parser/generic-error-set.dsk", error.ParserError);
     try runCaseError("sema/error-payload-without-argument.dsk", error.InvalidExpression);

@@ -752,28 +752,6 @@ pub const Parser = struct {
         };
     }
 
-    fn parseIfIs(self: *Self, subject: *ast.ExpNode) CompileError!ast.IfIsStmt {
-        const pattern = try self.parseCondition();
-        var capture: ?[]const u8 = null;
-        var is_mut = false;
-        if (self.match(.colon)) {
-            is_mut = self.match(.mut_kw);
-            capture = (try self.expect(.identifier)).value(self.src);
-        }
-        _ = try self.expect(.then_kw);
-        const body = try self.parseBranchBlock(&.{.else_kw});
-        const else_block = if (self.match(.else_kw)) try self.parseBranchBlock(&.{}) else null;
-        _ = try self.expect(.end_kw);
-        return .{
-            .subject = subject,
-            .pattern = pattern,
-            .capture = capture,
-            .is_mut = is_mut,
-            .body = body,
-            .else_block = else_block,
-        };
-    }
-
     fn parseIfStmt(self: *Self, first_cond: *ast.ExpNode) CompileError!ast.IfStmt {
         _ = try self.expect(.then_kw);
         const then_block = try self.parseBranchBlock(&.{ .else_kw, .elif_kw });
@@ -1827,11 +1805,7 @@ pub const Parser = struct {
         return switch (tk.tag) {
             .if_kw => {
                 const condition = try self.parseCondition();
-                const is_error_narrow = self.peekCurrent().tag == .identifier and std.mem.eql(u8, self.peekCurrent().value(self.src), "is");
-                const data: ast.Exp = if (is_error_narrow) blk: {
-                    self.walk();
-                    break :blk .{ .if_is_exp = try self.parseIfIs(condition) };
-                } else if (self.match(.colon))
+                const data: ast.Exp = if (self.match(.colon))
                     .{ .if_capture_exp = try self.parseIfCapture(condition) }
                 else
                     .{ .if_exp = try self.parseIfStmt(condition) };

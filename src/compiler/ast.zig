@@ -187,15 +187,6 @@ pub const IfCaptureStmt = struct {
     else_block: ?Block,
 };
 
-pub const IfIsStmt = struct {
-    subject: *ExpNode,
-    pattern: *ExpNode,
-    capture: ?[]const u8 = null,
-    is_mut: bool = false,
-    body: Block,
-    else_block: ?Block,
-};
-
 pub const WhenStmt = struct {
     subject: *ExpNode,
     prongs: []const WhenProng,
@@ -352,7 +343,6 @@ pub const Exp = union(enum) {
     orelse_exp: OrelseExp,
     if_exp: IfStmt,
     if_capture_exp: IfCaptureStmt,
-    if_is_exp: IfIsStmt,
     when_exp: WhenStmt,
     range: Range,
     lambda: FnDef,

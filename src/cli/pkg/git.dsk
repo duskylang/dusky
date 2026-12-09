@@ -99,7 +99,7 @@ pub func list_version_tags(url: string) -> GitError![]TagRef
     end
     let file_policy = file_protocol_policy(url)
     let res = process::run(["git", "-c", "protocol.ext.allow=never", "-c", file_policy, "ls-remote", "--tags", "--refs", "--", url]) catch e then
-        return GitError.CommandFailed("${e}")
+        return GitError.CommandFailed("failed to start git (${e}); is it installed and on PATH?")
     end
     if !res.is_success() then
         let err_msg = str::trim(res.stderr_text() catch "")
@@ -232,7 +232,7 @@ end
 
 func run_git(args: []string, cwd: string) -> GitError!void
     let res = process::run(args, cwd = cwd) catch e then
-        return GitError.CommandFailed("${e}")
+        return GitError.CommandFailed("failed to start git (${e}); is it installed and on PATH?")
     end
     if !res.is_success() then
         let err_msg = str::trim(res.stderr_text() catch "")

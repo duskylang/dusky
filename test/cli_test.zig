@@ -1011,6 +1011,59 @@ test "pkg CLI: git option injection is rejected without running commands" {
     try testing.expect(!marker_exists);
 }
 
+test "pkg CLI: resolver failures print an error message" {
+    if (!is_posix) {
+        return error.SkipZigTest;
+    }
+    var cli: Cli = undefined;
+    try cli.init();
+    defer cli.deinit();
+    const alloc = cli.arena.allocator();
+
+    try cli.temporary.dir.createDirPath(testing.io, "no_manifest");
+    const cache_dir = try cli.pathOf("cache");
+    const env = try cli.environment(&.{
+        .{ "DUSKY_CACHE_DIR", cache_dir },
+        .{ "PATH", "/usr/local/bin:/usr/bin:/bin" },
+    });
+    const env_without_git = try cli.environment(&.{
+        .{ "DUSKY_CACHE_DIR", cache_dir },
+        .{ "PATH", "/nonexistent" },
+    });
+
+    try makeDirAndWrite(cli.temporary.dir, "local_app/dusky.toml",
+        \\[package]
+        \\name = "local_app"
+        \\version = "0.1.0"
+        \\
+        \\[dependencies]
+        \\bad = { path = "../no_manifest" }
+    );
+    const local_res = try runInDir(alloc, try cli.pathOf("local_app"), &.{ cli.dusky, "fetch" }, env);
+    try expectExit(local_res, 1);
+    try testing.expect(std.mem.indexOf(u8, local_res.stderr, "error: package 'bad' has invalid manifest: missing '") != null);
+
+    const missing_repo = try cli.pathOf("missing_repo");
+    const git_manifest = try std.fmt.allocPrint(alloc,
+        \\[package]
+        \\name = "git_app"
+        \\version = "0.1.0"
+        \\
+        \\[dependencies]
+        \\gone = {{ git = "file://{s}", rev = "0123456789abcdef0123456789abcdef01234567" }}
+    , .{missing_repo});
+    try makeDirAndWrite(cli.temporary.dir, "git_app/dusky.toml", git_manifest);
+    const git_app_dir = try cli.pathOf("git_app");
+
+    const fetch_res = try runInDir(alloc, git_app_dir, &.{ cli.dusky, "fetch" }, env);
+    try expectExit(fetch_res, 1);
+    try testing.expect(std.mem.indexOf(u8, fetch_res.stderr, "error: git command failed: ") != null);
+
+    const no_git_res = try runInDir(alloc, git_app_dir, &.{ cli.dusky, "fetch" }, env_without_git);
+    try expectExit(no_git_res, 1);
+    try testing.expect(std.mem.indexOf(u8, no_git_res.stderr, "failed to start git") != null);
+}
+
 test "pkg CLI: dusky run -- forwards flags to entry and resolves path dep remote deps" {
     if (!is_posix) {
         return error.SkipZigTest;

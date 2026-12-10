@@ -12,6 +12,7 @@ pub const embedded_files = [_]EmbeddedFile{
     .{ .path = "git", .src = @embedFile("pkg/git.dsk") },
     .{ .path = "manifest", .src = @embedFile("pkg/manifest.dsk") },
     .{ .path = "resolver", .src = @embedFile("pkg/resolver.dsk") },
+    .{ .path = "sources", .src = @embedFile("pkg/sources.dsk") },
     .{ .path = "templates", .src = @embedFile("pkg/templates.dsk") },
 };
 

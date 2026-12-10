@@ -9,6 +9,7 @@ import "@/semver"
 import "@/git": GitError
 import "@/manifest": ManifestError
 import "@/resolver": ResolveError
+import "@/sources": SourceError
 import "@/templates"
 
 error CliError
@@ -28,6 +29,7 @@ error PkgError =
     | ManifestError
     | GitError
     | ResolveError
+    | SourceError
 
 func main() -> void
     run() catch e then
@@ -115,87 +117,30 @@ end
 func cmd_add(args: []string) -> PkgError!void
     let parsed = parse_args(args, value_flags = ["--as", "--rev", "--hash"])
     let source = parsed.positional(0) orelse return CliError.Message("'dusky add' requires a package source")
-    let alias_override = parsed.option("--as")
-    let rev_override = parsed.option("--rev")
-    let hash_override = parsed.option("--hash")
 
     let project_dir = try find_current_project(null)
     let mut doc = try manifest::read_manifest(project_dir)
     let existing_lock = manifest::read_lockfile(project_dir) catch null
 
-    let mut alias = alias_override orelse ""
-    let mut dep = manifest::DepSpec()
-    let mut summary = ""
-    let mut prefetched: ?manifest::LockedPackage = null
+    let mut resolved = try sources::resolve(sources::AddRequest(
+        source = source,
+        project_dir = project_dir,
+        alias_override = parsed.option("--as"),
+        rev_override = parsed.option("--rev"),
+        hash_override = parsed.option("--hash"),
+    ))
 
-    if is_local_path_source(source, project_dir) then
-        let resolved_dir = path::resolve(project_dir, source) catch e then
-            return CliError.Message("invalid path '${source}' (${e})")
-        end
-        let target_manifest = manifest::read_manifest(resolved_dir) catch e then
-            return CliError.Message("local package at '${source}': ${e.message()}")
-        end
-        if str::len(alias) == 0 then
-            alias = target_manifest.package.name
-        end
-        dep = manifest::DepSpec(path = source)
-        summary = "path ${source}"
-    elif is_tarball_url(source) then
-        let meta = try resolver::fetch_url_meta(source, hash_override)
-        if str::len(alias) == 0 then
-            alias = meta.name
-        end
-        dep = manifest::DepSpec(url = source, hash = meta.hash)
-        summary = "url ${source} (${meta.hash})"
-    else
-        let split = split_source_and_version(source)
-        let url = git::normalize_url(split.url)
-        let mut resolved_rev = ""
-        let mut resolved_ver: ?string = null
-        let mut pkg_id = ""
-        if rev_override: rev then
-            dep = manifest::DepSpec(git = url, rev = rev)
-            summary = "${url} @ ${rev}"
-            resolved_rev = rev
-            pkg_id = "${url}@${rev}"
-        else
-            let tag = if split.version: ver_str then
-                try git::find_version_tag(url, ver_str)
-            else
-                try git::find_latest_stable(url)
-            end
-            let formatted = semver::format(tag.version)
-            dep = manifest::DepSpec(git = url, version = formatted)
-            summary = "${url} v${formatted}"
-            resolved_rev = tag.rev
-            resolved_ver = formatted
-            pkg_id = "${url}#${semver::track(tag.version)}"
-        end
-        if str::len(alias) == 0 then
-            let meta = try resolver::fetch_git_meta(url, resolved_rev)
-            alias = meta.name
-            prefetched = manifest::LockedPackage(
-                id = pkg_id,
-                source = "git",
-                url = url,
-                version = resolved_ver,
-                rev = resolved_rev,
-                hash = meta.hash,
-            )
-        end
-    end
-
-    if str::len(alias) == 0 then
+    if str::len(resolved.alias) == 0 then
         return CliError.Message("could not infer dependency alias; pass --as <name>")
     end
-    manifest::validate_package_name(alias) catch e then
+    manifest::validate_package_name(resolved.alias) catch e then
         return CliError.Message("invalid dependency alias: ${e.message()} (pass --as <name>)")
     end
 
-    doc.dependencies[alias] = dep
-    try resolver::resolve_and_fetch(project_dir, doc, existing_lock, prefetched)
+    doc.dependencies[resolved.alias] = resolved.dep
+    try resolver::resolve_and_fetch(project_dir, doc, existing_lock, resolved.prefetched)
     try manifest::write_manifest(project_dir, doc)
-    io::println("Added ${alias} (${summary})")
+    io::println("Added ${resolved.alias} (${resolved.summary})")
 end
 
 func cmd_remove(args: []string) -> PkgError!void
@@ -334,48 +279,6 @@ func parse_args(args: []string, bool_flags: []string = [], value_flags: []string
     end
 
     return ParsedArgs(flags = flags, options = options, positionals = positionals)
-end
-
-struct SplitSource
-    url: string
-    version: ?string
-end
-
-func split_source_and_version(source: string) -> SplitSource
-    let at_idx = str::find_reverse(source, "@") orelse return SplitSource(url = source, version = null)
-    let after = str::slice(source, at_idx + 1, str::len(source)) catch return SplitSource(url = source, version = null)
-    let before = str::slice(source, 0, at_idx) catch return SplitSource(url = source, version = null)
-    if str::contains(after, "/") or str::contains(after, ":") then
-        return SplitSource(url = source, version = null)
-    end
-    if str::len(before) == 0 or str::len(after) == 0 then
-        return SplitSource(url = source, version = null)
-    end
-    return SplitSource(url = before, version = after)
-end
-
-func is_local_path_source(source: string, project_dir: string) -> bool
-    if str::contains(source, "://") or str::starts_with(source, "git@") then
-        return false
-    end
-    if str::starts_with(source, "./") or str::starts_with(source, "../") or str::starts_with(source, "/") then
-        return true
-    end
-    let candidate = path::resolve(project_dir, source) catch return false
-    if !fs::exists(candidate) then
-        return false
-    end
-    let info = fs::stat(candidate) catch return false
-    return info.is_dir
-end
-
-func is_tarball_url(source: string) -> bool
-    let is_http = str::starts_with(source, "http://") or str::starts_with(source, "https://")
-    if !is_http then
-        return false
-    end
-    let lower = str::lower(source)
-    return str::ends_with(lower, ".tar.gz") or str::ends_with(lower, ".tgz") or str::ends_with(lower, ".tar")
 end
 
 func find_current_project(dir_override: ?string) -> CliError!string

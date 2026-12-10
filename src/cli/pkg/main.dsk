@@ -9,6 +9,7 @@ import "@/semver"
 import "@/git": GitError
 import "@/manifest": ManifestError
 import "@/resolver": ResolveError
+import "@/templates"
 
 error CliError
     Message: string
@@ -56,13 +57,13 @@ func run() -> PkgError!void
 end
 
 func cmd_init(args: []string) -> PkgError!void
-    let mut is_lib = false
+    let mut template_name = "app"
     let mut custom_name: ?string = null
     let mut i = 1
     for i < array::len(args) do
         let arg = args[i]
         if arg == "--lib" then
-            is_lib = true
+            template_name = "lib"
         elif arg == "--name" and i + 1 < array::len(args) then
             custom_name = args[i + 1]
             i = i + 1
@@ -82,49 +83,36 @@ func cmd_init(args: []string) -> PkgError!void
     if manifest::package_name_error(pkg_name): reason then
         return CliError.Message("invalid package name: ${reason} (pass --name <name>)")
     end
-    let mut exports: map[string, string] = {}
-    let mut entry: ?string = null
-    if is_lib then
-        exports["."] = "src/lib.dsk"
-    else
-        entry = "src/main.dsk"
-    end
 
+    let tmpl = templates::resolve(template_name, pkg_name) orelse return CliError.Message("unknown template '${template_name}'")
     let doc = manifest::ManifestDoc(
         package = manifest::PackageMeta(
             name = pkg_name,
             version = "0.1.0",
-            entry = entry,
-            root = "src",
+            entry = tmpl.entry,
+            root = tmpl.root,
         ),
-        exports = exports,
+        exports = tmpl.exports,
     )
     try manifest::write_manifest(cwd, doc)
 
-    let src_dir = path::join([cwd, "src"])
-    fs::make_dir(src_dir, recursive = true) catch e then
-        return CliError.Message("failed to create src directory (${e})")
+    let mut summary_paths: []string = ["dusky.toml"]
+    for tmpl.files: file do
+        let dest = path::join([cwd, file.path])
+        if path::dirname(dest): parent_dir then
+            fs::make_dir(parent_dir, recursive = true) catch e then
+                return CliError.Message("failed to create directory '${parent_dir}' (${e})")
+            end
+        end
+        if !fs::exists(dest) then
+            fs::write(dest, file.content) catch e then
+                return CliError.Message("failed to write ${file.path} (${e})")
+            end
+        end
+        array::append(summary_paths, file.path)
     end
 
-    if is_lib then
-        let lib_file = path::join([src_dir, "lib.dsk"])
-        if !fs::exists(lib_file) then
-            let lib_src = "pub func greet(name: string) -> string\n    return \"hello, \${name}\"\nend\n"
-            fs::write(lib_file, lib_src) catch e then
-                return CliError.Message("failed to write src/lib.dsk (${e})")
-            end
-        end
-        io::println("Initialized library '${pkg_name}' (dusky.toml, src/lib.dsk)")
-    else
-        let main_file = path::join([src_dir, "main.dsk"])
-        if !fs::exists(main_file) then
-            let main_src = "import \"std/io\"\n\nfunc main() -> void\n    io::println(\"Hello from ${pkg_name}!\")\nend\n"
-            fs::write(main_file, main_src) catch e then
-                return CliError.Message("failed to write src/main.dsk (${e})")
-            end
-        end
-        io::println("Initialized application '${pkg_name}' (dusky.toml, src/main.dsk)")
-    end
+    io::println("Initialized ${tmpl.label} '${pkg_name}' (${str::join(summary_paths, ", ")})")
 end
 
 func cmd_add(args: []string) -> PkgError!void

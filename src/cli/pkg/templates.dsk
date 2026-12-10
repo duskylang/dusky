@@ -1,0 +1,47 @@
+pub struct TemplateFile
+    path: string
+    content: string
+end
+
+pub struct InitTemplate
+    label: string
+    entry: ?string = null
+    exports: map[string, string] = {}
+    root: string = "src"
+    files: []TemplateFile = []
+end
+
+pub func resolve(name: string, pkg_name: string) -> ?InitTemplate
+    let builders = {
+        "app": app_template,
+        "lib": lib_template,
+    }
+    let build = builders[name] orelse return null
+    return build(pkg_name)
+end
+
+func app_template(pkg_name: string) -> InitTemplate
+    return InitTemplate(
+        label = "application",
+        entry = "src/main.dsk",
+        files = [
+            TemplateFile(
+                path = "src/main.dsk",
+                content = "import \"std/io\"\n\nfunc main() -> void\n    io::println(\"Hello from ${pkg_name}!\")\nend\n",
+            )
+        ],
+    )
+end
+
+func lib_template(pkg_name: string) -> InitTemplate
+    return InitTemplate(
+        label = "library",
+        exports = { ".": "src/lib.dsk" },
+        files = [
+            TemplateFile(
+                path = "src/lib.dsk",
+                content = "pub func greet(name: string) -> string\n    return \"hello, \${name}\"\nend\n",
+            )
+        ],
+    )
+end

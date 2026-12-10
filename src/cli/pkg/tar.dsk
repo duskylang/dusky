@@ -40,7 +40,7 @@ struct TarEntry
 end
 
 pub func extract_tar_gz(archive_bytes: buffer, dest_dir: string) -> TarError!void
-    let raw = try maybe_gunzip(archive_bytes)
+    let raw = try gunzip_if_needed(archive_bytes)
     let entries = try parse_entries(raw)
     let common_prefix = find_common_top_dir(entries)
 
@@ -84,7 +84,7 @@ pub func extract_tar_gz(archive_bytes: buffer, dest_dir: string) -> TarError!voi
     end
 end
 
-func maybe_gunzip(data: buffer) -> TarError!buffer
+func gunzip_if_needed(data: buffer) -> TarError!buffer
     if buffer::len(data) >= 2 then
         let b0 = buffer::read_u8(data, 0) catch return TarError.InvalidArchive("unreadable archive header")
         let b1 = buffer::read_u8(data, 1) catch return TarError.InvalidArchive("unreadable archive header")

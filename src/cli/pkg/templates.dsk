@@ -13,14 +13,14 @@ end
 
 pub func resolve(name: string, pkg_name: string) -> ?InitTemplate
     let builders = {
-        "app": app_template,
-        "lib": lib_template,
+        "app": build_app_template,
+        "lib": build_lib_template,
     }
     let build = builders[name] orelse return null
     return build(pkg_name)
 end
 
-func app_template(pkg_name: string) -> InitTemplate
+func build_app_template(pkg_name: string) -> InitTemplate
     return InitTemplate(
         label = "application",
         entry = "src/main.dsk",
@@ -33,7 +33,7 @@ func app_template(pkg_name: string) -> InitTemplate
     )
 end
 
-func lib_template(pkg_name: string) -> InitTemplate
+func build_lib_template(pkg_name: string) -> InitTemplate
     return InitTemplate(
         label = "library",
         exports = { ".": "src/lib.dsk" },

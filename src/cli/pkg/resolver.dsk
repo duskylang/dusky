@@ -82,7 +82,7 @@ pub struct FetchedMeta
     hash: string
 end
 
-pub func cache_dir() -> string
+pub func resolve_cache_dir() -> string
     if os::env("DUSKY_CACHE_DIR") catch null: override_dir then
         if str::len(override_dir) > 0 then
             return override_dir
@@ -124,7 +124,7 @@ pub func cache_dir() -> string
 end
 
 pub func resolve_and_fetch(project_dir: string, doc: manifest::ManifestDoc, existing_lock: ?manifest::LockfileDoc, prefetched: ?manifest::LockedPackage = null) -> (ResolveError | GitError)!manifest::LockfileDoc
-    let cache = cache_dir()
+    let cache = resolve_cache_dir()
     let mut locked_by_id: map[string, manifest::LockedPackage] = {}
     if existing_lock: lock_doc then
         for lock_doc.package: pkg do
@@ -146,12 +146,12 @@ pub func resolve_and_fetch(project_dir: string, doc: manifest::ManifestDoc, exis
     for cursor < array::len(queue) do
         let item = queue[cursor]
         cursor = cursor + 1
-        try process_dep(item.dep, item.alias, item.is_from_network, cache, locked_by_id, selected, queue)
+        try resolve_dep(item.dep, item.alias, item.is_from_network, cache, locked_by_id, selected, queue)
     end
 
     let mut root_map: map[string, string] = {}
     for doc.dependencies: dep, alias do
-        if dep_id_for_spec(dep): id then
+        if derive_dep_id(dep): id then
             root_map[alias] = id
         end
     end
@@ -160,7 +160,7 @@ pub func resolve_and_fetch(project_dir: string, doc: manifest::ManifestDoc, exis
     let mut reach_queue: []string = []
     let mut local_idx = 0
     for local_idx < local_remote_count do
-        if dep_id_for_spec(queue[local_idx].dep): target_id then
+        if derive_dep_id(queue[local_idx].dep): target_id then
             if !map::has(reachable, target_id) then
                 reachable[target_id] = true
                 array::append(reach_queue, target_id)
@@ -174,7 +174,7 @@ pub func resolve_and_fetch(project_dir: string, doc: manifest::ManifestDoc, exis
         r_idx = r_idx + 1
         if selected[id]: pkg then
             for pkg.dep_specs: child_dep, _ do
-                if dep_id_for_spec(child_dep): child_id then
+                if derive_dep_id(child_dep): child_id then
                     if !map::has(reachable, child_id) then
                         reachable[child_id] = true
                         array::append(reach_queue, child_id)
@@ -189,7 +189,7 @@ pub func resolve_and_fetch(project_dir: string, doc: manifest::ManifestDoc, exis
         if selected[id]: pkg then
             let mut dep_ids: map[string, string] = {}
             for pkg.dep_specs: child_dep, dep_alias do
-                if dep_id_for_spec(child_dep): child_id then
+                if derive_dep_id(child_dep): child_id then
                     dep_ids[dep_alias] = child_id
                 end
             end
@@ -227,13 +227,13 @@ pub func resolve_and_fetch(project_dir: string, doc: manifest::ManifestDoc, exis
 end
 
 pub func fetch_url_meta(url: string, expected_hash: ?string) -> ResolveError!FetchedMeta
-    let cache = cache_dir()
+    let cache = resolve_cache_dir()
     let pkg_dir = try ensure_url_cached(cache, url, expected_hash)
     return try read_fetched_meta(pkg_dir, url)
 end
 
 pub func fetch_git_meta(url: string, rev: string) -> (ResolveError | GitError)!FetchedMeta
-    let cache = cache_dir()
+    let cache = resolve_cache_dir()
     let pkg_dir = try ensure_git_cached(cache, url, rev, null)
     return try read_fetched_meta(pkg_dir, url)
 end
@@ -269,7 +269,7 @@ func enqueue_local_deps(base_dir: string, deps: map[string, manifest::DepSpec], 
     end
 end
 
-func process_dep(dep: manifest::DepSpec, alias: string, is_from_network: bool, cache: string, locked_by_id: map[string, manifest::LockedPackage], mut selected: map[string, SelectedPkg], mut queue: []WorkItem) -> (ResolveError | GitError)!void
+func resolve_dep(dep: manifest::DepSpec, alias: string, is_from_network: bool, cache: string, locked_by_id: map[string, manifest::LockedPackage], mut selected: map[string, SelectedPkg], mut queue: []WorkItem) -> (ResolveError | GitError)!void
     if dep.git: raw_git then
         if !git::is_valid_url(raw_git) then
             return ResolveError.InvalidDependency("dependency '${alias}' has invalid git URL '${raw_git}'")
@@ -420,7 +420,7 @@ func process_dep(dep: manifest::DepSpec, alias: string, is_from_network: bool, c
     end
 end
 
-func dep_id_for_spec(dep: manifest::DepSpec) -> ?string
+func derive_dep_id(dep: manifest::DepSpec) -> ?string
     if dep.git: raw_git then
         let url = git::normalize_url(raw_git)
         if dep.version: ver_str then

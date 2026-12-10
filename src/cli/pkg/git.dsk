@@ -97,7 +97,7 @@ pub func list_version_tags(url: string) -> GitError![]TagRef
     if !is_valid_url(url) then
         return GitError.InvalidUrl(url)
     end
-    let file_policy = file_protocol_policy(url)
+    let file_policy = select_file_protocol_policy(url)
     let res = process::run(["git", "-c", "protocol.ext.allow=never", "-c", file_policy, "ls-remote", "--tags", "--refs", "--", url]) catch e then
         return GitError.CommandFailed("failed to start git (${e}); is it installed and on PATH?")
     end
@@ -199,7 +199,7 @@ pub func fetch_into_dir(url: string, rev: string, dest_dir: string) -> GitError!
     fs::make_dir(dest_dir, recursive = true) catch e then
         return GitError.IoFailed(e)
     end
-    let file_policy = file_protocol_policy(url)
+    let file_policy = select_file_protocol_policy(url)
     try run_git(["git", "init", "-q", "--template="], dest_dir)
     try run_git(["git", "-c", "protocol.ext.allow=never", "-c", file_policy, "-c", "core.symlinks=false", "fetch", "-q", "--depth", "1", "--no-recurse-submodules", "--", url, rev], dest_dir)
     try run_git(["git", "-c", "core.symlinks=false", "checkout", "-q", "FETCH_HEAD"], dest_dir)
@@ -211,7 +211,7 @@ pub func fetch_into_dir(url: string, rev: string, dest_dir: string) -> GitError!
     end
 end
 
-func file_protocol_policy(url: string) -> string
+func select_file_protocol_policy(url: string) -> string
     if str::starts_with(url, "file://") then
         return "protocol.file.allow=user"
     end

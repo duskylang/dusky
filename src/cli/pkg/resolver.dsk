@@ -83,44 +83,41 @@ pub struct FetchedMeta
 end
 
 pub func resolve_cache_dir() -> string
-    if os::env("DUSKY_CACHE_DIR") catch null: override_dir then
-        if str::len(override_dir) > 0 then
-            return override_dir
-        end
+    if read_non_empty_env("DUSKY_CACHE_DIR"): override_dir then
+        return override_dir
     end
     let plat = os::platform()
     if plat == os::Platform.Windows then
-        if os::env("LOCALAPPDATA") catch null: local_app then
-            if str::len(local_app) > 0 then
-                return path::join([local_app, "dusky"])
-            end
+        if read_non_empty_env("LOCALAPPDATA"): local_app then
+            return path::join([local_app, "dusky"])
         end
-        if os::env("USERPROFILE") catch null: profile then
-            if str::len(profile) > 0 then
-                return path::join([profile, ".cache", "dusky"])
-            end
+        if read_non_empty_env("USERPROFILE"): profile then
+            return path::join([profile, ".cache", "dusky"])
         end
         return ".dusky-cache"
     end
     if plat == os::Platform.MacOS then
-        if os::env("HOME") catch null: home then
-            if str::len(home) > 0 then
-                return path::join([home, "Library", "Caches", "dusky"])
-            end
+        if read_non_empty_env("HOME"): home then
+            return path::join([home, "Library", "Caches", "dusky"])
         end
         return ".dusky-cache"
     end
-    if os::env("XDG_CACHE_HOME") catch null: xdg then
-        if str::len(xdg) > 0 then
-            return path::join([xdg, "dusky"])
-        end
+    if read_non_empty_env("XDG_CACHE_HOME"): xdg then
+        return path::join([xdg, "dusky"])
     end
-    if os::env("HOME") catch null: home then
-        if str::len(home) > 0 then
-            return path::join([home, ".cache", "dusky"])
-        end
+    if read_non_empty_env("HOME"): home then
+        return path::join([home, ".cache", "dusky"])
     end
     return ".dusky-cache"
+end
+
+func read_non_empty_env(name: string) -> ?string
+    let maybe_val = os::env(name) catch return null
+    let val = maybe_val orelse return null
+    if str::len(val) == 0 then
+        return null
+    end
+    return val
 end
 
 pub func resolve_and_fetch(project_dir: string, doc: manifest::ManifestDoc, existing_lock: ?manifest::LockfileDoc, prefetched: ?manifest::LockedPackage = null) -> (ResolveError | GitError)!manifest::LockfileDoc
@@ -146,7 +143,7 @@ pub func resolve_and_fetch(project_dir: string, doc: manifest::ManifestDoc, exis
     for cursor < array::len(queue) do
         let item = queue[cursor]
         cursor = cursor + 1
-        try resolve_dep(item.dep, item.alias, item.is_from_network, cache, locked_by_id, selected, queue)
+        try resolve_dep(item, cache, locked_by_id, selected, queue)
     end
 
     let mut root_map: map[string, string] = {}
@@ -269,155 +266,177 @@ func enqueue_local_deps(base_dir: string, deps: map[string, manifest::DepSpec], 
     end
 end
 
-func resolve_dep(dep: manifest::DepSpec, alias: string, is_from_network: bool, cache: string, locked_by_id: map[string, manifest::LockedPackage], mut selected: map[string, SelectedPkg], mut queue: []WorkItem) -> (ResolveError | GitError)!void
-    if dep.git: raw_git then
-        if !git::is_valid_url(raw_git) then
-            return ResolveError.InvalidDependency("dependency '${alias}' has invalid git URL '${raw_git}'")
-        end
-        let url = git::normalize_url(raw_git)
-        if is_from_network and str::starts_with(url, "file://") then
-            return ResolveError.InvalidDependency("remote dependency '${alias}' cannot use file:// URL '${url}'")
-        end
-        let child_is_from_network = is_from_network or !str::starts_with(url, "file://")
-        if dep.version: ver_str then
-            let req_ver = semver::parse(ver_str) orelse return ResolveError.InvalidDependency("dependency '${alias}' has invalid semver '${ver_str}'")
-            let id = "${url}#${semver::track(req_ver)}"
-            if selected[id]: existing then
-                if existing.version: existing_ver_str then
-                    if semver::parse(existing_ver_str): existing_ver then
-                        if semver::compare(existing_ver, req_ver) >= 0 then
-                            return
-                        end
-                    end
-                end
-            end
+struct ResolvedPkg
+    id: string
+    source: string
+    url: string
+    version: ?string = null
+    rev: ?string = null
+    pkg_dir: string
+    child_is_from_network: bool = true
+end
 
-            let norm_ver = semver::format(req_ver)
-            let mut rev = ""
-            let mut expected_hash: ?string = null
-            if locked_by_id[id]: locked then
-                if locked.version: locked_ver then
-                    if locked_ver == norm_ver then
-                        if locked.rev: locked_rev then
-                            rev = locked_rev
-                            expected_hash = locked.hash
-                        end
-                    end
-                end
-            end
-            if str::len(rev) == 0 then
-                let tag_ref = try git::find_version_tag(url, norm_ver)
-                rev = tag_ref.rev
-            end
+struct DepHandler
+    matches: func(manifest::DepSpec) -> bool
+    resolve: func(WorkItem, string, map[string, manifest::LockedPackage], map[string, SelectedPkg]) -> (ResolveError | GitError)!?ResolvedPkg
+end
 
-            let pkg_dir = try ensure_git_cached(cache, url, rev, expected_hash)
-            let actual_hash = dirhash::hash_dir(pkg_dir) catch e then
-                return ResolveError.IoFailed("failed to hash '${pkg_dir}' (${e})")
-            end
-            let pkg_manifest = manifest::read_manifest(pkg_dir) catch e then
-                return ResolveError.ManifestFailed(ManifestFailure(label = "${alias} (${url})", cause = e))
-            end
-            selected[id] = SelectedPkg(
-                id = id,
-                source = "git",
-                url = url,
-                version = norm_ver,
-                rev = rev,
-                hash = actual_hash,
-                pkg_dir = pkg_dir,
-                dep_specs = copy(pkg_manifest.dependencies),
-            )
-            for pkg_manifest.dependencies: child_dep, child_alias do
-                if child_dep.path != null then
-                    return ResolveError.InvalidDependency("remote dependency '${alias}' cannot declare local path dependency '${child_alias}'")
-                end
-                array::append(queue, WorkItem(dep = copy(child_dep), alias = child_alias, is_from_network = child_is_from_network))
+func resolve_dep(item: WorkItem, cache: string, locked_by_id: map[string, manifest::LockedPackage], mut selected: map[string, SelectedPkg], mut queue: []WorkItem) -> (ResolveError | GitError)!void
+    let handlers = [
+        DepHandler(matches = is_git_dep, resolve = resolve_git_dep),
+        DepHandler(matches = is_url_dep, resolve = resolve_url_dep)
+    ]
+    for handlers: handler do
+        if handler.matches(item.dep) then
+            let resolved = try handler.resolve(item, cache, locked_by_id, selected)
+            if resolved: pkg then
+                try record_resolved_pkg(pkg, item.alias, selected, queue)
             end
             return
         end
+    end
+end
 
-        if dep.rev: rev_str then
-            if !git::is_valid_rev(rev_str) then
-                return ResolveError.InvalidDependency("dependency '${alias}' has invalid git rev '${rev_str}'")
-            end
-            let id = "${url}@${rev_str}"
-            if map::has(selected, id) then
-                return
-            end
-            let mut expected_hash: ?string = null
-            if locked_by_id[id]: locked then
-                expected_hash = locked.hash
-            end
-            let pkg_dir = try ensure_git_cached(cache, url, rev_str, expected_hash)
-            let actual_hash = dirhash::hash_dir(pkg_dir) catch e then
-                return ResolveError.IoFailed("failed to hash '${pkg_dir}' (${e})")
-            end
-            let pkg_manifest = manifest::read_manifest(pkg_dir) catch e then
-                return ResolveError.ManifestFailed(ManifestFailure(label = "${alias} (${url})", cause = e))
-            end
-            selected[id] = SelectedPkg(
-                id = id,
-                source = "git",
-                url = url,
-                version = null,
-                rev = rev_str,
-                hash = actual_hash,
-                pkg_dir = pkg_dir,
-                dep_specs = copy(pkg_manifest.dependencies),
-            )
-            for pkg_manifest.dependencies: child_dep, child_alias do
-                if child_dep.path != null then
-                    return ResolveError.InvalidDependency("remote dependency '${alias}' cannot declare local path dependency '${child_alias}'")
+func record_resolved_pkg(pkg: ResolvedPkg, alias: string, mut selected: map[string, SelectedPkg], mut queue: []WorkItem) -> ResolveError!void
+    let actual_hash = dirhash::hash_dir(pkg.pkg_dir) catch e then
+        return ResolveError.IoFailed("failed to hash '${pkg.pkg_dir}' (${e})")
+    end
+    let pkg_manifest = manifest::read_manifest(pkg.pkg_dir) catch e then
+        return ResolveError.ManifestFailed(ManifestFailure(label = "${alias} (${pkg.url})", cause = e))
+    end
+    selected[pkg.id] = SelectedPkg(
+        id = pkg.id,
+        source = pkg.source,
+        url = pkg.url,
+        version = pkg.version,
+        rev = pkg.rev,
+        hash = actual_hash,
+        pkg_dir = pkg.pkg_dir,
+        dep_specs = copy(pkg_manifest.dependencies),
+    )
+    for pkg_manifest.dependencies: child_dep, child_alias do
+        if child_dep.path != null then
+            return ResolveError.InvalidDependency("remote dependency '${alias}' cannot declare local path dependency '${child_alias}'")
+        end
+        array::append(queue, WorkItem(dep = copy(child_dep), alias = child_alias, is_from_network = pkg.child_is_from_network))
+    end
+end
+
+func is_git_dep(dep: manifest::DepSpec) -> bool
+    return dep.git != null
+end
+
+func resolve_git_dep(item: WorkItem, cache: string, locked_by_id: map[string, manifest::LockedPackage], selected: map[string, SelectedPkg]) -> (ResolveError | GitError)!?ResolvedPkg
+    let dep = item.dep
+    let alias = item.alias
+    let raw_git = dep.git orelse return null
+    if !git::is_valid_url(raw_git) then
+        return ResolveError.InvalidDependency("dependency '${alias}' has invalid git URL '${raw_git}'")
+    end
+    let url = git::normalize_url(raw_git)
+    if item.is_from_network and str::starts_with(url, "file://") then
+        return ResolveError.InvalidDependency("remote dependency '${alias}' cannot use file:// URL '${url}'")
+    end
+    let child_is_from_network = item.is_from_network or !str::starts_with(url, "file://")
+
+    if dep.version: ver_str then
+        let req_ver = semver::parse(ver_str) orelse return ResolveError.InvalidDependency("dependency '${alias}' has invalid semver '${ver_str}'")
+        let id = "${url}#${semver::track(req_ver)}"
+        if selected[id]: existing then
+            if existing.version: existing_ver_str then
+                if semver::parse(existing_ver_str): existing_ver then
+                    if semver::compare(existing_ver, req_ver) >= 0 then
+                        return null
+                    end
                 end
-                array::append(queue, WorkItem(dep = copy(child_dep), alias = child_alias, is_from_network = child_is_from_network))
             end
-            return
         end
 
-        return ResolveError.InvalidDependency("git dependency '${alias}' must specify 'version' or 'rev'")
+        let norm_ver = semver::format(req_ver)
+        let mut rev = ""
+        let mut expected_hash: ?string = null
+        if locked_by_id[id]: locked then
+            if locked.version: locked_ver then
+                if locked_ver == norm_ver then
+                    if locked.rev: locked_rev then
+                        rev = locked_rev
+                        expected_hash = locked.hash
+                    end
+                end
+            end
+        end
+        if str::len(rev) == 0 then
+            let tag_ref = try git::find_version_tag(url, norm_ver)
+            rev = tag_ref.rev
+        end
+
+        let pkg_dir = try ensure_git_cached(cache, url, rev, expected_hash)
+        return ResolvedPkg(
+            id = id,
+            source = "git",
+            url = url,
+            version = norm_ver,
+            rev = rev,
+            pkg_dir = pkg_dir,
+            child_is_from_network = child_is_from_network,
+        )
     end
 
-    if dep.url: archive_url then
-        let id = "url:${archive_url}"
+    if dep.rev: rev_str then
+        if !git::is_valid_rev(rev_str) then
+            return ResolveError.InvalidDependency("dependency '${alias}' has invalid git rev '${rev_str}'")
+        end
+        let id = "${url}@${rev_str}"
         if map::has(selected, id) then
-            return
+            return null
         end
         let mut expected_hash: ?string = null
-        if dep.hash: declared_hash then
-            if str::len(declared_hash) > 0 then
-                expected_hash = declared_hash
-            end
+        if locked_by_id[id]: locked then
+            expected_hash = locked.hash
         end
-        if expected_hash == null then
-            if locked_by_id[id]: locked then
-                expected_hash = locked.hash
-            end
-        end
-        let pkg_dir = try ensure_url_cached(cache, archive_url, expected_hash)
-        let actual_hash = dirhash::hash_dir(pkg_dir) catch e then
-            return ResolveError.IoFailed("failed to hash '${pkg_dir}' (${e})")
-        end
-        let pkg_manifest = manifest::read_manifest(pkg_dir) catch e then
-            return ResolveError.ManifestFailed(ManifestFailure(label = "${alias} (${archive_url})", cause = e))
-        end
-        selected[id] = SelectedPkg(
+        let pkg_dir = try ensure_git_cached(cache, url, rev_str, expected_hash)
+        return ResolvedPkg(
             id = id,
-            source = "url",
-            url = archive_url,
-            version = null,
-            rev = null,
-            hash = actual_hash,
+            source = "git",
+            url = url,
+            rev = rev_str,
             pkg_dir = pkg_dir,
-            dep_specs = copy(pkg_manifest.dependencies),
+            child_is_from_network = child_is_from_network,
         )
-        for pkg_manifest.dependencies: child_dep, child_alias do
-            if child_dep.path != null then
-                return ResolveError.InvalidDependency("remote dependency '${alias}' cannot declare local path dependency '${child_alias}'")
-            end
-            array::append(queue, WorkItem(dep = copy(child_dep), alias = child_alias, is_from_network = true))
-        end
-        return
     end
+
+    return ResolveError.InvalidDependency("git dependency '${alias}' must specify 'version' or 'rev'")
+end
+
+func is_url_dep(dep: manifest::DepSpec) -> bool
+    return dep.url != null
+end
+
+func resolve_url_dep(item: WorkItem, cache: string, locked_by_id: map[string, manifest::LockedPackage], selected: map[string, SelectedPkg]) -> (ResolveError | GitError)!?ResolvedPkg
+    let dep = item.dep
+    let archive_url = dep.url orelse return null
+    let id = "url:${archive_url}"
+    if map::has(selected, id) then
+        return null
+    end
+    let mut expected_hash: ?string = null
+    if dep.hash: declared_hash then
+        if str::len(declared_hash) > 0 then
+            expected_hash = declared_hash
+        end
+    end
+    if expected_hash == null then
+        if locked_by_id[id]: locked then
+            expected_hash = locked.hash
+        end
+    end
+    let pkg_dir = try ensure_url_cached(cache, archive_url, expected_hash)
+    return ResolvedPkg(
+        id = id,
+        source = "url",
+        url = archive_url,
+        pkg_dir = pkg_dir,
+    )
 end
 
 func derive_dep_id(dep: manifest::DepSpec) -> ?string

@@ -57,23 +57,18 @@ func run() -> PkgError!void
 end
 
 func cmd_init(args: []string) -> PkgError!void
-    let mut template_name = "app"
-    let mut custom_name: ?string = null
-    let mut i = 1
-    for i < array::len(args) do
-        let arg = args[i]
-        if arg == "--lib" then
-            template_name = "lib"
-        elif arg == "--name" and i + 1 < array::len(args) then
-            custom_name = args[i + 1]
-            i = i + 1
-        end
-        i = i + 1
+    let parsed = parse_args(args, bool_flags = ["--lib"], value_flags = ["--name"])
+    let template_name = if parsed.has("--lib") then
+        "lib"
+    else
+        "app"
     end
+    let custom_name = parsed.option("--name")
 
     let cwd = os::cwd() catch e then
         return CliError.Message("failed to determine current directory (${e})")
     end
+
     let manifest_path = path::join([cwd, "dusky.toml"])
     if fs::exists(manifest_path) then
         return CliError.Message("dusky.toml already exists in this directory")
@@ -116,29 +111,11 @@ func cmd_init(args: []string) -> PkgError!void
 end
 
 func cmd_add(args: []string) -> PkgError!void
-    if array::len(args) < 2 then
-        return CliError.Message("'dusky add' requires a package source")
-    end
-    let source = args[1]
-    let mut alias_override: ?string = null
-    let mut rev_override: ?string = null
-    let mut hash_override: ?string = null
-
-    let mut i = 2
-    for i < array::len(args) do
-        let arg = args[i]
-        if arg == "--as" and i + 1 < array::len(args) then
-            alias_override = args[i + 1]
-            i = i + 1
-        elif arg == "--rev" and i + 1 < array::len(args) then
-            rev_override = args[i + 1]
-            i = i + 1
-        elif arg == "--hash" and i + 1 < array::len(args) then
-            hash_override = args[i + 1]
-            i = i + 1
-        end
-        i = i + 1
-    end
+    let parsed = parse_args(args, value_flags = ["--as", "--rev", "--hash"])
+    let source = parsed.positional(0) orelse return CliError.Message("'dusky add' requires a package source")
+    let alias_override = parsed.option("--as")
+    let rev_override = parsed.option("--rev")
+    let hash_override = parsed.option("--hash")
 
     let project_dir = try find_current_project(null)
     let mut doc = try manifest::read_manifest(project_dir)
@@ -220,10 +197,8 @@ func cmd_add(args: []string) -> PkgError!void
 end
 
 func cmd_remove(args: []string) -> PkgError!void
-    if array::len(args) < 2 then
-        return CliError.Message("'dusky remove' requires a dependency name")
-    end
-    let name = args[1]
+    let parsed = parse_args(args)
+    let name = parsed.positional(0) orelse return CliError.Message("'dusky remove' requires a dependency name")
     let project_dir = try find_current_project(null)
     let mut doc = try manifest::read_manifest(project_dir)
     if !map::has(doc.dependencies, name) then
@@ -238,15 +213,8 @@ func cmd_remove(args: []string) -> PkgError!void
 end
 
 func cmd_fetch(args: []string) -> PkgError!void
-    let mut dir_override: ?string = null
-    let mut i = 1
-    for i < array::len(args) do
-        if args[i] == "--dir" and i + 1 < array::len(args) then
-            dir_override = args[i + 1]
-            i = i + 1
-        end
-        i = i + 1
-    end
+    let parsed = parse_args(args, value_flags = ["--dir"])
+    let dir_override = parsed.option("--dir")
 
     let project_dir = try find_current_project(dir_override)
     let doc = try manifest::read_manifest(project_dir)
@@ -258,18 +226,9 @@ func cmd_fetch(args: []string) -> PkgError!void
 end
 
 func cmd_update(args: []string) -> PkgError!void
-    let mut target_name: ?string = null
-    let mut is_dry_run = false
-    let mut i = 1
-    for i < array::len(args) do
-        let arg = args[i]
-        if arg == "--dry-run" then
-            is_dry_run = true
-        elif target_name == null then
-            target_name = arg
-        end
-        i = i + 1
-    end
+    let parsed = parse_args(args, bool_flags = ["--dry-run"])
+    let target_name = parsed.positional(0)
+    let is_dry_run = parsed.has("--dry-run")
 
     let project_dir = try find_current_project(null)
     let mut doc = try manifest::read_manifest(project_dir)
@@ -317,6 +276,62 @@ func cmd_update(args: []string) -> PkgError!void
     let existing_lock = manifest::read_lockfile(project_dir) catch null
     try resolver::resolve_and_fetch(project_dir, doc, existing_lock)
     try manifest::write_manifest(project_dir, doc)
+end
+
+struct ParsedArgs
+    flags: map[string, bool] = {}
+    options: map[string, string] = {}
+    positionals: []string = []
+
+    func has(self: @, name: string) -> bool
+        return map::has(self.flags, name)
+    end
+
+    func option(self: @, name: string) -> ?string
+        return self.options[name]
+    end
+
+    func positional(self: @, index: int) -> ?string
+        if index < 0 or index >= array::len(self.positionals) then
+            return null
+        end
+        return self.positionals[index]
+    end
+end
+
+func parse_args(args: []string, bool_flags: []string = [], value_flags: []string = []) -> ParsedArgs
+    let mut is_bool_flag: map[string, bool] = {}
+    for bool_flags: flag do
+        is_bool_flag[flag] = true
+    end
+
+    let mut is_value_flag: map[string, bool] = {}
+    for value_flags: flag do
+        is_value_flag[flag] = true
+    end
+
+    let mut flags: map[string, bool] = {}
+    let mut options: map[string, string] = {}
+    let mut positionals: []string = []
+
+    let mut i = 1
+    for i < array::len(args) do
+        let arg = args[i]
+        if map::has(is_value_flag, arg) then
+            if i + 1 < array::len(args) then
+                options[arg] = args[i + 1]
+                i = i + 2
+                continue
+            end
+        elif map::has(is_bool_flag, arg) then
+            flags[arg] = true
+        else
+            array::append(positionals, arg)
+        end
+        i = i + 1
+    end
+
+    return ParsedArgs(flags = flags, options = options, positionals = positionals)
 end
 
 struct SplitSource

@@ -19,6 +19,7 @@ pub error ManifestError
     NotFound: string
     InvalidToml: TomlFailure
     IoFailed: ManifestIoFailure
+    InvalidName: string
 
     pub func message(self: @) -> string
         when self
@@ -44,6 +45,9 @@ pub error ManifestError
             end
             ManifestError.IoFailed: info then
                 return "I/O error on '${info.path}' (${info.cause})"
+            end
+            ManifestError.InvalidName: reason then
+                return reason
             end
         end
     end
@@ -88,18 +92,17 @@ pub struct LockfileDoc
     package: []LockedPackage = []
 end
 
-pub func package_name_error(name: string) -> ?string
+pub func validate_package_name(name: string) -> ManifestError!void
     if str::len(name) == 0 then
-        return "cannot be empty"
+        return ManifestError.InvalidName("cannot be empty")
     end
     if name == "std" or name == "@" then
-        return "'${name}' is reserved"
+        return ManifestError.InvalidName("'${name}' is reserved")
     end
     let has_slash = str::contains(name, "/") or str::contains(name, "\\")
     if name == "." or name == ".." or has_slash then
-        return "'${name}' is not a valid package name"
+        return ManifestError.InvalidName("'${name}' is not a valid package name")
     end
-    return null
 end
 
 pub func find_project_dir(start_dir: string) -> ?string

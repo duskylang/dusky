@@ -58,11 +58,13 @@ end
 
 func cmd_init(args: []string) -> PkgError!void
     let parsed = parse_args(args, bool_flags = ["--lib"], value_flags = ["--name"])
+
     let template_name = if parsed.has("--lib") then
         "lib"
     else
         "app"
     end
+
     let custom_name = parsed.option("--name")
 
     let cwd = os::cwd() catch e then
@@ -75,8 +77,8 @@ func cmd_init(args: []string) -> PkgError!void
     end
 
     let pkg_name = custom_name orelse path::basename(cwd)
-    if manifest::package_name_error(pkg_name): reason then
-        return CliError.Message("invalid package name: ${reason} (pass --name <name>)")
+    manifest::validate_package_name(pkg_name) catch e then
+        return CliError.Message("invalid package name: ${e.message()} (pass --name <name>)")
     end
 
     let tmpl = templates::resolve(template_name, pkg_name) orelse return CliError.Message("unknown template '${template_name}'")
@@ -186,8 +188,8 @@ func cmd_add(args: []string) -> PkgError!void
     if str::len(alias) == 0 then
         return CliError.Message("could not infer dependency alias; pass --as <name>")
     end
-    if manifest::package_name_error(alias): reason then
-        return CliError.Message("invalid dependency alias: ${reason} (pass --as <name>)")
+    manifest::validate_package_name(alias) catch e then
+        return CliError.Message("invalid dependency alias: ${e.message()} (pass --as <name>)")
     end
 
     doc.dependencies[alias] = dep

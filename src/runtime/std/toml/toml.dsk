@@ -233,7 +233,7 @@ struct Parser
     error_path: string = ""
 
     func parse_document(mut self: @) -> RawTomlError!TomlTable
-        str::from_bytes(self.data) catch e then
+        str::from_bytes(self.data) catch then
             return self.fail_at(RawTomlError.InvalidToml, Span())
         end
         let mut root = TomlTable(origin = TableOrigin.Root, span = Span())
@@ -853,7 +853,7 @@ struct Parser
         if is_surrogate or is_out_of_unicode then
             return self.fail(RawTomlError.InvalidToml)
         end
-        let ch = str::from_codepoint(codepoint) catch e then
+        let ch = str::from_codepoint(codepoint) catch then
             return self.fail(RawTomlError.InvalidToml)
         end
         return ch
@@ -1252,7 +1252,7 @@ struct Parser
         if str::starts_with(cleaned, "+") then
             cleaned = str::slice(cleaned, 1, str::len(cleaned)) catch ""
         end
-        let value = json::decode[float](cleaned) catch e then
+        let value = json::decode[float](cleaned) catch then
             return self.fail_at(RawTomlError.NumberOutOfRange, span)
         end
         return value
@@ -1653,7 +1653,7 @@ struct TomlReader
                         return self.fail_at(RawTomlError.UnknownField, serialization::SerializationError.UnknownField, node.key_span)
                     end
                 end
-                let popped = array::pop(self.frames) catch e then
+                let popped = array::pop(self.frames) catch then
                     return -1
                 end
                 return -1
@@ -1691,7 +1691,7 @@ struct TomlReader
                     frame.has_pushed_path = false
                 end
                 if frame.index >= array::len(frame.items) then
-                    let popped = array::pop(self.frames) catch e then
+                    let popped = array::pop(self.frames) catch then
                         return false
                     end
                     return false
@@ -1730,7 +1730,7 @@ struct TomlReader
                     frame.has_pushed_path = false
                 end
                 if frame.index >= array::len(frame.keys) then
-                    let popped = array::pop(self.frames) catch e then
+                    let popped = array::pop(self.frames) catch then
                         return null
                     end
                     return null
@@ -1807,7 +1807,7 @@ struct TomlReader
     end
 
     pub func end_union(mut self: @) -> serialization::SerializationError!void
-        let popped = array::pop(self.frames) catch e then
+        let popped = array::pop(self.frames) catch then
             return
         end
         when popped
@@ -1825,7 +1825,7 @@ struct TomlReader
     end
 
     func pop_path(mut self: @) -> void
-        let popped = array::pop(self.path) catch e then
+        let popped = array::pop(self.path) catch then
             return
         end
     end
@@ -1932,7 +1932,7 @@ struct TomlWriter
     end
 
     pub func write_string(mut self: @, value: string) -> serialization::SerializationError!void
-        str::from_bytes(buffer::from_string(value)) catch e then
+        str::from_bytes(buffer::from_string(value)) catch then
             self.error_kind = RawTomlError.InvalidValue
             return serialization::SerializationError.InvalidValue
         end
@@ -1978,7 +1978,7 @@ struct TomlWriter
     end
 
     pub func key(mut self: @, name: string) -> serialization::SerializationError!void
-        str::from_bytes(buffer::from_string(name)) catch e then
+        str::from_bytes(buffer::from_string(name)) catch then
             self.error_kind = RawTomlError.InvalidValue
             return serialization::SerializationError.InvalidValue
         end
@@ -1998,7 +1998,7 @@ struct TomlWriter
     end
 
     pub func end_array(mut self: @) -> serialization::SerializationError!void
-        let mut popped = array::pop(self.frames) catch e then
+        let mut popped = array::pop(self.frames) catch then
             return
         end
         when popped
@@ -2027,7 +2027,7 @@ struct TomlWriter
     end
 
     pub func end_union(mut self: @) -> serialization::SerializationError!void
-        let mut popped = array::pop(self.frames) catch e then
+        let mut popped = array::pop(self.frames) catch then
             return
         end
         when popped
@@ -2065,7 +2065,7 @@ struct TomlWriter
     end
 
     func finish_table_frame(mut self: @) -> void
-        let mut popped = array::pop(self.frames) catch e then
+        let mut popped = array::pop(self.frames) catch then
             return
         end
         when popped

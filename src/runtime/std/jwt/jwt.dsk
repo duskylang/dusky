@@ -185,7 +185,7 @@ pub struct RemoteKeySet
             if e != JwtError.KeyNotFound then
                 return e
             end
-            self.refresh_once() catch refresh_error then
+            self.refresh_once() catch then
                 return e
             end
             let updated_keys = self.cached orelse return JwtError.FetchFailed
@@ -202,10 +202,10 @@ pub struct RemoteKeySet
         if !is_allowed_jwks_url(response.url, self.options) then
             return JwtError.FetchFailed
         end
-        let body = response.text() catch e then
+        let body = response.text() catch then
             return JwtError.FetchFailed
         end
-        let mut parsed = parse_key_set(body) catch e then
+        let mut parsed = parse_key_set(body) catch then
             return JwtError.FetchFailed
         end
         self.cached = parsed
@@ -221,7 +221,7 @@ pub struct RemoteKeySet
             return true
         end
         let fetched = self.fetched_at orelse return true
-        let elapsed = fetched.elapsed() catch e then
+        let elapsed = fetched.elapsed() catch then
             return true
         end
         return !elapsed.is_less_than(self.options.cache_max_age)
@@ -238,16 +238,13 @@ pub struct RemoteKeySet
             return try self.refresh()
         end)
         self.pending_refresh = started
-        await(started) catch e then
-            self.pending_refresh = null
-            return e
-        end
-        self.pending_refresh = null
+        defer self.pending_refresh = null
+        try await(started)
     end
 
     func can_refresh_now(self: @) -> bool
         let last = self.last_refresh_attempt orelse return true
-        let elapsed = last.elapsed() catch e then
+        let elapsed = last.elapsed() catch then
             return true
         end
         return !elapsed.is_less_than(self.options.cooldown)
@@ -256,7 +253,7 @@ end
 
 pub func sign[T, S: schema](claims: T, key: SigningKey, options: SignOptions) -> JwtError!string
     try validate_sign_options(options)
-    let claims_json = json::encode[T, S](claims) catch e then
+    let claims_json = json::encode[T, S](claims) catch then
         return JwtError.InvalidClaims
     end
     let payload_json = try merge_registered_claims(claims_json, options)
@@ -266,7 +263,7 @@ pub func sign[T, S: schema](claims: T, key: SigningKey, options: SignOptions) ->
         kid = options.kid,
         cty = options.cty,
     )
-    let header_json = json::encode[EncodedHeader, OmitNull](encoded_header) catch e then
+    let header_json = json::encode[EncodedHeader, OmitNull](encoded_header) catch then
         return JwtError.InvalidOptions
     end
     let header_b64 = encode_base64url(header_json)
@@ -299,7 +296,7 @@ func verify_parsed[T, S: schema](parts: TokenParts, header: Header, key: VerifyK
     let payload_json = try decode_json_segment(parts.payload_b64)
     let registered = try decode_registered_claims(payload_json)
     try validate_registered_claims(registered, payload_json, options)
-    let custom_claims = json::decode[T, S](payload_json) catch e then
+    let custom_claims = json::decode[T, S](payload_json) catch then
         return JwtError.InvalidClaims
     end
     return Token[T](
@@ -325,7 +322,7 @@ pub func decode_unverified[T, S: schema](token: string) -> JwtError!Token[T]
     let header = try parse_header_segment(parts.header_b64)
     let payload_json = try decode_json_segment(parts.payload_b64)
     let registered = try decode_registered_claims(payload_json)
-    let custom_claims = json::decode[T, S](payload_json) catch e then
+    let custom_claims = json::decode[T, S](payload_json) catch then
         return JwtError.InvalidClaims
     end
     return Token[T](
@@ -342,14 +339,14 @@ pub func decode_unverified[T, S: schema](token: string) -> JwtError!Token[T]
 end
 
 pub func parse_jwk(json_text: string) -> JwtError!Jwk
-    let raw = json::decode[RawJwk](json_text) catch e then
+    let raw = json::decode[RawJwk](json_text) catch then
         return JwtError.InvalidKey
     end
     return try convert_raw_jwk(raw)
 end
 
 pub func parse_key_set(json_text: string) -> JwtError!KeySet
-    let raw_set = json::decode[RawKeySet](json_text) catch e then
+    let raw_set = json::decode[RawKeySet](json_text) catch then
         return JwtError.InvalidKey
     end
     if array::len(raw_set.keys) > max_key_set_size then
@@ -360,7 +357,7 @@ pub func parse_key_set(json_text: string) -> JwtError!KeySet
         if !is_supported_key_set_entry(raw) then
             continue
         end
-        let mut parsed = convert_raw_jwk(raw) catch e then
+        let mut parsed = convert_raw_jwk(raw) catch then
             continue
         end
         array::append(keys, parsed)
@@ -373,7 +370,7 @@ pub func key_set(keys: []Jwk) -> KeySet
 end
 
 pub func remote_key_set(url_text: string, options: RemoteKeySetOptions = @()) -> JwtError!RemoteKeySet
-    let parsed = url::parse(url_text) catch e then
+    let parsed = url::parse(url_text) catch then
         return JwtError.InvalidOptions
     end
     if !is_allowed_jwks_url(url_text, options) or parsed.host == "" then
@@ -497,13 +494,13 @@ func merge_registered_claims(claims_json: string, options: SignOptions) -> JwtEr
     if array::len(options.audience) == 1 then
         try append_encoded_claim(extras, existing_keys, "aud", try encode_json_string(options.audience[0]))
     elif array::len(options.audience) > 1 then
-        let aud_json = json::encode(options.audience) catch e then
+        let aud_json = json::encode(options.audience) catch then
             return JwtError.InvalidClaims
         end
         try append_encoded_claim(extras, existing_keys, "aud", aud_json)
     end
     if options.expires_in: duration then
-        let exp_ts = current.add(duration) catch e then
+        let exp_ts = current.add(duration) catch then
             return JwtError.InvalidOptions
         end
         try append_encoded_claim(extras, existing_keys, "exp", "${timestamp_to_unix_seconds(exp_ts)}")
@@ -523,7 +520,7 @@ func merge_registered_claims(claims_json: string, options: SignOptions) -> JwtEr
     if array::len(extras) == 0 then
         return trimmed
     end
-    let inner_raw = str::slice(trimmed, 1, str::len(trimmed) - 1) catch e then
+    let inner_raw = str::slice(trimmed, 1, str::len(trimmed) - 1) catch then
         return JwtError.InvalidClaims
     end
     let inner = str::trim(inner_raw)
@@ -542,7 +539,7 @@ func append_encoded_claim(mut extras: []string, existing_keys: []string, name: s
 end
 
 func encode_json_string(value: string) -> JwtError!string
-    return json::encode(value) catch e then
+    return json::encode(value) catch then
         return JwtError.InvalidClaims
     end
 end
@@ -565,10 +562,10 @@ end
 
 func parse_header_segment(header_b64: string) -> JwtError!Header
     let header_json = try decode_json_segment(header_b64)
-    let raw = json::decode[RawHeader](header_json) catch e then
+    let raw = json::decode[RawHeader](header_json) catch then
         return JwtError.InvalidToken
     end
-    let header_keys = top_level_json_keys(header_json, false) catch e then
+    let header_keys = top_level_json_keys(header_json, false) catch then
         return JwtError.InvalidToken
     end
     if array::contains(header_keys, "crit") then
@@ -581,7 +578,7 @@ end
 
 func decode_json_segment(segment_b64: string) -> JwtError!string
     let bytes = try decode_base64url(segment_b64)
-    let text = str::from_bytes(bytes) catch e then
+    let text = str::from_bytes(bytes) catch then
         return JwtError.InvalidToken
     end
     let trimmed = str::trim(text)
@@ -593,7 +590,7 @@ func decode_json_segment(segment_b64: string) -> JwtError!string
 end
 
 func decode_registered_claims(payload_json: string) -> JwtError!RegisteredClaims
-    let raw = json::decode[RawRegisteredClaims](payload_json) catch e then
+    let raw = json::decode[RawRegisteredClaims](payload_json) catch then
         return JwtError.InvalidClaims
     end
     let audience = try decode_audience_claim(payload_json)
@@ -616,7 +613,7 @@ func decode_audience_claim(payload_json: string) -> JwtError![]string
         if e != json::JsonError.TypeMismatch then
             return JwtError.InvalidClaims
         end
-        let list = json::decode[AudArray](payload_json) catch e2 then
+        let list = json::decode[AudArray](payload_json) catch then
             return JwtError.InvalidClaims
         end
         return list.aud orelse []
@@ -638,10 +635,10 @@ end
 
 func validate_registered_claims(registered: RegisteredClaims, payload_json: string, options: VerifyOptions) -> JwtError!void
     let current = options.now orelse time::now()
-    let earliest_valid = current.subtract(options.leeway) catch e then
+    let earliest_valid = current.subtract(options.leeway) catch then
         return JwtError.Expired
     end
-    let latest_valid = current.add(options.leeway) catch e then
+    let latest_valid = current.add(options.leeway) catch then
         return JwtError.NotYetValid
     end
     if registered.expires_at: exp then
@@ -659,10 +656,10 @@ func validate_registered_claims(registered: RegisteredClaims, payload_json: stri
         if latest_valid.is_before(iat) then
             return JwtError.IssuedInFuture
         end
-        let max_allowed = iat.add(max_age) catch e then
+        let max_allowed = iat.add(max_age) catch then
             return JwtError.Expired
         end
-        let deadline = max_allowed.add(options.leeway) catch e then
+        let deadline = max_allowed.add(options.leeway) catch then
             return JwtError.Expired
         end
         if current.is_after(deadline) then
@@ -813,7 +810,7 @@ end
 
 func verify_with_key_set(signing_input: string, signature: buffer, set: KeySet, header: Header, sig_alg: crypto::SignatureAlgorithm) -> JwtError!void
     let jwk = try select_key(set, header)
-    let is_valid = crypto::verify(signing_input, signature, jwk.public_key, sig_alg) catch e then
+    let is_valid = crypto::verify(signing_input, signature, jwk.public_key, sig_alg) catch then
         return JwtError.InvalidSignature
     end
     if !is_valid then
@@ -907,10 +904,10 @@ func convert_raw_jwk(raw: RawJwk) -> JwtError!Jwk
             return JwtError.InvalidKey
         end
         let x_b64 = raw.x orelse return JwtError.InvalidKey
-        let x_bytes = decode_base64url(x_b64) catch e then
+        let x_bytes = decode_base64url(x_b64) catch then
             return JwtError.InvalidKey
         end
-        let pub_key = crypto::public_key_from_ed25519(x_bytes) catch e then
+        let pub_key = crypto::public_key_from_ed25519(x_bytes) catch then
             return JwtError.InvalidKey
         end
         return try validated_jwk(Jwk(public_key = pub_key, kty = kty, kid = raw.kid, alg = parsed_alg, use = raw.use, key_ops = raw.key_ops, curve = "Ed25519"))
@@ -924,13 +921,13 @@ func convert_raw_jwk(raw: RawJwk) -> JwtError!Jwk
         end
         let x_b64 = raw.x orelse return JwtError.InvalidKey
         let y_b64 = raw.y orelse return JwtError.InvalidKey
-        let x_bytes = decode_base64url(x_b64) catch e then
+        let x_bytes = decode_base64url(x_b64) catch then
             return JwtError.InvalidKey
         end
-        let y_bytes = decode_base64url(y_b64) catch e then
+        let y_bytes = decode_base64url(y_b64) catch then
             return JwtError.InvalidKey
         end
-        let pub_key = crypto::public_key_from_ec(curve, x_bytes, y_bytes) catch e then
+        let pub_key = crypto::public_key_from_ec(curve, x_bytes, y_bytes) catch then
             return JwtError.InvalidKey
         end
         return try validated_jwk(Jwk(public_key = pub_key, kty = kty, kid = raw.kid, alg = parsed_alg, use = raw.use, key_ops = raw.key_ops, curve = crv_name))
@@ -938,13 +935,13 @@ func convert_raw_jwk(raw: RawJwk) -> JwtError!Jwk
     if kty == "RSA" then
         let n_b64 = raw.n orelse return JwtError.InvalidKey
         let e_b64 = raw.e orelse return JwtError.InvalidKey
-        let n_bytes = decode_base64url(n_b64) catch e then
+        let n_bytes = decode_base64url(n_b64) catch then
             return JwtError.InvalidKey
         end
-        let e_bytes = decode_base64url(e_b64) catch e then
+        let e_bytes = decode_base64url(e_b64) catch then
             return JwtError.InvalidKey
         end
-        let pub_key = crypto::public_key_from_rsa(n_bytes, e_bytes) catch e then
+        let pub_key = crypto::public_key_from_rsa(n_bytes, e_bytes) catch then
             return JwtError.InvalidKey
         end
         return try validated_jwk(Jwk(public_key = pub_key, kty = kty, kid = raw.kid, alg = parsed_alg, use = raw.use, key_ops = raw.key_ops, curve = null))
@@ -963,17 +960,17 @@ end
 
 func fetch_jwks_response(url_text: string, options: RemoteKeySetOptions) -> JwtError!http::Response
     if options.client: client then
-        return client.request(url_text, timeout = options.timeout, max_body = options.max_body) catch e then
+        return client.request(url_text, timeout = options.timeout, max_body = options.max_body) catch then
             return JwtError.FetchFailed
         end
     end
-    return http::request(url_text, timeout = options.timeout, max_body = options.max_body) catch e then
+    return http::request(url_text, timeout = options.timeout, max_body = options.max_body) catch then
         return JwtError.FetchFailed
     end
 end
 
 func is_allowed_jwks_url(url_text: string, options: RemoteKeySetOptions) -> bool
-    let parsed = url::parse(url_text) catch e then
+    let parsed = url::parse(url_text) catch then
         return false
     end
     if parsed.scheme == "https" then
@@ -1027,7 +1024,7 @@ func decode_base64url(text: string) -> JwtError!buffer
     if str::contains(text, "=") then
         return JwtError.InvalidToken
     end
-    return encoding::from_base64(text, url_safe = true) catch e then
+    return encoding::from_base64(text, url_safe = true) catch then
         return JwtError.InvalidToken
     end
 end
@@ -1048,10 +1045,10 @@ func top_level_json_keys(json_text: string, should_skip_nulls: bool) -> JwtError
             return JwtError.InvalidClaims
         end
         let key_end = try scan_json_string_end(json_text, i, length)
-        let key_literal = str::slice(json_text, i, key_end) catch e then
+        let key_literal = str::slice(json_text, i, key_end) catch then
             return JwtError.InvalidClaims
         end
-        let key_name = json::decode[string](key_literal) catch e then
+        let key_name = json::decode[string](key_literal) catch then
             return JwtError.InvalidClaims
         end
         i = skip_json_whitespace(json_text, key_end, length)

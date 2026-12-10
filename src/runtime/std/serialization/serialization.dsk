@@ -142,7 +142,7 @@ end
 
 func read_byte[R: ScalarReader](mut reader: R) -> SerializationError!byte
     let number = try reader.read_int()
-    let narrowed = to_byte(number) catch e then
+    let narrowed = to_byte(number) catch then
         return SerializationError.OutOfRange
     end
     return narrowed
@@ -155,7 +155,7 @@ func apply_pending_since(mut pending: []func() -> void, base: int) -> void
         i = i + 1
     end
     for array::len(pending) > base do
-        let applied = array::pop(pending) catch e then
+        let applied = array::pop(pending) catch then
             return
         end
     end

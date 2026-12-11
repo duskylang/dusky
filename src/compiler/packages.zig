@@ -764,10 +764,45 @@ fn isValidSshAuthority(rest: []const u8) bool {
     const authority_end = std.mem.indexOfScalar(u8, rest, '/') orelse rest.len;
     var authority = rest[0..authority_end];
     if (std.mem.indexOfScalar(u8, authority, '@')) |at_idx| {
+        if (!isValidSshUser(authority[0..at_idx])) {
+            return false;
+        }
         authority = authority[at_idx + 1 ..];
     }
     const host_end = std.mem.indexOfScalar(u8, authority, ':') orelse authority.len;
-    return isValidHost(authority[0..host_end]);
+    if (!isValidHost(authority[0..host_end])) {
+        return false;
+    }
+    if (host_end == authority.len) {
+        return true;
+    }
+    return isValidPort(authority[host_end + 1 ..]);
+}
+
+fn isValidSshUser(user: []const u8) bool {
+    if (user.len == 0 or user[0] == '-') {
+        return false;
+    }
+    for (user) |b| {
+        const is_ok = std.ascii.isAlphanumeric(b) or b == '.' or b == '-' or b == '_';
+        if (!is_ok) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn isValidPort(port: []const u8) bool {
+    if (port.len == 0) {
+        return false;
+    }
+    for (port) |b| {
+        if (!std.ascii.isDigit(b)) {
+            return false;
+        }
+    }
+    const value = std.fmt.parseInt(u16, port, 10) catch return false;
+    return value >= 1;
 }
 
 fn isValidHost(host: []const u8) bool {

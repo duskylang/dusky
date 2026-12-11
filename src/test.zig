@@ -7047,6 +7047,83 @@ test "packages: reject git option injection in dusky.toml and dusky.lock" {
             ,
         },
         .{
+            .dir = "ssh_url_option_user",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "ssh://-oProxyCommand=id@github.com/org/repo", rev = "abcdef1" }
+            ,
+        },
+        .{
+            .dir = "ssh_url_empty_user",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "ssh://@github.com/org/repo", rev = "abcdef1" }
+            ,
+        },
+        .{
+            .dir = "ssh_url_unsafe_user",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "ssh://git;id@github.com/org/repo", rev = "abcdef1" }
+            ,
+        },
+        .{
+            .dir = "ssh_url_option_port",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "ssh://git@github.com:-oProxyCommand=id/org/repo", rev = "abcdef1" }
+            ,
+        },
+        .{
+            .dir = "ssh_url_zero_port",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "ssh://git@github.com:0/org/repo", rev = "abcdef1" }
+            ,
+        },
+        .{
+            .dir = "ssh_url_large_port",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "ssh://git@github.com:65536/org/repo", rev = "abcdef1" }
+            ,
+        },
+        .{
+            .dir = "ssh_url_empty_port",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "ssh://git@github.com:/org/repo", rev = "abcdef1" }
+            ,
+        },
+        .{
             .dir = "refspec_rev",
             .toml =
             \\[package]
@@ -7133,6 +7210,31 @@ test "packages: reject git option injection in dusky.toml and dusky.lock" {
             \\end
         );
         try testing.expectError(error.InvalidManifest, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, case.dir, "main.dsk" })));
+    }
+
+    const valid_ssh_urls = [_][]const u8{
+        "ssh://git@github.com:2222/org/repo",
+        "ssh://deploy_user.1@github.com/org/repo",
+        "ssh://github.com:65535/org/repo",
+    };
+    for (valid_ssh_urls, 0..) |ssh_url, i| {
+        const dir = try std.fmt.allocPrint(alloc, "valid_ssh_{d}", .{i});
+        const toml = try std.fmt.allocPrint(alloc,
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = {{ git = "{s}", rev = "abcdef1" }}
+        , .{ssh_url});
+        try writeTmpFile(tmp.dir, try std.fmt.allocPrint(alloc, "{s}/dusky.toml", .{dir}), toml);
+        try writeTmpFile(tmp.dir, try std.fmt.allocPrint(alloc, "{s}/main.dsk", .{dir}),
+            \\func main() -> void
+            \\end
+        );
+        if (dusky.compileFile(try std.fs.path.join(alloc, &.{ base, dir, "main.dsk" }))) |_| {} else |failure| {
+            try testing.expect(failure != error.InvalidManifest);
+        }
     }
 
     try writeTmpFile(tmp.dir, "bad_lock/dusky.toml",

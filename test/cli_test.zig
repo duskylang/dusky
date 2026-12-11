@@ -1122,6 +1122,25 @@ test "pkg CLI: tarball url dependency with wrapper dir stripping and content has
     try expectExit(unhashed_res, 1);
     try testing.expect(std.mem.indexOf(u8, unhashed_res.stderr, "so its url needs a 'hash'") != null);
 
+    const loopback_toml = try std.fmt.allocPrint(alloc,
+        \\[package]
+        \\name = "loopback"
+        \\version = "1.0.0"
+        \\
+        \\[exports]
+        \\"." = "lib.dsk"
+        \\
+        \\[dependencies]
+        \\inner = {{ url = "http://127.0.0.1:{s}/pkg.tar.gz", hash = "h1:0000000000000000000000000000000000000000000000000000000000000000" }}
+    , .{port_str});
+    try makeDirAndWrite(cli.temporary.dir, "tar-loopback/pkg/dusky.toml", loopback_toml);
+    try makeDirAndWrite(cli.temporary.dir, "tar-loopback/pkg/lib.dsk", "pub func x() -> int\n    return 1\nend\n");
+    try expectExit(try runInDir(alloc, cli.folder, &.{ "tar", "-czf", try cli.pathOf("loopback.tar.gz"), "-C", try cli.pathOf("tar-loopback"), "pkg" }, env), 0);
+    const loopback_url = try std.fmt.allocPrint(alloc, "http://127.0.0.1:{s}/loopback.tar.gz", .{port_str});
+    const loopback_res = try runInDir(alloc, app_dir, &.{ cli.dusky, "add", loopback_url, "--as", "loopback" }, env);
+    try expectExit(loopback_res, 1);
+    try testing.expect(std.mem.indexOf(u8, loopback_res.stderr, "comes from another package, so it must use https://") != null);
+
     const url = try std.fmt.allocPrint(alloc, "http://127.0.0.1:{s}/pkg.tar.gz", .{port_str});
     const add_res = try runInDir(alloc, app_dir, &.{ cli.dusky, "add", url, "--as", "tarlib" }, env);
     try expectExit(add_res, 0);
@@ -1137,6 +1156,17 @@ test "pkg CLI: tarball url dependency with wrapper dir stripping and content has
     const run_res = try runInDir(alloc, app_dir, &.{ cli.dusky, "run" }, env);
     try expectExit(run_res, 0);
     try testing.expectEqualStrings("77\n", run_res.stdout);
+
+    const app_toml = try cli.temporary.dir.readFileAlloc(testing.io, "app/dusky.toml", alloc, .unlimited);
+    const hash_start = (std.mem.indexOf(u8, app_toml, "hash = \"h1:") orelse return error.TestUnexpectedResult) + "hash = \"h1:".len;
+    const other_hash = "1111111111111111111111111111111111111111111111111111111111111111";
+    const mismatched_toml = try std.mem.concat(alloc, u8, &.{ app_toml[0..hash_start], other_hash, app_toml[hash_start + other_hash.len ..] });
+    try cli.temporary.dir.writeFile(testing.io, .{ .sub_path = "app/dusky.toml", .data = mismatched_toml });
+    try cli.temporary.dir.deleteTree(testing.io, "cache");
+    const frozen_res = try runInDir(alloc, app_dir, &.{ cli.dusky, "fetch", "--frozen" }, env);
+    try expectExit(frozen_res, 1);
+    try testing.expect(std.mem.indexOf(u8, frozen_res.stderr, "dusky.lock is missing or out of date") != null);
+    try testing.expectError(error.FileNotFound, cli.temporary.dir.access(testing.io, "cache/pkg", .{}));
 }
 
 test "pkg CLI: git option injection is rejected without running commands" {
@@ -1176,6 +1206,29 @@ test "pkg CLI: git option injection is rejected without running commands" {
         break :blk true;
     };
     try testing.expect(!marker_exists);
+
+    const bad_ssh_urls = [_][]const u8{
+        "ssh://-oProxyCommand=id@github.com/org/repo",
+        "ssh://@github.com/org/repo",
+        "ssh://git;id@github.com/org/repo",
+        "ssh://git@github.com:-oProxyCommand=id/org/repo",
+        "ssh://git@github.com:0/org/repo",
+        "ssh://git@github.com:65536/org/repo",
+    };
+    for (bad_ssh_urls) |ssh_url| {
+        const ssh_toml = try std.fmt.allocPrint(alloc,
+            \\[package]
+            \\name = "victim"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = {{ git = "{s}", rev = "abcdef1" }}
+        , .{ssh_url});
+        try makeDirAndWrite(cli.temporary.dir, "victim/dusky.toml", ssh_toml);
+        const ssh_res = try runInDir(alloc, victim_dir, &.{ cli.dusky, "fetch" }, env);
+        try expectExit(ssh_res, 1);
+        try testing.expect(std.mem.indexOf(u8, ssh_res.stderr, "has invalid git URL") != null);
+    }
 }
 
 test "pkg CLI: resolver failures print an error message" {

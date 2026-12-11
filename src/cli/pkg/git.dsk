@@ -79,10 +79,53 @@ func is_valid_ssh_authority(rest: string) -> bool
     let authority_end = str::find(rest, "/") orelse str::len(rest)
     let mut authority = str::slice(rest, 0, authority_end) catch return false
     if str::find(authority, "@"): at_idx then
+        let user = str::slice(authority, 0, at_idx) catch return false
+        if !is_valid_ssh_user(user) then
+            return false
+        end
         authority = str::slice(authority, at_idx + 1, str::len(authority)) catch return false
     end
     let host_end = str::find(authority, ":") orelse str::len(authority)
-    return is_valid_host(str::slice(authority, 0, host_end) catch return false)
+    if !is_valid_host(str::slice(authority, 0, host_end) catch return false) then
+        return false
+    end
+    if host_end == str::len(authority) then
+        return true
+    end
+    return is_valid_port(str::slice(authority, host_end + 1, str::len(authority)) catch return false)
+end
+
+func is_valid_ssh_user(user: string) -> bool
+    if str::len(user) == 0 or str::starts_with(user, "-") then
+        return false
+    end
+    let mut i = 0
+    for i < str::len(user) do
+        let b = str::byte_at(user, i) orelse return false
+        let is_alnum = (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or (b >= '0' and b <= '9')
+        if !is_alnum and b != '.' and b != '-' and b != '_' then
+            return false
+        end
+        i = i + 1
+    end
+    return true
+end
+
+func is_valid_port(port: string) -> bool
+    if str::len(port) == 0 or str::len(port) > 5 then
+        return false
+    end
+    let mut value = 0
+    let mut i = 0
+    for i < str::len(port) do
+        let b = str::byte_at(port, i) orelse return false
+        if b < '0' or b > '9' then
+            return false
+        end
+        value = value * 10 + (b - '0')
+        i = i + 1
+    end
+    return value >= 1 and value <= 65535
 end
 
 func is_valid_host(host: string) -> bool

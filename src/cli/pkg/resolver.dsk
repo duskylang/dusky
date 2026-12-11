@@ -294,7 +294,7 @@ func are_string_maps_equal(a: map[string, string], b: map[string, string]) -> bo
 end
 
 pub func fetch_url_meta(url: string, expected_hash: ?string) -> ResolveError!FetchedMeta
-    let pkg_dir = try ensure_url_cached(ResolveContext(cache = resolve_cache_dir()), url, expected_hash)
+    let pkg_dir = try ensure_url_cached(ResolveContext(cache = resolve_cache_dir()), url, expected_hash, false)
     return try read_fetched_meta(pkg_dir, url)
 end
 
@@ -529,12 +529,16 @@ func resolve_url_dep(item: WorkItem, ctx: ResolveContext, selected: map[string, 
     if locked == null and ctx.mode.is_frozen then
         return ResolveError.LockfileOutOfDate
     end
-    if expected_hash == null then
-        if locked: locked_pkg then
+    if locked: locked_pkg then
+        let is_lock_mismatch = expected_hash != null and expected_hash != locked_pkg.hash
+        if ctx.mode.is_frozen and is_lock_mismatch then
+            return ResolveError.LockfileOutOfDate
+        end
+        if expected_hash == null then
             expected_hash = locked_pkg.hash
         end
     end
-    let pkg_dir = try ensure_url_cached(ctx, archive_url, expected_hash)
+    let pkg_dir = try ensure_url_cached(ctx, archive_url, expected_hash, item.is_from_network)
     return ResolvedPkg(
         id = id,
         source = "url",
@@ -593,7 +597,7 @@ func find_cached_pkg(cache: string, expected_hash: ?string) -> ResolveError!?str
     return cached
 end
 
-func ensure_url_cached(ctx: ResolveContext, url: string, expected_hash: ?string) -> ResolveError!string
+func ensure_url_cached(ctx: ResolveContext, url: string, expected_hash: ?string, is_from_network: bool) -> ResolveError!string
     if try find_cached_pkg(ctx.cache, expected_hash): cached then
         return cached
     end
@@ -601,7 +605,7 @@ func ensure_url_cached(ctx: ResolveContext, url: string, expected_hash: ?string)
         return ResolveError.NotCached(url)
     end
 
-    let archive_bytes = try download_archive(url)
+    let archive_bytes = try download_archive(url, is_from_network)
     let staging = try make_staging_dir(ctx.cache)
     errdefer cleanup_staging(staging)
     tar::extract_tar_gz(archive_bytes, staging) catch e then
@@ -610,11 +614,11 @@ func ensure_url_cached(ctx: ResolveContext, url: string, expected_hash: ?string)
     return try finalize_cached_dir(ctx.cache, staging, expected_hash, url)
 end
 
-func download_archive(archive_url: string) -> ResolveError!buffer
+func download_archive(archive_url: string, is_from_network: bool) -> ResolveError!buffer
     let mut current = url::parse(archive_url) catch e then
         return ResolveError.InvalidDependency("invalid archive URL '${archive_url}' (${e})")
     end
-    try ensure_archive_url_allowed(current, archive_url)
+    try ensure_archive_url_allowed(current, archive_url, is_from_network)
     let mut redirects = 0
     for true do
         let response = http::request(current.to_string(), timeout = time::seconds(60), max_redirects = 0) catch e then
@@ -638,18 +642,22 @@ func download_archive(archive_url: string) -> ResolveError!buffer
         if is_downgrade then
             return ResolveError.DownloadFailed("failed to download '${archive_url}' (refusing a redirect from https to '${next.to_string()}')")
         end
-        try ensure_archive_url_allowed(next, archive_url)
+        try ensure_archive_url_allowed(next, archive_url, is_from_network)
         current = next
         redirects = redirects + 1
     end
 end
 
-func ensure_archive_url_allowed(target: url::Url, label: string) -> ResolveError!void
+func ensure_archive_url_allowed(target: url::Url, label: string, is_from_network: bool) -> ResolveError!void
     if target.scheme == "https" then
         return
     end
     let is_loopback = target.host == "127.0.0.1" or target.host == "localhost" or target.host == "::1"
-    if target.scheme == "http" and is_loopback then
+    let is_local_http = target.scheme == "http" and is_loopback
+    if is_local_http and is_from_network then
+        return ResolveError.InvalidDependency("archive URL '${label}' comes from another package, so it must use https://")
+    end
+    if is_local_http then
         return
     end
     return ResolveError.InvalidDependency("archive URL '${label}' must use https:// (http:// only works for localhost)")

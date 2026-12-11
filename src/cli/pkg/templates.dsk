@@ -16,7 +16,7 @@ pub enum TemplateKind
     Lib
 end
 
-pub func build_template(kind: TemplateKind, pkg_name: string) -> InitTemplate
+pub func build(kind: TemplateKind, pkg_name: string) -> InitTemplate
     when kind
         TemplateKind.App then
             return build_app_template(pkg_name)

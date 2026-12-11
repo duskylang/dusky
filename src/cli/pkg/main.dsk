@@ -83,7 +83,7 @@ func cmd_init(args: []string) -> PkgError!void
         return CliError.Message("invalid package name: ${e.message()} (pass --name <name>)")
     end
 
-    let tmpl = templates::build_template(template_kind, pkg_name)
+    let tmpl = templates::build(template_kind, pkg_name)
     let manifest_doc = manifest::ManifestDoc(
         package = manifest::PackageMeta(
             name = pkg_name,

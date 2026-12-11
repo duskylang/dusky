@@ -6849,6 +6849,57 @@ test "packages: reserved and invalid package names and dependency aliases are re
             ,
         },
         .{
+            .dir = "pkg_quote",
+            .toml =
+            \\[package]
+            \\name = "a\"b"
+            \\version = "0.1.0"
+            ,
+        },
+        .{
+            .dir = "pkg_interpolation",
+            .toml =
+            \\[package]
+            \\name = "${x}"
+            \\version = "0.1.0"
+            ,
+        },
+        .{
+            .dir = "pkg_space",
+            .toml =
+            \\[package]
+            \\name = "my app"
+            \\version = "0.1.0"
+            ,
+        },
+        .{
+            .dir = "pkg_control",
+            .toml =
+            \\[package]
+            \\name = "a\u0007b"
+            \\version = "0.1.0"
+            ,
+        },
+        .{
+            .dir = "pkg_leading_dash",
+            .toml =
+            \\[package]
+            \\name = "-app"
+            \\version = "0.1.0"
+            ,
+        },
+        .{
+            .dir = "dep_quote",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\"a\"b" = { path = "../x" }
+            ,
+        },
+        .{
             .dir = "pkg_slash",
             .toml =
             \\[package]

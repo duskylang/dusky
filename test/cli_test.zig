@@ -725,6 +725,24 @@ test "pkg CLI: init --lib, init, add path, run, and remove" {
     const remove_res = try runInDir(alloc, app_dir, &.{ cli.dusky, "remove", "greeter" }, env);
     try expectExit(remove_res, 0);
     try testing.expect(std.mem.indexOf(u8, remove_res.stdout, "Removed greeter") != null);
+
+    try makeDirAndWrite(cli.temporary.dir, "ctl\x01lib/dusky.toml",
+        \\[package]
+        \\name = "ctl"
+        \\version = "0.1.0"
+        \\
+        \\[exports]
+        \\"." = "lib.dsk"
+    );
+    try expectExit(try runInDir(alloc, app_dir, &.{ cli.dusky, "add", "../ctl\x01lib" }, env), 0);
+    const control_toml = try cli.temporary.dir.readFileAlloc(testing.io, "demo/dusky.toml", alloc, .unlimited);
+    try testing.expect(std.mem.indexOf(u8, control_toml, "ctl\\u0001lib") != null);
+    try expectExit(try runInDir(alloc, app_dir, &.{ cli.dusky, "remove", "ctl" }, env), 0);
+
+    try cli.temporary.dir.createDirPath(testing.io, "bad-name");
+    const bad_name_res = try runInDir(alloc, try cli.pathOf("bad-name"), &.{ cli.dusky, "init", "--name", "a\"b" }, env);
+    try expectExit(bad_name_res, 1);
+    try testing.expect(std.mem.indexOf(u8, bad_name_res.stderr, "not a valid package name") != null);
 }
 
 test "pkg CLI: git tags, MVS diamond unification, safe update, and auto-fetch" {

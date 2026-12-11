@@ -4,6 +4,7 @@ import "std/path"
 import "std/str"
 import "std/array"
 import "std/map"
+import "std/encoding"
 
 pub struct TomlFailure
     path: string
@@ -99,10 +100,23 @@ pub func validate_package_name(name: string) -> ManifestError!void
     if name == "std" or name == "@" then
         return ManifestError.InvalidName("'${name}' is reserved")
     end
-    let has_slash = str::contains(name, "/") or str::contains(name, "\\")
-    if name == "." or name == ".." or has_slash then
-        return ManifestError.InvalidName("'${name}' is not a valid package name")
+    if !is_valid_name_text(name) then
+        return ManifestError.InvalidName("'${name}' is not a valid package name: use letters, digits, '_' and '-', starting with a letter or digit")
     end
+end
+
+func is_valid_name_text(name: string) -> bool
+    let mut i = 0
+    for i < str::len(name) do
+        let b = str::byte_at(name, i) orelse return false
+        let is_alnum = (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or (b >= '0' and b <= '9')
+        let is_inner_symbol = i > 0 and (b == '_' or b == '-')
+        if !is_alnum and !is_inner_symbol then
+            return false
+        end
+        i = i + 1
+    end
+    return true
 end
 
 pub func find_project_dir(start_dir: string) -> ?string
@@ -308,10 +322,41 @@ func is_bare_key(key: string) -> bool
 end
 
 func quote(text: string) -> string
-    let escaped_bs = str::replace(text, "\\", "\\\\")
-    let escaped_q = str::replace(escaped_bs, "\"", "\\\"")
-    let escaped_n = str::replace(escaped_q, "\n", "\\n")
-    let escaped_r = str::replace(escaped_n, "\r", "\\r")
-    let escaped_t = str::replace(escaped_r, "\t", "\\t")
-    return "\"${escaped_t}\""
+    let mut parts: []string = []
+    let mut start = 0
+    let mut i = 0
+    for i < str::len(text) do
+        let b = str::byte_at(text, i) orelse break
+        if escape_toml_byte(b): escape then
+            array::append(parts, str::slice(text, start, i) catch "")
+            array::append(parts, escape)
+            start = i + 1
+        end
+        i = i + 1
+    end
+    array::append(parts, str::slice(text, start, str::len(text)) catch "")
+    return "\"${str::join(parts, "")}\""
+end
+
+func escape_toml_byte(b: byte) -> ?string
+    if b == '\\' then
+        return "\\\\"
+    end
+    if b == '"' then
+        return "\\\""
+    end
+    if b == '\n' then
+        return "\\n"
+    end
+    if b == '\r' then
+        return "\\r"
+    end
+    if b == '\t' then
+        return "\\t"
+    end
+    if b < 32 or b == 127 then
+        let ch = str::from_byte(b) catch return "\\u0000"
+        return "\\u00${encoding::to_hex(ch)}"
+    end
+    return null
 end

@@ -723,10 +723,19 @@ fn validatePackageOrAliasName(name: []const u8, manifest_path: []const u8, role:
     if (is_reserved) {
         return reportPackageError(error.InvalidManifest, "'{s}': {s} '{s}' is reserved", .{ manifest_path, role, name });
     }
-    const is_dot_segment = std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..");
-    if (is_dot_segment or std.mem.indexOfAny(u8, name, "/\\") != null) {
-        return reportPackageError(error.InvalidManifest, "'{s}': {s} '{s}' is not a valid package name", .{ manifest_path, role, name });
+    if (!isValidNameText(name)) {
+        return reportPackageError(error.InvalidManifest, "'{s}': {s} '{s}' is not a valid package name: use letters, digits, '_' and '-', starting with a letter or digit", .{ manifest_path, role, name });
     }
+}
+
+fn isValidNameText(name: []const u8) bool {
+    for (name, 0..) |b, i| {
+        const is_inner_symbol = i > 0 and (b == '_' or b == '-');
+        if (!std.ascii.isAlphanumeric(b) and !is_inner_symbol) {
+            return false;
+        }
+    }
+    return true;
 }
 
 fn isValidGitUrl(raw: []const u8) bool {

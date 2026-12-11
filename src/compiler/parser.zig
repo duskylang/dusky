@@ -1957,8 +1957,11 @@ pub const Parser = struct {
             },
             .at => {
                 const l_paren = self.peekCurrent();
+                if (l_paren.tag == .dot) {
+                    return ast.ExpNode.init(self.allocator, .{ .data = .{ .type_self = {} }, .loc = tk.loc });
+                }
                 if (l_paren.tag != .l_paren) {
-                    return self.err_reporter.invalidSyntax("'(' after '@'", l_paren);
+                    return self.err_reporter.invalidSyntax("'(' or '.' after '@'", l_paren);
                 }
                 self.walk();
                 const args = try self.parseFnCallArgs();

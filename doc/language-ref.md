@@ -387,6 +387,7 @@ end
 
 - A field needs a type, a default value, or both (`auth_method = "DUSK"` infers `string`).
 - `@` means "the type being defined" and works in any type position inside a struct, enum, error set, union or trait: method parameters (`self: @`, `mut self: @`, `other: @`), return types (`-> @`, `-> ?@`, `-> !@`, `-> SomeError!@`), local annotations (`let p: @ = @(...)`), compound types (`?@`, `[]@`, `map[string, @]`, `func(@) -> @`, `Task[@]`), and recursive fields or union/error payloads (`next: ?@`). Inside a generic type (`struct Stack[T]`), `@` refers to the parameterized type (`Stack[T]`). Using `@` as a type outside a struct, enum, error set, union or trait (including inside a nested inline struct) is an error.
+- `@.Member` reaches the type's own members wherever `TypeName.Member` would: enum and error variants (`return @.Red`, `@.InvalidUrl(url)`, `when` cases like `@.InvalidUrl: url then`, `self == @.Red`), static fields (`@.START`, also in field defaults) and methods (`@.wrap(item)`, or `@.add_one` as a function value). Union variants don't need it, since they're written without the type name. Like `@` itself, it is an error outside a struct, enum, error set, union or trait.
 
 ### Creating and using structs
 

@@ -1,0 +1,90 @@
+error E
+    pub let DEFAULT = @.B
+
+    A: string
+    B
+
+    pub func message(self: @) -> string
+        when self
+            @.A: s then
+                return "a ${s}"
+            end
+            @.B then
+                return "b"
+            end
+        end
+    end
+
+    pub func make(text: string) -> @
+        return @.A(text)
+    end
+
+    pub func is_b(self: @) -> bool
+        return self == @.B
+    end
+end
+
+enum Color
+    Red
+    Green
+
+    pub func next(self: @) -> @
+        if self == @.Red then
+            return @.Green
+        end
+        return @.Red
+    end
+
+    pub func label(self: @) -> string
+        when self
+            @.Red then
+                return "red"
+            end
+            @.Green then
+                return "green"
+            end
+        end
+    end
+end
+
+struct Counter
+    pub let START = 10
+    value: int = @.START
+
+    pub func fresh() -> @
+        return @()
+    end
+
+    pub func bumped(self: @) -> @
+        let add = @.add_one
+        return @(value = add(self.value))
+    end
+
+    func add_one(n: int) -> int
+        return n + 1
+    end
+end
+
+struct Box[T]
+    item: T
+
+    pub func wrap(item: T) -> @
+        return @(item = item)
+    end
+
+    pub func rewrap(self: @) -> @
+        return @.wrap(self.item)
+    end
+end
+
+func main() -> void
+    assert(E.A("x").message() == "a x")
+    assert(E.B.message() == "b")
+    assert(E.make("y").message() == "a y")
+    assert(E.DEFAULT.is_b())
+    assert(Color.Red.next() == Color.Green)
+    assert(Color.Green.label() == "green")
+    assert(Counter.fresh().value == 10)
+    assert(Counter.fresh().bumped().value == 11)
+    assert(Box.wrap(3).rewrap().item == 3)
+end

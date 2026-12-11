@@ -6974,6 +6974,61 @@ test "packages: reject git option injection in dusky.toml and dusky.lock" {
             ,
         },
         .{
+            .dir = "ssh_option_host",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "git@-oProxyCommand=touch pwned:repo", rev = "abcdef1" }
+            ,
+        },
+        .{
+            .dir = "ssh_url_option_host",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "ssh://-oProxyCommand=touch%20pwned/repo", rev = "abcdef1" }
+            ,
+        },
+        .{
+            .dir = "refspec_rev",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "https://example.com/repo", rev = "main:refs/heads/evil" }
+            ,
+        },
+        .{
+            .dir = "cleartext_git_url",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "git://example.com/repo", rev = "abcdef1" }
+            ,
+        },
+        .{
+            .dir = "cleartext_http_git_url",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "http://example.com/repo", rev = "abcdef1" }
+            ,
+        },
+        .{
             .dir = "bad_dep_hash",
             .toml =
             \\[package]

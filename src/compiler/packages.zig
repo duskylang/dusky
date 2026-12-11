@@ -737,16 +737,41 @@ fn isValidGitUrl(raw: []const u8) bool {
     if (shared_str.hasWhitespaceOrControl(url)) {
         return false;
     }
-    const has_allowed_scheme = std.mem.startsWith(u8, url, "https://") or
-        std.mem.startsWith(u8, url, "http://") or
-        std.mem.startsWith(u8, url, "ssh://") or
-        std.mem.startsWith(u8, url, "git://") or
-        std.mem.startsWith(u8, url, "git@") or
-        std.mem.startsWith(u8, url, "file://");
-    if (has_allowed_scheme) {
+    if (std.mem.startsWith(u8, url, "https://") or std.mem.startsWith(u8, url, "file://")) {
         return true;
     }
+    if (std.mem.startsWith(u8, url, "ssh://")) {
+        return isValidSshAuthority(url["ssh://".len..]);
+    }
+    if (std.mem.startsWith(u8, url, "git@")) {
+        const rest = url["git@".len..];
+        const colon_idx = std.mem.indexOfScalar(u8, rest, ':') orelse return false;
+        return isValidHost(rest[0..colon_idx]);
+    }
     return isHostShorthand(url);
+}
+
+fn isValidSshAuthority(rest: []const u8) bool {
+    const authority_end = std.mem.indexOfScalar(u8, rest, '/') orelse rest.len;
+    var authority = rest[0..authority_end];
+    if (std.mem.indexOfScalar(u8, authority, '@')) |at_idx| {
+        authority = authority[at_idx + 1 ..];
+    }
+    const host_end = std.mem.indexOfScalar(u8, authority, ':') orelse authority.len;
+    return isValidHost(authority[0..host_end]);
+}
+
+fn isValidHost(host: []const u8) bool {
+    if (host.len == 0 or host[0] == '-') {
+        return false;
+    }
+    for (host) |b| {
+        const is_ok = std.ascii.isAlphanumeric(b) or b == '.' or b == '-';
+        if (!is_ok) {
+            return false;
+        }
+    }
+    return true;
 }
 
 fn isValidGitRev(rev: []const u8) bool {
@@ -757,6 +782,9 @@ fn isValidGitRev(rev: []const u8) bool {
         return false;
     }
     if (std.mem.indexOf(u8, rev, "..") != null) {
+        return false;
+    }
+    if (std.mem.indexOfScalar(u8, rev, ':') != null) {
         return false;
     }
     return true;

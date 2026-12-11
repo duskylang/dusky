@@ -3,6 +3,8 @@ import "std/str"
 import "std/array"
 import "std/fs": FsError
 import "std/path"
+import "std/os"
+import "std/time"
 import "@/semver"
 
 pub struct TagNotFoundInfo
@@ -59,11 +61,44 @@ pub func is_valid_url(raw: string) -> bool
     if has_whitespace_or_control(url) then
         return false
     end
-    let has_allowed_scheme = str::starts_with(url, "https://") or str::starts_with(url, "http://") or str::starts_with(url, "ssh://") or str::starts_with(url, "git://") or str::starts_with(url, "git@") or str::starts_with(url, "file://")
-    if has_allowed_scheme then
+    if str::starts_with(url, "https://") or str::starts_with(url, "file://") then
         return true
     end
+    if str::starts_with(url, "ssh://") then
+        return is_valid_ssh_authority(str::slice(url, 6, str::len(url)) catch return false)
+    end
+    if str::starts_with(url, "git@") then
+        let rest = str::slice(url, 4, str::len(url)) catch return false
+        let colon_idx = str::find(rest, ":") orelse return false
+        return is_valid_host(str::slice(rest, 0, colon_idx) catch return false)
+    end
     return is_host_shorthand(url)
+end
+
+func is_valid_ssh_authority(rest: string) -> bool
+    let authority_end = str::find(rest, "/") orelse str::len(rest)
+    let mut authority = str::slice(rest, 0, authority_end) catch return false
+    if str::find(authority, "@"): at_idx then
+        authority = str::slice(authority, at_idx + 1, str::len(authority)) catch return false
+    end
+    let host_end = str::find(authority, ":") orelse str::len(authority)
+    return is_valid_host(str::slice(authority, 0, host_end) catch return false)
+end
+
+func is_valid_host(host: string) -> bool
+    if str::len(host) == 0 or str::starts_with(host, "-") then
+        return false
+    end
+    let mut i = 0
+    for i < str::len(host) do
+        let b = str::byte_at(host, i) orelse return false
+        let is_alnum = (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or (b >= '0' and b <= '9')
+        if !is_alnum and b != '.' and b != '-' then
+            return false
+        end
+        i = i + 1
+    end
+    return true
 end
 
 pub func is_valid_rev(rev: string) -> bool
@@ -73,7 +108,7 @@ pub func is_valid_rev(rev: string) -> bool
     if has_whitespace_or_control(rev) then
         return false
     end
-    if str::contains(rev, "..") then
+    if str::contains(rev, "..") or str::contains(rev, ":") then
         return false
     end
     return true
@@ -97,14 +132,7 @@ pub func list_version_tags(url: string) -> GitError![]TagRef
     if !is_valid_url(url) then
         return GitError.InvalidUrl(url)
     end
-    let file_policy = select_file_protocol_policy(url)
-    let res = process::run(["git", "-c", "protocol.ext.allow=never", "-c", file_policy, "ls-remote", "--tags", "--refs", "--", url]) catch e then
-        return GitError.CommandFailed("failed to start git (${e}); is it installed and on PATH?")
-    end
-    if !res.is_success() then
-        let err_msg = str::trim(res.stderr_text() catch "")
-        return GitError.CommandFailed(err_msg)
-    end
+    let res = try run_git(url, ["ls-remote", "--tags", "--refs", "--", url], null, time::seconds(60))
     let out = res.stdout_text() catch e then
         return GitError.CommandFailed("${e}")
     end
@@ -117,6 +145,9 @@ pub func list_version_tags(url: string) -> GitError![]TagRef
         end
         let tab_idx = str::find(line, "\t") orelse continue
         let sha = str::slice(line, 0, tab_idx) catch continue
+        if !is_valid_commit_sha(sha) then
+            continue
+        end
         let ref_name = str::slice(line, tab_idx + 1, str::len(line)) catch continue
         let prefix = "refs/tags/"
         if !str::starts_with(ref_name, prefix) then
@@ -199,10 +230,9 @@ pub func fetch_into_dir(url: string, rev: string, dest_dir: string) -> GitError!
     fs::make_dir(dest_dir, recursive = true) catch e then
         return GitError.IoFailed(e)
     end
-    let file_policy = select_file_protocol_policy(url)
-    try run_git(["git", "init", "-q", "--template="], dest_dir)
-    try run_git(["git", "-c", "protocol.ext.allow=never", "-c", file_policy, "-c", "core.symlinks=false", "fetch", "-q", "--depth", "1", "--no-recurse-submodules", "--", url, rev], dest_dir)
-    try run_git(["git", "-c", "core.symlinks=false", "checkout", "-q", "FETCH_HEAD"], dest_dir)
+    try run_git(url, ["init", "-q", "--template="], dest_dir, time::seconds(60))
+    try run_git(url, ["-c", "core.symlinks=false", "fetch", "-q", "--depth", "1", "--no-recurse-submodules", "--", url, rev], dest_dir, time::minutes(10))
+    try run_git(url, ["-c", "core.symlinks=false", "checkout", "-q", "FETCH_HEAD"], dest_dir, time::minutes(10))
     let git_dir = path::join([dest_dir, ".git"])
     if fs::exists(git_dir) then
         fs::delete(git_dir, recursive = true) catch e then
@@ -211,11 +241,59 @@ pub func fetch_into_dir(url: string, rev: string, dest_dir: string) -> GitError!
     end
 end
 
-func select_file_protocol_policy(url: string) -> string
+func run_git(url: string, git_args: []string, cwd: ?string, timeout: time::Duration) -> GitError!process::Result
+    let mut command = ["git", "-c", "protocol.allow=never", "-c", select_protocol_policy(url), "-c", "core.hooksPath=${select_null_device()}", "-c", "core.fsmonitor=false"]
+    array::extend(command, git_args)
+    let res = process::run(command, cwd = cwd, env = build_git_environment(), timeout = timeout) catch e then
+        if e == process::ProcessError.TimedOut then
+            return GitError.CommandFailed("git timed out after ${timeout}")
+        end
+        return GitError.CommandFailed("failed to start git (${e}); is it installed and on PATH?")
+    end
+    if !res.is_success() then
+        return GitError.CommandFailed(str::trim(res.stderr_text() catch ""))
+    end
+    return res
+end
+
+func select_protocol_policy(url: string) -> string
     if str::starts_with(url, "file://") then
         return "protocol.file.allow=user"
     end
-    return "protocol.file.allow=never"
+    if str::starts_with(url, "ssh://") or str::starts_with(url, "git@") then
+        return "protocol.ssh.allow=always"
+    end
+    return "protocol.https.allow=always"
+end
+
+func select_null_device() -> string
+    if os::platform() == os::Platform.Windows then
+        return "NUL"
+    end
+    return "/dev/null"
+end
+
+func build_git_environment() -> ?map[string, string]
+    let mut vars = os::environ() catch return null
+    vars["GIT_TERMINAL_PROMPT"] = "0"
+    return vars
+end
+
+func is_valid_commit_sha(sha: string) -> bool
+    let is_known_length = str::len(sha) == 40 or str::len(sha) == 64
+    if !is_known_length then
+        return false
+    end
+    let mut i = 0
+    for i < str::len(sha) do
+        let b = str::byte_at(sha, i) orelse return false
+        let is_lower_hex = (b >= '0' and b <= '9') or (b >= 'a' and b <= 'f')
+        if !is_lower_hex then
+            return false
+        end
+        i = i + 1
+    end
+    return true
 end
 
 func has_whitespace_or_control(text: string) -> bool
@@ -230,15 +308,6 @@ func has_whitespace_or_control(text: string) -> bool
     return false
 end
 
-func run_git(args: []string, cwd: string) -> GitError!void
-    let res = process::run(args, cwd = cwd) catch e then
-        return GitError.CommandFailed("failed to start git (${e}); is it installed and on PATH?")
-    end
-    if !res.is_success() then
-        let err_msg = str::trim(res.stderr_text() catch "")
-        return GitError.CommandFailed(err_msg)
-    end
-end
 
 func is_host_shorthand(url: string) -> bool
     if str::contains(url, "://") then

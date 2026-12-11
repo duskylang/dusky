@@ -6,6 +6,8 @@ import "std/str"
 import "std/array"
 import "std/map"
 import "std/random"
+import "std/time"
+import "std/url"
 import "@/semver"
 import "@/dirhash"
 import "@/tar": TarError
@@ -520,6 +522,9 @@ func resolve_url_dep(item: WorkItem, ctx: ResolveContext, selected: map[string, 
             expected_hash = declared_hash
         end
     end
+    if item.is_from_network and expected_hash == null then
+        return ResolveError.InvalidDependency("dependency '${item.alias}' comes from another package, so its url needs a 'hash'")
+    end
     let locked = ctx.locked_by_id[id]
     if locked == null and ctx.mode.is_frozen then
         return ResolveError.LockfileOutOfDate
@@ -596,19 +601,58 @@ func ensure_url_cached(ctx: ResolveContext, url: string, expected_hash: ?string)
         return ResolveError.NotCached(url)
     end
 
-    let response = http::request(url) catch e then
-        return ResolveError.DownloadFailed("failed to download '${url}' (${e})")
-    end
-    if response.status < 200 or response.status >= 300 then
-        return ResolveError.DownloadFailed("failed to download '${url}' (HTTP ${response.status})")
-    end
-
+    let archive_bytes = try download_archive(url)
     let staging = try make_staging_dir(ctx.cache)
     errdefer cleanup_staging(staging)
-    tar::extract_tar_gz(response.body, staging) catch e then
+    tar::extract_tar_gz(archive_bytes, staging) catch e then
         return ResolveError.ExtractFailed(ExtractFailure(url = url, cause = e))
     end
     return try finalize_cached_dir(ctx.cache, staging, expected_hash, url)
+end
+
+func download_archive(archive_url: string) -> ResolveError!buffer
+    let mut current = url::parse(archive_url) catch e then
+        return ResolveError.InvalidDependency("invalid archive URL '${archive_url}' (${e})")
+    end
+    try ensure_archive_url_allowed(current, archive_url)
+    let mut redirects = 0
+    for true do
+        let response = http::request(current.to_string(), timeout = time::seconds(60), max_redirects = 0) catch e then
+            return ResolveError.DownloadFailed("failed to download '${archive_url}' (${e})")
+        end
+        let is_redirect = response.status >= 300 and response.status < 400
+        if !is_redirect then
+            if response.status < 200 or response.status >= 300 then
+                return ResolveError.DownloadFailed("failed to download '${archive_url}' (HTTP ${response.status})")
+            end
+            return response.body
+        end
+        if redirects == 10 then
+            return ResolveError.DownloadFailed("failed to download '${archive_url}' (too many redirects)")
+        end
+        let location = response.headers.get("location") orelse return ResolveError.DownloadFailed("failed to download '${archive_url}' (redirect without a Location)")
+        let mut next = url::resolve(current, location) catch e then
+            return ResolveError.DownloadFailed("failed to download '${archive_url}' (invalid redirect '${location}')")
+        end
+        let is_downgrade = current.scheme == "https" and next.scheme != "https"
+        if is_downgrade then
+            return ResolveError.DownloadFailed("failed to download '${archive_url}' (refusing a redirect from https to '${next.to_string()}')")
+        end
+        try ensure_archive_url_allowed(next, archive_url)
+        current = next
+        redirects = redirects + 1
+    end
+end
+
+func ensure_archive_url_allowed(target: url::Url, label: string) -> ResolveError!void
+    if target.scheme == "https" then
+        return
+    end
+    let is_loopback = target.host == "127.0.0.1" or target.host == "localhost" or target.host == "::1"
+    if target.scheme == "http" and is_loopback then
+        return
+    end
+    return ResolveError.InvalidDependency("archive URL '${label}' must use https:// (http:// only works for localhost)")
 end
 
 func finalize_cached_dir(cache: string, staging: string, expected_hash: ?string, label: string) -> ResolveError!string
@@ -678,15 +722,18 @@ func make_staging_dir(cache: string) -> ResolveError!string
     end
     let mut attempt = 0
     for attempt < 64 do
-        let nonce = random::integer(100000, 999999999) catch (123456 + attempt)
-        let staging = path::join([tmp_root, "stage-${nonce}"])
-        if !fs::exists(staging) then
-            fs::make_dir(staging, recursive = true) catch e then
-                return ResolveError.IoFailed("failed to create staging directory '${staging}' (${e})")
-            end
-            return staging
-        end
         attempt = attempt + 1
+        let nonce = random::integer(100000, 999999999) catch e then
+            return ResolveError.IoFailed("failed to pick a staging directory name (${e})")
+        end
+        let staging = path::join([tmp_root, "stage-${nonce}"])
+        fs::make_dir(staging) catch e then
+            if e == fs::FsError.AlreadyExists then
+                continue
+            end
+            return ResolveError.IoFailed("failed to create staging directory '${staging}' (${e})")
+        end
+        return staging
     end
     return ResolveError.IoFailed("failed to allocate a staging directory in '${tmp_root}'")
 end

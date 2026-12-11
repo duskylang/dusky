@@ -1081,6 +1081,29 @@ test "pkg CLI: tarball url dependency with wrapper dir stripping and content has
     const newline_res = try runInDir(alloc, app_dir, &.{ cli.dusky, "add", newline_url, "--as", "evil" }, env);
     try expectExit(newline_res, 1);
 
+    const cleartext_res = try runInDir(alloc, app_dir, &.{ cli.dusky, "add", "http://example.invalid/pkg.tar.gz", "--as", "evil" }, env);
+    try expectExit(cleartext_res, 1);
+    try testing.expect(std.mem.indexOf(u8, cleartext_res.stderr, "must use https://") != null);
+
+    const unhashed_toml = try std.fmt.allocPrint(alloc,
+        \\[package]
+        \\name = "unhashed"
+        \\version = "1.0.0"
+        \\
+        \\[exports]
+        \\"." = "lib.dsk"
+        \\
+        \\[dependencies]
+        \\inner = {{ url = "http://127.0.0.1:{s}/pkg.tar.gz" }}
+    , .{port_str});
+    try makeDirAndWrite(cli.temporary.dir, "tar-unhashed/pkg/dusky.toml", unhashed_toml);
+    try makeDirAndWrite(cli.temporary.dir, "tar-unhashed/pkg/lib.dsk", "pub func x() -> int\n    return 1\nend\n");
+    try expectExit(try runInDir(alloc, cli.folder, &.{ "tar", "-czf", try cli.pathOf("unhashed.tar.gz"), "-C", try cli.pathOf("tar-unhashed"), "pkg" }, env), 0);
+    const unhashed_url = try std.fmt.allocPrint(alloc, "http://127.0.0.1:{s}/unhashed.tar.gz", .{port_str});
+    const unhashed_res = try runInDir(alloc, app_dir, &.{ cli.dusky, "add", unhashed_url, "--as", "unhashed" }, env);
+    try expectExit(unhashed_res, 1);
+    try testing.expect(std.mem.indexOf(u8, unhashed_res.stderr, "so its url needs a 'hash'") != null);
+
     const url = try std.fmt.allocPrint(alloc, "http://127.0.0.1:{s}/pkg.tar.gz", .{port_str});
     const add_res = try runInDir(alloc, app_dir, &.{ cli.dusky, "add", url, "--as", "tarlib" }, env);
     try expectExit(add_res, 0);

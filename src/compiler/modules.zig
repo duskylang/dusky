@@ -149,7 +149,13 @@ pub const ModuleLoader = struct {
             return self.loadModule(path, embedded_src, rel_file, null, package_index);
         }
         const base_dir = if (package_index) |idx| self.packages[idx].root_dir else self.project_root;
+        if (!shared_path.isSafeRelativePath(rel_from_pkg)) {
+            return reporter.moduleOutsidePackage(path, rel_from_pkg, import.path_loc);
+        }
         const file_path = try std.fs.path.join(self.allocator, &.{ base_dir, rel_from_pkg });
+        if (is_dependency) {
+            try self.ensureModuleInsidePackage(path, base_dir, file_path, import.path_loc, reporter);
+        }
         const src = try self.readProjectFile(path, file_path, import.path_loc, reporter);
         return self.loadModule(path, src, file_path, null, package_index);
     }
@@ -184,9 +190,32 @@ pub const ModuleLoader = struct {
         if (self.isLoading(path)) {
             return reporter.importCycle(try self.describeCycle(path), import.path_loc);
         }
+        if (!shared_path.isSafeRelativePath(exported_file)) {
+            return reporter.moduleOutsidePackage(import.path, exported_file, import.path_loc);
+        }
         const file_path = try std.fs.path.join(self.allocator, &.{ target.root_dir, exported_file });
+        try self.ensureModuleInsidePackage(import.path, target.root_dir, file_path, import.path_loc, reporter);
         const src = try self.readProjectFile(import.path, file_path, import.path_loc, reporter);
         return self.loadModule(path, src, file_path, null, target_index);
+    }
+
+    fn ensureModuleInsidePackage(self: *Self, path: []const u8, package_dir: []const u8, file_path: []const u8, loc: compile_error.Loc, reporter: *CompileErrorReporter) CompileError!void {
+        const cwd = std.Io.Dir.cwd();
+        const real_package_dir = cwd.realPathFileAlloc(self.io, package_dir, self.allocator) catch |failure| {
+            if (failure == error.OutOfMemory) {
+                return error.OutOfMemory;
+            }
+            return;
+        };
+        const real_file_path = cwd.realPathFileAlloc(self.io, file_path, self.allocator) catch |failure| {
+            if (failure == error.OutOfMemory) {
+                return error.OutOfMemory;
+            }
+            return;
+        };
+        if (!shared_path.isPathInside(real_package_dir, real_file_path)) {
+            return reporter.moduleOutsidePackage(path, file_path, loc);
+        }
     }
 
     fn isLoading(self: *Self, path: []const u8) bool {

@@ -5566,6 +5566,9 @@ test "modules: string import path rules" {
     try runCaseError("parser/import-empty-segment.dsk", error.ParserError);
     try runCaseError("parser/import-trailing-slash.dsk", error.ParserError);
     try runCaseError("parser/import-path-traversal.dsk", error.ParserError);
+    try runCaseError("parser/import-path-backslash.dsk", error.ParserError);
+    try runCaseError("parser/import-path-colon.dsk", error.ParserError);
+    try runCaseError("parser/import-path-dot-segment.dsk", error.ParserError);
 }
 
 test "visibility: declarations are private unless 'pub', struct fields are public unless '~'" {
@@ -6657,6 +6660,72 @@ test "packages: export, dependency isolation, and minimum dusky version errors" 
         \\end
     );
     try testing.expectError(error.IncompatibleDuskyVersion, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, "future", "main.dsk" })));
+}
+
+test "packages: dependency modules cannot escape their package through symlinks" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const cwd = try std.process.currentPathAlloc(testing.io, alloc);
+    const base = try std.fs.path.resolve(alloc, &.{ cwd, ".zig-cache", "tmp", &tmp.sub_path });
+
+    try writeTmpFile(tmp.dir, "secret.dsk",
+        \\pub func leak() -> int
+        \\    return 42
+        \\end
+    );
+    try writeTmpFile(tmp.dir, "linked_export/dusky.toml",
+        \\[package]
+        \\name = "linked_export"
+        \\version = "0.1.0"
+        \\
+        \\[exports]
+        \\"." = "lib.dsk"
+    );
+    try tmp.dir.symLink(testing.io, "../secret.dsk", "linked_export/lib.dsk", .{});
+
+    try writeTmpFile(tmp.dir, "linked_inner/dusky.toml",
+        \\[package]
+        \\name = "linked_inner"
+        \\version = "0.1.0"
+        \\
+        \\[exports]
+        \\"." = "lib.dsk"
+    );
+    try writeTmpFile(tmp.dir, "linked_inner/lib.dsk",
+        \\import "@/inner"
+        \\pub func leak() -> int
+        \\    return inner::leak()
+        \\end
+    );
+    try tmp.dir.symLink(testing.io, "../secret.dsk", "linked_inner/inner.dsk", .{});
+
+    try writeTmpFile(tmp.dir, "app/dusky.toml",
+        \\[package]
+        \\name = "app"
+        \\version = "0.1.0"
+        \\
+        \\[dependencies]
+        \\linked_export = { path = "../linked_export" }
+        \\linked_inner = { path = "../linked_inner" }
+    );
+    try writeTmpFile(tmp.dir, "app/export.dsk",
+        \\import "linked_export"
+        \\func main() -> void
+        \\end
+    );
+    try writeTmpFile(tmp.dir, "app/inner.dsk",
+        \\import "linked_inner"
+        \\func main() -> void
+        \\end
+    );
+
+    var dusky = Dusky{ .allocator = alloc, .io = testing.io };
+    try testing.expectError(error.ModuleOutsidePackage, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, "app", "export.dsk" })));
+    try testing.expectError(error.ModuleOutsidePackage, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, "app", "inner.dsk" })));
 }
 
 test "packages: [package].root customizes @/ resolution and preserves export type identity" {

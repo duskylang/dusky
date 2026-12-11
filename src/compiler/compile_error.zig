@@ -93,6 +93,11 @@ pub const CompileErrorReporter = struct {
         return error.CantReadModule;
     }
 
+    pub fn moduleOutsidePackage(self: *Self, path: []const u8, file_path: []const u8, loc: Loc) CompileError {
+        self.log(try allocPrint(self.allocator, "Module '{s}' resolves to '{s}', which is outside its package", .{ path, file_path }), loc);
+        return error.ModuleOutsidePackage;
+    }
+
     pub fn importCycle(self: *Self, chain: []const u8, loc: Loc) CompileError {
         self.log(try allocPrint(self.allocator, "Import cycle: {s}", .{chain}), loc);
         return error.ImportCycle;
@@ -1496,6 +1501,7 @@ pub const CompileError = error{
     UnknownStdModule,
     ModuleNotFound,
     CantReadModule,
+    ModuleOutsidePackage,
     ImportCycle,
     ModuleNotImported,
     SlotResultDiffers,

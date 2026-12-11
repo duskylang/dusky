@@ -20,6 +20,9 @@ pub fn isSafeRelativePath(path: []const u8) bool {
     if (std.fs.path.isAbsolute(path)) {
         return false;
     }
+    if (std.mem.indexOfAny(u8, path, ":\x00") != null) {
+        return false;
+    }
     var it = std.mem.splitAny(u8, path, "/\\");
     while (it.next()) |segment| {
         if (std.mem.eql(u8, segment, "..")) {
@@ -27,4 +30,18 @@ pub fn isSafeRelativePath(path: []const u8) bool {
         }
     }
     return true;
+}
+
+pub fn isPathInside(parent: []const u8, child: []const u8) bool {
+    if (!std.mem.startsWith(u8, child, parent)) {
+        return false;
+    }
+    if (child.len == parent.len) {
+        return false;
+    }
+    const is_parent_root = parent.len > 0 and std.fs.path.isSep(parent[parent.len - 1]);
+    if (is_parent_root) {
+        return true;
+    }
+    return std.fs.path.isSep(child[parent.len]);
 }

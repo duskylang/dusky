@@ -146,6 +146,15 @@ pub const Parser = struct {
         if (module_path[0] == '/') {
             return self.err_reporter.invalidImportPath("Import path cannot contain empty segments", loc);
         }
+        if (std.mem.indexOfScalar(u8, module_path, '\\') != null) {
+            return self.err_reporter.invalidImportPath("Import path separates folders with '/', not '\\'", loc);
+        }
+        if (std.mem.indexOfScalar(u8, module_path, ':') != null) {
+            return self.err_reporter.invalidImportPath("Import path cannot contain ':'", loc);
+        }
+        if (std.mem.indexOfScalar(u8, module_path, 0) != null) {
+            return self.err_reporter.invalidImportPath("Import path cannot contain a NUL byte", loc);
+        }
 
         var last_segment: []const u8 = "";
         var segments = std.mem.splitScalar(u8, module_path, '/');
@@ -155,6 +164,9 @@ pub const Parser = struct {
             }
             if (std.mem.eql(u8, segment, "..")) {
                 return self.err_reporter.invalidImportPath("Import path cannot contain '..'", loc);
+            }
+            if (std.mem.eql(u8, segment, ".")) {
+                return self.err_reporter.invalidImportPath("Import path cannot contain '.' segments", loc);
             }
             last_segment = segment;
         }

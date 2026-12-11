@@ -7,7 +7,7 @@ import "std/array"
 
 let MAX_ENTRIES = 10000
 
-pub struct TarIoFailure
+pub struct IoFailure
     path: string
     cause: FsError
 end
@@ -15,7 +15,7 @@ end
 pub error TarError
     InvalidArchive: string
     UnsafePath: string
-    IoFailed: TarIoFailure
+    IoFailed: IoFailure
 
     pub func message(self: @) -> string
         when self
@@ -39,13 +39,13 @@ struct TarEntry
     is_dir: bool
 end
 
-pub func extract_tar_gz(archive_bytes: buffer, dest_dir: string) -> TarError!void
+pub func extract_gz(archive_bytes: buffer, dest_dir: string) -> TarError!void
     let raw = try gunzip_if_needed(archive_bytes)
     let entries = try parse_entries(raw)
     let common_prefix = find_common_top_dir(entries)
 
     fs::make_dir(dest_dir, recursive = true) catch e then
-        return TarError.IoFailed(TarIoFailure(path = dest_dir, cause = e))
+        return TarError.IoFailed(IoFailure(path = dest_dir, cause = e))
     end
     for entries: entry do
         let mut rel = entry.rel_path
@@ -68,18 +68,18 @@ pub func extract_tar_gz(archive_bytes: buffer, dest_dir: string) -> TarError!voi
         let out_path = path::join([dest_dir, rel])
         if entry.is_dir then
             fs::make_dir(out_path, recursive = true) catch e then
-                return TarError.IoFailed(TarIoFailure(path = out_path, cause = e))
+                return TarError.IoFailed(IoFailure(path = out_path, cause = e))
             end
             continue
         end
         if path::dirname(out_path): parent then
             fs::make_dir(parent, recursive = true) catch e then
-                return TarError.IoFailed(TarIoFailure(path = parent, cause = e))
+                return TarError.IoFailed(IoFailure(path = parent, cause = e))
             end
         end
         let file_bytes = buffer::slice(raw, entry.data_start, entry.data_start + entry.data_len) catch return TarError.InvalidArchive("entry '${rel}' exceeds archive bounds")
         fs::write_bytes(out_path, file_bytes) catch e then
-            return TarError.IoFailed(TarIoFailure(path = out_path, cause = e))
+            return TarError.IoFailed(IoFailure(path = out_path, cause = e))
         end
     end
 end

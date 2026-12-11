@@ -71,7 +71,7 @@ func resolve_local_path(req: AddRequest) -> (SourceError | GitError | ResolveErr
     let resolved_dir = path::resolve(req.project_dir, req.source) catch e then
         return SourceError.Message("invalid path '${req.source}' (${e})")
     end
-    let target_manifest = manifest::read_manifest(resolved_dir) catch e then
+    let target_manifest = manifest::read(resolved_dir) catch e then
         return SourceError.Message("local package at '${req.source}': ${e.message()}")
     end
     let alias = req.alias_override orelse target_manifest.package.name

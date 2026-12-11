@@ -62,9 +62,9 @@ func cmd_init(args: []string) -> PkgError!void
     let parsed = parse_args(args, bool_flags = ["--lib"], value_flags = ["--name"])
 
     let template_kind = if parsed.has("--lib") then
-        templates::TemplateKind.Lib
+        templates::Kind.Lib
     else
-        templates::TemplateKind.App
+        templates::Kind.App
     end
 
     let custom_name = parsed.option("--name")
@@ -84,7 +84,7 @@ func cmd_init(args: []string) -> PkgError!void
     end
 
     let tmpl = templates::build(template_kind, pkg_name)
-    let manifest_doc = manifest::ManifestDoc(
+    let manifest_doc = manifest::Doc(
         package = manifest::PackageMeta(
             name = pkg_name,
             version = "0.1.0",
@@ -93,7 +93,7 @@ func cmd_init(args: []string) -> PkgError!void
         ),
         exports = tmpl.exports,
     )
-    try manifest::write_manifest(cwd, manifest_doc)
+    try manifest::write(cwd, manifest_doc)
 
     let mut summary_paths: []string = ["dusky.toml"]
     for tmpl.files: file do
@@ -119,7 +119,7 @@ func cmd_add(args: []string) -> PkgError!void
     let source = parsed.positional(0) orelse return CliError.Message("'dusky add' requires a package source")
 
     let project_dir = try find_current_project(null)
-    let mut manifest_doc = try manifest::read_manifest(project_dir)
+    let mut manifest_doc = try manifest::read(project_dir)
     let existing_lock = manifest::read_lockfile(project_dir) catch null
 
     let mut resolved = try sources::resolve(sources::AddRequest(
@@ -139,8 +139,8 @@ func cmd_add(args: []string) -> PkgError!void
     end
 
     manifest_doc.dependencies[resolved.alias] = resolved.dep
-    try resolver::resolve_and_fetch(project_dir, manifest_doc, existing_lock, resolved.prefetched)
-    try manifest::write_manifest(project_dir, manifest_doc)
+    try resolver::fetch_all(project_dir, manifest_doc, existing_lock, resolved.prefetched)
+    try manifest::write(project_dir, manifest_doc)
     io::println("Added ${resolved.alias} (${resolved.summary})")
 end
 
@@ -148,15 +148,15 @@ func cmd_remove(args: []string) -> PkgError!void
     let parsed = parse_args(args)
     let name = parsed.positional(0) orelse return CliError.Message("'dusky remove' requires a dependency name")
     let project_dir = try find_current_project(null)
-    let mut manifest_doc = try manifest::read_manifest(project_dir)
+    let mut manifest_doc = try manifest::read(project_dir)
     if !map::has(manifest_doc.dependencies, name) then
         return CliError.Message("dependency '${name}' is not in dusky.toml")
     end
 
     let existing_lock = manifest::read_lockfile(project_dir) catch null
     map::remove(manifest_doc.dependencies, name)
-    try resolver::resolve_and_fetch(project_dir, manifest_doc, existing_lock)
-    try manifest::write_manifest(project_dir, manifest_doc)
+    try resolver::fetch_all(project_dir, manifest_doc, existing_lock)
+    try manifest::write(project_dir, manifest_doc)
     io::println("Removed ${name}")
 end
 
@@ -166,9 +166,9 @@ func cmd_fetch(args: []string) -> PkgError!void
     let mode = resolver::FetchMode(is_frozen = parsed.has("--frozen"), is_offline = parsed.has("--offline"))
 
     let project_dir = try find_current_project(dir_override)
-    let manifest_doc = try manifest::read_manifest(project_dir)
+    let manifest_doc = try manifest::read(project_dir)
     let existing_lock = manifest::read_lockfile(project_dir) catch null
-    let lock_doc = try resolver::resolve_and_fetch(project_dir, manifest_doc, existing_lock, mode = mode)
+    let lock_doc = try resolver::fetch_all(project_dir, manifest_doc, existing_lock, mode = mode)
     if dir_override == null then
         io::println("Fetched ${array::len(lock_doc.package)} package(s)")
     end
@@ -180,7 +180,7 @@ func cmd_update(args: []string) -> PkgError!void
     let is_dry_run = parsed.has("--dry-run")
 
     let project_dir = try find_current_project(null)
-    let mut manifest_doc = try manifest::read_manifest(project_dir)
+    let mut manifest_doc = try manifest::read(project_dir)
     if target_name: only_name then
         let target_dep = manifest_doc.dependencies[only_name] orelse return CliError.Message("dependency '${only_name}' is not in dusky.toml")
         let is_versioned_git = target_dep.git != null and target_dep.version != null
@@ -220,8 +220,8 @@ func cmd_update(args: []string) -> PkgError!void
     end
 
     let existing_lock = manifest::read_lockfile(project_dir) catch null
-    try resolver::resolve_and_fetch(project_dir, manifest_doc, existing_lock)
-    try manifest::write_manifest(project_dir, manifest_doc)
+    try resolver::fetch_all(project_dir, manifest_doc, existing_lock)
+    try manifest::write(project_dir, manifest_doc)
 end
 
 struct ParsedArgs

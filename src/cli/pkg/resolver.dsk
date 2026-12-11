@@ -103,7 +103,7 @@ pub struct FetchedMeta
     hash: string
 end
 
-pub func resolve_cache_dir() -> string
+pub func find_cache_dir() -> string
     if read_non_empty_env("DUSKY_CACHE_DIR"): override_dir then
         return override_dir
     end
@@ -141,7 +141,7 @@ func read_non_empty_env(name: string) -> ?string
     return val
 end
 
-pub func resolve_and_fetch(project_dir: string, doc: manifest::ManifestDoc, existing_lock: ?manifest::LockfileDoc, prefetched: ?manifest::LockedPackage = null, mode: FetchMode = FetchMode()) -> (ResolveError | GitError)!manifest::LockfileDoc
+pub func fetch_all(project_dir: string, doc: manifest::Doc, existing_lock: ?manifest::LockfileDoc, prefetched: ?manifest::LockedPackage = null, mode: FetchMode = FetchMode()) -> (ResolveError | GitError)!manifest::LockfileDoc
     if mode.is_frozen and existing_lock == null then
         return ResolveError.LockfileOutOfDate
     end
@@ -154,7 +154,7 @@ pub func resolve_and_fetch(project_dir: string, doc: manifest::ManifestDoc, exis
     if prefetched: seeded then
         locked_by_id[seeded.id] = copy(seeded)
     end
-    let ctx = ResolveContext(cache = resolve_cache_dir(), locked_by_id = locked_by_id, mode = mode)
+    let ctx = ResolveContext(cache = find_cache_dir(), locked_by_id = locked_by_id, mode = mode)
 
     let mut selected: map[string, SelectedPkg] = {}
     let mut queue: []WorkItem = []
@@ -294,17 +294,17 @@ func are_string_maps_equal(a: map[string, string], b: map[string, string]) -> bo
 end
 
 pub func fetch_url_meta(url: string, expected_hash: ?string) -> ResolveError!FetchedMeta
-    let pkg_dir = try ensure_url_cached(ResolveContext(cache = resolve_cache_dir()), url, expected_hash, false)
+    let pkg_dir = try ensure_url_cached(ResolveContext(cache = find_cache_dir()), url, expected_hash, false)
     return try read_fetched_meta(pkg_dir, url)
 end
 
 pub func fetch_git_meta(url: string, rev: string) -> (ResolveError | GitError)!FetchedMeta
-    let pkg_dir = try ensure_git_cached(ResolveContext(cache = resolve_cache_dir()), url, rev, null, null)
+    let pkg_dir = try ensure_git_cached(ResolveContext(cache = find_cache_dir()), url, rev, null, null)
     return try read_fetched_meta(pkg_dir, url)
 end
 
 func read_fetched_meta(pkg_dir: string, label: string) -> ResolveError!FetchedMeta
-    let pkg_manifest = manifest::read_manifest(pkg_dir) catch e then
+    let pkg_manifest = manifest::read(pkg_dir) catch e then
         return ResolveError.ManifestFailed(ManifestFailure(label = label, cause = e))
     end
     return FetchedMeta(name = pkg_manifest.package.name, hash = cached_pkg_hash(pkg_dir))
@@ -325,7 +325,7 @@ func enqueue_local_deps(base_dir: string, deps: map[string, manifest::DepSpec], 
                 continue
             end
             visited_paths[real_dir] = true
-            let dep_doc = manifest::read_manifest(real_dir) catch e then
+            let dep_doc = manifest::read(real_dir) catch e then
                 return ResolveError.ManifestFailed(ManifestFailure(label = alias, cause = e))
             end
             try enqueue_local_deps(real_dir, dep_doc.dependencies, queue, visited_paths)
@@ -367,7 +367,7 @@ func resolve_dep(item: WorkItem, ctx: ResolveContext, mut selected: map[string, 
 end
 
 func record_resolved_pkg(pkg: ResolvedPkg, alias: string, mut selected: map[string, SelectedPkg], mut queue: []WorkItem) -> ResolveError!void
-    let pkg_manifest = manifest::read_manifest(pkg.pkg_dir) catch e then
+    let pkg_manifest = manifest::read(pkg.pkg_dir) catch e then
         return ResolveError.ManifestFailed(ManifestFailure(label = "${alias} (${pkg.url})", cause = e))
     end
     selected[pkg.id] = SelectedPkg(
@@ -608,7 +608,7 @@ func ensure_url_cached(ctx: ResolveContext, url: string, expected_hash: ?string,
     let archive_bytes = try download_archive(url, is_from_network)
     let staging = try make_staging_dir(ctx.cache)
     errdefer cleanup_staging(staging)
-    tar::extract_tar_gz(archive_bytes, staging) catch e then
+    tar::extract_gz(archive_bytes, staging) catch e then
         return ResolveError.ExtractFailed(ExtractFailure(url = url, cause = e))
     end
     return try finalize_cached_dir(ctx.cache, staging, expected_hash, url)

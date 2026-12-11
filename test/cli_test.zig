@@ -714,6 +714,10 @@ test "pkg CLI: init --lib, init, add path, run, and remove" {
     try expectExit(run_res, 0);
     try testing.expectEqualStrings("hello, dusky\n", run_res.stdout);
 
+    const update_path_res = try runInDir(alloc, app_dir, &.{ cli.dusky, "update", "greeter" }, env);
+    try expectExit(update_path_res, 1);
+    try testing.expect(std.mem.indexOf(u8, update_path_res.stderr, "dependency 'greeter' is not a git dependency with a version") != null);
+
     const remove_res = try runInDir(alloc, app_dir, &.{ cli.dusky, "remove", "greeter" }, env);
     try expectExit(remove_res, 0);
     try testing.expect(std.mem.indexOf(u8, remove_res.stdout, "Removed greeter") != null);
@@ -884,6 +888,10 @@ test "pkg CLI: git tags, MVS diamond unification, safe update, and auto-fetch" {
     const up_to_date = try runInDir(alloc, updater_dir, &.{ cli.dusky, "update" }, env);
     try expectExit(up_to_date, 0);
     try testing.expect(std.mem.indexOf(u8, up_to_date.stdout, "All dependencies are up to date") != null);
+
+    const named_up_to_date = try runInDir(alloc, updater_dir, &.{ cli.dusky, "update", "shared" }, env);
+    try expectExit(named_up_to_date, 0);
+    try testing.expect(std.mem.indexOf(u8, named_up_to_date.stdout, "shared is up to date") != null);
 }
 
 test "pkg CLI: tarball url dependency with wrapper dir stripping and content hash" {

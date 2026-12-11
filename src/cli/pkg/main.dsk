@@ -181,8 +181,10 @@ func cmd_update(args: []string) -> PkgError!void
     let project_dir = try find_current_project(null)
     let mut manifest_doc = try manifest::read_manifest(project_dir)
     if target_name: only_name then
-        if !map::has(manifest_doc.dependencies, only_name) then
-            return CliError.Message("dependency '${only_name}' is not in dusky.toml")
+        let target_dep = manifest_doc.dependencies[only_name] orelse return CliError.Message("dependency '${only_name}' is not in dusky.toml")
+        let is_versioned_git = target_dep.git != null and target_dep.version != null
+        if !is_versioned_git then
+            return CliError.Message("dependency '${only_name}' is not a git dependency with a version, so it can't be updated (edit it in dusky.toml)")
         end
     end
 
@@ -214,7 +216,11 @@ func cmd_update(args: []string) -> PkgError!void
     end
 
     if updated_count == 0 then
-        io::println("All dependencies are up to date")
+        if target_name: only_name then
+            io::println("${only_name} is up to date")
+        else
+            io::println("All dependencies are up to date")
+        end
         return
     end
     if is_dry_run then

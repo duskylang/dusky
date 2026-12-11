@@ -186,11 +186,11 @@ func cmd_update(args: []string) -> PkgError!void
         end
     end
 
-    let mut keys = map::keys(manifest_doc.dependencies)
-    array::sort(keys)
+    let mut dep_aliases = map::keys(manifest_doc.dependencies)
+    array::sort(dep_aliases)
     let mut updated_count = 0
 
-    for keys: alias do
+    for dep_aliases: alias do
         if target_name: only_name then
             if alias != only_name then
                 continue

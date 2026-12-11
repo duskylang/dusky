@@ -6916,6 +6916,28 @@ test "packages: reject git option injection in dusky.toml and dusky.lock" {
             ,
         },
         .{
+            .dir = "sha256_dep_hash",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { url = "https://example.com/a.tar.gz", hash = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }
+            ,
+        },
+        .{
+            .dir = "upper_dep_hash",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { url = "https://example.com/a.tar.gz", hash = "h1:0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef" }
+            ,
+        },
+        .{
             .dir = "bad_entry",
             .toml =
             \\[package]

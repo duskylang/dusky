@@ -104,7 +104,7 @@ pub const PackageGraph = struct {
     }
 
     pub fn packageCachePath(allocator: std.mem.Allocator, cache_dir: []const u8, hash: []const u8) ![]const u8 {
-        const hex = stripHashPrefix(hash);
+        const hex = hashHex(hash);
         return std.fs.path.join(allocator, &.{ cache_dir, "pkg", hex });
     }
 };
@@ -668,7 +668,7 @@ fn doesLockedPackageMatchSpec(locked: LockedPackage, spec: DependencySpec, alloc
                 return false;
             }
             if (url_dep.hash.len > 0) {
-                return std.mem.eql(u8, stripHashPrefix(locked.hash), stripHashPrefix(url_dep.hash));
+                return std.mem.eql(u8, locked.hash, url_dep.hash);
             }
             return true;
         },
@@ -739,17 +739,16 @@ fn isValidGitRev(rev: []const u8) bool {
 }
 
 fn isValidPackageHash(hash: []const u8) bool {
-    const hex = if (std.mem.startsWith(u8, hash, "h1:"))
-        hash[3..]
-    else if (std.mem.startsWith(u8, hash, "sha256:"))
-        hash[7..]
-    else
+    if (!std.mem.startsWith(u8, hash, "h1:")) {
         return false;
+    }
+    const hex = hash[3..];
     if (hex.len != 64) {
         return false;
     }
     for (hex) |b| {
-        if (!std.ascii.isHex(b)) {
+        const is_lower_hex = std.ascii.isDigit(b) or (b >= 'a' and b <= 'f');
+        if (!is_lower_hex) {
             return false;
         }
     }
@@ -779,12 +778,9 @@ fn isHostShorthand(url: []const u8) bool {
     return has_dot;
 }
 
-fn stripHashPrefix(hash: []const u8) []const u8 {
+fn hashHex(hash: []const u8) []const u8 {
     if (std.mem.startsWith(u8, hash, "h1:")) {
         return hash[3..];
-    }
-    if (std.mem.startsWith(u8, hash, "sha256:")) {
-        return hash[7..];
     }
     return hash;
 }

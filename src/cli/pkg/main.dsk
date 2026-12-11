@@ -61,10 +61,10 @@ end
 func cmd_init(args: []string) -> PkgError!void
     let parsed = parse_args(args, bool_flags = ["--lib"], value_flags = ["--name"])
 
-    let template_name = if parsed.has("--lib") then
-        "lib"
+    let template_kind = if parsed.has("--lib") then
+        templates::TemplateKind.Lib
     else
-        "app"
+        templates::TemplateKind.App
     end
 
     let custom_name = parsed.option("--name")
@@ -83,7 +83,7 @@ func cmd_init(args: []string) -> PkgError!void
         return CliError.Message("invalid package name: ${e.message()} (pass --name <name>)")
     end
 
-    let tmpl = templates::resolve(template_name, pkg_name) orelse return CliError.Message("unknown template '${template_name}'")
+    let tmpl = templates::build_template(template_kind, pkg_name)
     let manifest_doc = manifest::ManifestDoc(
         package = manifest::PackageMeta(
             name = pkg_name,

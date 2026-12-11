@@ -22,25 +22,25 @@ pub error GitError
 
     pub func message(self: @) -> string
         when self
-            GitError.CommandFailed: detail then
+            @.CommandFailed: detail then
                 if str::len(detail) > 0 then
                     return "git command failed: ${detail}"
                 end
                 return "git command failed"
             end
-            GitError.InvalidUrl: url then
+            @.InvalidUrl: url then
                 return "invalid git URL '${url}'"
             end
-            GitError.InvalidRev: rev then
+            @.InvalidRev: rev then
                 return "invalid git rev '${rev}'"
             end
-            GitError.TagNotFound: info then
+            @.TagNotFound: info then
                 return "version '${info.version}' not found in ${info.url}"
             end
-            GitError.NoVersionTags: url then
+            @.NoVersionTags: url then
                 return "no semver tags found in ${url} (use --rev <sha> to pin a commit)"
             end
-            GitError.IoFailed: cause then
+            @.IoFailed: cause then
                 return "git filesystem error (${cause})"
             end
         end

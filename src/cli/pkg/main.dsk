@@ -17,7 +17,7 @@ error CliError
 
     pub func message(self: @) -> string
         when self
-            CliError.Message: msg then
+            @.Message: msg then
                 return msg
             end
         end

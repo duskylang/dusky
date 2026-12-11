@@ -42,28 +42,28 @@ pub error ResolveError
 
     pub func message(self: @) -> string
         when self
-            ResolveError.InvalidDependency: detail then
+            @.InvalidDependency: detail then
                 return detail
             end
-            ResolveError.DownloadFailed: detail then
+            @.DownloadFailed: detail then
                 return detail
             end
-            ResolveError.ExtractFailed: info then
+            @.ExtractFailed: info then
                 return "failed to extract archive from '${info.url}': ${info.cause.message()}"
             end
-            ResolveError.HashMismatch: info then
+            @.HashMismatch: info then
                 return "hash mismatch for '${info.label}': expected ${info.expected}, got ${info.actual}"
             end
-            ResolveError.ManifestFailed: info then
+            @.ManifestFailed: info then
                 return "package '${info.label}' has invalid manifest: ${info.cause.message()}"
             end
-            ResolveError.IoFailed: detail then
+            @.IoFailed: detail then
                 return detail
             end
-            ResolveError.LockfileOutOfDate then
+            @.LockfileOutOfDate then
                 return "dusky.lock is missing or out of date; run 'dusky fetch'"
             end
-            ResolveError.NotCached: label then
+            @.NotCached: label then
                 return "'${label}' is not in the cache, and --offline doesn't allow downloading it"
             end
         end

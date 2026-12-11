@@ -19,13 +19,13 @@ pub error TarError
 
     pub func message(self: @) -> string
         when self
-            TarError.InvalidArchive: reason then
+            @.InvalidArchive: reason then
                 return "invalid archive: ${reason}"
             end
-            TarError.UnsafePath: rel then
+            @.UnsafePath: rel then
                 return "unsafe archive path '${rel}'"
             end
-            TarError.IoFailed: info then
+            @.IoFailed: info then
                 return "I/O error on '${info.path}' (${info.cause})"
             end
         end

@@ -24,10 +24,10 @@ pub error ManifestError
 
     pub func message(self: @) -> string
         when self
-            ManifestError.NotFound: file_path then
+            @.NotFound: file_path then
                 return "missing '${file_path}'"
             end
-            ManifestError.InvalidToml: info then
+            @.InvalidToml: info then
                 if info.cause.diagnostic(): diag then
                     if diag.line: line then
                         if diag.column: col then
@@ -44,10 +44,10 @@ pub error ManifestError
                 end
                 return "invalid TOML in '${info.path}' (${info.cause})"
             end
-            ManifestError.IoFailed: info then
+            @.IoFailed: info then
                 return "I/O error on '${info.path}' (${info.cause})"
             end
-            ManifestError.InvalidName: reason then
+            @.InvalidName: reason then
                 return reason
             end
         end

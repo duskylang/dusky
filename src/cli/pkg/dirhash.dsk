@@ -26,16 +26,13 @@ func collect_files(root_dir: string, rel_dir: string, mut file_paths: []string) 
     let current_dir = if str::len(rel_dir) == 0 then root_dir else path::join([root_dir, rel_dir]) end
     let entry_names = try fs::read_dir(current_dir)
     for entry_names: name do
-        if name == ".git" then
-            continue
-        end
-        if str::contains(name, "\n") then
+        if has_control_byte(name) then
             return FsError.InvalidPath
         end
         let rel_path = if str::len(rel_dir) == 0 then name else "${rel_dir}/${name}" end
         let entry_stat = try fs::stat(path::join([current_dir, name]))
         if entry_stat.is_symlink then
-            continue
+            return FsError.InvalidPath
         end
         if entry_stat.is_dir then
             try collect_files(root_dir, rel_path, file_paths)
@@ -45,6 +42,18 @@ func collect_files(root_dir: string, rel_dir: string, mut file_paths: []string) 
             array::append(file_paths, rel_path)
         end
     end
+end
+
+func has_control_byte(text: string) -> bool
+    let mut i = 0
+    for i < str::len(text) do
+        let b = str::byte_at(text, i) orelse return false
+        if b < 32 or b == 127 then
+            return true
+        end
+        i = i + 1
+    end
+    return false
 end
 
 pub func is_valid_hash(hash: string) -> bool

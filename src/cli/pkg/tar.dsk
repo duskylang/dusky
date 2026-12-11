@@ -290,14 +290,15 @@ func is_safe_rel_path(rel_path: string) -> bool
     let mut i = 0
     for i < str::len(rel_path) do
         let b = str::byte_at(rel_path, i) orelse return false
-        if b == 0 then
+        if b < 32 or b == 127 then
             return false
         end
         i = i + 1
     end
     let parts = str::split(rel_path, "/")
     for parts: part do
-        if part == ".." or part == "." or part == "" then
+        let is_unsafe_part = part == ".." or part == "." or part == "" or part == ".git"
+        if is_unsafe_part then
             return false
         end
     end

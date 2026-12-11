@@ -501,6 +501,7 @@ func ensure_url_cached(cache: string, url: string, expected_hash: ?string) -> Re
 end
 
 func finalize_cached_dir(cache: string, staging: string, expected_hash: ?string, label: string) -> ResolveError!string
+    try seal_staged_files(staging, os::platform() != os::Platform.Windows)
     let actual_hash = dirhash::hash_dir(staging) catch e then
         return ResolveError.IoFailed("failed to hash '${staging}' (${e})")
     end
@@ -528,6 +529,35 @@ func finalize_cached_dir(cache: string, staging: string, expected_hash: ?string,
         return ResolveError.IoFailed("failed to move '${staging}' into cache '${target}' (${e})")
     end
     return target
+end
+
+func seal_staged_files(dir: string, should_make_read_only: bool) -> ResolveError!void
+    let entry_names = fs::read_dir(dir) catch e then
+        return ResolveError.IoFailed("failed to list '${dir}' (${e})")
+    end
+    for entry_names: name do
+        let entry_path = path::join([dir, name])
+        let entry_stat = fs::stat(entry_path) catch e then
+            return ResolveError.IoFailed("failed to inspect '${entry_path}' (${e})")
+        end
+        if entry_stat.is_symlink then
+            fs::delete(entry_path) catch e then
+                return ResolveError.IoFailed("failed to remove symlink '${entry_path}' (${e})")
+            end
+            continue
+        end
+        if entry_stat.is_dir then
+            try seal_staged_files(entry_path, should_make_read_only)
+            continue
+        end
+        let should_chmod = should_make_read_only and entry_stat.is_file
+        if !should_chmod then
+            continue
+        end
+        fs::chmod(entry_path, 0o444) catch e then
+            return ResolveError.IoFailed("failed to make '${entry_path}' read-only (${e})")
+        end
+    end
 end
 
 func make_staging_dir(cache: string) -> ResolveError!string

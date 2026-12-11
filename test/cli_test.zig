@@ -894,6 +894,61 @@ test "pkg CLI: git tags, MVS diamond unification, safe update, and auto-fetch" {
     try testing.expect(std.mem.indexOf(u8, named_up_to_date.stdout, "shared is up to date") != null);
 }
 
+test "pkg CLI: git dependency symlinks are dropped and cached files are read-only" {
+    if (!is_posix) {
+        return error.SkipZigTest;
+    }
+    var cli: Cli = undefined;
+    try cli.init();
+    defer cli.deinit();
+    const alloc = cli.arena.allocator();
+
+    const cache_dir = try cli.pathOf("cache");
+    const env = try cli.environment(&.{
+        .{ "DUSKY_CACHE_DIR", cache_dir },
+        .{ "PATH", "/usr/local/bin:/usr/bin:/bin" },
+        .{ "GIT_AUTHOR_NAME", "Dusky Test" },
+        .{ "GIT_AUTHOR_EMAIL", "test@dusky.local" },
+        .{ "GIT_COMMITTER_NAME", "Dusky Test" },
+        .{ "GIT_COMMITTER_EMAIL", "test@dusky.local" },
+    });
+
+    try cli.temporary.dir.createDirPath(testing.io, "repos/linked");
+    const repo_dir = try cli.pathOf("repos/linked");
+    try expectExit(try runInDir(alloc, repo_dir, &.{ "git", "init", "-q" }, env), 0);
+    try makeDirAndWrite(cli.temporary.dir, "repos/linked/dusky.toml",
+        \\[package]
+        \\name = "linked"
+        \\version = "1.0.0"
+        \\
+        \\[exports]
+        \\"." = "src/lib.dsk"
+    );
+    try makeDirAndWrite(cli.temporary.dir, "repos/linked/src/lib.dsk",
+        \\pub func answer() -> int
+        \\    return 5
+        \\end
+    );
+    try cli.temporary.dir.symLink(testing.io, "src/lib.dsk", "repos/linked/README.dsk", .{});
+    try gitCommitTag(alloc, repo_dir, "v1.0.0", env);
+
+    try cli.temporary.dir.createDirPath(testing.io, "app");
+    const app_dir = try cli.pathOf("app");
+    try expectExit(try runInDir(alloc, app_dir, &.{ cli.dusky, "init" }, env), 0);
+    const source = try std.fmt.allocPrint(alloc, "file://{s}@1.0.0", .{repo_dir});
+    try expectExit(try runInDir(alloc, app_dir, &.{ cli.dusky, "add", source }, env), 0);
+
+    const pkg_cache = try cli.pathOf("cache/pkg");
+    const links = try runInDir(alloc, cli.folder, &.{ "find", pkg_cache, "-type", "l" }, env);
+    try expectExit(links, 0);
+    try testing.expectEqualStrings("", links.stdout);
+    const writable = try runInDir(alloc, cli.folder, &.{ "find", pkg_cache, "-type", "f", "-perm", "/222" }, env);
+    try expectExit(writable, 0);
+    try testing.expectEqualStrings("", writable.stdout);
+    const files = try runInDir(alloc, cli.folder, &.{ "find", pkg_cache, "-name", "lib.dsk" }, env);
+    try testing.expect(files.stdout.len > 0);
+}
+
 test "pkg CLI: tarball url dependency with wrapper dir stripping and content hash" {
     if (builtin.os.tag == .windows) return error.SkipZigTest;
     var cli: Cli = undefined;
@@ -926,19 +981,29 @@ test "pkg CLI: tarball url dependency with wrapper dir stripping and content has
     const tar_res = try runInDir(alloc, cli.folder, &.{ "tar", "-czf", tar_path, "-C", tar_src, "my-tar-1.0.0" }, env);
     try expectExit(tar_res, 0);
 
+    try makeDirAndWrite(cli.temporary.dir, "tar-git/pkg/dusky.toml", "[package]\nname = \"evil\"\nversion = \"1.0.0\"\n");
+    try makeDirAndWrite(cli.temporary.dir, "tar-git/pkg/.git/evil.dsk", "func main() -> void\nend\n");
+    const git_tar_path = try cli.pathOf("git.tar.gz");
+    try expectExit(try runInDir(alloc, cli.folder, &.{ "tar", "-czf", git_tar_path, "-C", try cli.pathOf("tar-git"), "pkg" }, env), 0);
+
+    try makeDirAndWrite(cli.temporary.dir, "tar-newline/pkg/dusky.toml", "[package]\nname = \"evil\"\nversion = \"1.0.0\"\n");
+    try makeDirAndWrite(cli.temporary.dir, "tar-newline/pkg/a\nb.dsk", "func main() -> void\nend\n");
+    const newline_tar_path = try cli.pathOf("newline.tar.gz");
+    try expectExit(try runInDir(alloc, cli.folder, &.{ "tar", "-czf", newline_tar_path, "-C", try cli.pathOf("tar-newline"), "pkg" }, env), 0);
+
     const server_src = try std.fmt.allocPrint(alloc,
         \\import "std/http"
         \\import "std/fs"
         \\import "std/io"
         \\func main() -> !void
-        \\    let bytes = try fs::read_bytes("{s}")
         \\    let server = try http::listen("127.0.0.1", 0, compress = false)
         \\    io::println("${{server.port()}}")
         \\    server.serve(func(req: http::Request) -> http::Response
+        \\        let bytes = fs::read_bytes("{s}${{req.path}}") catch return http::text("missing", status = 404)
         \\        return http::bytes(bytes)
         \\    end)
         \\end
-    , .{tar_path});
+    , .{cli.folder});
     const server_file = try cli.write("server.dsk", server_src);
 
     var server_child = try std.process.spawn(testing.io, .{
@@ -963,7 +1028,16 @@ test "pkg CLI: tarball url dependency with wrapper dir stripping and content has
     const app_dir = try cli.pathOf("app");
     try expectExit(try runInDir(alloc, app_dir, &.{ cli.dusky, "init" }, env), 0);
 
-    const url = try std.fmt.allocPrint(alloc, "http://127.0.0.1:{s}/my-tar.tar.gz", .{port_str});
+    const git_url = try std.fmt.allocPrint(alloc, "http://127.0.0.1:{s}/git.tar.gz", .{port_str});
+    const git_res = try runInDir(alloc, app_dir, &.{ cli.dusky, "add", git_url, "--as", "evil" }, env);
+    try expectExit(git_res, 1);
+    try testing.expect(std.mem.indexOf(u8, git_res.stderr, ".git") != null);
+
+    const newline_url = try std.fmt.allocPrint(alloc, "http://127.0.0.1:{s}/newline.tar.gz", .{port_str});
+    const newline_res = try runInDir(alloc, app_dir, &.{ cli.dusky, "add", newline_url, "--as", "evil" }, env);
+    try expectExit(newline_res, 1);
+
+    const url = try std.fmt.allocPrint(alloc, "http://127.0.0.1:{s}/pkg.tar.gz", .{port_str});
     const add_res = try runInDir(alloc, app_dir, &.{ cli.dusky, "add", url, "--as", "tarlib" }, env);
     try expectExit(add_res, 0);
     try testing.expect(std.mem.indexOf(u8, add_res.stdout, "Added tarlib") != null);

@@ -27,21 +27,21 @@ pub error SqliteError
 
     pub func diagnostic(self: @) -> Diagnostic
         when self
-            SqliteError.CantOpen,
-            SqliteError.ReadOnly,
-            SqliteError.Busy,
-            SqliteError.Constraint,
-            SqliteError.InvalidSql,
-            SqliteError.MissingParameter,
-            SqliteError.UnknownParameter,
-            SqliteError.TypeMismatch,
-            SqliteError.MissingColumn,
-            SqliteError.TooLarge,
-            SqliteError.TimedOut,
-            SqliteError.Full,
-            SqliteError.Corrupt,
-            SqliteError.Closed,
-            SqliteError.Other: diag then
+            @.CantOpen,
+            @.ReadOnly,
+            @.Busy,
+            @.Constraint,
+            @.InvalidSql,
+            @.MissingParameter,
+            @.UnknownParameter,
+            @.TypeMismatch,
+            @.MissingColumn,
+            @.TooLarge,
+            @.TimedOut,
+            @.Full,
+            @.Corrupt,
+            @.Closed,
+            @.Other: diag then
                 return diag
             end
         end

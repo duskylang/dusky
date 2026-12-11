@@ -27,19 +27,19 @@ pub error TomlError
 
     pub func diagnostic(self: @) -> ?Diagnostic
         when self
-            TomlError.InvalidToml,
-            TomlError.TypeMismatch,
-            TomlError.MissingField,
-            TomlError.UnknownField,
-            TomlError.DuplicateKey,
-            TomlError.NumberOutOfRange,
-            TomlError.UnknownVariant,
-            TomlError.InvalidUnion,
-            TomlError.DepthExceeded,
-            TomlError.InvalidValue: diag then
+            @.InvalidToml,
+            @.TypeMismatch,
+            @.MissingField,
+            @.UnknownField,
+            @.DuplicateKey,
+            @.NumberOutOfRange,
+            @.UnknownVariant,
+            @.InvalidUnion,
+            @.DepthExceeded,
+            @.InvalidValue: diag then
                 return diag
             end
-            TomlError.CycleDetected, TomlError.InvalidOptions, TomlError.InvalidRoot, TomlError.NullNotSupported then
+            @.CycleDetected, @.InvalidOptions, @.InvalidRoot, @.NullNotSupported then
                 return null
             end
         end

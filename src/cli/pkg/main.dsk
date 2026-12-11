@@ -197,20 +197,13 @@ func cmd_update(args: []string) -> PkgError!void
 
     for dep_aliases: alias do
         let dep = manifest_doc.dependencies[alias] orelse continue
-        let raw_git = dep.git orelse continue
-        let current_ver = dep.version orelse continue
-        let url = git::normalize_url(raw_git)
-        let newer = git::find_compatible_update(url, current_ver) catch e then
-            return CliError.Message("failed to check updates for '${alias}' (${url}): ${e.message()}")
+        let update = (try find_dep_update(alias, dep)) orelse continue
+        io::println("${alias}: ${update.current_version} -> ${update.next_version}")
+        updated_count = updated_count + 1
+        if is_dry_run then
+            continue
         end
-        if newer: tag then
-            let next_ver = semver::format(tag.version)
-            io::println("${alias}: ${current_ver} -> ${next_ver}")
-            updated_count = updated_count + 1
-            if !is_dry_run then
-                manifest_doc.dependencies[alias] = manifest::DepSpec(git = url, version = next_ver)
-            end
-        end
+        manifest_doc.dependencies[alias] = manifest::DepSpec(git = update.url, version = update.next_version)
     end
 
     if updated_count == 0 then
@@ -298,4 +291,21 @@ func find_current_project(dir_override: ?string) -> CliError!string
         return found
     end
     return CliError.Message("no dusky.toml found in this directory or its parents")
+end
+
+struct DepUpdate
+    url: string
+    current_version: string
+    next_version: string
+end
+
+func find_dep_update(alias: string, dep: manifest::DepSpec) -> CliError!?DepUpdate
+    let raw_git = dep.git orelse return null
+    let current_version = dep.version orelse return null
+    let url = git::normalize_url(raw_git)
+    let newer = git::find_compatible_update(url, current_version) catch e then
+        return CliError.Message("failed to check updates for '${alias}' (${url}): ${e.message()}")
+    end
+    let tag = newer orelse return null
+    return DepUpdate(url = url, current_version = current_version, next_version = semver::format(tag.version))
 end

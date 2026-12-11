@@ -188,16 +188,14 @@ func cmd_update(args: []string) -> PkgError!void
         end
     end
 
-    let mut dep_aliases = map::keys(manifest_doc.dependencies)
-    array::sort(dep_aliases)
+    let dep_aliases = if target_name: only_name then
+        [only_name]
+    else
+        map::keys(manifest_doc.dependencies) |> array::sort()
+    end
     let mut updated_count = 0
 
     for dep_aliases: alias do
-        if target_name: only_name then
-            if alias != only_name then
-                continue
-            end
-        end
         let dep = manifest_doc.dependencies[alias] orelse continue
         let raw_git = dep.git orelse continue
         let current_ver = dep.version orelse continue

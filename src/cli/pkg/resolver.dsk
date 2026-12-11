@@ -35,6 +35,8 @@ pub error ResolveError
     HashMismatch: HashMismatchInfo
     ManifestFailed: ManifestFailure
     IoFailed: string
+    LockfileOutOfDate
+    NotCached: string
 
     pub func message(self: @) -> string
         when self
@@ -56,8 +58,25 @@ pub error ResolveError
             ResolveError.IoFailed: detail then
                 return detail
             end
+            ResolveError.LockfileOutOfDate then
+                return "dusky.lock is missing or out of date; run 'dusky fetch'"
+            end
+            ResolveError.NotCached: label then
+                return "'${label}' is not in the cache, and --offline doesn't allow downloading it"
+            end
         end
     end
+end
+
+pub struct FetchMode
+    is_frozen: bool = false
+    is_offline: bool = false
+end
+
+struct ResolveContext
+    cache: string
+    locked_by_id: map[string, manifest::LockedPackage] = {}
+    mode: FetchMode = FetchMode()
 end
 
 struct SelectedPkg
@@ -120,8 +139,10 @@ func read_non_empty_env(name: string) -> ?string
     return val
 end
 
-pub func resolve_and_fetch(project_dir: string, doc: manifest::ManifestDoc, existing_lock: ?manifest::LockfileDoc, prefetched: ?manifest::LockedPackage = null) -> (ResolveError | GitError)!manifest::LockfileDoc
-    let cache = resolve_cache_dir()
+pub func resolve_and_fetch(project_dir: string, doc: manifest::ManifestDoc, existing_lock: ?manifest::LockfileDoc, prefetched: ?manifest::LockedPackage = null, mode: FetchMode = FetchMode()) -> (ResolveError | GitError)!manifest::LockfileDoc
+    if mode.is_frozen and existing_lock == null then
+        return ResolveError.LockfileOutOfDate
+    end
     let mut locked_by_id: map[string, manifest::LockedPackage] = {}
     if existing_lock: lock_doc then
         for lock_doc.package: pkg do
@@ -131,6 +152,7 @@ pub func resolve_and_fetch(project_dir: string, doc: manifest::ManifestDoc, exis
     if prefetched: seeded then
         locked_by_id[seeded.id] = copy(seeded)
     end
+    let ctx = ResolveContext(cache = resolve_cache_dir(), locked_by_id = locked_by_id, mode = mode)
 
     let mut selected: map[string, SelectedPkg] = {}
     let mut queue: []WorkItem = []
@@ -143,7 +165,7 @@ pub func resolve_and_fetch(project_dir: string, doc: manifest::ManifestDoc, exis
     for cursor < array::len(queue) do
         let item = queue[cursor]
         cursor = cursor + 1
-        try resolve_dep(item, cache, locked_by_id, selected, queue)
+        try resolve_dep(item, ctx, selected, queue)
     end
 
     let mut root_map: map[string, string] = {}
@@ -208,6 +230,14 @@ pub func resolve_and_fetch(project_dir: string, doc: manifest::ManifestDoc, exis
         package = final_packages,
     )
 
+    if mode.is_frozen then
+        let locked_doc = existing_lock orelse return ResolveError.LockfileOutOfDate
+        if !are_lockfiles_equal(locked_doc, lock_doc) then
+            return ResolveError.LockfileOutOfDate
+        end
+        return lock_doc
+    end
+
     if array::len(final_packages) > 0 then
         manifest::write_lockfile(project_dir, lock_doc) catch e then
             return ResolveError.IoFailed(e.message())
@@ -223,15 +253,51 @@ pub func resolve_and_fetch(project_dir: string, doc: manifest::ManifestDoc, exis
     return lock_doc
 end
 
+func are_lockfiles_equal(a: manifest::LockfileDoc, b: manifest::LockfileDoc) -> bool
+    if !are_string_maps_equal(a.root, b.root) then
+        return false
+    end
+    if array::len(a.package) != array::len(b.package) then
+        return false
+    end
+    let mut b_index_by_id: map[string, int] = {}
+    let mut i = 0
+    for i < array::len(b.package) do
+        b_index_by_id[b.package[i].id] = i
+        i = i + 1
+    end
+    for a.package: a_pkg do
+        let b_index = b_index_by_id[a_pkg.id] orelse return false
+        let b_pkg = b.package[b_index]
+        let is_same_source = a_pkg.source == b_pkg.source and a_pkg.url == b_pkg.url
+        let is_same_pin = a_pkg.version == b_pkg.version and a_pkg.rev == b_pkg.rev and a_pkg.hash == b_pkg.hash
+        if !is_same_source or !is_same_pin or !are_string_maps_equal(a_pkg.deps, b_pkg.deps) then
+            return false
+        end
+    end
+    return true
+end
+
+func are_string_maps_equal(a: map[string, string], b: map[string, string]) -> bool
+    if map::len(a) != map::len(b) then
+        return false
+    end
+    for a: a_value, key do
+        let b_value = b[key] orelse return false
+        if a_value != b_value then
+            return false
+        end
+    end
+    return true
+end
+
 pub func fetch_url_meta(url: string, expected_hash: ?string) -> ResolveError!FetchedMeta
-    let cache = resolve_cache_dir()
-    let pkg_dir = try ensure_url_cached(cache, url, expected_hash)
+    let pkg_dir = try ensure_url_cached(ResolveContext(cache = resolve_cache_dir()), url, expected_hash)
     return try read_fetched_meta(pkg_dir, url)
 end
 
 pub func fetch_git_meta(url: string, rev: string) -> (ResolveError | GitError)!FetchedMeta
-    let cache = resolve_cache_dir()
-    let pkg_dir = try ensure_git_cached(cache, url, rev, null)
+    let pkg_dir = try ensure_git_cached(ResolveContext(cache = resolve_cache_dir()), url, rev, null, null)
     return try read_fetched_meta(pkg_dir, url)
 end
 
@@ -279,17 +345,17 @@ end
 
 struct DepHandler
     matches: func(manifest::DepSpec) -> bool
-    resolve: func(WorkItem, string, map[string, manifest::LockedPackage], map[string, SelectedPkg]) -> (ResolveError | GitError)!?ResolvedPkg
+    resolve: func(WorkItem, ResolveContext, map[string, SelectedPkg]) -> (ResolveError | GitError)!?ResolvedPkg
 end
 
-func resolve_dep(item: WorkItem, cache: string, locked_by_id: map[string, manifest::LockedPackage], mut selected: map[string, SelectedPkg], mut queue: []WorkItem) -> (ResolveError | GitError)!void
+func resolve_dep(item: WorkItem, ctx: ResolveContext, mut selected: map[string, SelectedPkg], mut queue: []WorkItem) -> (ResolveError | GitError)!void
     let handlers = [
         DepHandler(matches = is_git_dep, resolve = resolve_git_dep),
         DepHandler(matches = is_url_dep, resolve = resolve_url_dep)
     ]
     for handlers: handler do
         if handler.matches(item.dep) then
-            let resolved = try handler.resolve(item, cache, locked_by_id, selected)
+            let resolved = try handler.resolve(item, ctx, selected)
             if resolved: pkg then
                 try record_resolved_pkg(pkg, item.alias, selected, queue)
             end
@@ -324,7 +390,7 @@ func is_git_dep(dep: manifest::DepSpec) -> bool
     return dep.git != null
 end
 
-func resolve_git_dep(item: WorkItem, cache: string, locked_by_id: map[string, manifest::LockedPackage], selected: map[string, SelectedPkg]) -> (ResolveError | GitError)!?ResolvedPkg
+func resolve_git_dep(item: WorkItem, ctx: ResolveContext, selected: map[string, SelectedPkg]) -> (ResolveError | GitError)!?ResolvedPkg
     let dep = item.dep
     let alias = item.alias
     let raw_git = dep.git orelse return null
@@ -350,31 +416,29 @@ func resolve_git_dep(item: WorkItem, cache: string, locked_by_id: map[string, ma
             end
         end
 
-        let norm_ver = semver::format(req_ver)
-        let mut rev = ""
-        let mut expected_hash: ?string = null
-        if locked_by_id[id]: locked then
-            if locked.version: locked_ver then
-                if locked_ver == norm_ver then
-                    if locked.rev: locked_rev then
-                        rev = locked_rev
-                        expected_hash = locked.hash
-                    end
-                end
-            end
-        end
-        if str::len(rev) == 0 then
-            let tag_ref = try git::find_version_tag(url, norm_ver)
-            rev = tag_ref.rev
+        if find_locked_pin(ctx, id, req_ver): pin then
+            let pinned_dir = try ensure_git_cached(ctx, url, pin.rev, pin.hash, pin.version)
+            return ResolvedPkg(
+                id = id,
+                source = "git",
+                url = url,
+                version = pin.version,
+                rev = pin.rev,
+                pkg_dir = pinned_dir,
+                child_is_from_network = child_is_from_network,
+            )
         end
 
-        let pkg_dir = try ensure_git_cached(cache, url, rev, expected_hash)
+        let norm_ver = semver::format(req_ver)
+        try ensure_lookup_allowed(ctx, "${url} ${norm_ver}")
+        let tag_ref = try git::find_version_tag(url, norm_ver)
+        let pkg_dir = try ensure_git_cached(ctx, url, tag_ref.rev, null, null)
         return ResolvedPkg(
             id = id,
             source = "git",
             url = url,
             version = norm_ver,
-            rev = rev,
+            rev = tag_ref.rev,
             pkg_dir = pkg_dir,
             child_is_from_network = child_is_from_network,
         )
@@ -388,11 +452,15 @@ func resolve_git_dep(item: WorkItem, cache: string, locked_by_id: map[string, ma
         if map::has(selected, id) then
             return null
         end
-        let mut expected_hash: ?string = null
-        if locked_by_id[id]: locked then
-            expected_hash = locked.hash
+        let locked = ctx.locked_by_id[id]
+        if locked == null and ctx.mode.is_frozen then
+            return ResolveError.LockfileOutOfDate
         end
-        let pkg_dir = try ensure_git_cached(cache, url, rev_str, expected_hash)
+        let mut expected_hash: ?string = null
+        if locked: locked_pkg then
+            expected_hash = locked_pkg.hash
+        end
+        let pkg_dir = try ensure_git_cached(ctx, url, rev_str, expected_hash, null)
         return ResolvedPkg(
             id = id,
             source = "git",
@@ -406,11 +474,40 @@ func resolve_git_dep(item: WorkItem, cache: string, locked_by_id: map[string, ma
     return ResolveError.InvalidDependency("git dependency '${alias}' must specify 'version' or 'rev'")
 end
 
+struct LockedPin
+    version: string
+    rev: string
+    hash: string
+end
+
+func find_locked_pin(ctx: ResolveContext, id: string, req_ver: semver::Version) -> ?LockedPin
+    let locked = ctx.locked_by_id[id] orelse return null
+    let locked_ver_str = locked.version orelse return null
+    let locked_rev = locked.rev orelse return null
+    let locked_ver = semver::parse(locked_ver_str) orelse return null
+    let is_exact = semver::compare(locked_ver, req_ver) == 0
+    let can_keep_locked_selection = ctx.mode.is_frozen or ctx.mode.is_offline
+    let is_locked_selection = can_keep_locked_selection and semver::compare(locked_ver, req_ver) >= 0
+    if !is_exact and !is_locked_selection then
+        return null
+    end
+    return LockedPin(version = semver::format(locked_ver), rev = locked_rev, hash = locked.hash)
+end
+
+func ensure_lookup_allowed(ctx: ResolveContext, label: string) -> ResolveError!void
+    if ctx.mode.is_frozen then
+        return ResolveError.LockfileOutOfDate
+    end
+    if ctx.mode.is_offline then
+        return ResolveError.NotCached(label)
+    end
+end
+
 func is_url_dep(dep: manifest::DepSpec) -> bool
     return dep.url != null
 end
 
-func resolve_url_dep(item: WorkItem, cache: string, locked_by_id: map[string, manifest::LockedPackage], selected: map[string, SelectedPkg]) -> (ResolveError | GitError)!?ResolvedPkg
+func resolve_url_dep(item: WorkItem, ctx: ResolveContext, selected: map[string, SelectedPkg]) -> (ResolveError | GitError)!?ResolvedPkg
     let dep = item.dep
     let archive_url = dep.url orelse return null
     let id = "url:${archive_url}"
@@ -423,12 +520,16 @@ func resolve_url_dep(item: WorkItem, cache: string, locked_by_id: map[string, ma
             expected_hash = declared_hash
         end
     end
+    let locked = ctx.locked_by_id[id]
+    if locked == null and ctx.mode.is_frozen then
+        return ResolveError.LockfileOutOfDate
+    end
     if expected_hash == null then
-        if locked_by_id[id]: locked then
-            expected_hash = locked.hash
+        if locked: locked_pkg then
+            expected_hash = locked_pkg.hash
         end
     end
-    let pkg_dir = try ensure_url_cached(cache, archive_url, expected_hash)
+    let pkg_dir = try ensure_url_cached(ctx, archive_url, expected_hash)
     return ResolvedPkg(
         id = id,
         source = "url",
@@ -455,34 +556,44 @@ func derive_dep_id(dep: manifest::DepSpec) -> ?string
     return null
 end
 
-func ensure_git_cached(cache: string, url: string, rev: string, expected_hash: ?string) -> (ResolveError | GitError)!string
-    if expected_hash: exp then
-        if !dirhash::is_valid_hash(exp) then
-            return ResolveError.InvalidDependency("invalid package hash '${exp}'")
-        end
-        let hex = dirhash::hash_hex(exp)
-        let cached = path::join([cache, "pkg", hex])
-        if fs::exists(path::join([cached, "dusky.toml"])) then
-            return cached
+func ensure_git_cached(ctx: ResolveContext, url: string, rev: string, expected_hash: ?string, locked_version: ?string) -> (ResolveError | GitError)!string
+    if try find_cached_pkg(ctx.cache, expected_hash): cached then
+        return cached
+    end
+    if ctx.mode.is_offline then
+        return ResolveError.NotCached("${url} at ${rev}")
+    end
+    if locked_version: version then
+        let tag_ref = try git::find_version_tag(url, version)
+        if tag_ref.rev != rev then
+            return ResolveError.InvalidDependency("dusky.lock pins '${url}' ${version} to commit ${rev}, but its tag points to ${tag_ref.rev}")
         end
     end
 
-    let staging = try make_staging_dir(cache)
+    let staging = try make_staging_dir(ctx.cache)
     errdefer cleanup_staging(staging)
     try git::fetch_into_dir(url, rev, staging)
-    return try finalize_cached_dir(cache, staging, expected_hash, url)
+    return try finalize_cached_dir(ctx.cache, staging, expected_hash, url)
 end
 
-func ensure_url_cached(cache: string, url: string, expected_hash: ?string) -> ResolveError!string
-    if expected_hash: exp then
-        if !dirhash::is_valid_hash(exp) then
-            return ResolveError.InvalidDependency("invalid package hash '${exp}'")
-        end
-        let hex = dirhash::hash_hex(exp)
-        let cached = path::join([cache, "pkg", hex])
-        if fs::exists(path::join([cached, "dusky.toml"])) then
-            return cached
-        end
+func find_cached_pkg(cache: string, expected_hash: ?string) -> ResolveError!?string
+    let hash = expected_hash orelse return null
+    if !dirhash::is_valid_hash(hash) then
+        return ResolveError.InvalidDependency("invalid package hash '${hash}'")
+    end
+    let cached = path::join([cache, "pkg", dirhash::hash_hex(hash)])
+    if !fs::exists(path::join([cached, "dusky.toml"])) then
+        return null
+    end
+    return cached
+end
+
+func ensure_url_cached(ctx: ResolveContext, url: string, expected_hash: ?string) -> ResolveError!string
+    if try find_cached_pkg(ctx.cache, expected_hash): cached then
+        return cached
+    end
+    if ctx.mode.is_offline then
+        return ResolveError.NotCached(url)
     end
 
     let response = http::request(url) catch e then
@@ -492,12 +603,12 @@ func ensure_url_cached(cache: string, url: string, expected_hash: ?string) -> Re
         return ResolveError.DownloadFailed("failed to download '${url}' (HTTP ${response.status})")
     end
 
-    let staging = try make_staging_dir(cache)
+    let staging = try make_staging_dir(ctx.cache)
     errdefer cleanup_staging(staging)
     tar::extract_tar_gz(response.body, staging) catch e then
         return ResolveError.ExtractFailed(ExtractFailure(url = url, cause = e))
     end
-    return try finalize_cached_dir(cache, staging, expected_hash, url)
+    return try finalize_cached_dir(ctx.cache, staging, expected_hash, url)
 end
 
 func finalize_cached_dir(cache: string, staging: string, expected_hash: ?string, label: string) -> ResolveError!string

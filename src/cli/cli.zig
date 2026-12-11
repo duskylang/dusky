@@ -28,6 +28,7 @@ var cli_state = struct {
     run_file: ?[]const u8 = null,
     run_args: []const []const u8 = &.{},
     run_is_watch: bool = false,
+    run_is_offline: bool = false,
 
     add_source: []const u8 = "",
     add_alias: ?[]const u8 = null,
@@ -35,6 +36,9 @@ var cli_state = struct {
     add_hash: ?[]const u8 = null,
 
     remove_name: []const u8 = "",
+
+    fetch_is_frozen: bool = false,
+    fetch_is_offline: bool = false,
 
     update_name: ?[]const u8 = null,
     update_is_dry_run: bool = false,
@@ -87,6 +91,11 @@ pub fn run(init: std.process.Init) !u8 {
                     .help = "Restart the program when source files change",
                     .value_ref = runner.mkRef(&cli_state.run_is_watch),
                 },
+                .{
+                    .long_name = "offline",
+                    .help = "Never download dependencies; fail if one is missing from the cache",
+                    .value_ref = runner.mkRef(&cli_state.run_is_offline),
+                },
             }),
             .target = .{
                 .action = .{
@@ -136,6 +145,10 @@ pub fn run(init: std.process.Init) !u8 {
         .{
             .name = "fetch",
             .description = .{ .one_line = "Download and verify dependencies into the global cache" },
+            .options = try runner.allocOptions(&.{
+                .{ .long_name = "frozen", .help = "Install exactly what dusky.lock pins; fail instead of changing it", .value_ref = runner.mkRef(&cli_state.fetch_is_frozen) },
+                .{ .long_name = "offline", .help = "Never download; fail if a dependency is missing from the cache", .value_ref = runner.mkRef(&cli_state.fetch_is_offline) },
+            }),
             .target = .{ .action = .{ .exec = execFetch } },
         },
         .{
@@ -193,6 +206,7 @@ fn runScriptFile(
     environment: ?*const std.process.Environ.Map,
     file_name: []const u8,
     program_args: []const []const u8,
+    is_offline: bool,
 ) u8 {
     var dusky_c = Dusky{
         .allocator = allocator,
@@ -200,7 +214,7 @@ fn runScriptFile(
         .io = io,
         .program_args = program_args,
         .environment = environment,
-        .auto_fetch_fn = pkg_tool.autoFetch,
+        .auto_fetch_fn = if (is_offline) null else pkg_tool.autoFetch,
     };
     dusky_c.runFile(file_name) catch |failure| {
         if (failure == error.BrokenPipe) {
@@ -218,6 +232,7 @@ fn runWatchFile(
     argv0: [:0]const u8,
     file_name: []const u8,
     program_args: []const []const u8,
+    is_offline: bool,
 ) u8 {
     const file_z = allocator.dupeZ(u8, file_name) catch |failure| {
         reportUnreportedFailure(failure);
@@ -239,6 +254,7 @@ fn runWatchFile(
         .argv0 = argv0,
         .file_name = file_z,
         .program_args = args_z,
+        .is_offline = is_offline,
     }) catch |failure| {
         reportUnreportedFailure(failure);
         std.process.exit(1);
@@ -285,10 +301,10 @@ fn execRun() !void {
     }
     const target_file = run_file orelse try resolveProjectEntry(cli_state.allocator, cli_state.io);
     if (cli_state.run_is_watch) {
-        cli_state.exit_code = runWatchFile(cli_state.allocator, cli_state.io, cli_state.argv0, target_file, run_args);
+        cli_state.exit_code = runWatchFile(cli_state.allocator, cli_state.io, cli_state.argv0, target_file, run_args, cli_state.run_is_offline);
         return;
     }
-    cli_state.exit_code = runScriptFile(cli_state.allocator, cli_state.stdio, cli_state.io, cli_state.environment, target_file, run_args);
+    cli_state.exit_code = runScriptFile(cli_state.allocator, cli_state.stdio, cli_state.io, cli_state.environment, target_file, run_args, cli_state.run_is_offline);
 }
 
 fn isDashDashBeforeRunFile(args: []const [:0]const u8) bool {
@@ -336,8 +352,15 @@ fn execRemove() !void {
 }
 
 fn execFetch() !void {
-    const tool_args = [_][]const u8{"fetch"};
-    cli_state.exit_code = try pkg_tool.run(cli_state.allocator, cli_state.stdio, cli_state.io, cli_state.environment, &tool_args);
+    var tool_args: std.ArrayList([]const u8) = .empty;
+    try tool_args.append(cli_state.allocator, "fetch");
+    if (cli_state.fetch_is_frozen) {
+        try tool_args.append(cli_state.allocator, "--frozen");
+    }
+    if (cli_state.fetch_is_offline) {
+        try tool_args.append(cli_state.allocator, "--offline");
+    }
+    cli_state.exit_code = try pkg_tool.run(cli_state.allocator, cli_state.stdio, cli_state.io, cli_state.environment, tool_args.items);
 }
 
 fn execUpdate() !void {

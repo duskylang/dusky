@@ -305,6 +305,10 @@ const GraphBuilder = struct {
             return null;
         }
         const manifest = try Manifest.loadFromDir(self.allocator, self.io, pkg_dir);
+        if (!try self.doLockedDepsMatchManifest(lock, locked, manifest)) {
+            self.needs_fetch = true;
+            return null;
+        }
 
         const index = self.packages.items.len;
         const source_root = if (manifest.root) |rel_root| try shared_path.normalizeRelativePath(self.allocator, rel_root) else "";
@@ -331,6 +335,26 @@ const GraphBuilder = struct {
         }
         self.packages.items[index].deps = deps;
         return index;
+    }
+
+    fn doLockedDepsMatchManifest(self: *Self, lock: Lockfile, locked: LockedPackage, manifest: Manifest) !bool {
+        if (manifest.dependencies.count() != locked.deps.count()) {
+            return false;
+        }
+        var it = manifest.dependencies.iterator();
+        while (it.next()) |entry| {
+            const spec = entry.value_ptr.*;
+            const locked_dep_id = locked.deps.get(entry.key_ptr.*) orelse return false;
+            const expected_id = try self.depIdForSpec(spec) orelse return false;
+            if (!std.mem.eql(u8, locked_dep_id, expected_id)) {
+                return false;
+            }
+            const target = lock.packages.get(locked_dep_id) orelse return false;
+            if (!doesLockedPackageMatchSpec(target, spec, self.allocator)) {
+                return false;
+            }
+        }
+        return true;
     }
 };
 

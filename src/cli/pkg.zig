@@ -40,7 +40,7 @@ pub fn run(
 }
 
 pub fn autoFetch(instance: *Dusky, manifest_dir: []const u8) anyerror!void {
-    const tool_args = [_][]const u8{ "fetch", "--dir", manifest_dir };
+    const tool_args = [_][]const u8{ "fetch", "--frozen", "--dir", manifest_dir };
     const code = try run(instance.allocator, instance.stdio, instance.io, instance.environment, &tool_args);
     if (code != 0) {
         return error.PackageFetchFailed;

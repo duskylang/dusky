@@ -161,13 +161,14 @@ func cmd_remove(args: []string) -> PkgError!void
 end
 
 func cmd_fetch(args: []string) -> PkgError!void
-    let parsed = parse_args(args, value_flags = ["--dir"])
+    let parsed = parse_args(args, bool_flags = ["--frozen", "--offline"], value_flags = ["--dir"])
     let dir_override = parsed.option("--dir")
+    let mode = resolver::FetchMode(is_frozen = parsed.has("--frozen"), is_offline = parsed.has("--offline"))
 
     let project_dir = try find_current_project(dir_override)
     let manifest_doc = try manifest::read_manifest(project_dir)
     let existing_lock = manifest::read_lockfile(project_dir) catch null
-    let lock_doc = try resolver::resolve_and_fetch(project_dir, manifest_doc, existing_lock)
+    let lock_doc = try resolver::resolve_and_fetch(project_dir, manifest_doc, existing_lock, mode = mode)
     if dir_override == null then
         io::println("Fetched ${array::len(lock_doc.package)} package(s)")
     end

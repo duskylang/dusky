@@ -23,6 +23,7 @@ pub const Options = struct {
     argv0: [:0]const u8,
     file_name: [:0]const u8,
     program_args: []const [:0]const u8,
+    is_offline: bool = false,
 };
 
 pub fn run(options: Options) !u8 {
@@ -50,11 +51,17 @@ pub fn run(options: Options) !u8 {
 fn buildChildArgv(arena: Allocator, options: Options) ![:null]?[*:0]const u8 {
     const executable = std.process.executablePathAlloc(options.io, arena) catch options.argv0;
     const extra_sep: usize = if (options.program_args.len > 0) 1 else 0;
-    const argv = try arena.allocSentinel(?[*:0]const u8, options.program_args.len + 3 + extra_sep, null);
+    const extra_offline: usize = if (options.is_offline) 1 else 0;
+    const argv = try arena.allocSentinel(?[*:0]const u8, options.program_args.len + 3 + extra_sep + extra_offline, null);
     argv[0] = executable;
     argv[1] = "run";
-    argv[2] = options.file_name;
-    var offset: usize = 3;
+    var offset: usize = 2;
+    if (options.is_offline) {
+        argv[offset] = "--offline";
+        offset += 1;
+    }
+    argv[offset] = options.file_name;
+    offset += 1;
     if (options.program_args.len > 0) {
         argv[offset] = "--";
         offset += 1;

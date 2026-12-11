@@ -871,6 +871,46 @@ test "pkg CLI: git tags, MVS diamond unification, safe update, and auto-fetch" {
     try expectExit(run_autofetch, 0);
     try testing.expectEqualStrings("120\n", run_autofetch.stdout);
 
+    const lock_before = try cli.temporary.dir.readFileAlloc(testing.io, "app/dusky.lock", alloc, .unlimited);
+    try cli.temporary.dir.deleteTree(testing.io, "cache");
+    const run_offline = try runInDir(alloc, app_dir, &.{ cli.dusky, "run", "--offline" }, env);
+    try expectExit(run_offline, 1);
+    try testing.expect(std.mem.indexOf(u8, run_offline.stderr, "could not be resolved") != null);
+    const fetch_offline = try runInDir(alloc, app_dir, &.{ cli.dusky, "fetch", "--offline" }, env);
+    try expectExit(fetch_offline, 1);
+    try testing.expect(std.mem.indexOf(u8, fetch_offline.stderr, "--offline") != null);
+    try expectExit(try runInDir(alloc, app_dir, &.{ cli.dusky, "fetch", "--frozen" }, env), 0);
+    try testing.expectEqualStrings(lock_before, try cli.temporary.dir.readFileAlloc(testing.io, "app/dusky.lock", alloc, .unlimited));
+    try expectExit(try runInDir(alloc, app_dir, &.{ cli.dusky, "fetch", "--offline" }, env), 0);
+
+    const deps_start = std.mem.indexOf(u8, lock_before, "\ndeps = ").?;
+    const deps_end = std.mem.indexOfScalarPos(u8, lock_before, deps_start + 1, '\n') orelse lock_before.len;
+    const tampered_lock = try std.mem.concat(alloc, u8, &.{ lock_before[0..deps_start], lock_before[deps_end..] });
+    try cli.temporary.dir.writeFile(testing.io, .{ .sub_path = "app/dusky.lock", .data = tampered_lock });
+    const run_tampered = try runInDir(alloc, app_dir, &.{ cli.dusky, "run" }, env);
+    try expectExit(run_tampered, 1);
+    try testing.expect(std.mem.indexOf(u8, run_tampered.stderr, "dusky.lock is missing or out of date") != null);
+    try testing.expectEqualStrings(tampered_lock, try cli.temporary.dir.readFileAlloc(testing.io, "app/dusky.lock", alloc, .unlimited));
+
+    try cli.temporary.dir.deleteFile(testing.io, "app/dusky.lock");
+    const fetch_no_lock = try runInDir(alloc, app_dir, &.{ cli.dusky, "fetch", "--frozen" }, env);
+    try expectExit(fetch_no_lock, 1);
+    try testing.expect(std.mem.indexOf(u8, fetch_no_lock.stderr, "dusky.lock is missing or out of date") != null);
+    try testing.expectError(error.FileNotFound, cli.temporary.dir.access(testing.io, "app/dusky.lock", .{}));
+
+    const v1_rev_res = try runInDir(alloc, shared_dir, &.{ "git", "rev-parse", "v1.0.0" }, env);
+    const v12_rev_res = try runInDir(alloc, shared_dir, &.{ "git", "rev-parse", "v1.2.0" }, env);
+    const v1_rev = std.mem.trim(u8, v1_rev_res.stdout, " \r\n");
+    const v12_rev = std.mem.trim(u8, v12_rev_res.stdout, " \r\n");
+    const repinned_lock = try std.mem.replaceOwned(u8, alloc, lock_before, v12_rev, v1_rev);
+    try testing.expect(!std.mem.eql(u8, repinned_lock, lock_before));
+    try cli.temporary.dir.writeFile(testing.io, .{ .sub_path = "app/dusky.lock", .data = repinned_lock });
+    try cli.temporary.dir.deleteTree(testing.io, "cache");
+    const fetch_repinned = try runInDir(alloc, app_dir, &.{ cli.dusky, "fetch" }, env);
+    try expectExit(fetch_repinned, 1);
+    try testing.expect(std.mem.indexOf(u8, fetch_repinned.stderr, "but its tag points to") != null);
+    try cli.temporary.dir.writeFile(testing.io, .{ .sub_path = "app/dusky.lock", .data = lock_before });
+
     try cli.temporary.dir.createDirPath(testing.io, "updater");
     const updater_dir = try cli.pathOf("updater");
     try expectExit(try runInDir(alloc, updater_dir, &.{ cli.dusky, "init" }, env), 0);

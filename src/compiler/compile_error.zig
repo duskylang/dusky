@@ -206,7 +206,7 @@ pub const CompileErrorReporter = struct {
     }
 
     pub fn selfTypeOutsideType(self: *Self, loc: Loc) CompileError {
-        self.log("'@' can only be used inside a struct, enum, union, or trait", loc);
+        self.log("'@' can only be used inside a struct, enum, error set, union or trait", loc);
         return error.SelfTypeOutsideType;
     }
 

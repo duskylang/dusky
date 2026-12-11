@@ -77,6 +77,11 @@ test "sema: @ works in any type position inside structs, enums, unions and trait
     try runCaseError("sema/self-type-trait-param-mismatch.dsk", error.DoesntFitTrait);
 }
 
+test "sema: @.Member reaches variants, static fields and methods of the type being defined" {
+    try runCase("self-type-members.dsk");
+    try runCaseError("sema/self-type-member-outside-type.dsk", error.SelfTypeOutsideType);
+}
+
 test "string: from_codepoint encodes valid Unicode scalars and rejects invalid ones" {
     try runCase("string-from-codepoint.dsk");
 }

@@ -311,7 +311,7 @@ func read_fetched_meta(pkg_dir: string, label: string) -> ResolveError!FetchedMe
 end
 
 func cached_pkg_hash(pkg_dir: string) -> string
-    return "h1:${path::basename(pkg_dir)}"
+    return "${dirhash::HASH_PREFIX}${path::basename(pkg_dir)}"
 end
 
 func enqueue_local_deps(base_dir: string, deps: map[string, manifest::DepSpec], mut queue: []WorkItem, mut visited_paths: map[string, bool]) -> ResolveError!void

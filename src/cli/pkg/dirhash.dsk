@@ -5,6 +5,8 @@ import "std/str"
 import "std/crypto"
 import "std/encoding"
 
+pub let HASH_PREFIX = "h1:"
+
 pub func hash_dir(root_dir: string) -> FsError!string
     let mut file_paths: []string = []
     try collect_files(root_dir, "", file_paths)
@@ -19,7 +21,7 @@ pub func hash_dir(root_dir: string) -> FsError!string
 
     let listing = str::join(listing_lines, "")
     let listing_hex = encoding::to_hex(crypto::hash(listing, crypto::Hash.Sha256))
-    return "h1:${listing_hex}"
+    return "${HASH_PREFIX}${listing_hex}"
 end
 
 func collect_files(root_dir: string, rel_dir: string, mut file_paths: []string) -> FsError!void
@@ -57,7 +59,7 @@ func has_control_byte(text: string) -> bool
 end
 
 pub func is_valid_hash(hash: string) -> bool
-    if !str::starts_with(hash, "h1:") then
+    if !str::starts_with(hash, HASH_PREFIX) then
         return false
     end
     let hex = hash_hex(hash)
@@ -78,8 +80,8 @@ pub func is_valid_hash(hash: string) -> bool
 end
 
 pub func hash_hex(hash: string) -> string
-    if !str::starts_with(hash, "h1:") then
+    if !str::starts_with(hash, HASH_PREFIX) then
         return hash
     end
-    return str::slice(hash, 3, str::len(hash)) catch return hash
+    return str::slice(hash, str::len(HASH_PREFIX), str::len(hash)) catch return hash
 end

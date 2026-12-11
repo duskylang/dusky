@@ -10,6 +10,7 @@ const shared_str = @import("../shared/str.zig");
 
 pub const manifest_filename = "dusky.toml";
 pub const lockfile_filename = "dusky.lock";
+const hash_prefix = "h1:";
 
 pub const PackageError = error{
     InvalidManifest,
@@ -835,10 +836,10 @@ fn isValidGitRev(rev: []const u8) bool {
 }
 
 fn isValidPackageHash(hash: []const u8) bool {
-    if (!std.mem.startsWith(u8, hash, "h1:")) {
+    if (!std.mem.startsWith(u8, hash, hash_prefix)) {
         return false;
     }
-    const hex = hash[3..];
+    const hex = hash[hash_prefix.len..];
     if (hex.len != 64) {
         return false;
     }
@@ -875,8 +876,8 @@ fn isHostShorthand(url: []const u8) bool {
 }
 
 fn hashHex(hash: []const u8) []const u8 {
-    if (std.mem.startsWith(u8, hash, "h1:")) {
-        return hash[3..];
+    if (std.mem.startsWith(u8, hash, hash_prefix)) {
+        return hash[hash_prefix.len..];
     }
     return hash;
 }

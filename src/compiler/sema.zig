@@ -1421,7 +1421,7 @@ pub const SemaAnalyzer = struct {
 
     fn validateGlobalInitExp(self: *Self, exp: *const ast.ExpNode) CompileError!void {
         switch (exp.data) {
-            .float_literal, .int_literal, .byte_literal, .string_literal, .bool_literal, .null_literal, .void_literal => {},
+            .float_literal, .int_literal, .byte_literal, .string_literal, .bool_literal, .null_literal, .void_literal, .type_self => {},
             .identifier => |name| {
                 const symbol = self.scope.symbol_table.get(name) orelse return;
                 switch (symbol.kind) {
@@ -6553,6 +6553,12 @@ pub const SemaAnalyzer = struct {
             .identifier => {
                 return self.evalIdentifier(exp);
             },
+            .type_self => {
+                if (self.enclosing_type_id == null) {
+                    return self.err_reporter.selfTypeOutsideType(exp.loc);
+                }
+                return self.err_reporter.invalidExpression("a value", "@", exp.loc);
+            },
             .fn_call => return self.evalHandledCall(exp, null),
             .type_application => |application| {
                 if (try self.evalExplicitMethodRef(application.target, application.arguments, exp.loc)) |method_ref| {
@@ -9708,6 +9714,7 @@ pub const SemaAnalyzer = struct {
 
     fn resolveStaticTypeTarget(self: *Self, exp: *const ast.ExpNode) CompileError!?tt.TypeId {
         switch (exp.data) {
+            .type_self => return self.enclosing_type_id orelse self.err_reporter.selfTypeOutsideType(exp.loc),
             .identifier => |name| {
                 const sym = self.scope.symbol_table.get(name) orelse return null;
                 if (sym.kind != .defined_type) return null;
@@ -10132,6 +10139,9 @@ pub const SemaAnalyzer = struct {
     }
 
     fn definedTypeOf(self: *Self, exp: *const ast.ExpNode) ?tt.TypeId {
+        if (exp.data == .type_self) {
+            return self.enclosing_type_id;
+        }
         if (exp.data != .identifier) return null;
         const sym = self.scope.symbol_table.get(exp.data.identifier) orelse return null;
         if (sym.kind == .generic_type) {

@@ -1,0 +1,401 @@
+import "std/process"
+import "std/str"
+import "std/array"
+import "std/fs": FsError
+import "std/path"
+import "std/os"
+import "std/map"
+import "std/time"
+import "@/semver"
+
+let REPOSITORY_ENV_VARS = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_SHALLOW_FILE",
+    "GIT_GRAFT_FILE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_PREFIX"
+]
+
+pub struct TagNotFoundInfo
+    url: string
+    version: string
+end
+
+pub error GitError
+    CommandFailed: string
+    InvalidUrl: string
+    InvalidRev: string
+    TagNotFound: TagNotFoundInfo
+    NoVersionTags: string
+    IoFailed: FsError
+
+    pub func message(self: @) -> string
+        when self
+            @.CommandFailed: detail then
+                if str::len(detail) > 0 then
+                    return "git command failed: ${detail}"
+                end
+                return "git command failed"
+            end
+            @.InvalidUrl: url then
+                return "invalid git URL '${url}'"
+            end
+            @.InvalidRev: rev then
+                return "invalid git rev '${rev}'"
+            end
+            @.TagNotFound: info then
+                return "version '${info.version}' not found in ${info.url}"
+            end
+            @.NoVersionTags: url then
+                return "no semver tags found in ${url} (use --rev <sha> to pin a commit)"
+            end
+            @.IoFailed: cause then
+                return "git filesystem error (${cause})"
+            end
+        end
+    end
+end
+
+pub struct TagRef
+    tag: string
+    version: semver::Version
+    rev: string
+end
+
+pub func is_valid_url(raw: string) -> bool
+    let url = str::trim(raw)
+    if str::len(url) == 0 or str::starts_with(url, "-") then
+        return false
+    end
+    if has_whitespace_or_control(url) then
+        return false
+    end
+    if str::starts_with(url, "https://") or str::starts_with(url, "file://") then
+        return true
+    end
+    if str::starts_with(url, "ssh://") then
+        return is_valid_ssh_authority(str::slice(url, 6, str::len(url)) catch return false)
+    end
+    if str::starts_with(url, "git@") then
+        let rest = str::slice(url, 4, str::len(url)) catch return false
+        let colon_idx = str::find(rest, ":") orelse return false
+        return is_valid_host(str::slice(rest, 0, colon_idx) catch return false)
+    end
+    return is_host_shorthand(url)
+end
+
+func is_valid_ssh_authority(rest: string) -> bool
+    let authority_end = str::find(rest, "/") orelse str::len(rest)
+    let mut authority = str::slice(rest, 0, authority_end) catch return false
+    if str::find(authority, "@"): at_idx then
+        let user = str::slice(authority, 0, at_idx) catch return false
+        if !is_valid_ssh_user(user) then
+            return false
+        end
+        authority = str::slice(authority, at_idx + 1, str::len(authority)) catch return false
+    end
+    let host_end = str::find(authority, ":") orelse str::len(authority)
+    if !is_valid_host(str::slice(authority, 0, host_end) catch return false) then
+        return false
+    end
+    if host_end == str::len(authority) then
+        return true
+    end
+    return is_valid_port(str::slice(authority, host_end + 1, str::len(authority)) catch return false)
+end
+
+func is_valid_ssh_user(user: string) -> bool
+    if str::len(user) == 0 or str::starts_with(user, "-") then
+        return false
+    end
+    let mut i = 0
+    for i < str::len(user) do
+        let b = str::byte_at(user, i) orelse return false
+        let is_alnum = (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or (b >= '0' and b <= '9')
+        if !is_alnum and b != '.' and b != '-' and b != '_' then
+            return false
+        end
+        i = i + 1
+    end
+    return true
+end
+
+func is_valid_port(port: string) -> bool
+    if str::len(port) == 0 or str::len(port) > 5 then
+        return false
+    end
+    let mut value = 0
+    let mut i = 0
+    for i < str::len(port) do
+        let b = str::byte_at(port, i) orelse return false
+        if b < '0' or b > '9' then
+            return false
+        end
+        value = value * 10 + (b - '0')
+        i = i + 1
+    end
+    return value >= 1 and value <= 65535
+end
+
+func is_valid_host(host: string) -> bool
+    if str::len(host) == 0 or str::starts_with(host, "-") then
+        return false
+    end
+    let mut i = 0
+    for i < str::len(host) do
+        let b = str::byte_at(host, i) orelse return false
+        let is_alnum = (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or (b >= '0' and b <= '9')
+        if !is_alnum and b != '.' and b != '-' then
+            return false
+        end
+        i = i + 1
+    end
+    return true
+end
+
+pub func is_valid_rev(rev: string) -> bool
+    if str::len(rev) == 0 or str::starts_with(rev, "-") then
+        return false
+    end
+    if has_whitespace_or_control(rev) then
+        return false
+    end
+    if str::contains(rev, "..") or str::contains(rev, ":") then
+        return false
+    end
+    return true
+end
+
+pub func normalize_url(raw: string) -> string
+    let mut url = str::trim(raw)
+    if is_host_shorthand(url) then
+        url = "https://${url}"
+    end
+    for str::ends_with(url, "/") and str::len(url) > 1 do
+        url = str::slice(url, 0, str::len(url) - 1) catch break
+    end
+    if str::ends_with(url, ".git") and str::len(url) > 4 then
+        url = str::slice(url, 0, str::len(url) - 4) catch return url
+    end
+    return url
+end
+
+pub func list_version_tags(url: string) -> GitError![]TagRef
+    if !is_valid_url(url) then
+        return GitError.InvalidUrl(url)
+    end
+    let res = try run_git(url, ["ls-remote", "--tags", "--refs", "--", url], null, time::seconds(60))
+    let out = res.stdout_text() catch e then
+        return GitError.CommandFailed("${e}")
+    end
+    let lines = str::split(out, "\n")
+    let mut tags: []TagRef = []
+    for lines: raw_line do
+        let line = str::trim(raw_line)
+        if str::len(line) == 0 then
+            continue
+        end
+        let tab_idx = str::find(line, "\t") orelse continue
+        let sha = str::slice(line, 0, tab_idx) catch continue
+        if !is_valid_commit_sha(sha) then
+            continue
+        end
+        let ref_name = str::slice(line, tab_idx + 1, str::len(line)) catch continue
+        let prefix = "refs/tags/"
+        if !str::starts_with(ref_name, prefix) then
+            continue
+        end
+        let tag_name = str::slice(ref_name, str::len(prefix), str::len(ref_name)) catch continue
+        let mut ver = semver::parse(tag_name) orelse continue
+        array::append(tags, TagRef(tag = tag_name, version = ver, rev = sha))
+    end
+    return tags
+end
+
+pub func find_latest_stable(url: string) -> GitError!TagRef
+    let tags = try list_version_tags(url)
+    let mut best: ?TagRef = null
+    for tags: item do
+        if !semver::is_stable(item.version) then
+            continue
+        end
+        if best: cur then
+            if semver::compare(item.version, cur.version) > 0 then
+                best = copy(item)
+            end
+        else
+            best = copy(item)
+        end
+    end
+    if best: chosen then
+        return chosen
+    end
+    if array::len(tags) == 0 then
+        return GitError.NoVersionTags(url)
+    end
+    let mut best_any = copy(tags[0])
+    for tags: item do
+        if semver::compare(item.version, best_any.version) > 0 then
+            best_any = copy(item)
+        end
+    end
+    return best_any
+end
+
+pub func find_version_tag(url: string, version_str: string) -> GitError!TagRef
+    let target = semver::parse(version_str) orelse return GitError.TagNotFound(TagNotFoundInfo(url = url, version = version_str))
+    let tags = try list_version_tags(url)
+    for tags: item do
+        if semver::compare(item.version, target) == 0 then
+            return item
+        end
+    end
+    return GitError.TagNotFound(TagNotFoundInfo(url = url, version = version_str))
+end
+
+pub func find_compatible_update(url: string, current_str: string) -> GitError!?TagRef
+    let current = semver::parse(current_str) orelse return null
+    let tags = try list_version_tags(url)
+    let mut best: ?TagRef = null
+    for tags: item do
+        if !semver::is_compatible_update(current, item.version) then
+            continue
+        end
+        if best: cur then
+            if semver::compare(item.version, cur.version) > 0 then
+                best = copy(item)
+            end
+        else
+            best = copy(item)
+        end
+    end
+    return best
+end
+
+pub func fetch_into_dir(url: string, rev: string, dest_dir: string) -> GitError!void
+    if !is_valid_url(url) then
+        return GitError.InvalidUrl(url)
+    end
+    if !is_valid_rev(rev) then
+        return GitError.InvalidRev(rev)
+    end
+    fs::make_dir(dest_dir, recursive = true) catch e then
+        return GitError.IoFailed(e)
+    end
+    try run_git(url, ["init", "-q", "--template="], dest_dir, time::seconds(60))
+    try run_git(url, ["-c", "core.symlinks=false", "fetch", "-q", "--depth", "1", "--no-recurse-submodules", "--", url, rev], dest_dir, time::minutes(10))
+    try run_git(url, ["-c", "core.symlinks=false", "checkout", "-q", "FETCH_HEAD"], dest_dir, time::minutes(10))
+    let git_dir = path::join([dest_dir, ".git"])
+    if fs::exists(git_dir) then
+        fs::delete(git_dir, recursive = true) catch e then
+            return GitError.IoFailed(e)
+        end
+    end
+end
+
+func run_git(url: string, git_args: []string, cwd: ?string, timeout: time::Duration) -> GitError!process::Result
+    let mut command = ["git", "-c", "protocol.allow=never", "-c", select_protocol_policy(url), "-c", "core.hooksPath=${select_null_device()}", "-c", "core.fsmonitor=false"]
+    array::extend(command, git_args)
+    let res = process::run(command, cwd = cwd, env = build_git_environment(), timeout = timeout) catch e then
+        if e == process::ProcessError.TimedOut then
+            return GitError.CommandFailed("git timed out after ${timeout}")
+        end
+        return GitError.CommandFailed("failed to start git (${e}); is it installed and on PATH?")
+    end
+    if !res.is_success() then
+        return GitError.CommandFailed(str::trim(res.stderr_text() catch ""))
+    end
+    return res
+end
+
+func select_protocol_policy(url: string) -> string
+    if str::starts_with(url, "file://") then
+        return "protocol.file.allow=user"
+    end
+    if str::starts_with(url, "ssh://") or str::starts_with(url, "git@") then
+        return "protocol.ssh.allow=always"
+    end
+    return "protocol.https.allow=always"
+end
+
+func select_null_device() -> string
+    if os::platform() == os::Platform.Windows then
+        return "NUL"
+    end
+    return "/dev/null"
+end
+
+func build_git_environment() -> ?map[string, string]
+    let mut vars = os::environ() catch return null
+    for REPOSITORY_ENV_VARS: name do
+        map::remove(vars, name)
+    end
+    vars["GIT_TERMINAL_PROMPT"] = "0"
+    return vars
+end
+
+func is_valid_commit_sha(sha: string) -> bool
+    let is_known_length = str::len(sha) == 40 or str::len(sha) == 64
+    if !is_known_length then
+        return false
+    end
+    let mut i = 0
+    for i < str::len(sha) do
+        let b = str::byte_at(sha, i) orelse return false
+        let is_lower_hex = (b >= '0' and b <= '9') or (b >= 'a' and b <= 'f')
+        if !is_lower_hex then
+            return false
+        end
+        i = i + 1
+    end
+    return true
+end
+
+func has_whitespace_or_control(text: string) -> bool
+    let mut i = 0
+    for i < str::len(text) do
+        let b = str::byte_at(text, i) orelse return true
+        if b <= 32 or b == 127 then
+            return true
+        end
+        i = i + 1
+    end
+    return false
+end
+
+
+func is_host_shorthand(url: string) -> bool
+    if str::contains(url, "://") then
+        return false
+    end
+    if str::starts_with(url, "git@") or str::starts_with(url, "/") or str::starts_with(url, ".") or str::starts_with(url, "-") then
+        return false
+    end
+    let slash_idx = str::find(url, "/") orelse return false
+    let host = str::slice(url, 0, slash_idx) catch return false
+    let mut has_dot = false
+    let mut i = 0
+    for i < str::len(host) do
+        let b = str::byte_at(host, i) orelse return false
+        if b == '.' then
+            has_dot = true
+            i = i + 1
+            continue
+        end
+        let is_lower = b >= 'a' and b <= 'z'
+        let is_upper = b >= 'A' and b <= 'Z'
+        let is_digit = b >= '0' and b <= '9'
+        if !is_lower and !is_upper and !is_digit and b != '-' then
+            return false
+        end
+        i = i + 1
+    end
+    return has_dot
+end

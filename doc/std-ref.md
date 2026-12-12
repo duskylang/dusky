@@ -825,6 +825,7 @@ The program's surroundings: its arguments, environment, current folder and exit 
 | `platform()` | `Platform` | The system the program runs on: `Linux`, `MacOS`, `Windows` or `Other`. |
 | `args()` | `OsError![]string` | The program's arguments. |
 | `env(name: string)` | `OsError!?string` | An environment variable's value, or `null` when it isn't set (a variable set to nothing is `""`). |
+| `environ()` | `OsError!map[string, string]` | Every environment variable, by name. Handy for running a program with one variable added: `let mut vars = try os::environ()` then `vars["NAME"] = "value"` and `process::run(args, env = vars)`. |
 | `cwd()` | `OsError!string` | The current folder, as an absolute path. |
 | `set_exit_code(code: int)` | `OsError!void` | The code the program exits with when it ends normally. The program keeps running. |
 | `watch_signal(signal: Signal)` | `OsError!SignalStream` | Starts listening for a signal. |

@@ -112,7 +112,7 @@ pub struct Response
     ~stream_length: int = -1
 
     pub func text(self: @) -> HttpError!string
-        return str::from_bytes(self.body) catch e then
+        return str::from_bytes(self.body) catch then
             return HttpError.InvalidUtf8
         end
     end
@@ -264,7 +264,7 @@ end
 func watch_stop_signals(server: Server) -> []os::SignalStream
     let mut streams: []os::SignalStream = []
     for [os::Signal.Interrupt, os::Signal.Terminate]: signal do
-        let mut stream = os::watch_signal(signal) catch e then
+        let mut stream = os::watch_signal(signal) catch then
             continue
         end
         append(streams, stream)
@@ -277,7 +277,7 @@ end
 
 func close_on_signal(server: Server, stream: os::SignalStream, streams: []os::SignalStream) -> void
     spawn(func() -> void
-        stream.wait() catch e then
+        stream.wait() catch then
             return
         end
         close_all(streams)
@@ -315,7 +315,7 @@ pub struct BodyWriter
             try self.send(buffer::from_string(text))
             return
         end
-        self.used = buffer::put(self.pending, self.used, text) catch e then
+        self.used = buffer::put(self.pending, self.used, text) catch then
             return io::IoError.Other
         end
     end
@@ -327,7 +327,7 @@ pub struct BodyWriter
             try self.send(data)
             return
         end
-        self.used = buffer::put_bytes(self.pending, self.used, data) catch e then
+        self.used = buffer::put_bytes(self.pending, self.used, data) catch then
             return io::IoError.Other
         end
     end
@@ -337,7 +337,7 @@ pub struct BodyWriter
         if !self.is_compressing then
             return
         end
-        let packed = self.compressor.flush() catch e then
+        let packed = self.compressor.flush() catch then
             return io::IoError.Other
         end
         try self.send_frame(packed)
@@ -347,7 +347,7 @@ pub struct BodyWriter
         if self.used == 0 then
             return
         end
-        let data = buffer::slice(self.pending, 0, self.used) catch e then
+        let data = buffer::slice(self.pending, 0, self.used) catch then
             return io::IoError.Other
         end
         self.used = 0
@@ -359,7 +359,7 @@ pub struct BodyWriter
         if !self.is_compressing then
             return
         end
-        let packed = self.compressor.finish() catch e then
+        let packed = self.compressor.finish() catch then
             return io::IoError.Other
         end
         try self.send_frame(packed)
@@ -386,7 +386,7 @@ pub struct BodyWriter
             try self.send_frame(data)
             return
         end
-        let packed = self.compressor.write_bytes(data) catch e then
+        let packed = self.compressor.write_bytes(data) catch then
             return io::IoError.Other
         end
         try self.send_frame(packed)
@@ -402,16 +402,16 @@ pub struct BodyWriter
         end
         let size_line = "${hex_text(buffer::len(data))}\r\n"
         let body_start = str::len(size_line)
-        let mut framed = buffer::new(body_start + buffer::len(data) + 2) catch e then
+        let mut framed = buffer::new(body_start + buffer::len(data) + 2) catch then
             return io::IoError.Other
         end
-        buffer::put(framed, 0, size_line) catch e then
+        buffer::put(framed, 0, size_line) catch then
             return io::IoError.Other
         end
-        let body_end = buffer::put_bytes(framed, body_start, data) catch e then
+        let body_end = buffer::put_bytes(framed, body_start, data) catch then
             return io::IoError.Other
         end
-        buffer::put(framed, body_end, "\r\n") catch e then
+        buffer::put(framed, body_end, "\r\n") catch then
             return io::IoError.Other
         end
         try stream_write_bytes(self.stream_id, framed)
@@ -434,7 +434,7 @@ pub struct Request
 
     pub func query_param(self: @, name: string) -> ?string
         if self.query: text then
-            let params = url::parse_query(text) catch e then
+            let params = url::parse_query(text) catch then
                 return null
             end
             if params[name]: values then
@@ -446,7 +446,7 @@ pub struct Request
 
     pub func text(self: @, timeout: ?time::Duration = null) -> HttpError!string
         let data = try self.bytes(timeout)
-        return str::from_bytes(data) catch e then
+        return str::from_bytes(data) catch then
             return HttpError.InvalidUtf8
         end
     end
@@ -657,7 +657,7 @@ func proxy_of(text: ?string) -> HttpError!?Proxy
         return null
     end
     let split = try without_user_info(address)
-    let parsed = url::parse(split.url) catch e then
+    let parsed = url::parse(split.url) catch then
         return HttpError.InvalidUrl
     end
     let is_supported = parsed.scheme == "http" or parsed.scheme == "https"
@@ -680,10 +680,10 @@ func without_user_info(address: string) -> HttpError!UserInfoSplit
     end
     let user_info = str::slice(authority, 0, at) catch ""
     let parts = str::split(user_info, ":", limit = 2)
-    let user = url::decode(parts[0]) catch e then
+    let user = url::decode(parts[0]) catch then
         return HttpError.InvalidUrl
     end
-    let password = if len(parts) > 1 then url::decode(parts[1]) catch e then
+    let password = if len(parts) > 1 then url::decode(parts[1]) catch then
         return HttpError.InvalidUrl
     end else "" end
     let scheme = str::slice(address, 0, authority_start) catch ""
@@ -796,7 +796,7 @@ func follow(target: url::Url, exchange: Exchange, redirects_left: int) -> HttpEr
     if redirects_left == 0 then
         return HttpError.TooManyRedirects
     end
-    let next = url::resolve(target, location) catch e then
+    let next = url::resolve(target, location) catch then
         return HttpError.InvalidResponse
     end
     let is_http = next.scheme == "http" or next.scheme == "https"
@@ -858,7 +858,7 @@ func port_of(target: url::Url) -> int
 end
 
 func parse_target(text: string, query: map[string, string]) -> HttpError!url::Url
-    let mut target = url::parse(text) catch e then
+    let mut target = url::parse(text) catch then
         return HttpError.InvalidUrl
     end
     let is_http = target.scheme == "http" or target.scheme == "https"
@@ -934,10 +934,8 @@ func is_idempotent(method: string) -> bool
 end
 
 func exchange_on(stream_id: int, target: url::Url, exchange: Exchange, key: string) -> HttpError!Opened
-    let response = receive(stream_id, target, exchange) catch e then
-        stream_close(stream_id)
-        return e
-    end
+    errdefer stream_close(stream_id)
+    let response = try receive(stream_id, target, exchange)
     let opened = Opened(response = response, stream_id = stream_id, pool_key = key)
     if is_followed(response.status, response.headers, exchange) then
         if drain(stream_id, exchange) then
@@ -954,7 +952,7 @@ func exchange_on(stream_id: int, target: url::Url, exchange: Exchange, key: stri
 end
 
 func drain(stream_id: int, exchange: Exchange) -> bool
-    stream_read_whole_body(stream_id, REDIRECT_DRAIN_LIMIT, remaining_ms(exchange)) catch e then
+    stream_read_whole_body(stream_id, REDIRECT_DRAIN_LIMIT, remaining_ms(exchange)) catch then
         return false
     end
     return true
@@ -977,11 +975,11 @@ func open_connection(target: url::Url, exchange: Exchange) -> HttpError!int
     let stream_id = open_tcp_stream(target.host, port_of(target), remaining_ms(exchange)) catch e then
         return from_net(e)
     end
+    errdefer stream_close(stream_id)
     if !is_tls then
         return stream_id
     end
     stream_start_tls(stream_id, target.host, exchange.ca, exchange.verify, remaining_ms(exchange)) catch e then
-        stream_close(stream_id)
         return from_net(e)
     end
     return stream_id
@@ -991,21 +989,17 @@ func open_through_proxy(target: url::Url, exchange: Exchange, proxy: Proxy) -> H
     let stream_id = open_tcp_stream(proxy.url.host, port_of(proxy.url), remaining_ms(exchange)) catch e then
         return from_net(e)
     end
+    errdefer stream_close(stream_id)
     if proxy.url.scheme == "https" then
         stream_start_tls(stream_id, proxy.url.host, exchange.ca, exchange.verify, remaining_ms(exchange)) catch e then
-            stream_close(stream_id)
             return from_net(e)
         end
     end
     if target.scheme != "https" then
         return stream_id
     end
-    open_tunnel(stream_id, target, exchange, proxy) catch e then
-        stream_close(stream_id)
-        return e
-    end
+    try open_tunnel(stream_id, target, exchange, proxy)
     stream_start_tunneled_tls(stream_id, target.host, exchange.ca, exchange.verify, remaining_ms(exchange)) catch e then
-        stream_close(stream_id)
         return from_net(e)
     end
     return stream_id
@@ -1123,7 +1117,7 @@ func send_body(stream_id: int, body: Body) -> HttpError!void
 end
 
 func send_body_stream(stream_id: int, write: func(mut BodyWriter) -> io::IoError!void, length: int) -> HttpError!void
-    let mut pending = buffer::new(BODY_WRITER_SIZE) catch e then
+    let mut pending = buffer::new(BODY_WRITER_SIZE) catch then
         return HttpError.Other
     end
     let mut compressor = compression::Compressor(compression::Format.Gzip)
@@ -1358,11 +1352,8 @@ pub func file(path: string, content_type: string, status: int = 200) -> fs::FsEr
     let stream_id = file_stream(opened[0], size, fs::Mode.Read)
     let owner = own(0, stream_id)
     return stream(func(mut writer: BodyWriter) -> io::IoError!void
-        send_file(stream_id, size, writer) catch e then
-            close_file(stream_id, owner)
-            return e
-        end
-        close_file(stream_id, owner)
+        defer close_file(stream_id, owner)
+        try send_file(stream_id, size, writer)
     end, content_type = content_type, status = status, length = size)
 end
 
@@ -1476,7 +1467,7 @@ pub func test_request(target: string, method: string = "GET", headers: map[strin
 end
 
 func parsed_test_url(target: string) -> ?url::Url
-    return url::parse(target) catch e then
+    return url::parse(target) catch then
         return null
     end
 end
@@ -1554,7 +1545,7 @@ func serve_request[E: error](server: Server, conn: net::TcpConn, stream_id: int,
         return false
     end
     if received: head then
-        let request = request_of(head, conn, stream_id, server) catch e then
+        let request = request_of(head, conn, stream_id, server) catch then
             reject(stream_id, HttpError.InvalidRequest)
             return false
         end
@@ -1581,7 +1572,7 @@ func next_head(server: Server, stream_id: int, is_first: bool) -> HttpError!?buf
     end
     stream_set_read_timeout(stream_id, -1)
     let wait_ms = if is_first then server.head_timeout_ms else server.idle_timeout_ms end
-    let ready = stream_wait_data(stream_id, wait_ms) catch e then
+    let ready = stream_wait_data(stream_id, wait_ms) catch then
         server_set_idle(server.server_id, stream_id, false)
         return null
     end
@@ -1602,7 +1593,7 @@ func reject(stream_id: int, failure: HttpError) -> void
     if code == 0 then
         return
     end
-    stream_write(stream_id, "HTTP/1.1 $code ${reason_phrase(code)}\r\nDate: ${http_date()}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n") catch e then
+    stream_write(stream_id, "HTTP/1.1 $code ${reason_phrase(code)}\r\nDate: ${http_date()}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n") catch then
     end
 end
 
@@ -1618,7 +1609,7 @@ func request_of(head: buffer, conn: net::TcpConn, stream_id: int, server: Server
             query = str::slice(target, question + 1, str::len(target)) catch ""
         end
     elif target != "*" then
-        let absolute = url::parse(target) catch e then
+        let absolute = url::parse(target) catch then
             return HttpError.InvalidRequest
         end
         raw_path = absolute.path
@@ -1627,7 +1618,7 @@ func request_of(head: buffer, conn: net::TcpConn, stream_id: int, server: Server
     if str::find(str::lower(raw_path), "%00") != null then
         return HttpError.InvalidRequest
     end
-    let path = url::decode(raw_path) catch e then
+    let path = url::decode(raw_path) catch then
         return HttpError.InvalidRequest
     end
     let headers = headers_of(parts, first = 4)
@@ -1666,7 +1657,7 @@ func has_connection_token(headers: Headers, token: string) -> bool
 end
 
 func drain_request(server: Server, request: Request) -> bool
-    stream_drain_request_body(request.stream_id, REQUEST_DRAIN_LIMIT, server.head_timeout_ms) catch e then
+    stream_drain_request_body(request.stream_id, REQUEST_DRAIN_LIMIT, server.head_timeout_ms) catch then
         return false
     end
     return true
@@ -1744,14 +1735,14 @@ func write_response[E: error](server: Server, request: Request, response: Respon
     end
     let head = "${str::join(lines, "\r\n")}\r\n\r\n"
     if response.stream: write then
-        stream_write(request.stream_id, head) catch e then
+        stream_write(request.stream_id, head) catch then
             return false
         end
         return write_stream_body(server, request, write, has_body and request.method != "HEAD", response.stream_length, is_stream_compressed, report)
     end
     let sends_body = has_body and request.method != "HEAD" and buffer::len(body) > 0
     if !sends_body then
-        stream_write(request.stream_id, head) catch e then
+        stream_write(request.stream_id, head) catch then
             return false
         end
         return true
@@ -1759,10 +1750,10 @@ func write_response[E: error](server: Server, request: Request, response: Respon
     if buffer::len(body) <= JOINED_BODY_LIMIT then
         return write_joined(request.stream_id, head, body)
     end
-    stream_write(request.stream_id, head) catch e then
+    stream_write(request.stream_id, head) catch then
         return false
     end
-    stream_write_bytes(request.stream_id, body) catch e then
+    stream_write_bytes(request.stream_id, body) catch then
         return false
     end
     return true
@@ -1824,7 +1815,7 @@ func gzipped(server: Server, body: buffer) -> ?buffer
     if buffer::len(body) < MIN_COMPRESSED_BODY then
         return null
     end
-    let packed = compression::compress(body, compression::Format.Gzip, server.compression_level) catch e then
+    let packed = compression::compress(body, compression::Format.Gzip, server.compression_level) catch then
         return null
     end
     if buffer::len(packed) >= buffer::len(body) then
@@ -1834,7 +1825,7 @@ func gzipped(server: Server, body: buffer) -> ?buffer
 end
 
 func write_stream_body[E: error](server: Server, request: Request, write: func(mut BodyWriter) -> io::IoError!void, sends_body: bool, length: int, is_compressing: bool, report: func(Request, Failure[E]) -> void) -> bool
-    let mut pending = buffer::new(BODY_WRITER_SIZE) catch e then
+    let mut pending = buffer::new(BODY_WRITER_SIZE) catch then
         return false
     end
     let mut compressor = compression::Compressor(compression::Format.Gzip, level = server.compression_level)
@@ -1859,11 +1850,11 @@ func send_stream_body[E: error](request: Request, write: func(mut BodyWriter) ->
     if !sends_body then
         return true
     end
-    writer.finish_body() catch e then
+    writer.finish_body() catch then
         return false
     end
     if writer.is_chunked then
-        stream_write(request.stream_id, "0\r\n\r\n") catch e then
+        stream_write(request.stream_id, "0\r\n\r\n") catch then
             return false
         end
         return true
@@ -1881,16 +1872,16 @@ func hex_text(number: int) -> string
 end
 
 func write_joined(stream_id: int, head: string, body: buffer) -> bool
-    let mut message = buffer::new(str::len(head) + buffer::len(body)) catch e then
+    let mut message = buffer::new(str::len(head) + buffer::len(body)) catch then
         return false
     end
-    let body_start = buffer::put(message, 0, head) catch e then
+    let body_start = buffer::put(message, 0, head) catch then
         return false
     end
-    buffer::put_bytes(message, body_start, body) catch e then
+    buffer::put_bytes(message, body_start, body) catch then
         return false
     end
-    stream_write_bytes(stream_id, message) catch e then
+    stream_write_bytes(stream_id, message) catch then
         return false
     end
     return true

@@ -1,0 +1,134 @@
+import "std/fs": FsError
+import "std/path"
+import "std/os"
+import "std/array"
+import "std/str"
+import "@/dirhash"
+import "@/manifest"
+
+pub error CacheError
+    IoFailed: string
+    InvalidHash: string
+
+    pub func message(self: @) -> string
+        when self
+            @.IoFailed: detail then
+                return detail
+            end
+            @.InvalidHash: id then
+                return "dusky.lock has an invalid hash for '${id}'"
+            end
+        end
+    end
+end
+
+pub enum Status
+    Ok
+    Modified
+    Missing
+end
+
+pub struct PackageCheck
+    id: string
+    path: string
+    status: Status
+    expected_hash: string
+    actual_hash: ?string = null
+end
+
+pub func find_dir() -> ?string
+    if read_non_empty_env("DUSKY_CACHE_DIR"): override_dir then
+        return override_dir
+    end
+    let plat = os::platform()
+    if plat == os::Platform.Windows then
+        if read_non_empty_env("LOCALAPPDATA"): local_app then
+            return path::join([local_app, "dusky"])
+        end
+        if read_non_empty_env("USERPROFILE"): profile then
+            return path::join([profile, ".cache", "dusky"])
+        end
+        return null
+    end
+    if plat == os::Platform.MacOS then
+        if read_non_empty_env("HOME"): home then
+            return path::join([home, "Library", "Caches", "dusky"])
+        end
+        return null
+    end
+    if read_non_empty_env("XDG_CACHE_HOME"): xdg then
+        return path::join([xdg, "dusky"])
+    end
+    if read_non_empty_env("HOME"): home then
+        return path::join([home, ".cache", "dusky"])
+    end
+    return null
+end
+
+func read_non_empty_env(name: string) -> ?string
+    let maybe_val = os::env(name) catch return null
+    let val = maybe_val orelse return null
+    if str::len(val) == 0 then
+        return null
+    end
+    return val
+end
+
+pub func clean(dir: string) -> CacheError!int
+    let pkg_dir = path::join([dir, "pkg"])
+    let mut removed_count = 0
+    if try stat_if_present(pkg_dir) != null then
+        let pkg_names = fs::read_dir(pkg_dir) catch e then
+            return CacheError.IoFailed("failed to list '${pkg_dir}' (${e})")
+        end
+        removed_count = array::len(pkg_names)
+    end
+    try delete_if_present(pkg_dir)
+    try delete_if_present(path::join([dir, "tmp"]))
+    return removed_count
+end
+
+func stat_if_present(target: string) -> CacheError!?fs::FileInfo
+    return fs::stat(target) catch e then
+        if e == FsError.NotFound then
+            return null
+        end
+        return CacheError.IoFailed("failed to inspect '${target}' (${e})")
+    end
+end
+
+func delete_if_present(target: string) -> CacheError!void
+    if try stat_if_present(target) == null then
+        return
+    end
+    fs::delete(target, recursive = true) catch e then
+        return CacheError.IoFailed("failed to delete '${target}' (${e})")
+    end
+end
+
+pub func verify(dir: string, lock_doc: manifest::LockfileDoc) -> CacheError![]PackageCheck
+    let mut checks: []PackageCheck = []
+    for lock_doc.package: locked do
+        array::append(checks, try check_package(dir, locked))
+    end
+    return checks
+end
+
+func check_package(dir: string, locked: manifest::LockedPackage) -> CacheError!PackageCheck
+    if !dirhash::is_valid_hash(locked.hash) then
+        return CacheError.InvalidHash(locked.id)
+    end
+    let pkg_dir = path::join([dir, "pkg", dirhash::hash_hex(locked.hash)])
+    let pkg_info = (try stat_if_present(pkg_dir)) orelse return PackageCheck(id = locked.id, path = pkg_dir, status = Status.Missing, expected_hash = locked.hash)
+    if pkg_info.is_symlink then
+        return PackageCheck(id = locked.id, path = pkg_dir, status = Status.Modified, expected_hash = locked.hash)
+    end
+    let actual_hash = dirhash::hash_dir(pkg_dir) catch e then
+        if e == FsError.InvalidPath then
+            return PackageCheck(id = locked.id, path = pkg_dir, status = Status.Modified, expected_hash = locked.hash)
+        end
+        return CacheError.IoFailed("failed to read '${pkg_dir}' (${e})")
+    end
+    let status = if actual_hash == locked.hash then Status.Ok else Status.Modified end
+    return PackageCheck(id = locked.id, path = pkg_dir, status = status, expected_hash = locked.hash, actual_hash = actual_hash)
+end

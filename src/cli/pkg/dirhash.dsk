@@ -1,0 +1,89 @@
+import "std/fs": FsError
+import "std/path"
+import "std/array"
+import "std/str"
+import "std/crypto"
+import "std/encoding"
+
+pub let HASH_PREFIX = "h1:"
+
+pub func hash_dir(root_dir: string) -> FsError!string
+    let mut file_paths = try collect_files(root_dir, "")
+    array::sort(file_paths)
+
+    let mut listing_lines: []string = []
+    for file_paths: rel_path do
+        let file_bytes = try fs::read_bytes(path::join([root_dir, rel_path]))
+        let file_hex = encoding::to_hex(crypto::hash(file_bytes, crypto::Hash.Sha256))
+        array::append(listing_lines, "${file_hex}  ${rel_path}\n")
+    end
+
+    let listing = str::join(listing_lines, "")
+    let listing_hex = encoding::to_hex(crypto::hash(listing, crypto::Hash.Sha256))
+    return "${HASH_PREFIX}${listing_hex}"
+end
+
+func collect_files(root_dir: string, rel_dir: string) -> FsError![]string
+    let mut file_paths: []string = []
+    let current_dir = if str::len(rel_dir) == 0 then root_dir else path::join([root_dir, rel_dir]) end
+    let entry_names = try fs::read_dir(current_dir)
+    for entry_names: name do
+        if has_control_byte(name) then
+            return FsError.InvalidPath
+        end
+        let rel_path = if str::len(rel_dir) == 0 then name else "${rel_dir}/${name}" end
+        let entry_stat = try fs::stat(path::join([current_dir, name]))
+        if entry_stat.is_symlink then
+            return FsError.InvalidPath
+        end
+        if entry_stat.is_dir then
+            let nested_paths = try collect_files(root_dir, rel_path)
+            array::extend(file_paths, nested_paths)
+            continue
+        end
+        if entry_stat.is_file then
+            array::append(file_paths, rel_path)
+        end
+    end
+    return file_paths
+end
+
+func has_control_byte(text: string) -> bool
+    let mut i = 0
+    for i < str::len(text) do
+        let b = str::byte_at(text, i) orelse return false
+        if b < 32 or b == 127 then
+            return true
+        end
+        i = i + 1
+    end
+    return false
+end
+
+pub func is_valid_hash(hash: string) -> bool
+    if !str::starts_with(hash, HASH_PREFIX) then
+        return false
+    end
+    let hex = hash_hex(hash)
+    if str::len(hex) != 64 then
+        return false
+    end
+    let mut i = 0
+    for i < 64 do
+        let b = str::byte_at(hex, i) orelse return false
+        let is_digit = b >= '0' and b <= '9'
+        let is_lower_hex = b >= 'a' and b <= 'f'
+        if !is_digit and !is_lower_hex then
+            return false
+        end
+        i = i + 1
+    end
+    return true
+end
+
+pub func hash_hex(hash: string) -> string
+    if !str::starts_with(hash, HASH_PREFIX) then
+        return hash
+    end
+    return str::slice(hash, str::len(HASH_PREFIX), str::len(hash)) catch return hash
+end

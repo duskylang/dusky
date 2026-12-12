@@ -18,6 +18,7 @@ end
 pub extern func platform() -> Platform
 pub extern func args() -> OsError![]string
 pub extern func env(name: string) -> OsError!?string
+pub extern func environ() -> OsError!map[string, string]
 pub extern func cwd() -> OsError!string
 pub extern func set_exit_code(code: int) -> OsError!void
 

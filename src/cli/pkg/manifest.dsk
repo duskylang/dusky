@@ -1,0 +1,370 @@
+import "std/toml": TomlError
+import "std/fs": FsError
+import "std/path"
+import "std/str"
+import "std/array"
+import "std/map"
+import "std/encoding"
+
+pub struct TomlFailure
+    path: string
+    cause: TomlError
+end
+
+pub struct IoFailure
+    path: string
+    cause: FsError
+end
+
+pub error ManifestError
+    NotFound: string
+    InvalidToml: TomlFailure
+    IoFailed: IoFailure
+    InvalidName: string
+    UnsupportedLockVersion: string
+
+    pub func message(self: @) -> string
+        when self
+            @.NotFound: file_path then
+                return "missing '${file_path}'"
+            end
+            @.InvalidToml: info then
+                if info.cause.diagnostic(): diag then
+                    if diag.line: line then
+                        if diag.column: col then
+                            if str::len(diag.path) > 0 then
+                                return "invalid TOML in '${info.path}' at line ${line}, col ${col} (${diag.path})"
+                            end
+                            return "invalid TOML in '${info.path}' at line ${line}, col ${col}"
+                        end
+                        return "invalid TOML in '${info.path}' at line ${line}"
+                    end
+                    if str::len(diag.path) > 0 then
+                        return "invalid TOML in '${info.path}' at '${diag.path}'"
+                    end
+                end
+                return "invalid TOML in '${info.path}' (${info.cause})"
+            end
+            @.IoFailed: info then
+                return "I/O error on '${info.path}' (${info.cause})"
+            end
+            @.InvalidName: reason then
+                return reason
+            end
+            @.UnsupportedLockVersion: file_path then
+                return "'${file_path}': unsupported lock_version"
+            end
+        end
+    end
+end
+
+pub struct PackageMeta
+    name: string
+    version: string = "0.1.0"
+    dusky: ?string = null
+    entry: ?string = null
+    root: ?string = null
+end
+
+pub struct DepSpec
+    git: ?string = null
+    version: ?string = null
+    rev: ?string = null
+    url: ?string = null
+    hash: ?string = null
+    path: ?string = null
+end
+
+pub struct Doc
+    package: PackageMeta
+    exports: map[string, string] = {}
+    dependencies: map[string, DepSpec] = {}
+end
+
+pub struct LockedPackage
+    id: string
+    source: string
+    url: string
+    version: ?string = null
+    rev: ?string = null
+    hash: string
+    deps: map[string, string] = {}
+end
+
+pub struct LockfileDoc
+    lock_version: int
+    root: map[string, string] = {}
+    package: []LockedPackage = []
+end
+
+pub func validate_package_name(name: string) -> ManifestError!void
+    if str::len(name) == 0 then
+        return ManifestError.InvalidName("cannot be empty")
+    end
+    if name == "std" or name == "@" then
+        return ManifestError.InvalidName("'${name}' is reserved")
+    end
+    if !is_valid_name_text(name) then
+        return ManifestError.InvalidName("'${name}' is not a valid package name: use letters, digits, '_' and '-', starting with a letter or digit")
+    end
+end
+
+func is_valid_name_text(name: string) -> bool
+    let mut i = 0
+    for i < str::len(name) do
+        let b = str::byte_at(name, i) orelse return false
+        let is_alnum = (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or (b >= '0' and b <= '9')
+        let is_inner_symbol = i > 0 and (b == '_' or b == '-')
+        if !is_alnum and !is_inner_symbol then
+            return false
+        end
+        i = i + 1
+    end
+    return true
+end
+
+pub func find_project_dir(start_dir: string) -> ?string
+    let mut current = fs::real_path(start_dir) catch start_dir
+    for true do
+        let candidate = path::join([current, "dusky.toml"])
+        if fs::exists(candidate) then
+            return current
+        end
+        let parent = path::dirname(current) orelse return null
+        if parent == current then
+            return null
+        end
+        current = parent
+    end
+end
+
+pub func read(dir: string) -> ManifestError!Doc
+    let file_path = path::join([dir, "dusky.toml"])
+    if !fs::exists(file_path) then
+        return ManifestError.NotFound(file_path)
+    end
+    let text = fs::read(file_path) catch e then
+        return ManifestError.IoFailed(IoFailure(path = file_path, cause = e))
+    end
+    return toml::decode[Doc](text) catch e then
+        return ManifestError.InvalidToml(TomlFailure(path = file_path, cause = e))
+    end
+end
+
+pub func write(dir: string, doc: Doc) -> ManifestError!void
+    let file_path = path::join([dir, "dusky.toml"])
+    let mut lines: []string = []
+
+    array::append(lines, "[package]")
+    array::append(lines, "name = ${quote(doc.package.name)}")
+    array::append(lines, "version = ${quote(doc.package.version)}")
+    if doc.package.dusky: min_ver then
+        array::append(lines, "dusky = ${quote(min_ver)}")
+    end
+    if doc.package.entry: entry_file then
+        array::append(lines, "entry = ${quote(entry_file)}")
+    end
+    if doc.package.root: root_dir then
+        array::append(lines, "root = ${quote(root_dir)}")
+    end
+
+    if map::len(doc.exports) > 0 then
+        array::append(lines, "")
+        array::append(lines, "[exports]")
+        let mut exp_keys = map::keys(doc.exports)
+        array::sort(exp_keys)
+        for exp_keys: key do
+            if doc.exports[key]: target then
+                array::append(lines, "${quote(key)} = ${quote(target)}")
+            end
+        end
+    end
+
+    if map::len(doc.dependencies) > 0 then
+        array::append(lines, "")
+        array::append(lines, "[dependencies]")
+        let mut dep_keys = map::keys(doc.dependencies)
+        array::sort(dep_keys)
+        for dep_keys: key do
+            if doc.dependencies[key]: dep then
+                array::append(lines, "${format_key(key)} = ${format_dep(dep)}")
+            end
+        end
+    end
+
+    let content = "${str::join(lines, "\n")}\n"
+    fs::write_atomic(file_path, content) catch e then
+        return ManifestError.IoFailed(IoFailure(path = file_path, cause = e))
+    end
+end
+
+pub func read_lockfile(dir: string) -> ManifestError!?LockfileDoc
+    let file_path = path::join([dir, "dusky.lock"])
+    if !fs::exists(file_path) then
+        return null
+    end
+    let text = fs::read(file_path) catch e then
+        return ManifestError.IoFailed(IoFailure(path = file_path, cause = e))
+    end
+    let lock_doc = toml::decode[LockfileDoc](text) catch e then
+        return ManifestError.InvalidToml(TomlFailure(path = file_path, cause = e))
+    end
+    if lock_doc.lock_version != 1 then
+        return ManifestError.UnsupportedLockVersion(file_path)
+    end
+    return lock_doc
+end
+
+pub func write_lockfile(dir: string, doc: LockfileDoc) -> ManifestError!void
+    let file_path = path::join([dir, "dusky.lock"])
+    let mut lines: []string = []
+    array::append(lines, "lock_version = ${doc.lock_version}")
+
+    if map::len(doc.root) > 0 then
+        array::append(lines, "")
+        array::append(lines, "[root]")
+        let mut root_keys = map::keys(doc.root)
+        array::sort(root_keys)
+        for root_keys: key do
+            if doc.root[key]: target_id then
+                array::append(lines, "${format_key(key)} = ${quote(target_id)}")
+            end
+        end
+    end
+
+    let mut pkg_ids: []string = []
+    let mut by_id: map[string, LockedPackage] = {}
+    for doc.package: pkg do
+        array::append(pkg_ids, pkg.id)
+        by_id[pkg.id] = copy(pkg)
+    end
+    array::sort(pkg_ids)
+
+    for pkg_ids: id do
+        if by_id[id]: pkg then
+            array::append(lines, "")
+            array::append(lines, "[[package]]")
+            array::append(lines, "id = ${quote(pkg.id)}")
+            array::append(lines, "source = ${quote(pkg.source)}")
+            array::append(lines, "url = ${quote(pkg.url)}")
+            if pkg.version: ver then
+                array::append(lines, "version = ${quote(ver)}")
+            end
+            if pkg.rev: rev then
+                array::append(lines, "rev = ${quote(rev)}")
+            end
+            array::append(lines, "hash = ${quote(pkg.hash)}")
+            if map::len(pkg.deps) > 0 then
+                array::append(lines, "deps = ${format_string_map(pkg.deps)}")
+            end
+        end
+    end
+
+    let content = "${str::join(lines, "\n")}\n"
+    fs::write_atomic(file_path, content) catch e then
+        return ManifestError.IoFailed(IoFailure(path = file_path, cause = e))
+    end
+end
+
+func format_dep(dep: DepSpec) -> string
+    let mut parts: []string = []
+    if dep.git: git_url then
+        array::append(parts, "git = ${quote(git_url)}")
+    end
+    if dep.version: ver then
+        array::append(parts, "version = ${quote(ver)}")
+    end
+    if dep.rev: rev then
+        array::append(parts, "rev = ${quote(rev)}")
+    end
+    if dep.url: archive_url then
+        array::append(parts, "url = ${quote(archive_url)}")
+    end
+    if dep.hash: hash_val then
+        if str::len(hash_val) > 0 then
+            array::append(parts, "hash = ${quote(hash_val)}")
+        end
+    end
+    if dep.path: local_path then
+        array::append(parts, "path = ${quote(local_path)}")
+    end
+    return "{ ${str::join(parts, ", ")} }"
+end
+
+func format_string_map(m: map[string, string]) -> string
+    let mut keys = map::keys(m)
+    array::sort(keys)
+    let mut parts: []string = []
+    for keys: key do
+        if m[key]: val then
+            array::append(parts, "${format_key(key)} = ${quote(val)}")
+        end
+    end
+    return "{ ${str::join(parts, ", ")} }"
+end
+
+func format_key(key: string) -> string
+    if is_bare_key(key) then
+        return key
+    end
+    return quote(key)
+end
+
+func is_bare_key(key: string) -> bool
+    if str::len(key) == 0 then
+        return false
+    end
+    let mut i = 0
+    for i < str::len(key) do
+        let b = str::byte_at(key, i) orelse return false
+        let is_lower = b >= 'a' and b <= 'z'
+        let is_upper = b >= 'A' and b <= 'Z'
+        let is_digit = b >= '0' and b <= '9'
+        let is_ok = is_lower or is_upper or is_digit or b == '_' or b == '-'
+        if !is_ok then
+            return false
+        end
+        i = i + 1
+    end
+    return true
+end
+
+func quote(text: string) -> string
+    let mut parts: []string = []
+    let mut start = 0
+    let mut i = 0
+    for i < str::len(text) do
+        let b = str::byte_at(text, i) orelse break
+        if escape_toml_byte(b): escape then
+            array::append(parts, str::slice(text, start, i) catch "")
+            array::append(parts, escape)
+            start = i + 1
+        end
+        i = i + 1
+    end
+    array::append(parts, str::slice(text, start, str::len(text)) catch "")
+    return "\"${str::join(parts, "")}\""
+end
+
+func escape_toml_byte(b: byte) -> ?string
+    if b == '\\' then
+        return "\\\\"
+    end
+    if b == '"' then
+        return "\\\""
+    end
+    if b == '\n' then
+        return "\\n"
+    end
+    if b == '\r' then
+        return "\\r"
+    end
+    if b == '\t' then
+        return "\\t"
+    end
+    if b < 32 or b == 127 then
+        let ch = str::from_byte(b) catch return "\\u0000"
+        return "\\u00${encoding::to_hex(ch)}"
+    end
+    return null
+end

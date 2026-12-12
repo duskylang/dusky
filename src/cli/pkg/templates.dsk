@@ -1,0 +1,54 @@
+pub struct File
+    path: string
+    content: string
+end
+
+pub struct Template
+    label: string
+    entry: ?string = null
+    exports: map[string, string] = {}
+    root: string = "src"
+    files: []File = []
+end
+
+pub enum Kind
+    App
+    Lib
+end
+
+pub func build(kind: Kind, pkg_name: string) -> Template
+    when kind
+        Kind.App then
+            return build_app_template(pkg_name)
+        end
+        Kind.Lib then
+            return build_lib_template(pkg_name)
+        end
+    end
+end
+
+func build_app_template(pkg_name: string) -> Template
+    return Template(
+        label = "application",
+        entry = "src/main.dsk",
+        files = [
+            File(
+                path = "src/main.dsk",
+                content = "import \"std/io\"\n\nfunc main() -> void\n    io::println(\"Hello from ${pkg_name}!\")\nend\n",
+            )
+        ],
+    )
+end
+
+func build_lib_template(pkg_name: string) -> Template
+    return Template(
+        label = "library",
+        exports = { ".": "src/lib.dsk" },
+        files = [
+            File(
+                path = "src/lib.dsk",
+                content = "pub func greet(name: string) -> string\n    return \"hello, \${name}\"\nend\n",
+            )
+        ],
+    )
+end

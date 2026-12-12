@@ -1,0 +1,4 @@
+import "@/./physics"
+
+func main() -> void
+end

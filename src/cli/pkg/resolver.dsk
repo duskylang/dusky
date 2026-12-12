@@ -1,0 +1,721 @@
+import "std/fs"
+import "std/path"
+import "std/os"
+import "std/http"
+import "std/str"
+import "std/array"
+import "std/map"
+import "std/random"
+import "std/time"
+import "std/url"
+import "@/semver"
+import "@/dirhash"
+import "@/cache"
+import "@/tar": TarError
+import "@/git": GitError
+import "@/manifest": ManifestError
+
+pub struct HashMismatchInfo
+    label: string
+    expected: string
+    actual: string
+end
+
+pub struct ExtractFailure
+    url: string
+    cause: TarError
+end
+
+pub struct ManifestFailure
+    label: string
+    cause: ManifestError
+end
+
+pub error ResolveError
+    InvalidDependency: string
+    DownloadFailed: string
+    ExtractFailed: ExtractFailure
+    HashMismatch: HashMismatchInfo
+    ManifestFailed: ManifestFailure
+    IoFailed: string
+    LockfileOutOfDate
+    NotCached: string
+    NoCacheDir
+
+    pub func message(self: @) -> string
+        when self
+            @.InvalidDependency: detail then
+                return detail
+            end
+            @.DownloadFailed: detail then
+                return detail
+            end
+            @.ExtractFailed: info then
+                return "failed to extract archive from '${info.url}': ${info.cause.message()}"
+            end
+            @.HashMismatch: info then
+                return "hash mismatch for '${info.label}': expected ${info.expected}, got ${info.actual}"
+            end
+            @.ManifestFailed: info then
+                return "package '${info.label}' has invalid manifest: ${info.cause.message()}"
+            end
+            @.IoFailed: detail then
+                return detail
+            end
+            @.LockfileOutOfDate then
+                return "dusky.lock is missing or out of date; run 'dusky fetch'"
+            end
+            @.NotCached: label then
+                return "'${label}' is not in the cache, and --offline doesn't allow downloading it"
+            end
+            @.NoCacheDir then
+                return "can't find a cache directory for packages; set DUSKY_CACHE_DIR"
+            end
+        end
+    end
+end
+
+pub struct FetchMode
+    is_frozen: bool = false
+    is_offline: bool = false
+end
+
+struct ResolveContext
+    cache: ?string
+    locked_by_id: map[string, manifest::LockedPackage] = {}
+    mode: FetchMode = FetchMode()
+end
+
+struct SelectedPkg
+    id: string
+    source: string
+    url: string
+    version: ?string
+    rev: ?string
+    hash: string
+    pkg_dir: string
+    dep_specs: map[string, manifest::DepSpec]
+end
+
+struct WorkItem
+    dep: manifest::DepSpec
+    alias: string
+    is_from_network: bool = false
+end
+
+pub struct FetchedMeta
+    name: string
+    hash: string
+end
+
+pub func fetch_all(project_dir: string, doc: manifest::Doc, existing_lock: ?manifest::LockfileDoc, prefetched: ?manifest::LockedPackage = null, mode: FetchMode = FetchMode()) -> (ResolveError | GitError)!manifest::LockfileDoc
+    if mode.is_frozen and existing_lock == null then
+        return ResolveError.LockfileOutOfDate
+    end
+    let mut locked_by_id: map[string, manifest::LockedPackage] = {}
+    if existing_lock: lock_doc then
+        for lock_doc.package: pkg do
+            locked_by_id[pkg.id] = copy(pkg)
+        end
+    end
+    if prefetched: seeded then
+        locked_by_id[seeded.id] = copy(seeded)
+    end
+    let ctx = ResolveContext(cache = cache::find_dir(), locked_by_id = locked_by_id, mode = mode)
+
+    let mut selected: map[string, SelectedPkg] = {}
+    let mut queue: []WorkItem = []
+    let mut visited_paths: map[string, bool] = {}
+
+    try enqueue_local_deps(project_dir, doc.dependencies, queue, visited_paths)
+    let local_remote_count = array::len(queue)
+
+    let mut cursor = 0
+    for cursor < array::len(queue) do
+        let item = queue[cursor]
+        cursor = cursor + 1
+        try resolve_dep(item, ctx, selected, queue)
+    end
+
+    let mut root_map: map[string, string] = {}
+    for doc.dependencies: dep, alias do
+        if derive_dep_id(dep): id then
+            root_map[alias] = id
+        end
+    end
+
+    let mut reachable: map[string, bool] = {}
+    let mut reach_queue: []string = []
+    let mut local_idx = 0
+    for local_idx < local_remote_count do
+        if derive_dep_id(queue[local_idx].dep): target_id then
+            if !map::has(reachable, target_id) then
+                reachable[target_id] = true
+                array::append(reach_queue, target_id)
+            end
+        end
+        local_idx = local_idx + 1
+    end
+    let mut r_idx = 0
+    for r_idx < array::len(reach_queue) do
+        let id = reach_queue[r_idx]
+        r_idx = r_idx + 1
+        if selected[id]: pkg then
+            for pkg.dep_specs: child_dep, _ do
+                if derive_dep_id(child_dep): child_id then
+                    if !map::has(reachable, child_id) then
+                        reachable[child_id] = true
+                        array::append(reach_queue, child_id)
+                    end
+                end
+            end
+        end
+    end
+
+    let mut final_packages: []manifest::LockedPackage = []
+    for reachable: _, id do
+        if selected[id]: pkg then
+            let mut dep_ids: map[string, string] = {}
+            for pkg.dep_specs: child_dep, dep_alias do
+                if derive_dep_id(child_dep): child_id then
+                    dep_ids[dep_alias] = child_id
+                end
+            end
+            array::append(final_packages, manifest::LockedPackage(
+                id = pkg.id,
+                source = pkg.source,
+                url = pkg.url,
+                version = pkg.version,
+                rev = pkg.rev,
+                hash = pkg.hash,
+                deps = dep_ids,
+            ))
+        end
+    end
+
+    let lock_doc = manifest::LockfileDoc(
+        lock_version = 1,
+        root = root_map,
+        package = final_packages,
+    )
+
+    if mode.is_frozen then
+        let locked_doc = existing_lock orelse return ResolveError.LockfileOutOfDate
+        if !are_lockfiles_equal(locked_doc, lock_doc) then
+            return ResolveError.LockfileOutOfDate
+        end
+        return lock_doc
+    end
+
+    if array::len(final_packages) > 0 then
+        manifest::write_lockfile(project_dir, lock_doc) catch e then
+            return ResolveError.IoFailed(e.message())
+        end
+    else
+        let lock_path = path::join([project_dir, "dusky.lock"])
+        if fs::exists(lock_path) then
+            fs::delete(lock_path) catch e then
+                return ResolveError.IoFailed("failed to remove '${lock_path}' (${e})")
+            end
+        end
+    end
+    return lock_doc
+end
+
+func are_lockfiles_equal(a: manifest::LockfileDoc, b: manifest::LockfileDoc) -> bool
+    if !are_string_maps_equal(a.root, b.root) then
+        return false
+    end
+    if array::len(a.package) != array::len(b.package) then
+        return false
+    end
+    let mut b_index_by_id: map[string, int] = {}
+    let mut i = 0
+    for i < array::len(b.package) do
+        b_index_by_id[b.package[i].id] = i
+        i = i + 1
+    end
+    for a.package: a_pkg do
+        let b_index = b_index_by_id[a_pkg.id] orelse return false
+        let b_pkg = b.package[b_index]
+        let is_same_source = a_pkg.source == b_pkg.source and a_pkg.url == b_pkg.url
+        let is_same_pin = a_pkg.version == b_pkg.version and a_pkg.rev == b_pkg.rev and a_pkg.hash == b_pkg.hash
+        if !is_same_source or !is_same_pin or !are_string_maps_equal(a_pkg.deps, b_pkg.deps) then
+            return false
+        end
+    end
+    return true
+end
+
+func are_string_maps_equal(a: map[string, string], b: map[string, string]) -> bool
+    if map::len(a) != map::len(b) then
+        return false
+    end
+    for a: a_value, key do
+        let b_value = b[key] orelse return false
+        if a_value != b_value then
+            return false
+        end
+    end
+    return true
+end
+
+pub func fetch_url_meta(url: string, expected_hash: ?string) -> ResolveError!FetchedMeta
+    let pkg_dir = try ensure_url_cached(ResolveContext(cache = cache::find_dir()), url, expected_hash, false)
+    return try read_fetched_meta(pkg_dir, url)
+end
+
+pub func fetch_git_meta(url: string, rev: string) -> (ResolveError | GitError)!FetchedMeta
+    let pkg_dir = try ensure_git_cached(ResolveContext(cache = cache::find_dir()), url, rev, null, null)
+    return try read_fetched_meta(pkg_dir, url)
+end
+
+func read_fetched_meta(pkg_dir: string, label: string) -> ResolveError!FetchedMeta
+    let pkg_manifest = manifest::read(pkg_dir) catch e then
+        return ResolveError.ManifestFailed(ManifestFailure(label = label, cause = e))
+    end
+    return FetchedMeta(name = pkg_manifest.package.name, hash = cached_pkg_hash(pkg_dir))
+end
+
+func cached_pkg_hash(pkg_dir: string) -> string
+    return "${dirhash::HASH_PREFIX}${path::basename(pkg_dir)}"
+end
+
+func enqueue_local_deps(base_dir: string, deps: map[string, manifest::DepSpec], mut queue: []WorkItem, mut visited_paths: map[string, bool]) -> ResolveError!void
+    for deps: dep, alias do
+        if dep.path: rel_path then
+            let dep_dir = path::resolve(base_dir, rel_path) catch e then
+                return ResolveError.IoFailed("failed to resolve path '${rel_path}' (${e})")
+            end
+            let real_dir = fs::real_path(dep_dir) catch dep_dir
+            if map::has(visited_paths, real_dir) then
+                continue
+            end
+            visited_paths[real_dir] = true
+            let dep_doc = manifest::read(real_dir) catch e then
+                return ResolveError.ManifestFailed(ManifestFailure(label = alias, cause = e))
+            end
+            try enqueue_local_deps(real_dir, dep_doc.dependencies, queue, visited_paths)
+            continue
+        end
+        array::append(queue, WorkItem(dep = copy(dep), alias = alias))
+    end
+end
+
+struct ResolvedPkg
+    id: string
+    source: string
+    url: string
+    version: ?string = null
+    rev: ?string = null
+    pkg_dir: string
+    child_is_from_network: bool = true
+end
+
+struct DepHandler
+    matches: func(manifest::DepSpec) -> bool
+    resolve: func(WorkItem, ResolveContext, map[string, SelectedPkg]) -> (ResolveError | GitError)!?ResolvedPkg
+end
+
+func resolve_dep(item: WorkItem, ctx: ResolveContext, mut selected: map[string, SelectedPkg], mut queue: []WorkItem) -> (ResolveError | GitError)!void
+    let handlers = [
+        DepHandler(matches = is_git_dep, resolve = resolve_git_dep),
+        DepHandler(matches = is_url_dep, resolve = resolve_url_dep)
+    ]
+    for handlers: handler do
+        if handler.matches(item.dep) then
+            let resolved = try handler.resolve(item, ctx, selected)
+            if resolved: pkg then
+                try record_resolved_pkg(pkg, item.alias, selected, queue)
+            end
+            return
+        end
+    end
+end
+
+func record_resolved_pkg(pkg: ResolvedPkg, alias: string, mut selected: map[string, SelectedPkg], mut queue: []WorkItem) -> ResolveError!void
+    let pkg_manifest = manifest::read(pkg.pkg_dir) catch e then
+        return ResolveError.ManifestFailed(ManifestFailure(label = "${alias} (${pkg.url})", cause = e))
+    end
+    selected[pkg.id] = SelectedPkg(
+        id = pkg.id,
+        source = pkg.source,
+        url = pkg.url,
+        version = pkg.version,
+        rev = pkg.rev,
+        hash = cached_pkg_hash(pkg.pkg_dir),
+        pkg_dir = pkg.pkg_dir,
+        dep_specs = copy(pkg_manifest.dependencies),
+    )
+    for pkg_manifest.dependencies: child_dep, child_alias do
+        if child_dep.path != null then
+            return ResolveError.InvalidDependency("remote dependency '${alias}' cannot declare local path dependency '${child_alias}'")
+        end
+        array::append(queue, WorkItem(dep = copy(child_dep), alias = child_alias, is_from_network = pkg.child_is_from_network))
+    end
+end
+
+func is_git_dep(dep: manifest::DepSpec) -> bool
+    return dep.git != null
+end
+
+func resolve_git_dep(item: WorkItem, ctx: ResolveContext, selected: map[string, SelectedPkg]) -> (ResolveError | GitError)!?ResolvedPkg
+    let dep = item.dep
+    let alias = item.alias
+    let raw_git = dep.git orelse return null
+    if !git::is_valid_url(raw_git) then
+        return ResolveError.InvalidDependency("dependency '${alias}' has invalid git URL '${raw_git}'")
+    end
+    let url = git::normalize_url(raw_git)
+    if item.is_from_network and str::starts_with(url, "file://") then
+        return ResolveError.InvalidDependency("remote dependency '${alias}' cannot use file:// URL '${url}'")
+    end
+    let child_is_from_network = item.is_from_network or !str::starts_with(url, "file://")
+
+    if dep.version: ver_str then
+        let req_ver = semver::parse(ver_str) orelse return ResolveError.InvalidDependency("dependency '${alias}' has invalid semver '${ver_str}'")
+        let id = "${url}#${semver::track(req_ver)}"
+        if selected[id]: existing then
+            if existing.version: existing_ver_str then
+                if semver::parse(existing_ver_str): existing_ver then
+                    if semver::compare(existing_ver, req_ver) >= 0 then
+                        return null
+                    end
+                end
+            end
+        end
+
+        if find_locked_pin(ctx, id, req_ver): pin then
+            let pinned_dir = try ensure_git_cached(ctx, url, pin.rev, pin.hash, pin.version)
+            return ResolvedPkg(
+                id = id,
+                source = "git",
+                url = url,
+                version = pin.version,
+                rev = pin.rev,
+                pkg_dir = pinned_dir,
+                child_is_from_network = child_is_from_network,
+            )
+        end
+
+        let norm_ver = semver::format(req_ver)
+        try ensure_lookup_allowed(ctx, "${url} ${norm_ver}")
+        let tag_ref = try git::find_version_tag(url, norm_ver)
+        let pkg_dir = try ensure_git_cached(ctx, url, tag_ref.rev, null, null)
+        return ResolvedPkg(
+            id = id,
+            source = "git",
+            url = url,
+            version = norm_ver,
+            rev = tag_ref.rev,
+            pkg_dir = pkg_dir,
+            child_is_from_network = child_is_from_network,
+        )
+    end
+
+    if dep.rev: rev_str then
+        if !git::is_valid_rev(rev_str) then
+            return ResolveError.InvalidDependency("dependency '${alias}' has invalid git rev '${rev_str}'")
+        end
+        let id = "${url}@${rev_str}"
+        if map::has(selected, id) then
+            return null
+        end
+        let locked = ctx.locked_by_id[id]
+        if locked == null and ctx.mode.is_frozen then
+            return ResolveError.LockfileOutOfDate
+        end
+        let mut expected_hash: ?string = null
+        if locked: locked_pkg then
+            expected_hash = locked_pkg.hash
+        end
+        let pkg_dir = try ensure_git_cached(ctx, url, rev_str, expected_hash, null)
+        return ResolvedPkg(
+            id = id,
+            source = "git",
+            url = url,
+            rev = rev_str,
+            pkg_dir = pkg_dir,
+            child_is_from_network = child_is_from_network,
+        )
+    end
+
+    return ResolveError.InvalidDependency("git dependency '${alias}' must specify 'version' or 'rev'")
+end
+
+struct LockedPin
+    version: string
+    rev: string
+    hash: string
+end
+
+func find_locked_pin(ctx: ResolveContext, id: string, req_ver: semver::Version) -> ?LockedPin
+    let locked = ctx.locked_by_id[id] orelse return null
+    let locked_ver_str = locked.version orelse return null
+    let locked_rev = locked.rev orelse return null
+    let locked_ver = semver::parse(locked_ver_str) orelse return null
+    let is_exact = semver::compare(locked_ver, req_ver) == 0
+    let can_keep_locked_selection = ctx.mode.is_frozen or ctx.mode.is_offline
+    let is_locked_selection = can_keep_locked_selection and semver::compare(locked_ver, req_ver) >= 0
+    if !is_exact and !is_locked_selection then
+        return null
+    end
+    return LockedPin(version = semver::format(locked_ver), rev = locked_rev, hash = locked.hash)
+end
+
+func ensure_lookup_allowed(ctx: ResolveContext, label: string) -> ResolveError!void
+    if ctx.mode.is_frozen then
+        return ResolveError.LockfileOutOfDate
+    end
+    if ctx.mode.is_offline then
+        return ResolveError.NotCached(label)
+    end
+end
+
+func is_url_dep(dep: manifest::DepSpec) -> bool
+    return dep.url != null
+end
+
+func resolve_url_dep(item: WorkItem, ctx: ResolveContext, selected: map[string, SelectedPkg]) -> (ResolveError | GitError)!?ResolvedPkg
+    let dep = item.dep
+    let archive_url = dep.url orelse return null
+    let id = "url:${archive_url}"
+    if map::has(selected, id) then
+        return null
+    end
+    let mut expected_hash: ?string = null
+    if dep.hash: declared_hash then
+        if str::len(declared_hash) > 0 then
+            expected_hash = declared_hash
+        end
+    end
+    if item.is_from_network and expected_hash == null then
+        return ResolveError.InvalidDependency("dependency '${item.alias}' comes from another package, so its url needs a 'hash'")
+    end
+    let locked = ctx.locked_by_id[id]
+    if locked == null and ctx.mode.is_frozen then
+        return ResolveError.LockfileOutOfDate
+    end
+    if locked: locked_pkg then
+        let is_lock_mismatch = expected_hash != null and expected_hash != locked_pkg.hash
+        if ctx.mode.is_frozen and is_lock_mismatch then
+            return ResolveError.LockfileOutOfDate
+        end
+        if expected_hash == null then
+            expected_hash = locked_pkg.hash
+        end
+    end
+    let pkg_dir = try ensure_url_cached(ctx, archive_url, expected_hash, item.is_from_network)
+    return ResolvedPkg(
+        id = id,
+        source = "url",
+        url = archive_url,
+        pkg_dir = pkg_dir,
+    )
+end
+
+func derive_dep_id(dep: manifest::DepSpec) -> ?string
+    if dep.git: raw_git then
+        let url = git::normalize_url(raw_git)
+        if dep.version: ver_str then
+            if semver::parse(ver_str): ver then
+                return "${url}#${semver::track(ver)}"
+            end
+        end
+        if dep.rev: rev_str then
+            return "${url}@${rev_str}"
+        end
+    end
+    if dep.url: archive_url then
+        return "url:${archive_url}"
+    end
+    return null
+end
+
+func ensure_git_cached(ctx: ResolveContext, url: string, rev: string, expected_hash: ?string, locked_version: ?string) -> (ResolveError | GitError)!string
+    let cache = ctx.cache orelse return ResolveError.NoCacheDir
+    if try find_cached_pkg(cache, expected_hash): cached then
+        return cached
+    end
+    if ctx.mode.is_offline then
+        return ResolveError.NotCached("${url} at ${rev}")
+    end
+    if locked_version: version then
+        let tag_ref = try git::find_version_tag(url, version)
+        if tag_ref.rev != rev then
+            return ResolveError.InvalidDependency("dusky.lock pins '${url}' ${version} to commit ${rev}, but its tag points to ${tag_ref.rev}")
+        end
+    end
+
+    let staging = try make_staging_dir(cache)
+    errdefer cleanup_staging(staging)
+    try git::fetch_into_dir(url, rev, staging)
+    return try finalize_cached_dir(cache, staging, expected_hash, url)
+end
+
+func find_cached_pkg(cache: string, expected_hash: ?string) -> ResolveError!?string
+    let hash = expected_hash orelse return null
+    if !dirhash::is_valid_hash(hash) then
+        return ResolveError.InvalidDependency("invalid package hash '${hash}'")
+    end
+    let cached = path::join([cache, "pkg", dirhash::hash_hex(hash)])
+    if !fs::exists(path::join([cached, "dusky.toml"])) then
+        return null
+    end
+    return cached
+end
+
+func ensure_url_cached(ctx: ResolveContext, url: string, expected_hash: ?string, is_from_network: bool) -> ResolveError!string
+    let cache = ctx.cache orelse return ResolveError.NoCacheDir
+    if try find_cached_pkg(cache, expected_hash): cached then
+        return cached
+    end
+    if ctx.mode.is_offline then
+        return ResolveError.NotCached(url)
+    end
+
+    let archive_bytes = try download_archive(url, is_from_network)
+    let staging = try make_staging_dir(cache)
+    errdefer cleanup_staging(staging)
+    tar::extract_gz(archive_bytes, staging) catch e then
+        return ResolveError.ExtractFailed(ExtractFailure(url = url, cause = e))
+    end
+    return try finalize_cached_dir(cache, staging, expected_hash, url)
+end
+
+func download_archive(archive_url: string, is_from_network: bool) -> ResolveError!buffer
+    let mut current = url::parse(archive_url) catch e then
+        return ResolveError.InvalidDependency("invalid archive URL '${archive_url}' (${e})")
+    end
+    try ensure_archive_url_allowed(current, archive_url, is_from_network)
+    let mut redirects = 0
+    for true do
+        let response = http::request(current.to_string(), timeout = time::seconds(60), max_redirects = 0) catch e then
+            return ResolveError.DownloadFailed("failed to download '${archive_url}' (${e})")
+        end
+        let is_redirect = response.status >= 300 and response.status < 400
+        if !is_redirect then
+            if response.status < 200 or response.status >= 300 then
+                return ResolveError.DownloadFailed("failed to download '${archive_url}' (HTTP ${response.status})")
+            end
+            return response.body
+        end
+        if redirects == 10 then
+            return ResolveError.DownloadFailed("failed to download '${archive_url}' (too many redirects)")
+        end
+        let location = response.headers.get("location") orelse return ResolveError.DownloadFailed("failed to download '${archive_url}' (redirect without a Location)")
+        let mut next = url::resolve(current, location) catch e then
+            return ResolveError.DownloadFailed("failed to download '${archive_url}' (invalid redirect '${location}')")
+        end
+        let is_downgrade = current.scheme == "https" and next.scheme != "https"
+        if is_downgrade then
+            return ResolveError.DownloadFailed("failed to download '${archive_url}' (refusing a redirect from https to '${next.to_string()}')")
+        end
+        try ensure_archive_url_allowed(next, archive_url, is_from_network)
+        current = next
+        redirects = redirects + 1
+    end
+end
+
+func ensure_archive_url_allowed(target: url::Url, label: string, is_from_network: bool) -> ResolveError!void
+    if target.scheme == "https" then
+        return
+    end
+    let is_loopback = target.host == "127.0.0.1" or target.host == "localhost" or target.host == "::1"
+    let is_local_http = target.scheme == "http" and is_loopback
+    if is_local_http and is_from_network then
+        return ResolveError.InvalidDependency("archive URL '${label}' comes from another package, so it must use https://")
+    end
+    if is_local_http then
+        return
+    end
+    return ResolveError.InvalidDependency("archive URL '${label}' must use https:// (http:// only works for localhost)")
+end
+
+func finalize_cached_dir(cache: string, staging: string, expected_hash: ?string, label: string) -> ResolveError!string
+    try seal_staged_files(staging, os::platform() != os::Platform.Windows)
+    let actual_hash = dirhash::hash_dir(staging) catch e then
+        return ResolveError.IoFailed("failed to hash '${staging}' (${e})")
+    end
+    if expected_hash: exp then
+        if exp != actual_hash then
+            return ResolveError.HashMismatch(HashMismatchInfo(label = label, expected = exp, actual = actual_hash))
+        end
+    end
+
+    let hex = dirhash::hash_hex(actual_hash)
+    let pkg_parent = path::join([cache, "pkg"])
+    fs::make_dir(pkg_parent, recursive = true) catch e then
+        return ResolveError.IoFailed("failed to create cache directory '${pkg_parent}' (${e})")
+    end
+    let target = path::join([pkg_parent, hex])
+    if fs::exists(target) then
+        cleanup_staging(staging)
+        return target
+    end
+    fs::rename(staging, target) catch e then
+        if fs::exists(target) then
+            cleanup_staging(staging)
+            return target
+        end
+        return ResolveError.IoFailed("failed to move '${staging}' into cache '${target}' (${e})")
+    end
+    return target
+end
+
+func seal_staged_files(dir: string, should_make_read_only: bool) -> ResolveError!void
+    let entry_names = fs::read_dir(dir) catch e then
+        return ResolveError.IoFailed("failed to list '${dir}' (${e})")
+    end
+    for entry_names: name do
+        let entry_path = path::join([dir, name])
+        let entry_stat = fs::stat(entry_path) catch e then
+            return ResolveError.IoFailed("failed to inspect '${entry_path}' (${e})")
+        end
+        if entry_stat.is_symlink then
+            fs::delete(entry_path) catch e then
+                return ResolveError.IoFailed("failed to remove symlink '${entry_path}' (${e})")
+            end
+            continue
+        end
+        if entry_stat.is_dir then
+            try seal_staged_files(entry_path, should_make_read_only)
+            continue
+        end
+        let should_chmod = should_make_read_only and entry_stat.is_file
+        if !should_chmod then
+            continue
+        end
+        fs::chmod(entry_path, 0o444) catch e then
+            return ResolveError.IoFailed("failed to make '${entry_path}' read-only (${e})")
+        end
+    end
+end
+
+func make_staging_dir(cache: string) -> ResolveError!string
+    let tmp_root = path::join([cache, "tmp"])
+    fs::make_dir(tmp_root, recursive = true) catch e then
+        return ResolveError.IoFailed("failed to create staging root '${tmp_root}' (${e})")
+    end
+    let mut attempt = 0
+    for attempt < 64 do
+        attempt = attempt + 1
+        let nonce = random::integer(100000, 999999999) catch e then
+            return ResolveError.IoFailed("failed to pick a staging directory name (${e})")
+        end
+        let staging = path::join([tmp_root, "stage-${nonce}"])
+        fs::make_dir(staging) catch e then
+            if e == fs::FsError.AlreadyExists then
+                continue
+            end
+            return ResolveError.IoFailed("failed to create staging directory '${staging}' (${e})")
+        end
+        return staging
+    end
+    return ResolveError.IoFailed("failed to allocate a staging directory in '${tmp_root}'")
+end
+
+func cleanup_staging(staging: string) -> void
+    fs::delete(staging, recursive = true) catch then
+    end
+end

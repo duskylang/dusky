@@ -1,0 +1,373 @@
+import "std/io"
+import "std/os"
+import "std/fs"
+import "std/path"
+import "std/str"
+import "std/array"
+import "std/map"
+import "@/semver"
+import "@/git": GitError
+import "@/manifest": ManifestError
+import "@/resolver": ResolveError
+import "@/sources": SourceError
+import "@/templates"
+import "@/cache": CacheError
+
+error CliError
+    Message: string
+
+    pub func message(self: @) -> string
+        when self
+            @.Message: msg then
+                return msg
+            end
+        end
+    end
+end
+
+error PkgError =
+    CliError
+    | ManifestError
+    | GitError
+    | ResolveError
+    | SourceError
+    | CacheError
+
+func main() -> void
+    run() catch e then
+        io::eprintln("error: ${e.message()}")
+        os::set_exit_code(1) catch return
+    end
+end
+
+func run() -> PkgError!void
+    let args = os::args() catch e then
+        return CliError.Message("failed to read arguments (${e})")
+    end
+    if array::len(args) == 0 then
+        return CliError.Message("missing package manager command")
+    end
+
+    let cmd = args[0]
+    let commands = {
+        "init": cmd_init,
+        "add": cmd_add,
+        "remove": cmd_remove,
+        "fetch": cmd_fetch,
+        "update": cmd_update,
+        "cache": cmd_cache,
+    }
+    let handler = commands[cmd] orelse return CliError.Message("unknown command '${cmd}'")
+    try handler(args)
+end
+
+func cmd_init(args: []string) -> PkgError!void
+    let parsed = parse_args(args, bool_flags = ["--lib"], value_flags = ["--name"])
+
+    let template_kind = if parsed.has("--lib") then
+        templates::Kind.Lib
+    else
+        templates::Kind.App
+    end
+
+    let custom_name = parsed.option("--name")
+
+    let cwd = os::cwd() catch e then
+        return CliError.Message("failed to determine current directory (${e})")
+    end
+
+    let manifest_path = path::join([cwd, "dusky.toml"])
+    if fs::exists(manifest_path) then
+        return CliError.Message("dusky.toml already exists in this directory")
+    end
+
+    let pkg_name = custom_name orelse path::basename(cwd)
+    manifest::validate_package_name(pkg_name) catch e then
+        return CliError.Message("invalid package name: ${e.message()} (pass --name <name>)")
+    end
+
+    let tmpl = templates::build(template_kind, pkg_name)
+    let manifest_doc = manifest::Doc(
+        package = manifest::PackageMeta(
+            name = pkg_name,
+            version = "0.1.0",
+            entry = tmpl.entry,
+            root = tmpl.root,
+        ),
+        exports = tmpl.exports,
+    )
+    try manifest::write(cwd, manifest_doc)
+
+    let mut summary_paths: []string = ["dusky.toml"]
+    for tmpl.files: file do
+        let dest = path::join([cwd, file.path])
+        if path::dirname(dest): parent_dir then
+            fs::make_dir(parent_dir, recursive = true) catch e then
+                return CliError.Message("failed to create directory '${parent_dir}' (${e})")
+            end
+        end
+        if !fs::exists(dest) then
+            fs::write(dest, file.content) catch e then
+                return CliError.Message("failed to write ${file.path} (${e})")
+            end
+        end
+        array::append(summary_paths, file.path)
+    end
+
+    io::println("Initialized ${tmpl.label} '${pkg_name}' (${str::join(summary_paths, ", ")})")
+end
+
+func cmd_add(args: []string) -> PkgError!void
+    let parsed = parse_args(args, value_flags = ["--as", "--rev", "--hash"])
+    let source = parsed.positional(0) orelse return CliError.Message("'dusky add' requires a package source")
+
+    let project_dir = try find_current_project(null)
+    let mut manifest_doc = try manifest::read(project_dir)
+    let existing_lock = try manifest::read_lockfile(project_dir)
+
+    let mut resolved = try sources::resolve(sources::AddRequest(
+        source = source,
+        project_dir = project_dir,
+        alias_override = parsed.option("--as"),
+        rev_override = parsed.option("--rev"),
+        hash_override = parsed.option("--hash"),
+    ))
+
+    if str::len(resolved.alias) == 0 then
+        return CliError.Message("could not infer dependency alias; pass --as <name>")
+    end
+
+    manifest::validate_package_name(resolved.alias) catch e then
+        return CliError.Message("invalid dependency alias: ${e.message()} (pass --as <name>)")
+    end
+
+    manifest_doc.dependencies[resolved.alias] = resolved.dep
+    try resolver::fetch_all(project_dir, manifest_doc, existing_lock, resolved.prefetched)
+    try manifest::write(project_dir, manifest_doc)
+    io::println("Added ${resolved.alias} (${resolved.summary})")
+end
+
+func cmd_remove(args: []string) -> PkgError!void
+    let parsed = parse_args(args)
+    let name = parsed.positional(0) orelse return CliError.Message("'dusky remove' requires a dependency name")
+    let project_dir = try find_current_project(null)
+    let mut manifest_doc = try manifest::read(project_dir)
+    if !map::has(manifest_doc.dependencies, name) then
+        return CliError.Message("dependency '${name}' is not in dusky.toml")
+    end
+
+    let existing_lock = try manifest::read_lockfile(project_dir)
+    map::remove(manifest_doc.dependencies, name)
+    try resolver::fetch_all(project_dir, manifest_doc, existing_lock)
+    try manifest::write(project_dir, manifest_doc)
+    io::println("Removed ${name}")
+end
+
+func cmd_fetch(args: []string) -> PkgError!void
+    let parsed = parse_args(args, bool_flags = ["--frozen", "--offline"], value_flags = ["--dir"])
+    let dir_override = parsed.option("--dir")
+    let mode = resolver::FetchMode(is_frozen = parsed.has("--frozen"), is_offline = parsed.has("--offline"))
+
+    let project_dir = try find_current_project(dir_override)
+    let manifest_doc = try manifest::read(project_dir)
+    let existing_lock = try manifest::read_lockfile(project_dir)
+    let lock_doc = try resolver::fetch_all(project_dir, manifest_doc, existing_lock, mode = mode)
+    if dir_override == null then
+        io::println("Fetched ${array::len(lock_doc.package)} package(s)")
+    end
+end
+
+func cmd_update(args: []string) -> PkgError!void
+    let parsed = parse_args(args, bool_flags = ["--dry-run"])
+    let target_name = parsed.positional(0)
+    let is_dry_run = parsed.has("--dry-run")
+
+    let project_dir = try find_current_project(null)
+    let mut manifest_doc = try manifest::read(project_dir)
+    if target_name: only_name then
+        let target_dep = manifest_doc.dependencies[only_name] orelse return CliError.Message("dependency '${only_name}' is not in dusky.toml")
+        let is_versioned_git = target_dep.git != null and target_dep.version != null
+        if !is_versioned_git then
+            return CliError.Message("dependency '${only_name}' is not a git dependency with a version, so it can't be updated (edit it in dusky.toml)")
+        end
+    end
+
+    let dep_aliases = if target_name: only_name then
+        [only_name]
+    else
+        map::keys(manifest_doc.dependencies) |> array::sort()
+    end
+    let mut updated_count = 0
+
+    for dep_aliases: alias do
+        let dep = manifest_doc.dependencies[alias] orelse continue
+        let update = (try find_dep_update(alias, dep)) orelse continue
+        io::println("${alias}: ${update.current_version} -> ${update.next_version}")
+        updated_count = updated_count + 1
+        if is_dry_run then
+            continue
+        end
+        manifest_doc.dependencies[alias] = manifest::DepSpec(git = update.url, version = update.next_version)
+    end
+
+    if updated_count == 0 then
+        if target_name: only_name then
+            io::println("${only_name} is up to date")
+        else
+            io::println("All dependencies are up to date")
+        end
+        return
+    end
+    if is_dry_run then
+        return
+    end
+
+    let existing_lock = try manifest::read_lockfile(project_dir)
+    try resolver::fetch_all(project_dir, manifest_doc, existing_lock)
+    try manifest::write(project_dir, manifest_doc)
+end
+
+func cmd_cache(args: []string) -> PkgError!void
+    let parsed = parse_args(args)
+    let subcommand = parsed.positional(0) orelse return CliError.Message("'dusky cache' requires a command: dir, clean or verify")
+    let cache_dir = cache::find_dir() orelse return ResolveError.NoCacheDir
+    if subcommand == "dir" then
+        io::println(cache_dir)
+        return
+    end
+    if subcommand == "clean" then
+        try clean_cache(cache_dir)
+        return
+    end
+    if subcommand == "verify" then
+        try verify_cache(cache_dir)
+        return
+    end
+    return CliError.Message("unknown cache command '${subcommand}'; use dir, clean or verify")
+end
+
+func clean_cache(cache_dir: string) -> PkgError!void
+    let removed_count = try cache::clean(cache_dir)
+    if removed_count == 0 then
+        io::println("Cache is already empty (${cache_dir})")
+        return
+    end
+    io::println("Removed ${removed_count} package(s) from ${cache_dir}")
+end
+
+func verify_cache(cache_dir: string) -> PkgError!void
+    let project_dir = try find_current_project(null)
+    let lock_doc = (try manifest::read_lockfile(project_dir)) orelse return CliError.Message("no dusky.lock; run 'dusky fetch'")
+    let checks = try cache::verify(cache_dir, lock_doc)
+    let mut verified_count = 0
+    let mut modified_count = 0
+    for checks: check do
+        when check.status
+            cache::Status.Ok then
+                verified_count = verified_count + 1
+            end
+            cache::Status.Missing then
+                io::println("${check.id}: not in the cache (dusky fetch downloads it)")
+            end
+            cache::Status.Modified then
+                modified_count = modified_count + 1
+                if check.actual_hash: actual then
+                    io::eprintln("${check.id}: modified (expected ${check.expected_hash}, got ${actual}) at ${check.path}")
+                    continue
+                end
+                io::eprintln("${check.id}: modified (contains a symlink or an invalid file name) at ${check.path}")
+            end
+        end
+    end
+    if modified_count > 0 then
+        return CliError.Message("${modified_count} package(s) modified; run 'dusky cache clean' and 'dusky fetch'")
+    end
+    io::println("Verified ${verified_count} package(s)")
+end
+
+struct ParsedArgs
+    flags: map[string, bool] = {}
+    options: map[string, string] = {}
+    positionals: []string = []
+
+    func has(self: @, name: string) -> bool
+        return map::has(self.flags, name)
+    end
+
+    func option(self: @, name: string) -> ?string
+        return self.options[name]
+    end
+
+    func positional(self: @, index: int) -> ?string
+        if index < 0 or index >= array::len(self.positionals) then
+            return null
+        end
+        return self.positionals[index]
+    end
+end
+
+func parse_args(args: []string, bool_flags: []string = [], value_flags: []string = []) -> ParsedArgs
+    let mut is_bool_flag: map[string, bool] = {}
+    for bool_flags: flag do
+        is_bool_flag[flag] = true
+    end
+
+    let mut is_value_flag: map[string, bool] = {}
+    for value_flags: flag do
+        is_value_flag[flag] = true
+    end
+
+    let mut flags: map[string, bool] = {}
+    let mut options: map[string, string] = {}
+    let mut positionals: []string = []
+
+    let mut i = 1
+    for i < array::len(args) do
+        let arg = args[i]
+        if map::has(is_value_flag, arg) then
+            if i + 1 < array::len(args) then
+                options[arg] = args[i + 1]
+                i = i + 2
+                continue
+            end
+        elif map::has(is_bool_flag, arg) then
+            flags[arg] = true
+        else
+            array::append(positionals, arg)
+        end
+        i = i + 1
+    end
+
+    return ParsedArgs(flags = flags, options = options, positionals = positionals)
+end
+
+func find_current_project(dir_override: ?string) -> CliError!string
+    let start_dir = if dir_override: d then
+        d
+    else
+        os::cwd() catch e then
+            return CliError.Message("failed to determine current directory (${e})")
+        end
+    end
+    if manifest::find_project_dir(start_dir): found then
+        return found
+    end
+    return CliError.Message("no dusky.toml found in this directory or its parents")
+end
+
+struct DepUpdate
+    url: string
+    current_version: string
+    next_version: string
+end
+
+func find_dep_update(alias: string, dep: manifest::DepSpec) -> CliError!?DepUpdate
+    let raw_git = dep.git orelse return null
+    let current_version = dep.version orelse return null
+    let url = git::normalize_url(raw_git)
+    let newer = git::find_compatible_update(url, current_version) catch e then
+        return CliError.Message("failed to check updates for '${alias}' (${url}): ${e.message()}")
+    end
+    let tag = newer orelse return null
+    return DepUpdate(url = url, current_version = current_version, next_version = semver::format(tag.version))
+end

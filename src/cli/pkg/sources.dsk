@@ -1,0 +1,184 @@
+import "std/fs"
+import "std/path"
+import "std/str"
+import "@/semver"
+import "@/git": GitError
+import "@/manifest"
+import "@/resolver": ResolveError
+
+pub error SourceError
+    Message: string
+
+    pub func message(self: @) -> string
+        when self
+            @.Message: msg then
+                return msg
+            end
+        end
+    end
+end
+
+pub struct AddRequest
+    source: string
+    project_dir: string
+    alias_override: ?string = null
+    rev_override: ?string = null
+    hash_override: ?string = null
+end
+
+pub struct ResolvedSource
+    alias: string
+    dep: manifest::DepSpec
+    summary: string
+    prefetched: ?manifest::LockedPackage = null
+end
+
+struct SourceHandler
+    matches: func(AddRequest) -> bool
+    resolve: func(AddRequest) -> (SourceError | GitError | ResolveError)!ResolvedSource
+end
+
+pub func resolve(req: AddRequest) -> (SourceError | GitError | ResolveError)!ResolvedSource
+    let handlers = [
+        SourceHandler(matches = is_local_path_request, resolve = resolve_local_path),
+        SourceHandler(matches = is_tarball_request, resolve = resolve_tarball)
+    ]
+    for handlers: handler do
+        if handler.matches(req) then
+            return try handler.resolve(req)
+        end
+    end
+    return try resolve_git(req)
+end
+
+func is_local_path_request(req: AddRequest) -> bool
+    let source = req.source
+    if str::contains(source, "://") or str::starts_with(source, "git@") then
+        return false
+    end
+    if str::starts_with(source, "./") or str::starts_with(source, "../") or str::starts_with(source, "/") then
+        return true
+    end
+    let candidate = path::resolve(req.project_dir, source) catch return false
+    if !fs::exists(candidate) then
+        return false
+    end
+    let info = fs::stat(candidate) catch return false
+    return info.is_dir
+end
+
+func resolve_local_path(req: AddRequest) -> (SourceError | GitError | ResolveError)!ResolvedSource
+    try reject_flag(req.rev_override, "--rev", "path dependencies")
+    try reject_flag(req.hash_override, "--hash", "path dependencies")
+    let resolved_dir = path::resolve(req.project_dir, req.source) catch e then
+        return SourceError.Message("invalid path '${req.source}' (${e})")
+    end
+    let target_manifest = manifest::read(resolved_dir) catch e then
+        return SourceError.Message("local package at '${req.source}': ${e.message()}")
+    end
+    let alias = req.alias_override orelse target_manifest.package.name
+    return ResolvedSource(
+        alias = alias,
+        dep = manifest::DepSpec(path = req.source),
+        summary = "path ${req.source}",
+    )
+end
+
+func reject_flag(value: ?string, flag: string, source_kind: string) -> SourceError!void
+    if value == null then
+        return
+    end
+    return SourceError.Message("${flag} doesn't apply to ${source_kind}")
+end
+
+func is_tarball_request(req: AddRequest) -> bool
+    let source = req.source
+    let is_http = str::starts_with(source, "http://") or str::starts_with(source, "https://")
+    if !is_http then
+        return false
+    end
+    let lower = str::lower(source)
+    return str::ends_with(lower, ".tar.gz") or str::ends_with(lower, ".tgz") or str::ends_with(lower, ".tar")
+end
+
+func resolve_tarball(req: AddRequest) -> (SourceError | GitError | ResolveError)!ResolvedSource
+    try reject_flag(req.rev_override, "--rev", "archive URL dependencies")
+    let meta = try resolver::fetch_url_meta(req.source, req.hash_override)
+    let alias = req.alias_override orelse meta.name
+    return ResolvedSource(
+        alias = alias,
+        dep = manifest::DepSpec(url = req.source, hash = meta.hash),
+        summary = "url ${req.source} (${meta.hash})",
+    )
+end
+
+func resolve_git(req: AddRequest) -> (SourceError | GitError | ResolveError)!ResolvedSource
+    try reject_flag(req.hash_override, "--hash", "git dependencies")
+    let split = split_source_and_version(req.source)
+    let url = git::normalize_url(split.url)
+
+    let mut dep = manifest::DepSpec()
+    let mut summary = ""
+    let mut resolved_rev = ""
+    let mut resolved_ver: ?string = null
+    let mut pkg_id = ""
+
+    if req.rev_override: rev then
+        dep = manifest::DepSpec(git = url, rev = rev)
+        summary = "${url} @ ${rev}"
+        resolved_rev = rev
+        pkg_id = "${url}@${rev}"
+    else
+        let tag = if split.version: ver_str then
+            try git::find_version_tag(url, ver_str)
+        else
+            try git::find_latest_stable(url)
+        end
+        let formatted = semver::format(tag.version)
+        dep = manifest::DepSpec(git = url, version = formatted)
+        summary = "${url} v${formatted}"
+        resolved_rev = tag.rev
+        resolved_ver = formatted
+        pkg_id = "${url}#${semver::track(tag.version)}"
+    end
+
+    let mut alias = req.alias_override orelse ""
+    let mut prefetched: ?manifest::LockedPackage = null
+    if str::len(alias) == 0 then
+        let meta = try resolver::fetch_git_meta(url, resolved_rev)
+        alias = meta.name
+        prefetched = manifest::LockedPackage(
+            id = pkg_id,
+            source = "git",
+            url = url,
+            version = resolved_ver,
+            rev = resolved_rev,
+            hash = meta.hash,
+        )
+    end
+
+    return ResolvedSource(
+        alias = alias,
+        dep = dep,
+        summary = summary,
+        prefetched = prefetched,
+    )
+end
+
+struct SplitSource
+    url: string
+    version: ?string
+end
+
+func split_source_and_version(source: string) -> SplitSource
+    let at_idx = str::find_reverse(source, "@") orelse return SplitSource(url = source, version = null)
+    let after = str::slice(source, at_idx + 1, str::len(source)) catch return SplitSource(url = source, version = null)
+    let before = str::slice(source, 0, at_idx) catch return SplitSource(url = source, version = null)
+    if str::contains(after, "/") or str::contains(after, ":") then
+        return SplitSource(url = source, version = null)
+    end
+    if str::len(before) == 0 or str::len(after) == 0 then
+        return SplitSource(url = source, version = null)
+    end
+    return SplitSource(url = before, version = after)
+end

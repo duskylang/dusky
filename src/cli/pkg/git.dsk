@@ -4,8 +4,24 @@ import "std/array"
 import "std/fs": FsError
 import "std/path"
 import "std/os"
+import "std/map"
 import "std/time"
 import "@/semver"
+
+let REPOSITORY_ENV_VARS = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_SHALLOW_FILE",
+    "GIT_GRAFT_FILE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_PREFIX"
+]
 
 pub struct TagNotFoundInfo
     url: string
@@ -318,6 +334,9 @@ end
 
 func build_git_environment() -> ?map[string, string]
     let mut vars = os::environ() catch return null
+    for REPOSITORY_ENV_VARS: name do
+        map::remove(vars, name)
+    end
     vars["GIT_TERMINAL_PROMPT"] = "0"
     return vars
 end

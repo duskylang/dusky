@@ -1330,6 +1330,61 @@ test "pkg CLI: unreadable lockfiles and flags that don't fit the source are reje
     try testing.expect(std.mem.indexOf(u8, manifest_after, "[dependencies]\nlib") == null);
 }
 
+test "pkg CLI: git ignores the repository variables of an enclosing git command" {
+    if (!is_posix) {
+        return error.SkipZigTest;
+    }
+    var cli: Cli = undefined;
+    try cli.init();
+    defer cli.deinit();
+    const alloc = cli.arena.allocator();
+
+    const env = try cli.environment(&.{
+        .{ "DUSKY_CACHE_DIR", try cli.pathOf("cache") },
+        .{ "PATH", "/usr/local/bin:/usr/bin:/bin" },
+        .{ "GIT_AUTHOR_NAME", "Dusky Test" },
+        .{ "GIT_AUTHOR_EMAIL", "test@dusky.local" },
+        .{ "GIT_COMMITTER_NAME", "Dusky Test" },
+        .{ "GIT_COMMITTER_EMAIL", "test@dusky.local" },
+    });
+
+    try cli.temporary.dir.createDirPath(testing.io, "lib");
+    const lib_dir = try cli.pathOf("lib");
+    try expectExit(try runInDir(alloc, lib_dir, &.{ "git", "init", "-q" }, env), 0);
+    try expectExit(try runInDir(alloc, lib_dir, &.{ cli.dusky, "init", "--lib" }, env), 0);
+    try gitCommitTag(alloc, lib_dir, "v0.1.0", env);
+
+    try makeDirAndWrite(cli.temporary.dir, "outer/kept.txt", "outer repository file\n");
+    const outer_dir = try cli.pathOf("outer");
+    try expectExit(try runInDir(alloc, outer_dir, &.{ "git", "init", "-q" }, env), 0);
+    try gitCommitTag(alloc, outer_dir, "outer", env);
+    const outer_head = try cli.temporary.dir.readFileAlloc(testing.io, "outer/.git/HEAD", alloc, .unlimited);
+
+    try cli.temporary.dir.createDirPath(testing.io, "app");
+    const app_dir = try cli.pathOf("app");
+    try expectExit(try runInDir(alloc, app_dir, &.{ cli.dusky, "init" }, env), 0);
+
+    const hook_env = try cli.environment(&.{
+        .{ "DUSKY_CACHE_DIR", try cli.pathOf("cache") },
+        .{ "PATH", "/usr/local/bin:/usr/bin:/bin" },
+        .{ "GIT_DIR", try cli.pathOf("outer/.git") },
+        .{ "GIT_WORK_TREE", outer_dir },
+        .{ "GIT_INDEX_FILE", try cli.pathOf("outer/.git/index") },
+    });
+    const lib_url = try std.fmt.allocPrint(alloc, "file://{s}", .{lib_dir});
+    const add_res = try runInDir(alloc, app_dir, &.{ cli.dusky, "add", lib_url }, hook_env);
+    try expectExit(add_res, 0);
+    try testing.expect(std.mem.indexOf(u8, add_res.stdout, "Added lib") != null);
+
+    const outer_head_after = try cli.temporary.dir.readFileAlloc(testing.io, "outer/.git/HEAD", alloc, .unlimited);
+    try testing.expectEqualStrings(outer_head, outer_head_after);
+    const kept = try cli.temporary.dir.readFileAlloc(testing.io, "outer/kept.txt", alloc, .unlimited);
+    try testing.expectEqualStrings("outer repository file\n", kept);
+    const outer_status = try runInDir(alloc, outer_dir, &.{ "git", "status", "--porcelain" }, env);
+    try expectExit(outer_status, 0);
+    try testing.expectEqualStrings("", outer_status.stdout);
+}
+
 test "pkg CLI: dusky run -- forwards flags to entry and resolves path dep remote deps" {
     if (!is_posix) {
         return error.SkipZigTest;

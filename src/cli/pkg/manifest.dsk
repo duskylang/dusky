@@ -21,6 +21,7 @@ pub error ManifestError
     InvalidToml: TomlFailure
     IoFailed: IoFailure
     InvalidName: string
+    UnsupportedLockVersion: string
 
     pub func message(self: @) -> string
         when self
@@ -49,6 +50,9 @@ pub error ManifestError
             end
             @.InvalidName: reason then
                 return reason
+            end
+            @.UnsupportedLockVersion: file_path then
+                return "'${file_path}': unsupported lock_version"
             end
         end
     end
@@ -88,7 +92,7 @@ pub struct LockedPackage
 end
 
 pub struct LockfileDoc
-    lock_version: int = 1
+    lock_version: int
     root: map[string, string] = {}
     package: []LockedPackage = []
 end
@@ -202,9 +206,13 @@ pub func read_lockfile(dir: string) -> ManifestError!?LockfileDoc
     let text = fs::read(file_path) catch e then
         return ManifestError.IoFailed(IoFailure(path = file_path, cause = e))
     end
-    return toml::decode[LockfileDoc](text) catch e then
+    let lock_doc = toml::decode[LockfileDoc](text) catch e then
         return ManifestError.InvalidToml(TomlFailure(path = file_path, cause = e))
     end
+    if lock_doc.lock_version != 1 then
+        return ManifestError.UnsupportedLockVersion(file_path)
+    end
+    return lock_doc
 end
 
 pub func write_lockfile(dir: string, doc: LockfileDoc) -> ManifestError!void

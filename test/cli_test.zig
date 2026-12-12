@@ -1284,6 +1284,52 @@ test "pkg CLI: resolver failures print an error message" {
     try testing.expect(std.mem.indexOf(u8, no_git_res.stderr, "failed to start git") != null);
 }
 
+test "pkg CLI: unreadable lockfiles and flags that don't fit the source are rejected" {
+    var cli: Cli = undefined;
+    try cli.init();
+    defer cli.deinit();
+    const alloc = cli.arena.allocator();
+
+    try cli.temporary.dir.createDirPath(testing.io, "lib");
+    try cli.temporary.dir.createDirPath(testing.io, "app");
+    const app_dir = try cli.pathOf("app");
+    const env = try cli.environment(&.{
+        .{ "DUSKY_CACHE_DIR", try cli.pathOf("cache") },
+        .{ "PATH", "/usr/local/bin:/usr/bin:/bin" },
+    });
+    try expectExit(try runInDir(alloc, try cli.pathOf("lib"), &.{ cli.dusky, "init", "--lib" }, env), 0);
+    try expectExit(try runInDir(alloc, app_dir, &.{ cli.dusky, "init" }, env), 0);
+
+    const bad_lockfiles = [_][2][]const u8{
+        .{ "garbage = [\n", "invalid TOML in '" },
+        .{ "[root]\n", "invalid TOML in '" },
+        .{ "lock_version = 2\n", "unsupported lock_version" },
+    };
+    for (bad_lockfiles) |bad_lockfile| {
+        try cli.temporary.dir.writeFile(testing.io, .{ .sub_path = "app/dusky.lock", .data = bad_lockfile[0] });
+        const add_res = try runInDir(alloc, app_dir, &.{ cli.dusky, "add", "../lib" }, env);
+        try expectExit(add_res, 1);
+        try testing.expect(std.mem.indexOf(u8, add_res.stderr, bad_lockfile[1]) != null);
+        const lockfile_after = try cli.temporary.dir.readFileAlloc(testing.io, "app/dusky.lock", alloc, .unlimited);
+        try testing.expectEqualStrings(bad_lockfile[0], lockfile_after);
+    }
+    try cli.temporary.dir.deleteFile(testing.io, "app/dusky.lock");
+
+    const misplaced_flags = [_][4][]const u8{
+        .{ "../lib", "--rev", "abc1234", "--rev doesn't apply to path dependencies" },
+        .{ "../lib", "--hash", "h1:abc", "--hash doesn't apply to path dependencies" },
+        .{ "https://example.invalid/org/repo", "--hash", "h1:abc", "--hash doesn't apply to git dependencies" },
+        .{ "https://example.invalid/pkg.tar.gz", "--rev", "abc1234", "--rev doesn't apply to archive URL dependencies" },
+    };
+    for (misplaced_flags) |misplaced| {
+        const add_res = try runInDir(alloc, app_dir, &.{ cli.dusky, "add", misplaced[0], misplaced[1], misplaced[2] }, env);
+        try expectExit(add_res, 1);
+        try testing.expect(std.mem.indexOf(u8, add_res.stderr, misplaced[3]) != null);
+    }
+    const manifest_after = try cli.temporary.dir.readFileAlloc(testing.io, "app/dusky.toml", alloc, .unlimited);
+    try testing.expect(std.mem.indexOf(u8, manifest_after, "[dependencies]\nlib") == null);
+}
+
 test "pkg CLI: dusky run -- forwards flags to entry and resolves path dep remote deps" {
     if (!is_posix) {
         return error.SkipZigTest;

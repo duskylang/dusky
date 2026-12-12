@@ -120,7 +120,7 @@ func cmd_add(args: []string) -> PkgError!void
 
     let project_dir = try find_current_project(null)
     let mut manifest_doc = try manifest::read(project_dir)
-    let existing_lock = manifest::read_lockfile(project_dir) catch null
+    let existing_lock = try manifest::read_lockfile(project_dir)
 
     let mut resolved = try sources::resolve(sources::AddRequest(
         source = source,
@@ -153,7 +153,7 @@ func cmd_remove(args: []string) -> PkgError!void
         return CliError.Message("dependency '${name}' is not in dusky.toml")
     end
 
-    let existing_lock = manifest::read_lockfile(project_dir) catch null
+    let existing_lock = try manifest::read_lockfile(project_dir)
     map::remove(manifest_doc.dependencies, name)
     try resolver::fetch_all(project_dir, manifest_doc, existing_lock)
     try manifest::write(project_dir, manifest_doc)
@@ -167,7 +167,7 @@ func cmd_fetch(args: []string) -> PkgError!void
 
     let project_dir = try find_current_project(dir_override)
     let manifest_doc = try manifest::read(project_dir)
-    let existing_lock = manifest::read_lockfile(project_dir) catch null
+    let existing_lock = try manifest::read_lockfile(project_dir)
     let lock_doc = try resolver::fetch_all(project_dir, manifest_doc, existing_lock, mode = mode)
     if dir_override == null then
         io::println("Fetched ${array::len(lock_doc.package)} package(s)")
@@ -219,7 +219,7 @@ func cmd_update(args: []string) -> PkgError!void
         return
     end
 
-    let existing_lock = manifest::read_lockfile(project_dir) catch null
+    let existing_lock = try manifest::read_lockfile(project_dir)
     try resolver::fetch_all(project_dir, manifest_doc, existing_lock)
     try manifest::write(project_dir, manifest_doc)
 end

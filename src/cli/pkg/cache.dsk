@@ -1,4 +1,4 @@
-import "std/fs"
+import "std/fs": FsError
 import "std/path"
 import "std/os"
 import "std/array"
@@ -77,7 +77,7 @@ end
 pub func clean(dir: string) -> CacheError!int
     let pkg_dir = path::join([dir, "pkg"])
     let mut removed_count = 0
-    if fs::exists(pkg_dir) then
+    if try stat_if_present(pkg_dir) != null then
         let pkg_names = fs::read_dir(pkg_dir) catch e then
             return CacheError.IoFailed("failed to list '${pkg_dir}' (${e})")
         end
@@ -88,8 +88,17 @@ pub func clean(dir: string) -> CacheError!int
     return removed_count
 end
 
+func stat_if_present(target: string) -> CacheError!?fs::FileInfo
+    return fs::stat(target) catch e then
+        if e == FsError.NotFound then
+            return null
+        end
+        return CacheError.IoFailed("failed to inspect '${target}' (${e})")
+    end
+end
+
 func delete_if_present(target: string) -> CacheError!void
-    if !fs::exists(target) then
+    if try stat_if_present(target) == null then
         return
     end
     fs::delete(target, recursive = true) catch e then
@@ -110,10 +119,16 @@ func check_package(dir: string, locked: manifest::LockedPackage) -> CacheError!P
         return CacheError.InvalidHash(locked.id)
     end
     let pkg_dir = path::join([dir, "pkg", dirhash::hash_hex(locked.hash)])
-    if !fs::exists(pkg_dir) then
-        return PackageCheck(id = locked.id, path = pkg_dir, status = Status.Missing, expected_hash = locked.hash)
+    let pkg_info = (try stat_if_present(pkg_dir)) orelse return PackageCheck(id = locked.id, path = pkg_dir, status = Status.Missing, expected_hash = locked.hash)
+    if pkg_info.is_symlink then
+        return PackageCheck(id = locked.id, path = pkg_dir, status = Status.Modified, expected_hash = locked.hash)
     end
-    let actual_hash = dirhash::hash_dir(pkg_dir) catch return PackageCheck(id = locked.id, path = pkg_dir, status = Status.Modified, expected_hash = locked.hash)
+    let actual_hash = dirhash::hash_dir(pkg_dir) catch e then
+        if e == FsError.InvalidPath then
+            return PackageCheck(id = locked.id, path = pkg_dir, status = Status.Modified, expected_hash = locked.hash)
+        end
+        return CacheError.IoFailed("failed to read '${pkg_dir}' (${e})")
+    end
     let status = if actual_hash == locked.hash then Status.Ok else Status.Modified end
     return PackageCheck(id = locked.id, path = pkg_dir, status = status, expected_hash = locked.hash, actual_hash = actual_hash)
 end

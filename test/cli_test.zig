@@ -1474,7 +1474,29 @@ test "pkg CLI: cache dir, verify and clean" {
     const pkg_entry = (try pkg_entries.next(testing.io)).?;
     const pkg_name = try alloc.dupe(u8, pkg_entry.name);
     pkg_root.close(testing.io);
-    const cached_lib = try std.fs.path.join(alloc, &.{ "cache", "pkg", pkg_name, "src", "lib.dsk" });
+    const cached_pkg = try std.fs.path.join(alloc, &.{ "cache", "pkg", pkg_name });
+
+    if (std.c.geteuid() != 0) {
+        try expectExit(try runInDir(alloc, cli.folder, &.{ "chmod", "000", "cache/pkg" }, env), 0);
+        const verify_denied = try runInDir(alloc, app_dir, &.{ cli.dusky, "cache", "verify" }, env);
+        const clean_denied = try runInDir(alloc, app_dir, &.{ cli.dusky, "cache", "clean" }, env);
+        try expectExit(try runInDir(alloc, cli.folder, &.{ "chmod", "755", "cache/pkg" }, env), 0);
+        try expectExit(verify_denied, 1);
+        try testing.expect(std.mem.indexOf(u8, verify_denied.stderr, "PermissionDenied") != null);
+        try expectExit(clean_denied, 1);
+        try testing.expect(std.mem.indexOf(u8, clean_denied.stderr, "PermissionDenied") != null);
+    }
+
+    try expectExit(try runInDir(alloc, cli.folder, &.{ "mv", cached_pkg, "moved_pkg" }, env), 0);
+    try expectExit(try runInDir(alloc, cli.folder, &.{ "ln", "-s", try cli.pathOf("moved_pkg"), cached_pkg }, env), 0);
+    const verify_symlink = try runInDir(alloc, app_dir, &.{ cli.dusky, "cache", "verify" }, env);
+    try expectExit(verify_symlink, 1);
+    try testing.expect(std.mem.indexOf(u8, verify_symlink.stderr, ": modified (contains a symlink or an invalid file name)") != null);
+    try expectExit(try runInDir(alloc, cli.folder, &.{ "rm", cached_pkg }, env), 0);
+    try expectExit(try runInDir(alloc, cli.folder, &.{ "mv", "moved_pkg", cached_pkg }, env), 0);
+    try expectExit(try runInDir(alloc, app_dir, &.{ cli.dusky, "cache", "verify" }, env), 0);
+
+    const cached_lib = try std.fs.path.join(alloc, &.{ cached_pkg, "src", "lib.dsk" });
     try expectExit(try runInDir(alloc, cli.folder, &.{ "chmod", "u+w", cached_lib }, env), 0);
     try cli.temporary.dir.writeFile(testing.io, .{ .sub_path = cached_lib, .data = "pub func injected() -> int\n    return 1\nend\n" });
 
@@ -1484,7 +1506,7 @@ test "pkg CLI: cache dir, verify and clean" {
     try testing.expect(std.mem.indexOf(u8, verify_modified.stderr, pkg_name) != null);
     try testing.expect(std.mem.indexOf(u8, verify_modified.stderr, "1 package(s) modified; run 'dusky cache clean' and 'dusky fetch'") != null);
 
-    try cli.temporary.dir.deleteTree(testing.io, try std.fs.path.join(alloc, &.{ "cache", "pkg", pkg_name }));
+    try cli.temporary.dir.deleteTree(testing.io, cached_pkg);
     const verify_missing = try runInDir(alloc, app_dir, &.{ cli.dusky, "cache", "verify" }, env);
     try expectExit(verify_missing, 0);
     try testing.expect(std.mem.indexOf(u8, verify_missing.stdout, ": not in the cache (dusky fetch downloads it)") != null);

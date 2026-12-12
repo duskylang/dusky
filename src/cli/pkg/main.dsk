@@ -271,8 +271,11 @@ func verify_cache(cache_dir: string) -> PkgError!void
             end
             cache::Status.Modified then
                 modified_count = modified_count + 1
-                let actual = check.actual_hash orelse "unreadable"
-                io::eprintln("${check.id}: modified (expected ${check.expected_hash}, got ${actual}) at ${check.path}")
+                if check.actual_hash: actual then
+                    io::eprintln("${check.id}: modified (expected ${check.expected_hash}, got ${actual}) at ${check.path}")
+                    continue
+                end
+                io::eprintln("${check.id}: modified (contains a symlink or an invalid file name) at ${check.path}")
             end
         end
     end

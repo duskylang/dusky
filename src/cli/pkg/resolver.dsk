@@ -39,6 +39,7 @@ pub error ResolveError
     IoFailed: string
     LockfileOutOfDate
     NotCached: string
+    NoCacheDir
 
     pub func message(self: @) -> string
         when self
@@ -66,6 +67,9 @@ pub error ResolveError
             @.NotCached: label then
                 return "'${label}' is not in the cache, and --offline doesn't allow downloading it"
             end
+            @.NoCacheDir then
+                return "can't find a cache directory for packages; set DUSKY_CACHE_DIR"
+            end
         end
     end
 end
@@ -76,7 +80,7 @@ pub struct FetchMode
 end
 
 struct ResolveContext
-    cache: string
+    cache: ?string
     locked_by_id: map[string, manifest::LockedPackage] = {}
     mode: FetchMode = FetchMode()
 end
@@ -103,7 +107,7 @@ pub struct FetchedMeta
     hash: string
 end
 
-pub func find_cache_dir() -> string
+pub func find_cache_dir() -> ?string
     if read_non_empty_env("DUSKY_CACHE_DIR"): override_dir then
         return override_dir
     end
@@ -115,13 +119,13 @@ pub func find_cache_dir() -> string
         if read_non_empty_env("USERPROFILE"): profile then
             return path::join([profile, ".cache", "dusky"])
         end
-        return ".dusky-cache"
+        return null
     end
     if plat == os::Platform.MacOS then
         if read_non_empty_env("HOME"): home then
             return path::join([home, "Library", "Caches", "dusky"])
         end
-        return ".dusky-cache"
+        return null
     end
     if read_non_empty_env("XDG_CACHE_HOME"): xdg then
         return path::join([xdg, "dusky"])
@@ -129,7 +133,7 @@ pub func find_cache_dir() -> string
     if read_non_empty_env("HOME"): home then
         return path::join([home, ".cache", "dusky"])
     end
-    return ".dusky-cache"
+    return null
 end
 
 func read_non_empty_env(name: string) -> ?string
@@ -566,7 +570,8 @@ func derive_dep_id(dep: manifest::DepSpec) -> ?string
 end
 
 func ensure_git_cached(ctx: ResolveContext, url: string, rev: string, expected_hash: ?string, locked_version: ?string) -> (ResolveError | GitError)!string
-    if try find_cached_pkg(ctx.cache, expected_hash): cached then
+    let cache = ctx.cache orelse return ResolveError.NoCacheDir
+    if try find_cached_pkg(cache, expected_hash): cached then
         return cached
     end
     if ctx.mode.is_offline then
@@ -579,10 +584,10 @@ func ensure_git_cached(ctx: ResolveContext, url: string, rev: string, expected_h
         end
     end
 
-    let staging = try make_staging_dir(ctx.cache)
+    let staging = try make_staging_dir(cache)
     errdefer cleanup_staging(staging)
     try git::fetch_into_dir(url, rev, staging)
-    return try finalize_cached_dir(ctx.cache, staging, expected_hash, url)
+    return try finalize_cached_dir(cache, staging, expected_hash, url)
 end
 
 func find_cached_pkg(cache: string, expected_hash: ?string) -> ResolveError!?string
@@ -598,7 +603,8 @@ func find_cached_pkg(cache: string, expected_hash: ?string) -> ResolveError!?str
 end
 
 func ensure_url_cached(ctx: ResolveContext, url: string, expected_hash: ?string, is_from_network: bool) -> ResolveError!string
-    if try find_cached_pkg(ctx.cache, expected_hash): cached then
+    let cache = ctx.cache orelse return ResolveError.NoCacheDir
+    if try find_cached_pkg(cache, expected_hash): cached then
         return cached
     end
     if ctx.mode.is_offline then
@@ -606,12 +612,12 @@ func ensure_url_cached(ctx: ResolveContext, url: string, expected_hash: ?string,
     end
 
     let archive_bytes = try download_archive(url, is_from_network)
-    let staging = try make_staging_dir(ctx.cache)
+    let staging = try make_staging_dir(cache)
     errdefer cleanup_staging(staging)
     tar::extract_gz(archive_bytes, staging) catch e then
         return ResolveError.ExtractFailed(ExtractFailure(url = url, cause = e))
     end
-    return try finalize_cached_dir(ctx.cache, staging, expected_hash, url)
+    return try finalize_cached_dir(cache, staging, expected_hash, url)
 end
 
 func download_archive(archive_url: string, is_from_network: bool) -> ResolveError!buffer

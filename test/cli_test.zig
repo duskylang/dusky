@@ -1330,6 +1330,39 @@ test "pkg CLI: unreadable lockfiles and flags that don't fit the source are reje
     try testing.expect(std.mem.indexOf(u8, manifest_after, "[dependencies]\nlib") == null);
 }
 
+test "pkg CLI: without a cache directory, path dependencies work and remote ones ask for DUSKY_CACHE_DIR" {
+    if (!is_posix) {
+        return error.SkipZigTest;
+    }
+    var cli: Cli = undefined;
+    try cli.init();
+    defer cli.deinit();
+    const alloc = cli.arena.allocator();
+
+    try cli.temporary.dir.createDirPath(testing.io, "lib");
+    try cli.temporary.dir.createDirPath(testing.io, "app");
+    const app_dir = try cli.pathOf("app");
+    const env = try cli.environment(&.{
+        .{ "PATH", "/usr/local/bin:/usr/bin:/bin" },
+    });
+    try expectExit(try runInDir(alloc, try cli.pathOf("lib"), &.{ cli.dusky, "init", "--lib" }, env), 0);
+    try expectExit(try runInDir(alloc, app_dir, &.{ cli.dusky, "init" }, env), 0);
+    try expectExit(try runInDir(alloc, app_dir, &.{ cli.dusky, "add", "../lib" }, env), 0);
+    try expectExit(try runInDir(alloc, app_dir, &.{ cli.dusky, "run" }, env), 0);
+
+    const remote_source = try std.fmt.allocPrint(alloc, "file://{s}", .{try cli.pathOf("missing_repo")});
+    const add_res = try runInDir(alloc, app_dir, &.{ cli.dusky, "add", remote_source, "--rev", "0123456789abcdef0123456789abcdef01234567" }, env);
+    try expectExit(add_res, 1);
+    try testing.expect(std.mem.indexOf(u8, add_res.stderr, "can't find a cache directory for packages; set DUSKY_CACHE_DIR") != null);
+
+    const has_local_cache = blk: {
+        var local_cache = cli.temporary.dir.openDir(testing.io, "app/.dusky-cache", .{}) catch break :blk false;
+        local_cache.close(testing.io);
+        break :blk true;
+    };
+    try testing.expect(!has_local_cache);
+}
+
 test "pkg CLI: git ignores the repository variables of an enclosing git command" {
     if (!is_posix) {
         return error.SkipZigTest;

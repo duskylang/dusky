@@ -57,7 +57,7 @@ pub const PackageGraph = struct {
     ) !Self {
         const root_manifest = try Manifest.loadFromDir(allocator, io, root_dir);
         const lockfile = try Lockfile.loadFromDir(allocator, io, root_dir);
-        const cache_dir = try cacheDir(allocator, environment);
+        const cache_dir = try findCacheDir(allocator, environment);
 
         var builder = GraphBuilder{
             .allocator = allocator,
@@ -76,32 +76,32 @@ pub const PackageGraph = struct {
         };
     }
 
-    pub fn cacheDir(allocator: std.mem.Allocator, environment: ?*const std.process.Environ.Map) ![]const u8 {
+    fn findCacheDir(allocator: std.mem.Allocator, environment: ?*const std.process.Environ.Map) !?[]u8 {
         if (shared_env.getNonEmpty(environment, "DUSKY_CACHE_DIR")) |override| {
-            return allocator.dupe(u8, override);
+            return try allocator.dupe(u8, override);
         }
         if (builtin.os.tag == .windows) {
             if (shared_env.getNonEmpty(environment, "LOCALAPPDATA")) |local_app_data| {
-                return std.fs.path.join(allocator, &.{ local_app_data, "dusky" });
+                return try std.fs.path.join(allocator, &.{ local_app_data, "dusky" });
             }
             if (shared_env.getNonEmpty(environment, "USERPROFILE")) |user_profile| {
-                return std.fs.path.join(allocator, &.{ user_profile, ".cache", "dusky" });
+                return try std.fs.path.join(allocator, &.{ user_profile, ".cache", "dusky" });
             }
-            return allocator.dupe(u8, ".dusky-cache");
+            return null;
         }
         if (builtin.os.tag.isDarwin()) {
             if (shared_env.getNonEmpty(environment, "HOME")) |home| {
-                return std.fs.path.join(allocator, &.{ home, "Library", "Caches", "dusky" });
+                return try std.fs.path.join(allocator, &.{ home, "Library", "Caches", "dusky" });
             }
-            return allocator.dupe(u8, ".dusky-cache");
+            return null;
         }
         if (shared_env.getNonEmpty(environment, "XDG_CACHE_HOME")) |xdg| {
-            return std.fs.path.join(allocator, &.{ xdg, "dusky" });
+            return try std.fs.path.join(allocator, &.{ xdg, "dusky" });
         }
         if (shared_env.getNonEmpty(environment, "HOME")) |home| {
-            return std.fs.path.join(allocator, &.{ home, ".cache", "dusky" });
+            return try std.fs.path.join(allocator, &.{ home, ".cache", "dusky" });
         }
-        return allocator.dupe(u8, ".dusky-cache");
+        return null;
     }
 
     pub fn packageCachePath(allocator: std.mem.Allocator, cache_dir: []const u8, hash: []const u8) ![]const u8 {
@@ -188,7 +188,7 @@ const GraphBuilder = struct {
 
     allocator: std.mem.Allocator,
     io: std.Io,
-    cache_dir: []const u8,
+    cache_dir: ?[]const u8,
     lockfile: ?Lockfile,
     packages: std.ArrayList(Package) = .empty,
     by_id: std.StringHashMapUnmanaged(usize) = .empty,
@@ -299,7 +299,11 @@ const GraphBuilder = struct {
             self.needs_fetch = true;
             return null;
         };
-        const pkg_dir = try PackageGraph.packageCachePath(self.allocator, self.cache_dir, locked.hash);
+        const cache_dir = self.cache_dir orelse {
+            self.needs_fetch = true;
+            return null;
+        };
+        const pkg_dir = try PackageGraph.packageCachePath(self.allocator, cache_dir, locked.hash);
         const manifest_path = try std.fs.path.join(self.allocator, &.{ pkg_dir, manifest_filename });
         if (!shared_fs.hasFile(self.io, manifest_path)) {
             self.needs_fetch = true;

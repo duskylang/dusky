@@ -8,6 +8,7 @@ pub const main_src = @embedFile("pkg/main.dsk");
 pub const embedded_files = [_]EmbeddedFile{
     .{ .path = "semver", .src = @embedFile("pkg/semver.dsk") },
     .{ .path = "dirhash", .src = @embedFile("pkg/dirhash.dsk") },
+    .{ .path = "cache", .src = @embedFile("pkg/cache.dsk") },
     .{ .path = "tar", .src = @embedFile("pkg/tar.dsk") },
     .{ .path = "git", .src = @embedFile("pkg/git.dsk") },
     .{ .path = "manifest", .src = @embedFile("pkg/manifest.dsk") },

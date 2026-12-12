@@ -10,6 +10,7 @@ import "std/time"
 import "std/url"
 import "@/semver"
 import "@/dirhash"
+import "@/cache"
 import "@/tar": TarError
 import "@/git": GitError
 import "@/manifest": ManifestError
@@ -107,44 +108,6 @@ pub struct FetchedMeta
     hash: string
 end
 
-pub func find_cache_dir() -> ?string
-    if read_non_empty_env("DUSKY_CACHE_DIR"): override_dir then
-        return override_dir
-    end
-    let plat = os::platform()
-    if plat == os::Platform.Windows then
-        if read_non_empty_env("LOCALAPPDATA"): local_app then
-            return path::join([local_app, "dusky"])
-        end
-        if read_non_empty_env("USERPROFILE"): profile then
-            return path::join([profile, ".cache", "dusky"])
-        end
-        return null
-    end
-    if plat == os::Platform.MacOS then
-        if read_non_empty_env("HOME"): home then
-            return path::join([home, "Library", "Caches", "dusky"])
-        end
-        return null
-    end
-    if read_non_empty_env("XDG_CACHE_HOME"): xdg then
-        return path::join([xdg, "dusky"])
-    end
-    if read_non_empty_env("HOME"): home then
-        return path::join([home, ".cache", "dusky"])
-    end
-    return null
-end
-
-func read_non_empty_env(name: string) -> ?string
-    let maybe_val = os::env(name) catch return null
-    let val = maybe_val orelse return null
-    if str::len(val) == 0 then
-        return null
-    end
-    return val
-end
-
 pub func fetch_all(project_dir: string, doc: manifest::Doc, existing_lock: ?manifest::LockfileDoc, prefetched: ?manifest::LockedPackage = null, mode: FetchMode = FetchMode()) -> (ResolveError | GitError)!manifest::LockfileDoc
     if mode.is_frozen and existing_lock == null then
         return ResolveError.LockfileOutOfDate
@@ -158,7 +121,7 @@ pub func fetch_all(project_dir: string, doc: manifest::Doc, existing_lock: ?mani
     if prefetched: seeded then
         locked_by_id[seeded.id] = copy(seeded)
     end
-    let ctx = ResolveContext(cache = find_cache_dir(), locked_by_id = locked_by_id, mode = mode)
+    let ctx = ResolveContext(cache = cache::find_dir(), locked_by_id = locked_by_id, mode = mode)
 
     let mut selected: map[string, SelectedPkg] = {}
     let mut queue: []WorkItem = []
@@ -298,12 +261,12 @@ func are_string_maps_equal(a: map[string, string], b: map[string, string]) -> bo
 end
 
 pub func fetch_url_meta(url: string, expected_hash: ?string) -> ResolveError!FetchedMeta
-    let pkg_dir = try ensure_url_cached(ResolveContext(cache = find_cache_dir()), url, expected_hash, false)
+    let pkg_dir = try ensure_url_cached(ResolveContext(cache = cache::find_dir()), url, expected_hash, false)
     return try read_fetched_meta(pkg_dir, url)
 end
 
 pub func fetch_git_meta(url: string, rev: string) -> (ResolveError | GitError)!FetchedMeta
-    let pkg_dir = try ensure_git_cached(ResolveContext(cache = find_cache_dir()), url, rev, null, null)
+    let pkg_dir = try ensure_git_cached(ResolveContext(cache = cache::find_dir()), url, rev, null, null)
     return try read_fetched_meta(pkg_dir, url)
 end
 

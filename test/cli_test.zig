@@ -1418,6 +1418,108 @@ test "pkg CLI: git ignores the repository variables of an enclosing git command"
     try testing.expectEqualStrings("", outer_status.stdout);
 }
 
+test "pkg CLI: cache dir, verify and clean" {
+    if (!is_posix) {
+        return error.SkipZigTest;
+    }
+    var cli: Cli = undefined;
+    try cli.init();
+    defer cli.deinit();
+    const alloc = cli.arena.allocator();
+
+    const cache_dir = try cli.pathOf("cache");
+    const env = try cli.environment(&.{
+        .{ "DUSKY_CACHE_DIR", cache_dir },
+        .{ "PATH", "/usr/local/bin:/usr/bin:/bin" },
+        .{ "GIT_AUTHOR_NAME", "Dusky Test" },
+        .{ "GIT_AUTHOR_EMAIL", "test@dusky.local" },
+        .{ "GIT_COMMITTER_NAME", "Dusky Test" },
+        .{ "GIT_COMMITTER_EMAIL", "test@dusky.local" },
+    });
+
+    try cli.temporary.dir.createDirPath(testing.io, "lib");
+    const lib_dir = try cli.pathOf("lib");
+    try expectExit(try runInDir(alloc, lib_dir, &.{ "git", "init", "-q" }, env), 0);
+    try expectExit(try runInDir(alloc, lib_dir, &.{ cli.dusky, "init", "--lib" }, env), 0);
+    try gitCommitTag(alloc, lib_dir, "v0.1.0", env);
+
+    try cli.temporary.dir.createDirPath(testing.io, "app");
+    const app_dir = try cli.pathOf("app");
+    try expectExit(try runInDir(alloc, app_dir, &.{ cli.dusky, "init" }, env), 0);
+
+    const verify_without_lock = try runInDir(alloc, app_dir, &.{ cli.dusky, "cache", "verify" }, env);
+    try expectExit(verify_without_lock, 1);
+    try testing.expect(std.mem.indexOf(u8, verify_without_lock.stderr, "no dusky.lock; run 'dusky fetch'") != null);
+
+    const lib_url = try std.fmt.allocPrint(alloc, "file://{s}", .{lib_dir});
+    try expectExit(try runInDir(alloc, app_dir, &.{ cli.dusky, "add", lib_url }, env), 0);
+
+    const dir_res = try runInDir(alloc, app_dir, &.{ cli.dusky, "cache", "dir" }, env);
+    try expectExit(dir_res, 0);
+    try testing.expectEqualStrings(try std.fmt.allocPrint(alloc, "{s}\n", .{cache_dir}), dir_res.stdout);
+
+    const env_without_cache = try cli.environment(&.{
+        .{ "PATH", "/usr/local/bin:/usr/bin:/bin" },
+    });
+    const dir_without_cache = try runInDir(alloc, app_dir, &.{ cli.dusky, "cache", "dir" }, env_without_cache);
+    try expectExit(dir_without_cache, 1);
+    try testing.expect(std.mem.indexOf(u8, dir_without_cache.stderr, "set DUSKY_CACHE_DIR") != null);
+
+    const verify_ok = try runInDir(alloc, app_dir, &.{ cli.dusky, "cache", "verify" }, env);
+    try expectExit(verify_ok, 0);
+    try testing.expectEqualStrings("Verified 1 package(s)\n", verify_ok.stdout);
+
+    var pkg_root = try cli.temporary.dir.openDir(testing.io, "cache/pkg", .{ .iterate = true });
+    var pkg_entries = pkg_root.iterate();
+    const pkg_entry = (try pkg_entries.next(testing.io)).?;
+    const pkg_name = try alloc.dupe(u8, pkg_entry.name);
+    pkg_root.close(testing.io);
+    const cached_lib = try std.fs.path.join(alloc, &.{ "cache", "pkg", pkg_name, "src", "lib.dsk" });
+    try expectExit(try runInDir(alloc, cli.folder, &.{ "chmod", "u+w", cached_lib }, env), 0);
+    try cli.temporary.dir.writeFile(testing.io, .{ .sub_path = cached_lib, .data = "pub func injected() -> int\n    return 1\nend\n" });
+
+    const verify_modified = try runInDir(alloc, app_dir, &.{ cli.dusky, "cache", "verify" }, env);
+    try expectExit(verify_modified, 1);
+    try testing.expect(std.mem.indexOf(u8, verify_modified.stderr, ": modified (expected h1:") != null);
+    try testing.expect(std.mem.indexOf(u8, verify_modified.stderr, pkg_name) != null);
+    try testing.expect(std.mem.indexOf(u8, verify_modified.stderr, "1 package(s) modified; run 'dusky cache clean' and 'dusky fetch'") != null);
+
+    try cli.temporary.dir.deleteTree(testing.io, try std.fs.path.join(alloc, &.{ "cache", "pkg", pkg_name }));
+    const verify_missing = try runInDir(alloc, app_dir, &.{ cli.dusky, "cache", "verify" }, env);
+    try expectExit(verify_missing, 0);
+    try testing.expect(std.mem.indexOf(u8, verify_missing.stdout, ": not in the cache (dusky fetch downloads it)") != null);
+
+    try expectExit(try runInDir(alloc, app_dir, &.{ cli.dusky, "fetch" }, env), 0);
+    try cli.temporary.dir.createDirPath(testing.io, "cache/tmp/leftover");
+    try cli.temporary.dir.writeFile(testing.io, .{ .sub_path = "cache/keep.txt", .data = "not dusky's\n" });
+
+    const clean_res = try runInDir(alloc, app_dir, &.{ cli.dusky, "cache", "clean" }, env);
+    try expectExit(clean_res, 0);
+    try testing.expectEqualStrings(try std.fmt.allocPrint(alloc, "Removed 1 package(s) from {s}\n", .{cache_dir}), clean_res.stdout);
+    const has_pkg_dir = blk: {
+        var pkg_dir = cli.temporary.dir.openDir(testing.io, "cache/pkg", .{}) catch break :blk false;
+        pkg_dir.close(testing.io);
+        break :blk true;
+    };
+    try testing.expect(!has_pkg_dir);
+    const has_tmp_dir = blk: {
+        var tmp_dir = cli.temporary.dir.openDir(testing.io, "cache/tmp", .{}) catch break :blk false;
+        tmp_dir.close(testing.io);
+        break :blk true;
+    };
+    try testing.expect(!has_tmp_dir);
+    const kept = try cli.temporary.dir.readFileAlloc(testing.io, "cache/keep.txt", alloc, .unlimited);
+    try testing.expectEqualStrings("not dusky's\n", kept);
+
+    const clean_again = try runInDir(alloc, app_dir, &.{ cli.dusky, "cache", "clean" }, env);
+    try expectExit(clean_again, 0);
+    try testing.expect(std.mem.indexOf(u8, clean_again.stdout, "Cache is already empty") != null);
+
+    try expectExit(try runInDir(alloc, app_dir, &.{ cli.dusky, "run" }, env), 0);
+    try expectExit(try runInDir(alloc, app_dir, &.{ cli.dusky, "cache", "verify" }, env), 0);
+    try expectExit(try runInDir(alloc, app_dir, &.{ cli.dusky, "cache" }, env), 1);
+}
+
 test "pkg CLI: dusky run -- forwards flags to entry and resolves path dep remote deps" {
     if (!is_posix) {
         return error.SkipZigTest;

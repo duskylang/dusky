@@ -11,6 +11,7 @@ import "@/manifest": ManifestError
 import "@/resolver": ResolveError
 import "@/sources": SourceError
 import "@/templates"
+import "@/cache": CacheError
 
 error CliError
     Message: string
@@ -30,6 +31,7 @@ error PkgError =
     | GitError
     | ResolveError
     | SourceError
+    | CacheError
 
 func main() -> void
     run() catch e then
@@ -53,6 +55,7 @@ func run() -> PkgError!void
         "remove": cmd_remove,
         "fetch": cmd_fetch,
         "update": cmd_update,
+        "cache": cmd_cache,
     }
     let handler = commands[cmd] orelse return CliError.Message("unknown command '${cmd}'")
     try handler(args)
@@ -222,6 +225,61 @@ func cmd_update(args: []string) -> PkgError!void
     let existing_lock = try manifest::read_lockfile(project_dir)
     try resolver::fetch_all(project_dir, manifest_doc, existing_lock)
     try manifest::write(project_dir, manifest_doc)
+end
+
+func cmd_cache(args: []string) -> PkgError!void
+    let parsed = parse_args(args)
+    let subcommand = parsed.positional(0) orelse return CliError.Message("'dusky cache' requires a command: dir, clean or verify")
+    let cache_dir = cache::find_dir() orelse return ResolveError.NoCacheDir
+    if subcommand == "dir" then
+        io::println(cache_dir)
+        return
+    end
+    if subcommand == "clean" then
+        try clean_cache(cache_dir)
+        return
+    end
+    if subcommand == "verify" then
+        try verify_cache(cache_dir)
+        return
+    end
+    return CliError.Message("unknown cache command '${subcommand}'; use dir, clean or verify")
+end
+
+func clean_cache(cache_dir: string) -> PkgError!void
+    let removed_count = try cache::clean(cache_dir)
+    if removed_count == 0 then
+        io::println("Cache is already empty (${cache_dir})")
+        return
+    end
+    io::println("Removed ${removed_count} package(s) from ${cache_dir}")
+end
+
+func verify_cache(cache_dir: string) -> PkgError!void
+    let project_dir = try find_current_project(null)
+    let lock_doc = (try manifest::read_lockfile(project_dir)) orelse return CliError.Message("no dusky.lock; run 'dusky fetch'")
+    let checks = try cache::verify(cache_dir, lock_doc)
+    let mut verified_count = 0
+    let mut modified_count = 0
+    for checks: check do
+        when check.status
+            cache::Status.Ok then
+                verified_count = verified_count + 1
+            end
+            cache::Status.Missing then
+                io::println("${check.id}: not in the cache (dusky fetch downloads it)")
+            end
+            cache::Status.Modified then
+                modified_count = modified_count + 1
+                let actual = check.actual_hash orelse "unreadable"
+                io::eprintln("${check.id}: modified (expected ${check.expected_hash}, got ${actual}) at ${check.path}")
+            end
+        end
+    end
+    if modified_count > 0 then
+        return CliError.Message("${modified_count} package(s) modified; run 'dusky cache clean' and 'dusky fetch'")
+    end
+    io::println("Verified ${verified_count} package(s)")
 end
 
 struct ParsedArgs

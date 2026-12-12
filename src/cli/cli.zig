@@ -169,6 +169,29 @@ pub fn run(init: std.process.Init) !u8 {
             },
         },
         .{
+            .name = "cache",
+            .description = .{ .one_line = "Show, clean or verify the package cache" },
+            .target = .{
+                .subcommands = try runner.allocCommands(&.{
+                    .{
+                        .name = "dir",
+                        .description = .{ .one_line = "Print the package cache directory" },
+                        .target = .{ .action = .{ .exec = execCacheDir } },
+                    },
+                    .{
+                        .name = "clean",
+                        .description = .{ .one_line = "Delete every cached package" },
+                        .target = .{ .action = .{ .exec = execCacheClean } },
+                    },
+                    .{
+                        .name = "verify",
+                        .description = .{ .one_line = "Check that cached packages match the hashes in dusky.lock" },
+                        .target = .{ .action = .{ .exec = execCacheVerify } },
+                    },
+                }),
+            },
+        },
+        .{
             .name = "version",
             .description = .{ .one_line = "Print the Dusky version" },
             .target = .{ .action = .{ .exec = execVersion } },
@@ -373,6 +396,23 @@ fn execUpdate() !void {
         try tool_args.append(cli_state.allocator, "--dry-run");
     }
     cli_state.exit_code = try pkg_tool.run(cli_state.allocator, cli_state.stdio, cli_state.io, cli_state.environment, tool_args.items);
+}
+
+fn execCacheDir() !void {
+    try runCacheCommand("dir");
+}
+
+fn execCacheClean() !void {
+    try runCacheCommand("clean");
+}
+
+fn execCacheVerify() !void {
+    try runCacheCommand("verify");
+}
+
+fn runCacheCommand(subcommand: []const u8) !void {
+    const tool_args = [_][]const u8{ "cache", subcommand };
+    cli_state.exit_code = try pkg_tool.run(cli_state.allocator, cli_state.stdio, cli_state.io, cli_state.environment, &tool_args);
 }
 
 fn execVersion() !void {

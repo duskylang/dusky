@@ -385,7 +385,7 @@ func resolve_git_dep(item: WorkItem, ctx: ResolveContext, selected: map[string, 
         let req_ver = semver::parse(ver_str) catch e then
             return ResolveError.InvalidDependency("dependency '${alias}': ${e.message()}")
         end
-        let id = "${url}#${semver::track(req_ver)}"
+        let id = "${url}#${semver::compatibility_key(req_ver)}"
         if selected[id]: existing then
             if existing.version: existing_ver_str then
                 let parsed_existing: ?semver::Version = semver::parse(existing_ver_str) catch null
@@ -535,7 +535,7 @@ func derive_dep_id(dep: manifest::DepSpec) -> ?string
         if dep.version: ver_str then
             let parsed_ver: ?semver::Version = semver::parse(ver_str) catch null
             if parsed_ver: ver then
-                return "${url}#${semver::track(ver)}"
+                return "${url}#${semver::compatibility_key(ver)}"
             end
         end
         if dep.rev: rev_str then

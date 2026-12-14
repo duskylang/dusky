@@ -66,33 +66,40 @@ pub func compare(a: Version, b: Version) -> int
         end
         return 1
     end
+
     if a.minor != b.minor then
         if a.minor < b.minor then
             return -1
         end
         return 1
     end
+
     if a.patch != b.patch then
         if a.patch < b.patch then
             return -1
         end
         return 1
     end
+
     let a_has_pre = str::len(a.prerelease) > 0
     let b_has_pre = str::len(b.prerelease) > 0
+
     if !a_has_pre and !b_has_pre then
         return 0
     end
+
     if !a_has_pre and b_has_pre then
         return 1
     end
+
     if a_has_pre and !b_has_pre then
         return -1
     end
+
     return str::compare(a.prerelease, b.prerelease)
 end
 
-pub func track(v: Version) -> string
+pub func compatibility_key(v: Version) -> string
     if v.major >= 1 then
         return "${v.major}"
     end
@@ -108,7 +115,7 @@ pub func is_compatible_update(current: Version, candidate: Version) -> bool
     if current_is_stable and candidate_is_pre then
         return false
     end
-    if track(current) != track(candidate) then
+    if compatibility_key(current) != compatibility_key(candidate) then
         return false
     end
     return compare(candidate, current) > 0

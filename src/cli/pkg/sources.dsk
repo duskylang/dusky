@@ -139,7 +139,7 @@ func resolve_git(req: AddRequest) -> (SourceError | GitError | ResolveError)!Res
         summary = "${url} v${formatted}"
         resolved_rev = tag.rev
         resolved_ver = formatted
-        pkg_id = "${url}#${semver::track(tag.version)}"
+        pkg_id = "${url}#${semver::compatibility_key(tag.version)}"
     end
 
     let mut alias = req.alias_override orelse ""

@@ -40,27 +40,28 @@ pub func find_dir() -> ?string
     if read_non_empty_env("DUSKY_CACHE_DIR"): override_dir then
         return override_dir
     end
-    let plat = os::platform()
-    if plat == os::Platform.Windows then
-        if read_non_empty_env("LOCALAPPDATA"): local_app then
-            return path::join([local_app, "dusky"])
+    when os::platform() do
+        os::Platform.Windows then
+            if read_non_empty_env("LOCALAPPDATA"): local_app then
+                return path::join([local_app, "dusky"])
+            end
+            if read_non_empty_env("USERPROFILE"): profile then
+                return path::join([profile, ".cache", "dusky"])
+            end
         end
-        if read_non_empty_env("USERPROFILE"): profile then
-            return path::join([profile, ".cache", "dusky"])
+        os::Platform.MacOS then
+            if read_non_empty_env("HOME"): home then
+                return path::join([home, "Library", "Caches", "dusky"])
+            end
         end
-        return null
-    end
-    if plat == os::Platform.MacOS then
-        if read_non_empty_env("HOME"): home then
-            return path::join([home, "Library", "Caches", "dusky"])
+        else then
+            if read_non_empty_env("XDG_CACHE_HOME"): xdg then
+                return path::join([xdg, "dusky"])
+            end
+            if read_non_empty_env("HOME"): home then
+                return path::join([home, ".cache", "dusky"])
+            end
         end
-        return null
-    end
-    if read_non_empty_env("XDG_CACHE_HOME"): xdg then
-        return path::join([xdg, "dusky"])
-    end
-    if read_non_empty_env("HOME"): home then
-        return path::join([home, ".cache", "dusky"])
     end
     return null
 end

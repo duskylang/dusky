@@ -7,6 +7,7 @@ import "std/os"
 import "std/map"
 import "std/time"
 import "@/semver"
+import "std/ascii"
 
 let REPOSITORY_ENV_VARS = [
     "GIT_DIR",
@@ -118,8 +119,7 @@ func is_valid_ssh_user(user: string) -> bool
     let mut i = 0
     for i < str::len(user) do
         let b = str::byte_at(user, i) orelse return false
-        let is_alnum = (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or (b >= '0' and b <= '9')
-        if !is_alnum and b != '.' and b != '-' and b != '_' then
+        if !ascii::is_alphanumeric(b) and b != '.' and b != '-' and b != '_' then
             return false
         end
         i = i + 1
@@ -135,7 +135,7 @@ func is_valid_port(port: string) -> bool
     let mut i = 0
     for i < str::len(port) do
         let b = str::byte_at(port, i) orelse return false
-        if b < '0' or b > '9' then
+        if !ascii::is_digit(b) then
             return false
         end
         value = value * 10 + (b - '0')
@@ -151,8 +151,7 @@ func is_valid_host(host: string) -> bool
     let mut i = 0
     for i < str::len(host) do
         let b = str::byte_at(host, i) orelse return false
-        let is_alnum = (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or (b >= '0' and b <= '9')
-        if !is_alnum and b != '.' and b != '-' then
+        if !ascii::is_alphanumeric(b) and b != '.' and b != '-' then
             return false
         end
         i = i + 1
@@ -349,7 +348,7 @@ func is_valid_commit_sha(sha: string) -> bool
     let mut i = 0
     for i < str::len(sha) do
         let b = str::byte_at(sha, i) orelse return false
-        let is_lower_hex = (b >= '0' and b <= '9') or (b >= 'a' and b <= 'f')
+        let is_lower_hex = ascii::is_digit(b) or (b >= 'a' and b <= 'f')
         if !is_lower_hex then
             return false
         end
@@ -362,7 +361,7 @@ func has_whitespace_or_control(text: string) -> bool
     let mut i = 0
     for i < str::len(text) do
         let b = str::byte_at(text, i) orelse return true
-        if b <= 32 or b == 127 then
+        if ascii::is_control(b) or b == ' ' then
             return true
         end
         i = i + 1
@@ -389,10 +388,7 @@ func is_host_shorthand(url: string) -> bool
             i = i + 1
             continue
         end
-        let is_lower = b >= 'a' and b <= 'z'
-        let is_upper = b >= 'A' and b <= 'Z'
-        let is_digit = b >= '0' and b <= '9'
-        if !is_lower and !is_upper and !is_digit and b != '-' then
+        if !ascii::is_alphanumeric(b) and b != '-' then
             return false
         end
         i = i + 1

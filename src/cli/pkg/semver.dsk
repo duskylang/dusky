@@ -1,5 +1,6 @@
 import "std/str"
 import "std/array"
+import "std/ascii"
 
 pub struct Version
     major: int
@@ -111,8 +112,7 @@ func parse_non_negative(part: string) -> ?int
     let mut i = 0
     for i < str::len(part) do
         let b = str::byte_at(part, i) orelse return null
-        let is_digit = b >= '0' and b <= '9'
-        if !is_digit then
+        if !ascii::is_digit(b) then
             return null
         end
         i = i + 1

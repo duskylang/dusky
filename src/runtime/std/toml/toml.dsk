@@ -6,6 +6,7 @@ import "std/buffer"
 import "std/math"
 import "std/fmt"
 import "std/json"
+import "std/ascii"
 
 let INT64_MAX = 9223372036854775807
 
@@ -995,7 +996,7 @@ struct Parser
         end
         let d = self.data
         let p = self.pos
-        return is_digit(d[p]) and is_digit(d[p + 1]) and is_digit(d[p + 2]) and is_digit(d[p + 3]) and d[p + 4] == '-' and is_digit(d[p + 5]) and is_digit(d[p + 6]) and d[p + 7] == '-' and is_digit(d[p + 8]) and is_digit(d[p + 9])
+        return ascii::is_digit(d[p]) and ascii::is_digit(d[p + 1]) and ascii::is_digit(d[p + 2]) and ascii::is_digit(d[p + 3]) and d[p + 4] == '-' and ascii::is_digit(d[p + 5]) and ascii::is_digit(d[p + 6]) and d[p + 7] == '-' and ascii::is_digit(d[p + 8]) and ascii::is_digit(d[p + 9])
     end
 
     func looks_like_time(self: @) -> bool
@@ -1005,7 +1006,7 @@ struct Parser
         end
         let d = self.data
         let p = self.pos
-        return is_digit(d[p]) and is_digit(d[p + 1]) and d[p + 2] == ':' and is_digit(d[p + 3]) and is_digit(d[p + 4]) and d[p + 5] == ':' and is_digit(d[p + 6]) and is_digit(d[p + 7])
+        return ascii::is_digit(d[p]) and ascii::is_digit(d[p + 1]) and d[p + 2] == ':' and ascii::is_digit(d[p + 3]) and ascii::is_digit(d[p + 4]) and d[p + 5] == ':' and ascii::is_digit(d[p + 6]) and ascii::is_digit(d[p + 7])
     end
 
     func parse_date_or_datetime(mut self: @, span: Span) -> RawTomlError!TomlNode
@@ -1067,7 +1068,7 @@ struct Parser
             return false
         end
         let d = self.data
-        return is_digit(d[offset]) and is_digit(d[offset + 1]) and d[offset + 2] == ':' and is_digit(d[offset + 3]) and is_digit(d[offset + 4]) and d[offset + 5] == ':' and is_digit(d[offset + 6]) and is_digit(d[offset + 7])
+        return ascii::is_digit(d[offset]) and ascii::is_digit(d[offset + 1]) and d[offset + 2] == ':' and ascii::is_digit(d[offset + 3]) and ascii::is_digit(d[offset + 4]) and d[offset + 5] == ':' and ascii::is_digit(d[offset + 6]) and ascii::is_digit(d[offset + 7])
     end
 
     func read_time_part(mut self: @, span: Span) -> RawTomlError!string
@@ -1090,7 +1091,7 @@ struct Parser
         if !self.is_eof() and self.peek_byte() == '.' then
             self.advance()
             let frac_start = self.pos
-            for !self.is_eof() and is_digit(self.peek_byte()) do
+            for !self.is_eof() and ascii::is_digit(self.peek_byte()) do
                 self.advance()
             end
             if self.pos == frac_start then
@@ -1107,7 +1108,7 @@ struct Parser
         end
         let d = self.data
         let p = self.pos
-        let is_valid_shape = is_digit(d[p + 1]) and is_digit(d[p + 2]) and d[p + 3] == ':' and is_digit(d[p + 4]) and is_digit(d[p + 5])
+        let is_valid_shape = ascii::is_digit(d[p + 1]) and ascii::is_digit(d[p + 2]) and d[p + 3] == ':' and ascii::is_digit(d[p + 4]) and ascii::is_digit(d[p + 5])
         if !is_valid_shape then
             return self.fail_at(RawTomlError.InvalidToml, span)
         end
@@ -1195,7 +1196,7 @@ struct Parser
                 i = i + 1
                 continue
             end
-            if !is_digit(c) then
+            if !ascii::is_digit(c) then
                 return self.fail_at(RawTomlError.InvalidToml, span)
             end
             let digit = c - '0'
@@ -1229,7 +1230,7 @@ struct Parser
         if bytes[0] == '+' or bytes[0] == '-' then
             i = 1
         end
-        if i >= n or !is_digit(bytes[i]) then
+        if i >= n or !ascii::is_digit(bytes[i]) then
             return self.fail_at(RawTomlError.InvalidToml, span)
         end
         if bytes[i] == '0' and i + 1 < n and bytes[i + 1] != '.' and bytes[i + 1] != 'e' and bytes[i + 1] != 'E' then
@@ -1279,7 +1280,7 @@ struct Parser
                 i = i + 1
                 continue
             end
-            if !is_digit(c) then
+            if !ascii::is_digit(c) then
                 break
             end
             had_digit = true
@@ -1450,18 +1451,11 @@ func freeze_inline_table(mut tbl: TomlTable) -> void
 end
 
 func is_bare_key_byte(c: byte) -> bool
-    let is_upper = c >= 'A' and c <= 'Z'
-    let is_lower = c >= 'a' and c <= 'z'
-    let is_num = c >= '0' and c <= '9'
-    return is_upper or is_lower or is_num or c == '_' or c == '-'
-end
-
-func is_digit(c: byte) -> bool
-    return c >= '0' and c <= '9'
+    return ascii::is_alphanumeric(c) or c == '_' or c == '-'
 end
 
 func hex_value(c: byte) -> int
-    if c >= '0' and c <= '9' then
+    if ascii::is_digit(c) then
         return c - '0'
     end
     if c >= 'a' and c <= 'f' then

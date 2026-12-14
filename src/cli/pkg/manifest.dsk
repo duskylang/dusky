@@ -4,6 +4,7 @@ import "std/path"
 import "std/str"
 import "std/array"
 import "std/map"
+import "std/ascii"
 
 pub struct TomlFailure
     path: string
@@ -112,9 +113,8 @@ func is_valid_name_text(name: string) -> bool
     let mut i = 0
     for i < str::len(name) do
         let b = str::byte_at(name, i) orelse return false
-        let is_alnum = (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or (b >= '0' and b <= '9')
         let is_inner_symbol = i > 0 and (b == '_' or b == '-')
-        if !is_alnum and !is_inner_symbol then
+        if !ascii::is_alphanumeric(b) and !is_inner_symbol then
             return false
         end
         i = i + 1

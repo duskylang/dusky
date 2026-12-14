@@ -219,6 +219,8 @@ test "serialization: schemas rename, alias, skip and omit fields for each consum
     try runCaseError("sema/schema-omit-null-option-not-bool.dsk", error.InvalidSchema);
     try runCase("schema-sort-keys.dsk");
     try runCaseError("sema/schema-sort-keys-not-bool.dsk", error.InvalidSchema);
+    try runCase("schema-inline-struct.dsk");
+    try runCaseError("parser/inline-struct-schema-before-field.dsk", error.ParserError);
 }
 
 test "serialization: proxies convert values through two functions" {

@@ -142,8 +142,7 @@ pub const TypeTable = struct {
 
     fn canReuseAnonymousStructAs(self: *Self, from: Struct, to: Struct) bool {
         const from_is_anonymous = std.mem.eql(u8, from.identifier, "@");
-        const to_is_anonymous = std.mem.eql(u8, to.identifier, "@");
-        if (!from_is_anonymous or to_is_anonymous) {
+        if (!from_is_anonymous) {
             return false;
         }
         if (from.fields_in_order.len != to.fields_in_order.len) {

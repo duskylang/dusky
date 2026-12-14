@@ -981,10 +981,14 @@ pub const Parser = struct {
 
     fn parseAnonymousStructDef(self: *Self) CompileError!ast.Struct {
         var fields: std.ArrayList(ast.Field) = .empty;
+        var schema_sections: std.ArrayList(ast.SchemaSection) = .empty;
+        var order: MemberOrder = .{ .instance_members = "instance fields" };
 
         while (true) {
             const tk = self.peekCurrent();
+            try self.checkMemberOrder(&order, tk);
             switch (tk.tag) {
+                .schema_kw => try schema_sections.append(self.allocator, try self.parseSchemaSection()),
                 .identifier => {
                     self.walk();
                     const identifier = tk;
@@ -1008,6 +1012,7 @@ pub const Parser = struct {
             .fields = try fields.toOwnedSlice(self.allocator),
             .static_fields = &.{},
             .funcs = &.{},
+            .schema_sections = try schema_sections.toOwnedSlice(self.allocator),
         };
     }
 

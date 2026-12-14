@@ -1,0 +1,69 @@
+import "std/json"
+import "std/toml"
+
+schema Api end
+
+struct User
+    name: string
+    address: struct
+        zip_code: string
+        note: ?string = null
+
+        schema Api
+            zip_code: "zip"
+            note: omit_null
+        end
+    end
+    billing: struct
+        zip_code: string
+        note: ?string = null
+
+        schema Api
+            zip_code: "billing_zip"
+            note: skip
+        end
+    end
+end
+
+union Shape
+    Circle: struct
+        radius: float
+
+        schema Api
+            radius: "r"
+        end
+    end
+end
+
+func main() -> void
+    let user = User(
+        name = "Ada",
+        address = @(zip_code = "10001"),
+        billing = @(zip_code = "90210", note = "ignored")
+    )
+
+    let encoded = json::encode[User, Api](user) catch ""
+    assert(encoded == "{\"name\":\"Ada\",\"address\":{\"zip\":\"10001\"},\"billing\":{\"billing_zip\":\"90210\"}}")
+
+    let decoded = json::decode[User, Api](encoded) catch User(name = "", address = @(zip_code = ""), billing = @(zip_code = ""))
+    assert(decoded.name == "Ada")
+    assert(decoded.address.zip_code == "10001")
+    assert(decoded.address.note == null)
+    assert(decoded.billing.zip_code == "90210")
+    assert(decoded.billing.note == null)
+
+    let toml_text = toml::encode[User, Api](user) catch ""
+    let from_toml = toml::decode[User, Api](toml_text) catch User(name = "", address = @(zip_code = ""), billing = @(zip_code = ""))
+    assert(from_toml.address.zip_code == "10001")
+    assert(from_toml.billing.zip_code == "90210")
+
+    let shape = Shape(Circle = @(radius = 2.5))
+    let shape_json = json::encode[Shape, Api](shape) catch ""
+    assert(shape_json == "{\"Circle\":{\"r\":2.5}}")
+    let shape_back = json::decode[Shape, Api](shape_json) catch Shape(Circle = @(radius = 0.0))
+    when shape_back
+        Circle: c then
+            assert(c.radius == 2.5)
+        end
+    end
+end

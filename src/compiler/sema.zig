@@ -10975,7 +10975,11 @@ pub const SemaAnalyzer = struct {
             },
             .anonymous_struct => |struct_metadata| {
                 const anon_struct = try self.visitAnonymousStructDef(&struct_metadata);
-                const type_id = try self.type_table.getOrAddAnonymousStruct(anon_struct);
+                const type_id = if (struct_metadata.schema_sections.len > 0)
+                    try self.type_table.addType(.{ .kind = .{ .@"struct" = anon_struct }, .is_nullable = false })
+                else
+                    try self.type_table.getOrAddAnonymousStruct(anon_struct);
+                try self.recordSchemaSections(type_id, struct_metadata.schema_sections);
                 return if (type_annotation.is_nullable) try self.type_table.getOrAddNullable(type_id) else type_id;
             },
             .array => {

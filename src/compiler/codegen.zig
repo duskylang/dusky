@@ -2120,6 +2120,7 @@ pub const BytecodeGen = struct {
                 .name = try self.allocator.dupe(u8, field.name),
                 .aliases = try self.copyNames(field.aliases),
                 .omits_null = field.omits_null,
+                .is_flattened = field.is_flattened,
                 .slot = field.field_index,
                 .plan = @intCast(field.plan),
                 .default = if (field.default_value) |value| try self.planDefault(owner_type, struct_field, value, funcs) else null,
@@ -2132,6 +2133,7 @@ pub const BytecodeGen = struct {
     fn buildFieldLookup(self: *Self, fields: []const serialization_plan.Field) ![]const serialization_plan.NameEntry {
         var total_names: usize = 0;
         for (fields) |field| {
+            if (field.is_flattened) continue;
             total_names += 1 + field.aliases.len;
         }
         if (total_names <= 8) {
@@ -2140,6 +2142,7 @@ pub const BytecodeGen = struct {
         const entries = try self.allocator.alloc(serialization_plan.NameEntry, total_names);
         var cursor: usize = 0;
         for (fields, 0..) |field, i| {
+            if (field.is_flattened) continue;
             entries[cursor] = .{ .name = field.name, .index = i };
             cursor += 1;
             for (field.aliases) |alias| {

@@ -651,8 +651,11 @@ pub const Parser = struct {
         if (std.mem.eql(u8, text, "omit_null")) {
             return .{ .kind = .omit_null, .loc = word.loc };
         }
+        if (std.mem.eql(u8, text, "flatten")) {
+            return .{ .kind = .flatten, .loc = word.loc };
+        }
         if (!std.mem.eql(u8, text, "via")) {
-            return self.err_reporter.invalidSyntax("a name in quotes, skip, omit_null or via(to, from)", word);
+            return self.err_reporter.invalidSyntax("a name in quotes, skip, omit_null, flatten or via(to, from)", word);
         }
         _ = try self.expect(.l_paren);
         const to = try self.parseExp(0);

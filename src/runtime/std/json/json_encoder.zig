@@ -294,6 +294,23 @@ const Encoder = struct {
     fn visitStructFields(self: *Encoder, comptime mode: Mode, structure: serialization_plan.Structure, object: *v.Struct, depth: usize, is_first: *bool) anyerror!void {
         for (structure.fields) |field| {
             const item = object.get(field.slot);
+            if (field.is_flattened) {
+                const child_plan = self.vm.program.serialization_plans[field.plan];
+                const child_obj = item.heap_obj.followRelocated();
+                for (self.ancestors.items) |ancestor| {
+                    if (ancestor == child_obj) {
+                        return error.CycleDetected;
+                    }
+                }
+                try self.ancestors.append(self.allocator, child_obj);
+                defer _ = self.ancestors.pop();
+                switch (child_plan.shape) {
+                    .structure => |child_shape| try self.visitStructFields(mode, child_shape, v.HeapValue.getParentPtr(v.Struct, item.heap_obj), depth, is_first),
+                    .tagged_union => |child_tagged| try self.visitFlattenedUnion(mode, child_tagged, v.HeapValue.getParentPtr(v.Union, item.heap_obj), depth, is_first),
+                    else => {},
+                }
+                continue;
+            }
             const is_omitted = field.omits_null and @as(u64, @bitCast(item)) == 0;
             if (is_omitted) continue;
             if (mode == .write) {
@@ -305,6 +322,62 @@ const Encoder = struct {
                 continue;
             }
             try self.visit(mode, field.plan, item, depth + 1);
+        }
+    }
+
+    fn visitFlattenedUnion(self: *Encoder, comptime mode: Mode, tagged: serialization_plan.TaggedUnion, object: *v.Union, depth: usize, is_first: *bool) anyerror!void {
+        const variant = for (tagged.variants) |candidate| {
+            if (candidate.tag == object.active_tag) {
+                break candidate;
+            }
+        } else return error.InvalidUnion;
+        switch (tagged.representation) {
+            .external => {
+                if (mode == .write) {
+                    try writeKey(variant.name, is_first.*);
+                }
+                is_first.* = false;
+                const payload_plan = variant.plan orelse {
+                    if (mode == .write) {
+                        try writeAll("null");
+                    }
+                    return;
+                };
+                if (variant.proxy) |proxy_site| {
+                    try self.visitProxySite(mode, proxy_site, object.get(variant.tag), depth + 1);
+                } else {
+                    try self.visit(mode, payload_plan, object.get(variant.tag), depth + 1);
+                }
+            },
+            .match_keys => {
+                const payload_plan = variant.plan orelse return error.InvalidUnion;
+                const payload_shape = self.vm.program.serialization_plans[payload_plan].shape.structure;
+                const payload_value = object.get(variant.tag);
+                try self.visitStructFields(mode, payload_shape, v.HeapValue.getParentPtr(v.Struct, payload_value.heap_obj), depth, is_first);
+            },
+            .tagged => |style| {
+                if (mode == .write) {
+                    try writeKey(style.tag_field, is_first.*);
+                    try writeString(variant.name);
+                }
+                is_first.* = false;
+                if (style.content_field) |content_field| {
+                    if (variant.plan) |payload_plan| {
+                        if (mode == .write) {
+                            try writeKey(content_field, false);
+                        }
+                        if (variant.proxy) |proxy_site| {
+                            try self.visitProxySite(mode, proxy_site, object.get(variant.tag), depth + 1);
+                        } else {
+                            try self.visit(mode, payload_plan, object.get(variant.tag), depth + 1);
+                        }
+                    }
+                } else if (variant.plan) |payload_plan| {
+                    const payload_shape = self.vm.program.serialization_plans[payload_plan].shape.structure;
+                    const payload_value = object.get(variant.tag);
+                    try self.visitStructFields(mode, payload_shape, v.HeapValue.getParentPtr(v.Struct, payload_value.heap_obj), depth, is_first);
+                }
+            },
         }
     }
 

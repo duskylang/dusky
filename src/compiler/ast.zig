@@ -144,6 +144,7 @@ pub const SchemaRule = struct {
         name: []const u8,
         skip,
         omit_null,
+        flatten,
         via: SchemaVia,
     },
     loc: err.Loc,

@@ -51,12 +51,16 @@ pub const Field = struct {
     name: []const u8,
     aliases: []const []const u8,
     omits_null: bool,
+    is_flattened: bool = false,
     slot: u8,
     plan: u32,
     default: ?Default,
     proxy: ?ProxySite = null,
 
     pub fn isNamed(self: Field, text: []const u8) bool {
+        if (self.is_flattened) {
+            return false;
+        }
         return isAnyName(self.name, self.aliases, text);
     }
 };
@@ -134,7 +138,7 @@ pub fn uniqueVariantForKey(plans: []const Plan, tagged: TaggedUnion, key: []cons
     for (tagged.variants, 0..) |variant, i| {
         const payload_plan = variant.plan orelse continue;
         if (plans[payload_plan].shape != .structure) continue;
-        if (!structureHasKey(plans[payload_plan].shape.structure, key)) continue;
+        if (!structureHasKey(plans, plans[payload_plan].shape.structure, key)) continue;
         if (matched != null) {
             return null;
         }
@@ -143,13 +147,73 @@ pub fn uniqueVariantForKey(plans: []const Plan, tagged: TaggedUnion, key: []cons
     return matched;
 }
 
-pub fn structureHasKey(structure: Structure, key: []const u8) bool {
+pub fn structureHasFlattenedFields(structure: Structure) bool {
     for (structure.fields) |field| {
+        if (field.is_flattened) {
+            return true;
+        }
+    }
+    return false;
+}
+
+pub fn planHasKey(plans: []const Plan, plan_index: u32, key: []const u8) bool {
+    return switch (plans[plan_index].shape) {
+        .structure => |structure| structureHasKey(plans, structure, key),
+        .tagged_union => |tagged| unionHasKey(plans, tagged, key),
+        else => false,
+    };
+}
+
+pub fn structureHasKey(plans: []const Plan, structure: Structure, key: []const u8) bool {
+    for (structure.fields) |field| {
+        if (field.is_flattened) {
+            if (planHasKey(plans, field.plan, key)) {
+                return true;
+            }
+            continue;
+        }
         if (field.isNamed(key)) {
             return true;
         }
     }
     return false;
+}
+
+pub fn unionHasKey(plans: []const Plan, tagged: TaggedUnion, key: []const u8) bool {
+    switch (tagged.representation) {
+        .external => {
+            for (tagged.variants) |variant| {
+                if (variant.isNamed(key)) {
+                    return true;
+                }
+            }
+            return false;
+        },
+        .tagged => |style| {
+            if (std.mem.eql(u8, style.tag_field, key)) {
+                return true;
+            }
+            if (style.content_field) |content| {
+                return std.mem.eql(u8, content, key);
+            }
+            for (tagged.variants) |variant| {
+                const payload_plan = variant.plan orelse continue;
+                if (planHasKey(plans, payload_plan, key)) {
+                    return true;
+                }
+            }
+            return false;
+        },
+        .match_keys => {
+            for (tagged.variants) |variant| {
+                const payload_plan = variant.plan orelse continue;
+                if (planHasKey(plans, payload_plan, key)) {
+                    return true;
+                }
+            }
+            return false;
+        },
+    }
 }
 
 fn isAnyName(name: []const u8, aliases: []const []const u8, text: []const u8) bool {

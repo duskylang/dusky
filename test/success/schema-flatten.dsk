@@ -1,0 +1,249 @@
+import "std/json"
+import "std/toml"
+
+schema Api end
+schema Manifest(sort_keys = true) end
+
+struct Paging
+    page: int = 1
+    per_page: int = 20
+end
+
+struct ListUsers
+    role: ?string = null
+    paging: Paging
+
+    schema Api
+        paging: flatten
+    end
+end
+
+struct VersionPin
+    version: string
+end
+
+struct RevPin
+    rev: string
+end
+
+union GitPin
+    Version: VersionPin
+    Rev: RevPin
+
+    schema Manifest(match = "keys") end
+end
+
+struct GitDep
+    git: string
+    pin: GitPin
+
+    schema Manifest
+        pin: flatten
+    end
+end
+
+struct UrlDep
+    url: string
+    hash: ?string = null
+end
+
+struct PathDep
+    path: string
+end
+
+union DepSpec
+    Git: GitDep
+    Url: UrlDep
+    Path: PathDep
+
+    schema Manifest(match = "keys") end
+end
+
+struct ManifestFile
+    dependencies: map[string, DepSpec]
+end
+
+struct CirclePayload
+    radius: float
+end
+
+union TaggedKind
+    Circle: CirclePayload
+    Empty
+
+    schema Api(tag = "kind")
+        Circle: "circle"
+        Empty: "empty"
+    end
+end
+
+struct TaggedEnvelope
+    id: int
+    body: TaggedKind
+
+    schema Api
+        body: flatten
+    end
+end
+
+func decode_dep_json_err(text: string, options: json::DecodeOptions = @()) -> ?json::JsonError
+    let _ = json::decode[DepSpec, Manifest](text, options) catch e then
+        return e
+    end
+    return null
+end
+
+func decode_manifest_toml_err(text: string, options: toml::DecodeOptions = @()) -> ?toml::TomlError
+    let _ = toml::decode[ManifestFile, Manifest](text, options) catch e then
+        return e
+    end
+    return null
+end
+
+func is_invalid_union_json(err: ?json::JsonError) -> bool
+    if err: e then
+        when e
+            json::JsonError.InvalidUnion: d then return true end
+            else then return false end
+        end
+    end
+    return false
+end
+
+func is_unknown_field_json(err: ?json::JsonError) -> bool
+    if err: e then
+        when e
+            json::JsonError.UnknownField: d then return true end
+            else then return false end
+        end
+    end
+    return false
+end
+
+func is_invalid_union_toml(err: ?toml::TomlError) -> bool
+    if err: e then
+        when e
+            toml::TomlError.InvalidUnion: d then return true end
+            else then return false end
+        end
+    end
+    return false
+end
+
+func is_unknown_field_toml(err: ?toml::TomlError) -> bool
+    if err: e then
+        when e
+            toml::TomlError.UnknownField: d then return true end
+            else then return false end
+        end
+    end
+    return false
+end
+
+func main() -> void
+    let list_req = ListUsers(role = "admin", paging = Paging(page = 2, per_page = 50))
+    let list_json = json::encode[ListUsers, Api](list_req) catch ""
+    assert(list_json == "{\"role\":\"admin\",\"page\":2,\"per_page\":50}")
+
+    let list_back = json::decode[ListUsers, Api](list_json) catch ListUsers(paging = Paging())
+    assert(list_back.role == "admin")
+    assert(list_back.paging.page == 2)
+    assert(list_back.paging.per_page == 50)
+
+    let list_defaults = json::decode[ListUsers, Api]("{\"role\":\"guest\"}") catch ListUsers(paging = Paging(page = 0, per_page = 0))
+    assert(list_defaults.paging.page == 1)
+    assert(list_defaults.paging.per_page == 20)
+
+    let list_toml = toml::encode[ListUsers, Api](list_req) catch ""
+    let list_toml_back = toml::decode[ListUsers, Api](list_toml) catch ListUsers(paging = Paging())
+    assert(list_toml_back.role == "admin")
+    assert(list_toml_back.paging.page == 2)
+    assert(list_toml_back.paging.per_page == 50)
+
+    let mut git_dep = DepSpec(Git = GitDep(git = "https://example.com/a.git", pin = GitPin(Version = VersionPin(version = "1.2.0"))))
+    let git_json = json::encode[DepSpec, Manifest](git_dep) catch ""
+    assert(git_json == "{\"git\":\"https://example.com/a.git\",\"version\":\"1.2.0\"}")
+
+    let git_back = json::decode[DepSpec, Manifest](git_json) catch DepSpec(Path = PathDep(path = ""))
+    when git_back
+        Git: g then
+            assert(g.git == "https://example.com/a.git")
+            when g.pin
+                Version: v then assert(v.version == "1.2.0") end
+                else then assert(false) end
+            end
+        end
+        else then assert(false) end
+    end
+
+    assert(is_invalid_union_json(decode_dep_json_err("{\"git\":\"https://example.com/a.git\"}")))
+    assert(is_invalid_union_json(decode_dep_json_err("{\"git\":\"https://example.com/a.git\",\"version\":\"1.0\",\"rev\":\"abc\"}")))
+    assert(is_invalid_union_json(decode_dep_json_err("{\"git\":\"https://example.com/a.git\",\"url\":\"https://example.com/b.tar.gz\"}")))
+    assert(is_unknown_field_json(decode_dep_json_err("{\"git\":\"https://example.com/a.git\",\"version\":\"1.0\",\"bogus\":1}", json::DecodeOptions(should_reject_unknown_fields = true))))
+
+    let mut deps: map[string, DepSpec] = {}
+    deps["zeta"] = DepSpec(Path = PathDep(path = "../zeta"))
+    deps["alpha"] = git_dep
+    deps["mid"] = DepSpec(Git = GitDep(git = "https://example.com/m.git", pin = GitPin(Rev = RevPin(rev = "a1b2c3"))))
+    let mf = ManifestFile(dependencies = deps)
+
+    let mf_toml = toml::encode[ManifestFile, Manifest](mf) catch ""
+    let mf_back = toml::decode[ManifestFile, Manifest](mf_toml) catch ManifestFile(dependencies = {})
+    if mf_back.dependencies["alpha"]: alpha_dep then
+        when alpha_dep
+            Git: g then
+                assert(g.git == "https://example.com/a.git")
+                when g.pin
+                    Version: v then assert(v.version == "1.2.0") end
+                    else then assert(false) end
+                end
+            end
+            else then assert(false) end
+        end
+    else
+        assert(false)
+    end
+    if mf_back.dependencies["mid"]: mid_dep then
+        when mid_dep
+            Git: g then
+                when g.pin
+                    Rev: r then assert(r.rev == "a1b2c3") end
+                    else then assert(false) end
+                end
+            end
+            else then assert(false) end
+        end
+    else
+        assert(false)
+    end
+    if mf_back.dependencies["zeta"]: zeta_dep then
+        when zeta_dep
+            Path: p then assert(p.path == "../zeta") end
+            else then assert(false) end
+        end
+    else
+        assert(false)
+    end
+
+    assert(is_invalid_union_toml(decode_manifest_toml_err("[dependencies.a]\ngit = \"https://example.com/a.git\"\n")))
+    assert(is_invalid_union_toml(decode_manifest_toml_err("[dependencies.a]\ngit = \"https://example.com/a.git\"\nversion = \"1.0\"\nrev = \"abc\"\n")))
+    assert(is_unknown_field_toml(decode_manifest_toml_err("[dependencies.a]\ngit = \"https://example.com/a.git\"\nversion = \"1.0\"\nbogus = 1\n", toml::DecodeOptions(should_reject_unknown_fields = true))))
+
+    let env = TaggedEnvelope(id = 7, body = TaggedKind(Circle = CirclePayload(radius = 3.0)))
+    let env_json = json::encode[TaggedEnvelope, Api](env) catch ""
+    assert(env_json == "{\"id\":7,\"kind\":\"circle\",\"radius\":3}")
+    let env_back = json::decode[TaggedEnvelope, Api](env_json) catch TaggedEnvelope(id = 0, body = TaggedKind(Empty))
+    assert(env_back.id == 7)
+    when env_back.body
+        Circle: c then assert(c.radius == 3.0) end
+        else then assert(false) end
+    end
+
+    let env_toml = toml::encode[TaggedEnvelope, Api](env) catch ""
+    let env_toml_back = toml::decode[TaggedEnvelope, Api](env_toml) catch TaggedEnvelope(id = 0, body = TaggedKind(Empty))
+    assert(env_toml_back.id == 7)
+    when env_toml_back.body
+        Circle: c then assert(c.radius == 3.0) end
+        else then assert(false) end
+    end
+end

@@ -17,6 +17,7 @@ pub const bindings = native.BindingMap.initComptime(.{
     .{ "find_variant", Binding{ .native = &findVariant } },
     .{ "find_variant_in", Binding{ .native = &findVariantIn } },
     .{ "match_variant_keys", Binding{ .native = &matchVariantKeys } },
+    .{ "plan_has_key", Binding{ .native = &planHasKey } },
     .{ "plan_of", Binding{ .compile_time = .{ .serialization = .plan_of } } },
     .{ "is_proxied", Binding{ .compile_time = .{ .serialization = .is_proxied } } },
     .{ "has_proxies", Binding{ .compile_time = .{ .serialization = .has_proxies } } },
@@ -124,6 +125,15 @@ fn matchVariantKeys(vm: *VM, args: []v.Value) anyerror!NativeResult {
         return native.ok(.{ .int64 = @intCast(index) });
     }
     return native.ok(.{ .int64 = -1 });
+}
+
+fn planHasKey(vm: *VM, args: []v.Value) anyerror!NativeResult {
+    const id = args[0].int64;
+    const plans = vm.program.serialization_plans;
+    if (id < 0 or id >= plans.len) {
+        return native.ok(.{ .bool = false });
+    }
+    return native.ok(.{ .bool = serialization_plan.planHasKey(plans, @intCast(id), native.bytesArg(args, 1)) });
 }
 
 fn setPayload(_: *VM, args: []v.Value) anyerror!NativeResult {

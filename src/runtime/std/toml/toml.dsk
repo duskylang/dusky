@@ -1533,11 +1533,13 @@ union PathSegment
 end
 
 struct TableReaderFrame
+    owner: TomlNode
     table: TomlTable
     keys: []string
     index: int = 0
     has_pushed_path: bool = false
     skip_key: string = ""
+    is_flat: bool = false
 end
 
 struct ArrayReaderFrame
@@ -1547,6 +1549,7 @@ struct ArrayReaderFrame
 end
 
 struct UnionReaderFrame
+    owner: TomlNode
     has_pushed_path: bool = false
 end
 
@@ -1622,7 +1625,7 @@ struct TomlReader
     pub func begin_struct(mut self: @, fields: int) -> serialization::SerializationError!void
         when self.current.value
             table_val: mut tbl then
-                let mut frame = TableReaderFrame(table = tbl, keys = map::keys(tbl.entries))
+                let mut frame = TableReaderFrame(owner = self.current, table = tbl, keys = map::keys(tbl.entries))
                 array::append(self.frames, ReaderFrame(table_frame = frame))
             end
             else then
@@ -1653,11 +1656,12 @@ struct TomlReader
                         self.current = node
                         return field_index
                     end
-                    if self.should_reject_unknown_fields then
+                    if !frame.is_flat and self.should_reject_unknown_fields then
                         array::append(self.path, PathSegment(key = key))
                         return self.fail_at(RawTomlError.UnknownField, serialization::SerializationError.UnknownField, node.key_span)
                     end
                 end
+                self.current = frame.owner
                 let popped = array::pop(self.frames) catch e then
                     return -1
                 end
@@ -1717,7 +1721,7 @@ struct TomlReader
     pub func begin_map(mut self: @) -> serialization::SerializationError!void
         when self.current.value
             table_val: mut tbl then
-                let mut frame = TableReaderFrame(table = tbl, keys = map::keys(tbl.entries))
+                let mut frame = TableReaderFrame(owner = self.current, table = tbl, keys = map::keys(tbl.entries))
                 array::append(self.frames, ReaderFrame(table_frame = frame))
             end
             else then
@@ -1781,7 +1785,7 @@ struct TomlReader
                 if serialization::variant_has_payload(variants, index) then
                     return self.fail_current(RawTomlError.InvalidUnion, serialization::SerializationError.InvalidValue)
                 end
-                array::append(self.frames, ReaderFrame(union_frame = UnionReaderFrame(has_pushed_path = false)))
+                array::append(self.frames, ReaderFrame(union_frame = UnionReaderFrame(owner = self.current, has_pushed_path = false)))
                 return index
             end
             table_val: mut tbl then
@@ -1800,9 +1804,10 @@ struct TomlReader
                     array::append(self.path, PathSegment(key = key))
                     return self.fail_at(RawTomlError.InvalidUnion, serialization::SerializationError.InvalidValue, payload_node.key_span)
                 end
+                let mut owner_node = self.current
                 array::append(self.path, PathSegment(key = key))
                 self.current = payload_node
-                array::append(self.frames, ReaderFrame(union_frame = UnionReaderFrame(has_pushed_path = true)))
+                array::append(self.frames, ReaderFrame(union_frame = UnionReaderFrame(owner = owner_node, has_pushed_path = true)))
                 return index
             end
             else then
@@ -1812,14 +1817,15 @@ struct TomlReader
     end
 
     pub func end_union(mut self: @) -> serialization::SerializationError!void
-        let popped = array::pop(self.frames) catch e then
+        let mut popped = array::pop(self.frames) catch e then
             return
         end
         when popped
-            union_frame: frame then
+            union_frame: mut frame then
                 if frame.has_pushed_path then
                     self.pop_path()
                 end
+                self.current = frame.owner
             end
             else then
             end
@@ -1862,11 +1868,43 @@ struct TomlReader
     pub func begin_tagged_struct(mut self: @, fields: int, skip_key: string) -> serialization::SerializationError!void
         when self.current.value
             table_val: mut tbl then
-                let mut frame = TableReaderFrame(table = tbl, keys = map::keys(tbl.entries), skip_key = skip_key)
+                let mut frame = TableReaderFrame(owner = self.current, table = tbl, keys = map::keys(tbl.entries), skip_key = skip_key)
                 array::append(self.frames, ReaderFrame(table_frame = frame))
             end
             else then
                 return self.fail_current(RawTomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)
+            end
+        end
+    end
+
+    pub func begin_flat_struct(mut self: @, fields: int) -> serialization::SerializationError!void
+        when self.current.value
+            table_val: mut tbl then
+                let mut frame = TableReaderFrame(owner = self.current, table = tbl, keys = map::keys(tbl.entries), is_flat = true)
+                array::append(self.frames, ReaderFrame(table_frame = frame))
+            end
+            else then
+                return self.fail_current(RawTomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)
+            end
+        end
+    end
+
+    pub func check_flat_unknown(mut self: @, plan: int) -> serialization::SerializationError!void
+        if !self.should_reject_unknown_fields then
+            return
+        end
+        when self.current.value
+            table_val: tbl then
+                let keys = map::keys(tbl.entries)
+                for keys: key do
+                    if !serialization::plan_has_key(plan, key) then
+                        let node = tbl.entries[key] orelse continue
+                        array::append(self.path, PathSegment(key = key))
+                        return self.fail_at(RawTomlError.UnknownField, serialization::SerializationError.UnknownField, node.key_span)
+                    end
+                end
+            end
+            else then
             end
         end
     end
@@ -1891,16 +1929,17 @@ struct TomlReader
                         array::append(self.path, PathSegment(key = content_field))
                         return self.fail_at(RawTomlError.MissingField, serialization::SerializationError.MissingField, self.current.span)
                     end
+                    let mut owner_node = self.current
                     let mut node = tbl.entries[content_field] orelse return self.fail_at(RawTomlError.MissingField, serialization::SerializationError.MissingField, self.current.span)
                     array::append(self.path, PathSegment(key = content_field))
                     self.current = node
-                    array::append(self.frames, ReaderFrame(union_frame = UnionReaderFrame(has_pushed_path = true)))
+                    array::append(self.frames, ReaderFrame(union_frame = UnionReaderFrame(owner = owner_node, has_pushed_path = true)))
                     return
                 end
                 if content_field != "" and map::has(tbl.entries, content_field) then
                     return self.fail_current(RawTomlError.InvalidUnion, serialization::SerializationError.InvalidUnion)
                 end
-                array::append(self.frames, ReaderFrame(union_frame = UnionReaderFrame(has_pushed_path = false)))
+                array::append(self.frames, ReaderFrame(union_frame = UnionReaderFrame(owner = self.current, has_pushed_path = false)))
             end
             else then
                 return self.fail_current(RawTomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)

@@ -82,6 +82,7 @@ pub const PlanField = struct {
     name: []const u8,
     aliases: []const []const u8,
     omits_null: bool,
+    is_flattened: bool = false,
     field_index: u8,
     plan: usize,
     default_value: ?*Value,

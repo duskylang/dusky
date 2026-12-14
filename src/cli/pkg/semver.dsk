@@ -9,33 +9,53 @@ pub struct Version
     prerelease: string = ""
 end
 
-pub func parse(text: string) -> ?Version
+pub error SemverError
+    InvalidFormat: string
+    EmptyPrerelease: string
+    InvalidNumber: string
+
+    pub func message(self: @) -> string
+        when self do
+            @.InvalidFormat: text then
+                return "invalid semver '${text}': expected MAJOR.MINOR.PATCH"
+            end
+            @.EmptyPrerelease: text then
+                return "invalid semver '${text}': empty prerelease"
+            end
+            @.InvalidNumber: text then
+                return "invalid semver '${text}': version numbers must be non-negative integers"
+            end
+        end
+    end
+end
+
+pub func parse(text: string) -> SemverError!Version
     let mut trimmed = str::trim(text)
     if str::starts_with(trimmed, "v") then
-        trimmed = str::slice(trimmed, 1, str::len(trimmed)) catch return null
+        trimmed = str::slice(trimmed, 1, str::len(trimmed)) catch return SemverError.InvalidFormat(text)
     end
 
     if str::find(trimmed, "+"): plus_idx then
-        trimmed = str::slice(trimmed, 0, plus_idx) catch return null
+        trimmed = str::slice(trimmed, 0, plus_idx) catch return SemverError.InvalidFormat(text)
     end
 
     let mut prerelease = ""
     let mut core = trimmed
     if str::find(trimmed, "-"): dash_idx then
-        core = str::slice(trimmed, 0, dash_idx) catch return null
-        prerelease = str::slice(trimmed, dash_idx + 1, str::len(trimmed)) catch return null
+        core = str::slice(trimmed, 0, dash_idx) catch return SemverError.InvalidFormat(text)
+        prerelease = str::slice(trimmed, dash_idx + 1, str::len(trimmed)) catch return SemverError.InvalidFormat(text)
         if str::len(prerelease) == 0 then
-            return null
+            return SemverError.EmptyPrerelease(text)
         end
     end
 
     let parts = str::split(core, ".")
     if array::len(parts) != 3 then
-        return null
+        return SemverError.InvalidFormat(text)
     end
-    let major = parse_non_negative(parts[0]) orelse return null
-    let minor = parse_non_negative(parts[1]) orelse return null
-    let patch = parse_non_negative(parts[2]) orelse return null
+    let major = try parse_non_negative(parts[0], text)
+    let minor = try parse_non_negative(parts[1], text)
+    let patch = try parse_non_negative(parts[2], text)
     return Version(major = major, minor = minor, patch = patch, prerelease = prerelease)
 end
 
@@ -105,17 +125,17 @@ pub func format(v: Version) -> string
     return "${v.major}.${v.minor}.${v.patch}"
 end
 
-func parse_non_negative(part: string) -> ?int
+func parse_non_negative(part: string, full_text: string) -> SemverError!int
     if str::len(part) == 0 then
-        return null
+        return SemverError.InvalidNumber(full_text)
     end
     let mut i = 0
     for i < str::len(part) do
-        let b = str::byte_at(part, i) orelse return null
+        let b = str::byte_at(part, i) orelse return SemverError.InvalidNumber(full_text)
         if !ascii::is_digit(b) then
-            return null
+            return SemverError.InvalidNumber(full_text)
         end
         i = i + 1
     end
-    return str::to_int(part) catch return null
+    return str::to_int(part) catch return SemverError.InvalidNumber(full_text)
 end

@@ -212,7 +212,7 @@ pub func list_version_tags(url: string) -> GitError![]TagRef
             continue
         end
         let tag_name = str::slice(ref_name, str::len(prefix), str::len(ref_name)) catch continue
-        let mut ver = semver::parse(tag_name) orelse continue
+        let mut ver = semver::parse(tag_name) catch continue
         array::append(tags, TagRef(tag = tag_name, version = ver, rev = sha))
     end
     return tags
@@ -249,7 +249,7 @@ pub func find_latest_stable(url: string) -> GitError!TagRef
 end
 
 pub func find_version_tag(url: string, version_str: string) -> GitError!TagRef
-    let target = semver::parse(version_str) orelse return GitError.TagNotFound(TagNotFoundInfo(url = url, version = version_str))
+    let target = semver::parse(version_str) catch return GitError.TagNotFound(TagNotFoundInfo(url = url, version = version_str))
     let tags = try list_version_tags(url)
     for tags: item do
         if semver::compare(item.version, target) == 0 then
@@ -260,7 +260,7 @@ pub func find_version_tag(url: string, version_str: string) -> GitError!TagRef
 end
 
 pub func find_compatible_update(url: string, current_str: string) -> GitError!?TagRef
-    let current = semver::parse(current_str) orelse return null
+    let current = semver::parse(current_str) catch return null
     let tags = try list_version_tags(url)
     let mut best: ?TagRef = null
     for tags: item do

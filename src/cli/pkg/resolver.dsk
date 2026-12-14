@@ -378,11 +378,14 @@ func resolve_git_dep(item: WorkItem, ctx: ResolveContext, selected: map[string, 
     let child_is_from_network = item.is_from_network or !str::starts_with(url, "file://")
 
     if dep.version: ver_str then
-        let req_ver = semver::parse(ver_str) orelse return ResolveError.InvalidDependency("dependency '${alias}' has invalid semver '${ver_str}'")
+        let req_ver = semver::parse(ver_str) catch e then
+            return ResolveError.InvalidDependency("dependency '${alias}': ${e.message()}")
+        end
         let id = "${url}#${semver::track(req_ver)}"
         if selected[id]: existing then
             if existing.version: existing_ver_str then
-                if semver::parse(existing_ver_str): existing_ver then
+                let parsed_existing: ?semver::Version = semver::parse(existing_ver_str) catch null
+                if parsed_existing: existing_ver then
                     if semver::compare(existing_ver, req_ver) >= 0 then
                         return null
                     end
@@ -458,7 +461,7 @@ func find_locked_pin(ctx: ResolveContext, id: string, req_ver: semver::Version) 
     let locked = ctx.locked_by_id[id] orelse return null
     let locked_ver_str = locked.version orelse return null
     let locked_rev = locked.rev orelse return null
-    let locked_ver = semver::parse(locked_ver_str) orelse return null
+    let locked_ver = semver::parse(locked_ver_str) catch return null
     let is_exact = semver::compare(locked_ver, req_ver) == 0
     let can_keep_locked_selection = ctx.mode.is_frozen or ctx.mode.is_offline
     let is_locked_selection = can_keep_locked_selection and semver::compare(locked_ver, req_ver) >= 0
@@ -523,7 +526,8 @@ func derive_dep_id(dep: manifest::DepSpec) -> ?string
     if dep.git: raw_git then
         let url = git::normalize_url(raw_git)
         if dep.version: ver_str then
-            if semver::parse(ver_str): ver then
+            let parsed_ver: ?semver::Version = semver::parse(ver_str) catch null
+            if parsed_ver: ver then
                 return "${url}#${semver::track(ver)}"
             end
         end

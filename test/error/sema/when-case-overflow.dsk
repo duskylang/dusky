@@ -1,7 +1,7 @@
 let BIG = 9223372036854775807
 
 func main() -> void
-    when 3
+    when 3 do
         BIG + 1 then
         end
 

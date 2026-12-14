@@ -8,7 +8,7 @@ end
 
 func utf8_reason(data: buffer) -> string
     let text = str::from_bytes(data) catch e then
-        return when e
+        return when e do
             str::StringError.InvalidUtf8 then "invalid utf-8" end
             else then "other" end
         end

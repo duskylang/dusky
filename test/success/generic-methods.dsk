@@ -29,7 +29,7 @@ enum Color
     Green
 
     func label[T](self: @, extra: T) -> string
-        return when self
+        return when self do
             Color.Red then "red ${extra}" end
             Color.Green then "green ${extra}" end
         end
@@ -41,7 +41,7 @@ union Shape
     square: int
 
     func describe[T](self: @, prefix: T) -> string
-        return when self
+        return when self do
             circle: r then "${prefix} circle ${r}" end
             square: s then "${prefix} square ${s}" end
         end

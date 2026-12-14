@@ -26,7 +26,7 @@ pub error SqliteError
     Other: Diagnostic
 
     pub func diagnostic(self: @) -> Diagnostic
-        when self
+        when self do
             @.CantOpen,
             @.ReadOnly,
             @.Busy,
@@ -390,7 +390,7 @@ struct Rows
     end
 
     pub func mismatch(mut self: @, expected: string) -> serialization::SerializationError!void
-        let found = when self.kind()
+        let found = when self.kind() do
             0 then "NULL" end
             1 then "an int" end
             2 then "a float" end
@@ -493,7 +493,7 @@ func take_diagnostic() -> Diagnostic
 end
 
 func wrap_sqlite_error(raw: RawSqliteError, diag: Diagnostic) -> SqliteError
-    when raw
+    when raw do
         RawSqliteError.CantOpen then return SqliteError.CantOpen(diag) end
         RawSqliteError.ReadOnly then return SqliteError.ReadOnly(diag) end
         RawSqliteError.Busy then return SqliteError.Busy(diag) end

@@ -11,7 +11,7 @@ pub error CacheError
     InvalidHash: string
 
     pub func message(self: @) -> string
-        when self
+        when self do
             @.IoFailed: detail then
                 return detail
             end

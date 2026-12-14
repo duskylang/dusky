@@ -30,7 +30,7 @@ func main() -> void
         for choices: choice, index do
             let pressure = [[iteration]]
 
-            when choice
+            when choice do
                 number: number then
                     assert(number == 7)
                 end

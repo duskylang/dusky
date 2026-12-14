@@ -14,7 +14,7 @@ error AppError
 end
 
 func route(req: http::Request) -> AppError!http::Response
-    when req.path
+    when req.path do
         "/" then
             return http::text("hello ${req.query_param("name") orelse "world"}")
         end
@@ -185,7 +185,7 @@ func check_on_error() -> !void
     let mut seen: []string = []
     let running = spawn(func() -> void
         server.serve(func(req: http::Request) -> AppError!http::Response
-            when req.path
+            when req.path do
                 "/fail" then return AppError.Broken end
                 "/bad-status" then return http::text("never", status = 700) end
                 "/stream-fail" then
@@ -198,7 +198,7 @@ func check_on_error() -> !void
                 else then return http::text("ok") end
             end
         end, on_error = func(req, failure) -> void
-            when failure
+            when failure do
                 handler: e then
                     if e == AppError.Broken then
                         append(seen, "handler ${req.path}")

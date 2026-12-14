@@ -7760,7 +7760,7 @@ pub const SemaAnalyzer = struct {
         }
         try self.emit(out, "for true do\nlet index = try reader.next_field({d})\nif index < 0 then\nbreak\nend\n", .{plan});
         if (structure.fields.len > 0) {
-            try out.appendSlice(self.allocator, "when index\n");
+            try out.appendSlice(self.allocator, "when index do\n");
             for (structure.fields, 0..) |plan_field, i| {
                 const field = struct_fields[plan_field.field_index];
                 try self.emit(out, "{d} then\nif has_{d} then\nreturn SerializationError.DuplicateField\nend\n", .{ i, i });
@@ -7834,7 +7834,7 @@ pub const SemaAnalyzer = struct {
             try out.appendSlice(self.allocator, "return SerializationError.UnknownVariant\n");
             return;
         }
-        try out.appendSlice(self.allocator, "when index\n");
+        try out.appendSlice(self.allocator, "when index do\n");
         for (variants, 0..) |variant, i| {
             try self.emit(out, "{d} then\nreturn {s}.{s}\nend\n", .{ i, type_text, variant.declared_name });
         }
@@ -7849,7 +7849,7 @@ pub const SemaAnalyzer = struct {
             try out.appendSlice(self.allocator, "return SerializationError.UnknownVariant\n");
             return;
         }
-        try out.appendSlice(self.allocator, "when index\n");
+        try out.appendSlice(self.allocator, "when index do\n");
         for (variants, 0..) |variant, i| {
             try self.emit(out, "{d} then\n", .{i});
             if (tagged.variants.get(variant.declared_name).?) |payload_type| {
@@ -7998,7 +7998,7 @@ pub const SemaAnalyzer = struct {
         const plan = try self.planIndex(type_id, self.derive_schema, "", loc);
         const variants = self.serialization_plans.items[plan].shape.tagged_union;
         if (variants.len == 0) return;
-        try out.appendSlice(self.allocator, "when value\n");
+        try out.appendSlice(self.allocator, "when value do\n");
         for (variants, 0..) |variant, i| {
             if (tagged.variants.get(variant.declared_name).?) |payload_type| {
                 try self.emit(out, "{s}: payload then\ntry writer.begin_union({d}, {d})\n", .{ variant.declared_name, plan, i });
@@ -9252,7 +9252,7 @@ pub const SemaAnalyzer = struct {
         }
 
         const ret_type_text = try self.mergedMethodTypeText(table, template_func.return_type_id);
-        try self.emit(&out, ") -> {s}\nwhen self\n", .{ret_type_text});
+        try self.emit(&out, ") -> {s}\nwhen self do\n", .{ret_type_text});
 
         const ret_ptr = self.type_table.getTypePtrById(template_func.return_type_id);
         const void_type = self.type_table.getPrimitive(.void);

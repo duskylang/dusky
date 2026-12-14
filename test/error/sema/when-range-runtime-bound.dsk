@@ -1,6 +1,6 @@
 func main() -> void
     let start = 1
-    when 3
+    when 3 do
         start..5 then
         end
 

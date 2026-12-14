@@ -232,7 +232,7 @@ pub func reader[R: io::Reader](mut inner: R, format: Format, max: int = -1) -> C
 end
 
 func io_error_of(e: CompressionError) -> io::IoError
-    return when e
+    return when e do
         CompressionError.Finished then io::IoError.Closed end
         else then io::IoError.Other end
     end

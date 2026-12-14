@@ -3,7 +3,7 @@ import "std/io"
 let name = "dusk"
 
 func main() -> void
-    when name
+    when name do
         "dusk" then io::println("${1}") end
         "lang" then io::println("${2}") end
     end

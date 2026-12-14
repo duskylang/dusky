@@ -58,7 +58,7 @@ func main() -> void
     let flag = true
     let picked: []int = if flag then empty() else [1] end
     assert(len(picked) == 0)
-    let chosen: []string = when 1
+    let chosen: []string = when 1 do
         1 then empty() end
         else then ["a"] end
     end

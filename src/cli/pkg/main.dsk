@@ -17,7 +17,7 @@ error CliError
     Message: string
 
     pub func message(self: @) -> string
-        when self
+        when self do
             @.Message: msg then
                 return msg
             end
@@ -262,7 +262,7 @@ func verify_cache(cache_dir: string) -> PkgError!void
     let mut verified_count = 0
     let mut modified_count = 0
     for checks: check do
-        when check.status
+        when check.status do
             cache::Status.Ok then
                 verified_count = verified_count + 1
             end

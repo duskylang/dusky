@@ -116,7 +116,7 @@ pub struct File
 
     pub func seek(self: @, offset: int, from: SeekFrom = SeekFrom.Start) -> io::IoError!int
         try stream_flush(self.stream_id)
-        let base = when from
+        let base = when from do
             SeekFrom.Start then 0 end
             SeekFrom.Current then self.position() end
             SeekFrom.End then try self.size() end

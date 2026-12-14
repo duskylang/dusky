@@ -24,7 +24,7 @@ pub error ManifestError
     UnsupportedLockVersion: string
 
     pub func message(self: @) -> string
-        when self
+        when self do
             @.NotFound: file_path then
                 return "missing '${file_path}'"
             end

@@ -10,7 +10,7 @@ pub error SourceError
     Message: string
 
     pub func message(self: @) -> string
-        when self
+        when self do
             @.Message: msg then
                 return msg
             end

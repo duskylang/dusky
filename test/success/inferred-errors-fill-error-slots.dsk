@@ -40,7 +40,7 @@ func main() -> !void
     let later = Job(run = eight)
     assert(try later.go() == 8)
     let step = Step(run = eight)
-    when step
+    when step do
         run: f then assert(try f() == 8) end
         done: _ then assert(false) end
     end

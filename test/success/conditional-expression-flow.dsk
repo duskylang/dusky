@@ -17,7 +17,7 @@ func all_return(is_first: bool) -> int
 end
 
 func case_exit(number: int) -> int
-    let value = when number
+    let value = when number do
         0 then return 10 end
         else then 20 end
     end
@@ -52,7 +52,7 @@ func main() -> void
     assert(selected == 2)
     assert(counter.calls == 2)
 
-    let matched = when tick(counter, 2)
+    let matched = when tick(counter, 2) do
         1 then tick(counter, 8) end
         2 then tick(counter, 9) end
         else then tick(counter, 10) end
@@ -88,7 +88,7 @@ func main() -> void
     for true do
         case_index = case_index + 1
 
-        let value = when case_index
+        let value = when case_index do
             2 then continue end
             5 then break end
             else then case_index end

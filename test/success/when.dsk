@@ -8,7 +8,7 @@ end
 
 func color_code(c: Color) -> int
     let mut code = 0
-    when c
+    when c do
         Color.Red then code = 1 end
         Color.Green, Color.Blue then
             code = 2
@@ -25,7 +25,7 @@ end
 
 func describe(n: int) -> int
     let mut result = 0
-    when n
+    when n do
         0 then result = 100 end
         1, 2, 3 then result = 200 end
         -1 then result = 300 end
@@ -61,7 +61,7 @@ end
 
 func check(v: Value) -> int
     let mut out = 0
-    when v
+    when v do
         i: x then out = x end
         f: x then
             if x == 1.5 then out = 2 end
@@ -94,7 +94,7 @@ end
 
 func area(s: Shape) -> int
     let mut result = 0
-    when s
+    when s do
         circle: r then result = 3 * r * r end
         square: side then result = side * side end
         else then result = -1 end
@@ -103,7 +103,7 @@ func area(s: Shape) -> int
 end
 
 func is_circle(s: Shape) -> bool
-    when s
+    when s do
         circle: _ then return true end
         else then return false end
     end
@@ -111,7 +111,7 @@ end
 
 func maybe_color(c: ?Color) -> int
     let mut out = 0
-    when c
+    when c do
         null then out = -1 end
         Color.Red then out = 1 end
         Color.Green then out = 2 end
@@ -122,7 +122,7 @@ end
 
 func maybe_shape(s: ?Shape) -> int
     let mut out = 0
-    when s
+    when s do
         circle: r then out = r end
         else then out = -1 end
     end
@@ -131,7 +131,7 @@ end
 
 func maybe_int(n: ?int) -> int
     let mut out = 0
-    when n
+    when n do
         null then out = -1 end
         10 then out = 1 end
         else then out = 2 end
@@ -157,7 +157,7 @@ func main() -> void
     assert(color_code(Color.Blue) == 2)
 
     let mut handled = 0
-    when HttpStatus.NotFound
+    when HttpStatus.NotFound do
         HttpStatus.Ok then handled = 1 end
         else then handled = 2 end
     end
@@ -171,7 +171,7 @@ func main() -> void
 
     let mut counter = Counter()
 
-    when next_value(counter)
+    when next_value(counter) do
         5 then assert(false) end
         6 then assert(false) end
         else then assert(counter.calls == 1) end
@@ -211,7 +211,7 @@ func main() -> void
     let mut sum = 0
     for true do
         i = i + 1
-        when i
+        when i do
             3 then continue end
             6 then break end
             else then sum = sum + i end
@@ -223,7 +223,7 @@ func main() -> void
     let mut k = 0
     for k < 2000 do
         let node = if_even(k)
-        when node
+        when node do
             text: t then
                 let copy = [t, t, t]
                 total = total + len(copy)

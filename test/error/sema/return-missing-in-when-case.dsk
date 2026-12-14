@@ -6,7 +6,7 @@ enum Color
 end
 
 func f(c: Color) -> int
-    when c
+    when c do
         Color.Red then return 1 end
         Color.Green then io::println("${2}") end
     end

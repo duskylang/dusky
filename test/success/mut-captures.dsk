@@ -17,7 +17,7 @@ union Shape
     end
 
     func count(self: @) -> int
-        when self
+        when self do
             poly: pts then return len(pts) end
             circle: _ then return 0 end
         end
@@ -25,7 +25,7 @@ union Shape
 end
 
 func add_point(mut s: Shape, p: Point) -> void
-    when s
+    when s do
         poly: mut pts then append(pts, copy(p)) end
         circle: _ then end
     end

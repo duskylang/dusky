@@ -9,7 +9,7 @@ error GitError
     Timeout
 
     pub func message(self: @) -> string
-        when self
+        when self do
             GitError.CloneFailed: repo then return "git:clone:$repo" end
             GitError.Timeout then return "git:timeout" end
         end
@@ -36,7 +36,7 @@ error ManifestError
     BadToml: int
 
     pub func message(self: @) -> string
-        when self
+        when self do
             ManifestError.NotFound then return "manifest:missing" end
             ManifestError.BadToml: line then return "manifest:line:$line" end
         end

@@ -21,11 +21,11 @@ func main() -> !void
     assert(received == "hello\nworld")
     assert(try errors.read_all() == "eof")
     try await(writer)
-    when try child.wait()
+    when try child.wait() do
         Exited: code then assert(code == 0) end
         else then assert(false) end
     end
-    when try child.wait()
+    when try child.wait() do
         Exited: code then assert(code == 0) end
         else then assert(false) end
     end
@@ -70,7 +70,7 @@ func main() -> !void
     try sleeping.kill()
     let term = try await(waiter)
     if os::platform() != os::Platform.Windows then
-        when term
+        when term do
             Signaled: number then assert(number == 9) end
             else then assert(false) end
         end
@@ -99,14 +99,14 @@ func main() -> !void
     assert(has_wait_timeout)
     let limited_term = try limited.wait()
     if os::platform() != os::Platform.Windows then
-        when limited_term
+        when limited_term do
             Signaled: number then assert(number == 9) end
             else then assert(false) end
         end
     end
     try limited.close()
     let fast = try process::start([helper, "exit", "0"], stdout_mode = process::Stdio.Ignore, stderr_mode = process::Stdio.Ignore, timeout = time::seconds(5))
-    when try fast.wait()
+    when try fast.wait() do
         Exited: code then assert(code == 0) end
         else then assert(false) end
     end

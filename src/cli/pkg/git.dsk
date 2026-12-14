@@ -37,7 +37,7 @@ pub error GitError
     IoFailed: FsError
 
     pub func message(self: @) -> string
-        when self
+        when self do
             @.CommandFailed: detail then
                 if str::len(detail) > 0 then
                     return "git command failed: ${detail}"

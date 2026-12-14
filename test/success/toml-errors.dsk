@@ -220,7 +220,7 @@ port = "bad"
         else
             assert(false)
         end
-        when e
+        when e do
             toml::TomlError.TypeMismatch: diag then
                 assert(diag.path == "servers[1].port")
             end

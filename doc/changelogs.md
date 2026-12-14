@@ -23,6 +23,7 @@
 - `os::environ()` returns every environment variable as a `map[string, string]`, so a child process can get the current environment plus a few changes
 - `@()` without an expected type builds an empty anonymous struct, so it can be passed where any struct with no fields fits or to a generic parameter (`jwt::sign(@(), key, options)`), like `@(x = 1)` does for structs with fields
 - `@.Member` inside a struct, enum or error set reaches its variants, static fields and methods without repeating the type name (`return @.InvalidUrl(url)`, `@.Red then` in `when`, `@.START`, `@.wrap(item)`)
+- Breaking: `when` statements and expressions require `do` after the subject (`when n do`). This lets the first case start with a negative value like `-1`.
 
 ### Fixes
 

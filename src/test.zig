@@ -2194,7 +2194,7 @@ test "fs: read_dir, make_dir, remove and rename, checked on disk" {
         \\import "std/fs"
         \\import "std/array": len, contains
         \\func name(e: fs::FsError) -> string
-        \\    return when e
+        \\    return when e do
         \\        fs::FsError.NotFound then "NotFound" end
         \\        fs::FsError.AlreadyExists then "AlreadyExists" end
         \\        fs::FsError.NotDirectory then "NotDirectory" end
@@ -2940,7 +2940,7 @@ test "map reads compared or matched skip the null box" {
     try runCase("map-unboxed-reads.dsk");
     const null_check = "func f(m: map[string, int]) -> bool return m[\"a\"] == null end func main() -> void end";
     const equality = "func f(m: map[string, int]) -> bool return m[\"a\"] != 3 end func main() -> void end";
-    const matched = "func f(m: map[string, int]) -> int when m[\"a\"] 1 then return 1 end null then return 0 end else then return 2 end end end func main() -> void end";
+    const matched = "func f(m: map[string, int]) -> int when m[\"a\"] do 1 then return 1 end null then return 0 end else then return 2 end end end func main() -> void end";
     const nullable_values = "func f(m: map[string, ?int]) -> bool return m[\"a\"] == null end func main() -> void end";
     for ([_][]const u8{ null_check, equality, matched }) |source| {
         try testing.expectEqual(@as(usize, 1), try countOps(source, "f", .MAP_GET_UNBOXED));
@@ -2951,16 +2951,16 @@ test "map reads compared or matched skip the null box" {
 
 test "when: dense cases compile to a jump table, sparse ones to compares" {
     try runCaseOutput("when-jump-tables.dsk", "[10, 4, 21, 2, 1]\n[6, 9, 9, 0]\n[\"A\", \"B\", \"C\", \"F\", \"?\", \"?\"]\n[0, 3, -2]\n[10, 40, 99, 99]\n[-1, 1, 2]\n[1, 2, 3, 4, 5]\n[110, 113, 199, 2, 4, 9]\n");
-    const dense = "func f(n: int) -> int let mut out = 0 when n 1 then out = 1 end 2 then out = 2 end 3 then out = 3 end 4 then out = 4 end else then out = 5 end end return out end func main() -> void end";
-    const sparse = "func f(n: int) -> int let mut out = 0 when n 1 then out = 1 end 100 then out = 2 end 3 then out = 3 end 4 then out = 4 end else then out = 5 end end return out end func main() -> void end";
-    const few = "func f(n: int) -> int let mut out = 0 when n 1 then out = 1 end 2 then out = 2 end else then out = 5 end end return out end func main() -> void end";
+    const dense = "func f(n: int) -> int let mut out = 0 when n do 1 then out = 1 end 2 then out = 2 end 3 then out = 3 end 4 then out = 4 end else then out = 5 end end return out end func main() -> void end";
+    const sparse = "func f(n: int) -> int let mut out = 0 when n do 1 then out = 1 end 100 then out = 2 end 3 then out = 3 end 4 then out = 4 end else then out = 5 end end return out end func main() -> void end";
+    const few = "func f(n: int) -> int let mut out = 0 when n do 1 then out = 1 end 2 then out = 2 end else then out = 5 end end return out end func main() -> void end";
     try testing.expectEqual(@as(usize, 1), try countOps(dense, "f", .JUMP_TABLE));
     try testing.expectEqual(@as(usize, 0), try countOps(sparse, "f", .JUMP_TABLE));
     try testing.expectEqual(@as(usize, 0), try countOps(few, "f", .JUMP_TABLE));
 }
 
 test "when: a nullable subject without a null case lowers else once" {
-    const source = "import \"std/io\"\nfunc f(n: ?int) -> void when n 1 then end 2 then end else then io::println(\"7\") end end end func main() -> void end";
+    const source = "import \"std/io\"\nfunc f(n: ?int) -> void when n do 1 then end 2 then end else then io::println(\"7\") end end end func main() -> void end";
     try testing.expectEqual(@as(usize, 1), try countOps(source, "f", .CALL));
 }
 
@@ -2974,7 +2974,7 @@ fn runLongWhen(step: usize, expected: []const u8) !void {
     defer arena.deinit();
     const allocator = arena.allocator();
     var source: std.ArrayList(u8) = .empty;
-    try source.appendSlice(allocator, "import \"std/io\"\nfunc f(x: int) -> int\n    when x\n");
+    try source.appendSlice(allocator, "import \"std/io\"\nfunc f(x: int) -> int\n    when x do\n");
     for (0..300) |i| try source.print(allocator, "        {d} then return {d} end\n", .{ i * step, i });
     try source.print(allocator, "        else then return -1 end\n    end\nend\nfunc main() -> void\n    io::println(\"${{[f(0), f({d}), f(5)]}}\")\nend\n", .{299 * step});
     var output: std.Io.Writer.Allocating = .init(testing.allocator);
@@ -4109,6 +4109,11 @@ test "sema error: when null case on non-nullable" {
 
 test "sema error: when non-literal int case" {
     try runCaseError("sema/when-non-literal-int-case.dsk", error.WhenInvalidCase);
+}
+
+test "parser error: when requires do after the subject" {
+    try runCaseError("parser/when-missing-do.dsk", error.ParserError);
+    try runCaseError("parser/when-expression-missing-do.dsk", error.ParserError);
 }
 
 test "parser error: when case missing end" {

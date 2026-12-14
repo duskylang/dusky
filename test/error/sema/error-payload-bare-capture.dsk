@@ -4,7 +4,7 @@ error Failure
 end
 
 func main() -> void
-    when Failure.Empty
+    when Failure.Empty do
         Failure.Empty: name then
             return
         end

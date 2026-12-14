@@ -59,7 +59,7 @@ func return_try_runs_errdefer(mut ran: []int, should_fail: bool) -> StepError!in
 end
 
 func when_nullable_gc(value: ?int) -> int
-    when value
+    when value do
         1 then
             return 1
         end

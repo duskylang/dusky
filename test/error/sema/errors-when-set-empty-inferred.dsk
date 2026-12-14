@@ -16,7 +16,7 @@ end
 
 func main() -> void
     let _ = fail(true) catch e then
-        when e
+        when e do
             A.One then return end
             A then return end
             B then return end

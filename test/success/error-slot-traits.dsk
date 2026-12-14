@@ -3,7 +3,7 @@ error GitError
     Timeout
 
     pub func message(self: @) -> string
-        when self
+        when self do
             GitError.CloneFailed: repo then return "git:$repo" end
             GitError.Timeout then return "git:timeout" end
         end

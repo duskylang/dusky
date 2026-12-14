@@ -43,7 +43,7 @@ pub error ResolveError
     NoCacheDir
 
     pub func message(self: @) -> string
-        when self
+        when self do
             @.InvalidDependency: detail then
                 return detail
             end

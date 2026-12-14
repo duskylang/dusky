@@ -104,7 +104,7 @@ func main() -> void
     assert(length(list) == 2)
 
     let r = divide(10, 2)
-    when r
+    when r do
         ok: value then assert(value == 5) end
         err: _ then assert(false) end
     end

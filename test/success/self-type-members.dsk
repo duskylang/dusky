@@ -5,7 +5,7 @@ error E
     B
 
     pub func message(self: @) -> string
-        when self
+        when self do
             @.A: s then
                 return "a ${s}"
             end
@@ -36,7 +36,7 @@ enum Color
     end
 
     pub func label(self: @) -> string
-        when self
+        when self do
             @.Red then
                 return "red"
             end

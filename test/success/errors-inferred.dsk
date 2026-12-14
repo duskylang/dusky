@@ -71,7 +71,7 @@ func parse_only(n: int) -> !int
 end
 
 func handle_error(e: ParseError) -> int
-    when e
+    when e do
         ParseError.Empty then return 1 end
         ParseError.BadDigit then return 2 end
     end

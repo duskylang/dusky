@@ -831,6 +831,9 @@ pub const Parser = struct {
 
     fn parseWhenStmt(self: *Self) CompileError!ast.WhenStmt {
         const subject = try self.parseExp(0);
+        if (!self.match(.do_kw)) {
+            return self.err_reporter.invalidSyntax("'do' after the 'when' subject", self.peekCurrent());
+        }
 
         var prongs: std.ArrayList(ast.WhenProng) = .empty;
         var else_block: ?ast.Block = null;
@@ -850,7 +853,9 @@ pub const Parser = struct {
             }
 
             const pattern: @FieldType(ast.WhenProng, "pattern") = blk: {
-                if (self.match(.null_literal)) break :blk .null_case;
+                if (self.match(.null_literal)) {
+                    break :blk .null_case;
+                }
 
                 if (tk.tag == .identifier and self.peekNext().tag == .colon) {
                     self.walk();

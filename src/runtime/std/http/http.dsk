@@ -1099,7 +1099,7 @@ func has_stream_body(exchange: Exchange) -> bool
 end
 
 func send_body(stream_id: int, body: Body) -> HttpError!void
-    when body
+    when body do
         text: text then
             stream_write(stream_id, text) catch e then
                 return from_io(e)
@@ -1205,7 +1205,7 @@ func body_format(status: int, headers: Headers, exchange: Exchange) -> ?compress
         return null
     end
     let encoding = str::lower(str::trim(headers.get("content-encoding") orelse ""))
-    return when encoding
+    return when encoding do
         "gzip", "x-gzip" then compression::Format.Gzip end
         "deflate" then compression::Format.Zlib end
         else then null end
@@ -1241,7 +1241,7 @@ end
 
 func body_length(exchange: Exchange) -> int
     if exchange.body: body then
-        when body
+        when body do
             text: text then return str::len(text) end
             bytes: data then return buffer::len(data) end
             stream: streamed then return streamed.length end
@@ -1287,7 +1287,7 @@ func timeout_ms(timeout: ?time::Duration) -> int
 end
 
 func from_net(failure: net::NetError) -> HttpError
-    return when failure
+    return when failure do
         net::NetError.HostNotFound then HttpError.HostNotFound end
         net::NetError.ConnectionRefused then HttpError.ConnectionRefused end
         net::NetError.NetworkUnreachable then HttpError.NetworkUnreachable end
@@ -1305,7 +1305,7 @@ func from_net(failure: net::NetError) -> HttpError
 end
 
 func from_io(failure: io::IoError) -> HttpError
-    return when failure
+    return when failure do
         io::IoError.Closed then HttpError.Closed end
         io::IoError.BrokenPipe then HttpError.ConnectionReset end
         io::IoError.ConnectionReset then HttpError.ConnectionReset end
@@ -1365,7 +1365,7 @@ pub func content_type_of(path: string) -> string
         return ContentType.BINARY
     end
     let extension = str::lower(str::slice(path, dot + 1, str::len(path)) catch "")
-    return when extension
+    return when extension do
         "html", "htm" then ContentType.HTML end
         "css" then ContentType.CSS end
         "js", "mjs" then ContentType.JS end
@@ -1474,7 +1474,7 @@ end
 
 func test_body_bytes(body: ?Body) -> buffer
     if body: payload then
-        when payload
+        when payload do
             text: text then return buffer::from_string(text) end
             bytes: data then return copy(data) end
             stream: _ then return buffer::from_string("") end
@@ -1503,7 +1503,7 @@ end
 
 func print_failure[E: error](request: Request, failure: Failure[E]) -> void
     let path = safe_log_text(request.path)
-    when failure
+    when failure do
         handler: e then io::eprintln("http: ${request.method} $path failed: $e") end
         invalid_response: why then io::eprintln("http: ${request.method} $path failed: $why") end
         streaming: e then io::eprintln("http: ${request.method} $path failed while streaming: $e") end
@@ -1584,7 +1584,7 @@ func next_head(server: Server, stream_id: int, is_first: bool) -> HttpError!?buf
 end
 
 func reject(stream_id: int, failure: HttpError) -> void
-    let code = when failure
+    let code = when failure do
         HttpError.InvalidRequest then 400 end
         HttpError.HeadersTooLarge then 431 end
         HttpError.TimedOut then 408 end
@@ -1893,7 +1893,7 @@ func is_managed_header(name: string) -> bool
 end
 
 func reason_phrase(code: int) -> string
-    return when code
+    return when code do
         100 then "Continue" end
         101 then "Switching Protocols" end
         200 then "OK" end

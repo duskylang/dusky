@@ -151,7 +151,7 @@ env = "prod"
     assert(array::len(cfg.grid) == 2)
     assert(cfg.grid[0][0].x == 1)
     assert(cfg.grid[1][0].y == 4)
-    when cfg.action
+    when cfg.action do
         retry: p then
             assert(p.max_attempts == 3)
             assert(p.backoff_ms == 250)
@@ -254,15 +254,15 @@ b = { redirect = "https://example.com" }
 max_attempts = 5
 """
     let h: UnionHolder = try toml::decode(doc)
-    when h.a
+    when h.a do
         ping then end
         else then assert(false, "expected ping") end
     end
-    when h.b
+    when h.b do
         redirect: url then assert(url == "https://example.com") end
         else then assert(false, "expected redirect") end
     end
-    when h.c
+    when h.c do
         retry: r then
             assert(r.max_attempts == 5)
             assert(r.backoff_ms == 100)
@@ -272,7 +272,7 @@ max_attempts = 5
 
     let encoded = try toml::encode(h)
     let decoded: UnionHolder = try toml::decode(encoded)
-    when decoded.b
+    when decoded.b do
         redirect: url then assert(url == "https://example.com") end
         else then assert(false, "expected redirect after roundtrip") end
     end

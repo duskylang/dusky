@@ -58,7 +58,7 @@ let total = 1 #= explanation =# + 2
 
 **Blocks** are delimited by keywords: `then ... end`, `do ... end`, and `end` for definitions. Indentation is only for readability.
 
-**Line breaks** aren't significant. A statement can span several lines, but two expressions on consecutive lines can also join into one: `when n` followed by `-1 then` on the next line is read as `when n - 1`.
+**Line breaks** aren't significant. A statement can span several lines. For example, `n` followed by `- 1` on the next line forms the expression `n - 1`.
 
 **Hoisting**: functions, structs, enums, unions, error sets, [constants and globals](#constants-and-globals) can be used before they're defined. Local variables must be defined before use.
 
@@ -247,7 +247,7 @@ let b = to_byte(n) catch 0 # fails with ConversionError.Overflow outside 0..255
 let digit = '7' - '0'      # arithmetic on bytes gives an int: 7
 let code: int = comma      # a byte converts to int automatically
 
-when comma
+when comma do
     'a'..'z' then io::println("lower") end
     ',' then io::println("comma") end
     else then io::println("other") end
@@ -554,7 +554,7 @@ end
 To handle every variant, use [`when`](#when):
 
 ```nim
-when next_token(false)
+when next_token(false) do
     eof then io::println("done") end
     number: n then io::println("$n") end
     ident: name then io::println(name) end
@@ -595,7 +595,7 @@ union Shape
     square: int
 
     func area(self: @) -> int
-        when self
+        when self do
             circle: r then return 3 * r * r end
             square: side then return side * side end
         end
@@ -778,23 +778,23 @@ The condition must be a `bool`. For nullable capture (`if value: name then`), se
 
 ### When
 
-`when` runs the case that matches a value. It works on `int`, `byte`, `float`, `string`, enums, unions, error sets and their nullable versions. Each case is `pattern then ... end`, and the whole `when` ends with `end`. Cases never fall through.
+`when subject do` runs the case that matches the subject. The required `do` separates the subject from the first case, so a case like `-1 then` can come first. It works on `int`, `byte`, `float`, `string`, enums, unions, error sets and their nullable versions. Each case is `pattern then ... end`, and the whole `when` ends with `end`. Cases never fall through.
 
 ```nim
-when color
+when color do
     Color.Red then io::println("red") end
     Color.Green, Color.Blue then
         io::println("cold")
     end
 end
 
-when code
+when code do
     200 then io::println("ok") end
     404, 410 then io::println("gone") end
     else then io::println("other") end
 end
 
-when command
+when command do
     "start", "run" then io::println("go") end
     "stop" then io::println("halt") end
     else then io::println("unknown") end
@@ -804,7 +804,7 @@ end
 Union cases name a payload variant and capture its payload (`_` ignores it), or name one or more payload-less variants separated by commas:
 
 ```nim
-when token
+when token do
     eof, newline then io::println("break") end
     number: n then io::println("$n") end
     ident: _ then io::println("identifier") end
@@ -814,7 +814,7 @@ end
 `variant: mut name` captures a payload so it can be changed in place, with the same rules as `if value: mut name`: the subject must be mutable, the payload must be an array, buffer, struct or union, and the capture can't be reassigned:
 
 ```nim
-when shape
+when shape do
     poly: mut points then append(points, Point(x = 0, y = 0)) end
     circle: _ then end
 end
@@ -823,7 +823,7 @@ end
 A nullable subject can have a `null` case. In the other cases the value is already unwrapped:
 
 ```nim
-when maybe_shape
+when maybe_shape do
     null then io::println("none") end
     circle: r then io::println("$r") end
     square: s then io::println("$s") end
@@ -845,7 +845,7 @@ Rules:
 Range matching uses the same rules in statements and expressions:
 
 ```nim
-let category = when temperature
+let category = when temperature do
     0.0..10.0 then
         "cold"
     end
@@ -871,7 +871,7 @@ let size = if is_ready then 10 else 0 end
 
 func sign(n: int) -> return if n > 0 then 1 elif n < 0 then -1 else 0 end
 
-let description = when code
+let description = when code do
     200 then "ok" end
     404 then "missing" end
     else then "other" end
@@ -1629,7 +1629,7 @@ end
 Declare a payload with `BadOffset: int` inside an error set and construct it with `ParseError.BadOffset(position)`. A qualified `when` case binds the payload to a read-only name (`ParseError.BadOffset: position`, or across multiple variants with the same payload type like `ParseError.BadOffset, ParseError.BadLength: position`), discards it with `_`, or omits the capture (`ParseError.BadOffset then`, including in multi-variant cases like `ParseError.Empty, ParseError.BadOffset then`). Variants are referenced through their defining error set, not on an error value (`failure.BadOffset` and `failure.Empty` are compile errors): use `when` to match and unpack variants, or `==` / `!=` to compare error values.
 
 ```nim
-when failure
+when failure do
     ParseError.BadOffset: position then
         return "bad offset $position"
     end
@@ -1772,7 +1772,7 @@ Catch the error, then use [`when`](#when) on it. Cases name the errors, and with
 
 ```nim
 let digit = parse_digit(n) catch e then
-    when e
+    when e do
         ParseError.Empty then return 0 end
         ParseError.BadDigit then return -1 end
     end
@@ -1784,7 +1784,7 @@ This also works when the error set is inferred (`!T`): the cases must then cover
 A `when` case on an error set can also match a whole error set instead of listing its variants one by one, optionally capturing the error with that set's type (`SetName: capture` or `mod::SetName: capture`, or `SetA, SetB` without a capture):
 
 ```nim
-when err
+when err do
     ParseError.Empty then return "empty" end
     ParseError: pe then return pe.message() end
     fs::FsError: fe then return "$fe" end

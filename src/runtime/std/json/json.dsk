@@ -17,7 +17,7 @@ pub error JsonError
     InvalidValue: Diagnostic
 
     pub func diagnostic(self: @) -> ?Diagnostic
-        when self
+        when self do
             @.InvalidJson,
             @.TypeMismatch,
             @.MissingField,
@@ -144,7 +144,7 @@ func run_steps(steps: []func() -> bool, text: string, plan: int) -> JsonError!vo
 end
 
 func wrap_json_error(raw: RawJsonError, diag: Diagnostic) -> JsonError
-    when raw
+    when raw do
         RawJsonError.InvalidJson then return JsonError.InvalidJson(diag) end
         RawJsonError.TypeMismatch then return JsonError.TypeMismatch(diag) end
         RawJsonError.MissingField then return JsonError.MissingField(diag) end

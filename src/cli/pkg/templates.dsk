@@ -17,7 +17,7 @@ pub enum Kind
 end
 
 pub func build(kind: Kind, pkg_name: string) -> Template
-    when kind
+    when kind do
         Kind.App then
             return build_app_template(pkg_name)
         end

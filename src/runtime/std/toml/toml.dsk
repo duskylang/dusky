@@ -26,7 +26,7 @@ pub error TomlError
     NullNotSupported
 
     pub func diagnostic(self: @) -> ?Diagnostic
-        when self
+        when self do
             @.InvalidToml,
             @.TypeMismatch,
             @.MissingField,
@@ -106,7 +106,7 @@ pub func encode[T, S: schema](value: T, options: EncodeOptions = @()) -> TomlErr
         return wrap_toml_error(raw, Diagnostic())
     end
     let root_node = writer.root orelse return TomlError.InvalidRoot
-    when root_node.value
+    when root_node.value do
         table_val: tbl then
             return emit_document(tbl)
         end
@@ -142,7 +142,7 @@ func reader_diagnostic(reader: TomlReader) -> Diagnostic
 end
 
 func wrap_toml_error(raw: RawTomlError, diag: Diagnostic) -> TomlError
-    when raw
+    when raw do
         RawTomlError.InvalidToml then return TomlError.InvalidToml(diag) end
         RawTomlError.TypeMismatch then return TomlError.TypeMismatch(diag) end
         RawTomlError.MissingField then return TomlError.MissingField(diag) end
@@ -161,7 +161,7 @@ func wrap_toml_error(raw: RawTomlError, diag: Diagnostic) -> TomlError
 end
 
 func map_serialization_error(err: serialization::SerializationError) -> RawTomlError
-    when err
+    when err do
         serialization::SerializationError.InvalidInput then return RawTomlError.InvalidToml end
         serialization::SerializationError.TypeMismatch then return RawTomlError.TypeMismatch end
         serialization::SerializationError.MissingField then return RawTomlError.MissingField end
@@ -290,7 +290,7 @@ struct Parser
         let last = keys[count - 1]
         array::append(path, last.name)
         if target.entries[last.name]: mut existing then
-            when existing.value
+            when existing.value do
                 table_val: mut tbl then
                     if tbl.origin == TableOrigin.Implicit then
                         tbl.origin = TableOrigin.Explicit
@@ -340,7 +340,7 @@ struct Parser
         let mut element = TomlTable(origin = TableOrigin.Explicit, span = copy(last.span))
         let mut element_node = TomlNode(value = TomlValue(table_val = element), span = copy(last.span), key_span = copy(last.span))
         if target.entries[last.name]: mut existing then
-            when existing.value
+            when existing.value do
                 array_val: mut arr then
                     if !arr.is_table_array then
                         return self.fail_with_path(RawTomlError.DuplicateKey, last.span, format_string_path(path))
@@ -361,7 +361,7 @@ struct Parser
 
     func descend_header_intermediate(mut self: @, mut parent: TomlTable, seg: KeySegment, path: []string) -> RawTomlError!TomlTable
         if parent.entries[seg.name]: mut existing then
-            when existing.value
+            when existing.value do
                 table_val: mut tbl then
                     if tbl.origin == TableOrigin.Inline then
                         return self.fail_with_path(RawTomlError.DuplicateKey, seg.span, format_string_path(path))
@@ -373,7 +373,7 @@ struct Parser
                         return self.fail_with_path(RawTomlError.DuplicateKey, seg.span, format_string_path(path))
                     end
                     let mut last_item = arr.items[array::len(arr.items) - 1]
-                    when last_item.value
+                    when last_item.value do
                         table_val: mut tbl then
                             return tbl
                         end
@@ -412,7 +412,7 @@ struct Parser
             let seg = keys[i]
             array::append(path, seg.name)
             if target.entries[seg.name]: mut existing then
-                when existing.value
+                when existing.value do
                     table_val: mut tbl then
                         let can_traverse = tbl.origin == TableOrigin.Dotted or tbl.origin == TableOrigin.Implicit
                         if !can_traverse then
@@ -1433,7 +1433,7 @@ end
 func freeze_inline_table(mut tbl: TomlTable) -> void
     tbl.origin = TableOrigin.Inline
     for tbl.entries: mut node, key do
-        when node.value
+        when node.value do
             table_val: mut sub then
                 freeze_inline_table(sub)
             end
@@ -1564,7 +1564,7 @@ struct TomlReader
     error_path: string = ""
 
     pub func read_int(mut self: @) -> serialization::SerializationError!int
-        when self.current.value
+        when self.current.value do
             int_val: n then
                 return n
             end
@@ -1575,7 +1575,7 @@ struct TomlReader
     end
 
     pub func read_float(mut self: @) -> serialization::SerializationError!float
-        when self.current.value
+        when self.current.value do
             float_val: f then
                 return f
             end
@@ -1589,7 +1589,7 @@ struct TomlReader
     end
 
     pub func read_bool(mut self: @) -> serialization::SerializationError!bool
-        when self.current.value
+        when self.current.value do
             bool_val: b then
                 return b
             end
@@ -1600,7 +1600,7 @@ struct TomlReader
     end
 
     pub func read_string(mut self: @) -> serialization::SerializationError!string
-        when self.current.value
+        when self.current.value do
             string_val: s then
                 return s
             end
@@ -1618,7 +1618,7 @@ struct TomlReader
     end
 
     pub func begin_struct(mut self: @, fields: int) -> serialization::SerializationError!void
-        when self.current.value
+        when self.current.value do
             table_val: mut tbl then
                 let mut frame = TableReaderFrame(table = tbl, keys = map::keys(tbl.entries))
                 array::append(self.frames, ReaderFrame(table_frame = frame))
@@ -1631,7 +1631,7 @@ struct TomlReader
 
     pub func next_field(mut self: @, fields: int) -> serialization::SerializationError!int
         let top_idx = array::len(self.frames) - 1
-        when self.frames[top_idx]
+        when self.frames[top_idx] do
             table_frame: mut frame then
                 if frame.has_pushed_path then
                     self.pop_path()
@@ -1671,7 +1671,7 @@ struct TomlReader
     end
 
     pub func begin_array(mut self: @) -> serialization::SerializationError!void
-        when self.current.value
+        when self.current.value do
             array_val: mut arr then
                 let mut frame = ArrayReaderFrame(items = arr.items)
                 array::append(self.frames, ReaderFrame(array_frame = frame))
@@ -1684,7 +1684,7 @@ struct TomlReader
 
     pub func has_item(mut self: @) -> serialization::SerializationError!bool
         let top_idx = array::len(self.frames) - 1
-        when self.frames[top_idx]
+        when self.frames[top_idx] do
             array_frame: mut frame then
                 if frame.has_pushed_path then
                     self.pop_path()
@@ -1710,7 +1710,7 @@ struct TomlReader
     end
 
     pub func begin_map(mut self: @) -> serialization::SerializationError!void
-        when self.current.value
+        when self.current.value do
             table_val: mut tbl then
                 let mut frame = TableReaderFrame(table = tbl, keys = map::keys(tbl.entries))
                 array::append(self.frames, ReaderFrame(table_frame = frame))
@@ -1723,7 +1723,7 @@ struct TomlReader
 
     pub func next_key(mut self: @) -> serialization::SerializationError!?string
         let top_idx = array::len(self.frames) - 1
-        when self.frames[top_idx]
+        when self.frames[top_idx] do
             table_frame: mut frame then
                 if frame.has_pushed_path then
                     self.pop_path()
@@ -1752,7 +1752,7 @@ struct TomlReader
     end
 
     pub func read_variant(mut self: @, variants: int) -> serialization::SerializationError!int
-        when self.current.value
+        when self.current.value do
             string_val: name then
                 let index = serialization::find_variant(variants, name)
                 if index < 0 then
@@ -1767,7 +1767,7 @@ struct TomlReader
     end
 
     pub func begin_union(mut self: @, variants: int) -> serialization::SerializationError!int
-        when self.current.value
+        when self.current.value do
             string_val: name then
                 let index = serialization::find_variant(variants, name)
                 if index < 0 then
@@ -1810,7 +1810,7 @@ struct TomlReader
         let popped = array::pop(self.frames) catch then
             return
         end
-        when popped
+        when popped do
             union_frame: frame then
                 if frame.has_pushed_path then
                     self.pop_path()
@@ -1848,7 +1848,7 @@ func format_path(segments: []PathSegment) -> string
     let mut parts: []string = []
     let mut i = 0
     for segments: seg do
-        when seg
+        when seg do
             key: name then
                 if is_simple_path_key(name) then
                     if i > 0 then
@@ -1945,7 +1945,7 @@ struct TomlWriter
             return serialization::SerializationError.InvalidValue
         end
         let top_idx = array::len(self.frames) - 1
-        when self.frames[top_idx]
+        when self.frames[top_idx] do
             table_frame: mut frame then
                 frame.pending_key = null
             end
@@ -2001,7 +2001,7 @@ struct TomlWriter
         let mut popped = array::pop(self.frames) catch then
             return
         end
-        when popped
+        when popped do
             array_frame: mut frame then
                 let mut arr = TomlArray(items = frame.items)
                 self.attach(TomlNode(value = TomlValue(array_val = arr)))
@@ -2030,7 +2030,7 @@ struct TomlWriter
         let mut popped = array::pop(self.frames) catch then
             return
         end
-        when popped
+        when popped do
             union_frame: mut frame then
                 if !frame.has_payload then
                     self.attach(TomlNode(value = TomlValue(string_val = frame.variant_name)))
@@ -2055,7 +2055,7 @@ struct TomlWriter
 
     func set_pending_key(mut self: @, name: string) -> serialization::SerializationError!void
         let top_idx = array::len(self.frames) - 1
-        when self.frames[top_idx]
+        when self.frames[top_idx] do
             table_frame: mut frame then
                 frame.pending_key = name
             end
@@ -2068,7 +2068,7 @@ struct TomlWriter
         let mut popped = array::pop(self.frames) catch then
             return
         end
-        when popped
+        when popped do
             table_frame: mut frame then
                 self.attach(TomlNode(value = TomlValue(table_val = frame.table)))
             end
@@ -2083,7 +2083,7 @@ struct TomlWriter
             return
         end
         let top_idx = array::len(self.frames) - 1
-        when self.frames[top_idx]
+        when self.frames[top_idx] do
             table_frame: mut frame then
                 if frame.pending_key: key then
                     frame.table.entries[key] = node
@@ -2140,13 +2140,13 @@ func emit_table(tbl: TomlTable, path: []string, mut parts: []string, is_root: bo
         if tbl.entries[key]: node then
             let mut child_path = copy(path)
             array::append(child_path, key)
-            when node.value
+            when node.value do
                 table_val: sub then
                     emit_table(sub, child_path, parts, false, false)
                 end
                 array_val: arr then
                     for arr.items: item do
-                        when item.value
+                        when item.value do
                             table_val: el_tbl then
                                 emit_table(el_tbl, child_path, parts, false, true)
                             end
@@ -2163,7 +2163,7 @@ func emit_table(tbl: TomlTable, path: []string, mut parts: []string, is_root: bo
 end
 
 func is_section_node(node: TomlNode) -> bool
-    when node.value
+    when node.value do
         table_val: tbl then
             return true
         end
@@ -2172,7 +2172,7 @@ func is_section_node(node: TomlNode) -> bool
                 return false
             end
             for arr.items: item do
-                when item.value
+                when item.value do
                     table_val: tbl then
                     end
                     else then
@@ -2189,7 +2189,7 @@ func is_section_node(node: TomlNode) -> bool
 end
 
 func emit_inline_value(node: TomlNode) -> string
-    when node.value
+    when node.value do
         int_val: n then
             return "${n}"
         end

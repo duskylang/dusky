@@ -713,7 +713,7 @@ end
 
 func compute_signature(signing_input: string, key: SigningKey, algorithm: Algorithm) -> JwtError!buffer
     if hmac_hash(algorithm): hash_alg then
-        when key
+        when key do
             secret: secret_text then
                 if str::len(secret_text) == 0 then
                     return JwtError.InvalidKey
@@ -732,7 +732,7 @@ func compute_signature(signing_input: string, key: SigningKey, algorithm: Algori
         end
     end
     let sig_alg = signature_algorithm(algorithm) orelse return JwtError.UnsupportedAlgorithm
-    when key
+    when key do
         private_key: priv_key then
             return crypto::sign(signing_input, priv_key, sig_alg) catch e then
                 if e == crypto::CryptoError.KeyMismatch then
@@ -752,7 +752,7 @@ end
 
 func verify_signature(signing_input: string, signature: buffer, key: VerifyKey, header: Header) -> JwtError!void
     if hmac_hash(header.algorithm): hash_alg then
-        when key
+        when key do
             secret: secret_text then
                 if str::len(secret_text) == 0 then
                     return JwtError.InvalidKey
@@ -782,7 +782,7 @@ func verify_signature(signing_input: string, signature: buffer, key: VerifyKey, 
         end
     end
     let sig_alg = signature_algorithm(header.algorithm) orelse return JwtError.UnsupportedAlgorithm
-    when key
+    when key do
         public_key: pub_key then
             let is_valid = crypto::verify(signing_input, signature, pub_key, sig_alg) catch e then
                 if e == crypto::CryptoError.KeyMismatch then
@@ -863,7 +863,7 @@ func jwk_matches_header(jwk: Jwk, header: Header) -> bool
 end
 
 func jwk_fits_algorithm(jwk: Jwk, algorithm: Algorithm) -> bool
-    return when algorithm
+    return when algorithm do
         Algorithm.EdDSA then jwk.kty == "OKP" and jwk.curve == "Ed25519" end
         Algorithm.ES256 then jwk.kty == "EC" and jwk.curve == "P-256" end
         Algorithm.ES384 then jwk.kty == "EC" and jwk.curve == "P-384" end
@@ -914,7 +914,7 @@ func convert_raw_jwk(raw: RawJwk) -> JwtError!Jwk
     end
     if kty == "EC" then
         let crv_name = raw.crv orelse return JwtError.InvalidKey
-        let curve = when crv_name
+        let curve = when crv_name do
             "P-256" then crypto::Curve.P256 end
             "P-384" then crypto::Curve.P384 end
             else then return JwtError.InvalidKey end
@@ -989,7 +989,7 @@ func is_algorithm_allowed(algorithm: Algorithm, allowed: []Algorithm) -> bool
 end
 
 func hmac_hash(algorithm: Algorithm) -> ?crypto::Hash
-    return when algorithm
+    return when algorithm do
         Algorithm.HS256 then crypto::Hash.Sha256 end
         Algorithm.HS384 then crypto::Hash.Sha384 end
         Algorithm.HS512 then crypto::Hash.Sha512 end
@@ -998,7 +998,7 @@ func hmac_hash(algorithm: Algorithm) -> ?crypto::Hash
 end
 
 func signature_algorithm(algorithm: Algorithm) -> ?crypto::SignatureAlgorithm
-    return when algorithm
+    return when algorithm do
         Algorithm.RS256 then crypto::SignatureAlgorithm.RsaPkcs1Sha256 end
         Algorithm.RS384 then crypto::SignatureAlgorithm.RsaPkcs1Sha384 end
         Algorithm.RS512 then crypto::SignatureAlgorithm.RsaPkcs1Sha512 end

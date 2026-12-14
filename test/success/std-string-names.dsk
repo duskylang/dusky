@@ -10,7 +10,7 @@ func main() -> !void
     let text = try str::from_bytes(data)
     assert(text == "hi")
     let empty = buffer::new(-1) catch e then
-        when e
+        when e do
             buffer::BufferError.NegativeSize then return end
             buffer::BufferError.OutOfRange then return end
             buffer::BufferError.ValueOutOfRange then return end

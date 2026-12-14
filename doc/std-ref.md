@@ -160,7 +160,7 @@ import "std/io"
 
 func describe_age(text: string) -> string
     let age = str::to_int(text) catch e then
-        return when e
+        return when e do
             ConversionError.Invalid then "not a number" end
             ConversionError.Overflow then "too big" end
         end
@@ -1339,7 +1339,7 @@ func main() -> !void
     try fs::delete("out", recursive = true)
 
     let config = fs::read("config.json") catch e then
-        when e
+        when e do
             fs::FsError.NotFound then io::println("no config, using defaults") end
             else then io::eprintln("can't read config.json") end
         end
@@ -1838,7 +1838,7 @@ func main() -> !void
     let server = try http::listen("0.0.0.0", 8080)
     io::println("listening on ${server.port()}")
     server.serve(func(req: http::Request) -> !http::Response
-        when req.path
+        when req.path do
             "/" then return http::text("hello ${req.query_param("name") orelse "world"}") end
             "/users" then
                 if req.method != "POST" then
@@ -1985,7 +1985,7 @@ Server-sent events are a stream with `content_type = "text/event-stream"` and a 
 
 ```nim
 server.serve(handler, on_error = func(req, failure) -> void
-    when failure
+    when failure do
         handler: e then io::eprintln("${req.method} ${req.path}: handler failed: $e") end
         invalid_response: why then io::eprintln("${req.method} ${req.path}: $why") end
         streaming: e then io::eprintln("${req.method} ${req.path}: stream failed: $e") end

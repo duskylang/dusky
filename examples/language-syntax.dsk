@@ -152,7 +152,7 @@ func main() -> !void
     end
 
     # `when` matches values or ranges. Every case has its own `end`.
-    let category = when score
+    let category = when score do
         0 then
             "new"
         end
@@ -202,7 +202,7 @@ func main() -> !void
     io::println("${guest.points}") # 0; a field default
 
     let direction = Direction.North
-    when direction
+    when direction do
         Direction.North then
             io::println("north")
         end
@@ -213,7 +213,7 @@ func main() -> !void
 
     # A union holds one variant and its payload at a time.
     let response = Response(success = "saved")
-    when response
+    when response do
         success: text then
             io::println("${text}") # saved
         end
@@ -371,7 +371,7 @@ end
 # catch can name the error and leave the function from its block.
 func read_positive(value: int) -> string
     let number = positive(value) catch err then
-        when err
+        when err do
             InputError.NotPositive then
                 return "missing positive value"
             end

@@ -2061,7 +2061,7 @@ For each type, the compiler writes one decode and one encode function that read 
 
 Values nested deeper than `serialization::MAX_DEPTH` (512) levels fail with `DepthExceeded`, when reading or writing. Writing a value that contains itself (an array or struct found again inside itself) fails with `CycleDetected`.
 
-`SerializationError` contains `InvalidInput`, `TypeMismatch`, `MissingField`, `UnknownField`, `DuplicateField`, `OutOfRange`, `InvalidValue`, `UnknownVariant`, `DepthExceeded` and `CycleDetected`. Formats map their own failures to these and can keep details (a position, a message) in their own fields.
+`SerializationError` contains `InvalidInput`, `TypeMismatch`, `MissingField`, `UnknownField`, `DuplicateField`, `OutOfRange`, `InvalidValue`, `UnknownVariant`, `InvalidUnion`, `DepthExceeded` and `CycleDetected`. Formats map their own failures to these and can keep details (a position, a message) in their own fields.
 
 #### Schemas
 
@@ -2101,9 +2101,14 @@ let row = try serialization::decode[User, RowReader, Db](reader)
 let plain = try json::encode(user)
 ```
 
-- `schema Name(case = "...", omit_null = true) ... end` declares a schema at the top of a file. `case` is `"snake"` (`user_id`), `"camel"` (`userId`), `"kebab"` (`user-id`), `"pascal"` (`UserId`) or `"exact"`, the default. `omit_null = true` leaves out every nullable field that is `null` when writing, as if each one had the `omit_null` rule (default `false`). An empty schema is `schema Db end`.
-- Inside a struct, enum or union, `schema Name ... end` (after the fields or variants, before the methods) sets that type's names for that schema.
+- `schema Name(case = "...", omit_null = true, sort_keys = true) ... end` declares a schema at the top of a file. `case` is `"snake"` (`user_id`), `"camel"` (`userId`), `"kebab"` (`user-id`), `"pascal"` (`UserId`) or `"exact"`, the default. `omit_null = true` leaves out every nullable field that is `null` when writing, as if each one had the `omit_null` rule (default `false`). `sort_keys = true` writes every `map[string, V]` with its keys sorted in UTF-8 byte order instead of insertion order (default `false`; struct fields keep declaration order). An empty schema is `schema Db end`.
+- Inside a struct (including inline anonymous structs), enum or union, `schema Name ... end` (after the fields or variants, before the methods) sets that type's names and rules for that schema.
 - Inside a schema, a `struct`, `enum` or `union` block does the same for a type declared elsewhere, such as in another module. The keyword must match the type. A generic type is written without its slots, and the rules apply to every version of it.
+- A union's `schema Name(...)` section or top-level `union Type(...)` block can choose how variants are represented:
+  - `tag = "type"`: writes the variant's outside name in a `"type"` field alongside a struct payload's fields (or alone for a payload-less variant). Every variant with a payload must be a struct, and the tag name can't clash with a payload field.
+  - `tag = "type", content = "data"`: puts the payload of any serializable type in a separate `"data"` field (omitted for payload-less variants).
+  - `match = "keys"`: writes a struct payload directly with no tag field and picks the variant from the keys present. Every variant must be a struct with at least one required key (a field with no default) that no other variant has.
+  - `tag` and `match` can't be combined, `content` requires `tag`, and union options may be declared in only one place for a given `(union, schema)`.
 - A member can have rules in only one place for a given schema. Schemas reach public fields only.
 - Nested values follow the same schema: encoding a `User` with `Api` uses `Api`'s names for the `Address` inside it.
 
@@ -2113,6 +2118,7 @@ let plain = try json::encode(user)
 | `userId: "user_id", "legacy_id"` | The first name is written; every name is accepted when reading. Getting two of them is a duplicate. |
 | `password: skip` | Never read or written; the field takes its default, so it must have one. |
 | `nickname: omit_null` | Not written when `null`. Only for nullable fields. |
+| `paging: flatten` | Reads and writes a non-nullable struct or union field's keys directly in the parent object instead of a nested one. Can't be combined with other rules, can't form a cycle, and its keys can't clash with sibling keys. |
 | `createdAt: "created", via(to, from)` | The field is written as another type (see Proxies). Rules combine with commas. |
 | `OnHold: "on-hold"` | A variant's outside name, in an enum or union. Variants only take names. |
 | `time::Timestamp: via(to, from)` | Directly inside a schema: every value of that type is written as another type. |

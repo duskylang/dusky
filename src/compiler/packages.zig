@@ -267,7 +267,7 @@ const GraphBuilder = struct {
             .git => |git_dep| {
                 const url = try normalizeGitUrl(self.allocator, git_dep.url);
                 if (git_dep.version) |ver_str| {
-                    const ver = parseVersionTriple(ver_str) orelse return null;
+                    const ver = parseVersionTriple(ver_str) catch return null;
                     if (ver.major >= 1) {
                         return try std.fmt.allocPrint(self.allocator, "{s}#{d}", .{ url, ver.major });
                     }
@@ -627,10 +627,10 @@ const VersionTriple = struct {
 };
 
 fn checkMinimumDuskyVersion(package_name: []const u8, min_str: []const u8, manifest_path: []const u8) !void {
-    const required = parseVersionTriple(min_str) orelse {
+    const required = parseVersionTriple(min_str) catch {
         return reportPackageError(error.InvalidManifest, "'{s}': invalid dusky version '{s}'", .{ manifest_path, min_str });
     };
-    const current = parseVersionTriple(build_zon.version) orelse return;
+    const current = parseVersionTriple(build_zon.version) catch return;
     if (isVersionLess(current, required)) {
         return reportPackageError(
             error.IncompatibleDuskyVersion,
@@ -640,19 +640,19 @@ fn checkMinimumDuskyVersion(package_name: []const u8, min_str: []const u8, manif
     }
 }
 
-pub fn parseVersionTriple(raw: []const u8) ?VersionTriple {
+pub fn parseVersionTriple(raw: []const u8) error{InvalidVersion}!VersionTriple {
     const trimmed = std.mem.trimStart(u8, raw, "v");
     const core = if (std.mem.indexOfAny(u8, trimmed, "-+")) |idx| trimmed[0..idx] else trimmed;
     var parts = std.mem.splitScalar(u8, core, '.');
-    const major_str = parts.next() orelse return null;
-    const minor_str = parts.next() orelse return null;
+    const major_str = parts.next() orelse return error.InvalidVersion;
+    const minor_str = parts.next() orelse return error.InvalidVersion;
     const patch_str = parts.next() orelse "0";
     if (parts.next() != null) {
-        return null;
+        return error.InvalidVersion;
     }
-    const major = std.fmt.parseInt(u32, major_str, 10) catch return null;
-    const minor = std.fmt.parseInt(u32, minor_str, 10) catch return null;
-    const patch = std.fmt.parseInt(u32, patch_str, 10) catch return null;
+    const major = std.fmt.parseInt(u32, major_str, 10) catch return error.InvalidVersion;
+    const minor = std.fmt.parseInt(u32, minor_str, 10) catch return error.InvalidVersion;
+    const patch = std.fmt.parseInt(u32, patch_str, 10) catch return error.InvalidVersion;
     return .{ .major = major, .minor = minor, .patch = patch };
 }
 
@@ -679,8 +679,8 @@ fn doesLockedPackageMatchSpec(locked: LockedPackage, spec: DependencySpec, alloc
             }
             if (git_dep.version) |req_ver_str| {
                 const locked_ver_str = locked.version orelse return false;
-                const req_ver = parseVersionTriple(req_ver_str) orelse return false;
-                const locked_ver = parseVersionTriple(locked_ver_str) orelse return false;
+                const req_ver = parseVersionTriple(req_ver_str) catch return false;
+                const locked_ver = parseVersionTriple(locked_ver_str) catch return false;
                 return !isVersionLess(locked_ver, req_ver);
             }
             if (git_dep.rev) |req_rev| {

@@ -6,7 +6,7 @@ import "std/path"
 import "std/os"
 import "std/map"
 import "std/time"
-import "@/semver"
+import "@/semver": SemverError
 import "std/ascii"
 
 let REPOSITORY_ENV_VARS = [
@@ -259,8 +259,8 @@ pub func find_version_tag(url: string, version_str: string) -> GitError!TagRef
     return GitError.TagNotFound(TagNotFoundInfo(url = url, version = version_str))
 end
 
-pub func find_compatible_update(url: string, current_str: string) -> GitError!?TagRef
-    let current = semver::parse(current_str) catch return null
+pub func find_compatible_update(url: string, current_str: string) -> (GitError | SemverError)!?TagRef
+    let current = try semver::parse(current_str)
     let tags = try list_version_tags(url)
     let mut best: ?TagRef = null
     for tags: item do
@@ -302,7 +302,8 @@ end
 func run_git(url: string, git_args: []string, cwd: ?string, timeout: time::Duration) -> GitError!process::Result
     let mut command = ["git", "-c", "protocol.allow=never", "-c", select_protocol_policy(url), "-c", "core.hooksPath=${select_null_device()}", "-c", "core.fsmonitor=false"]
     array::extend(command, git_args)
-    let res = process::run(command, cwd = cwd, env = build_git_environment(), timeout = timeout) catch e then
+    let git_env = try build_git_environment()
+    let res = process::run(command, cwd = cwd, env = git_env, timeout = timeout) catch e then
         if e == process::ProcessError.TimedOut then
             return GitError.CommandFailed("git timed out after ${timeout}")
         end
@@ -331,8 +332,10 @@ func select_null_device() -> string
     return "/dev/null"
 end
 
-func build_git_environment() -> ?map[string, string]
-    let mut vars = os::environ() catch return null
+func build_git_environment() -> GitError!map[string, string]
+    let mut vars = os::environ() catch e then
+        return GitError.CommandFailed("failed to read process environment (${e})")
+    end
     for REPOSITORY_ENV_VARS: name do
         map::remove(vars, name)
     end

@@ -33,6 +33,7 @@ end
 
 pub error ResolveError
     InvalidDependency: string
+    InvalidLockfile: string
     DownloadFailed: string
     ExtractFailed: ExtractFailure
     HashMismatch: HashMismatchInfo
@@ -45,6 +46,9 @@ pub error ResolveError
     pub func message(self: @) -> string
         when self do
             @.InvalidDependency: detail then
+                return detail
+            end
+            @.InvalidLockfile: detail then
                 return detail
             end
             @.DownloadFailed: detail then
@@ -393,7 +397,8 @@ func resolve_git_dep(item: WorkItem, ctx: ResolveContext, selected: map[string, 
             end
         end
 
-        if find_locked_pin(ctx, id, req_ver): pin then
+        let locked_pin = try find_locked_pin(ctx, id, req_ver)
+        if locked_pin: pin then
             let pinned_dir = try ensure_git_cached(ctx, url, pin.rev, pin.hash, pin.version)
             return ResolvedPkg(
                 id = id,
@@ -457,11 +462,13 @@ struct LockedPin
     hash: string
 end
 
-func find_locked_pin(ctx: ResolveContext, id: string, req_ver: semver::Version) -> ?LockedPin
+func find_locked_pin(ctx: ResolveContext, id: string, req_ver: semver::Version) -> ResolveError!?LockedPin
     let locked = ctx.locked_by_id[id] orelse return null
     let locked_ver_str = locked.version orelse return null
     let locked_rev = locked.rev orelse return null
-    let locked_ver = semver::parse(locked_ver_str) catch return null
+    let locked_ver = semver::parse(locked_ver_str) catch e then
+        return ResolveError.InvalidLockfile("dusky.lock entry '${id}': ${e.message()}")
+    end
     let is_exact = semver::compare(locked_ver, req_ver) == 0
     let can_keep_locked_selection = ctx.mode.is_frozen or ctx.mode.is_offline
     let is_locked_selection = can_keep_locked_selection and semver::compare(locked_ver, req_ver) >= 0

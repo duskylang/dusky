@@ -860,8 +860,6 @@ let category = when temperature do
 end
 ```
 
-For a negative first case, parenthesize its lower bound (`(-5)..(-1)`) so the minus is not parsed as part of the subject expression.
-
 ### Conditional expressions
 
 `if` and `when` can produce values in declarations, assignments, arguments, returns, array items and other expressions. Each selected branch produces its final expression:

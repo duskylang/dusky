@@ -22,18 +22,18 @@ pub error CacheError
     end
 end
 
-pub enum Status
-    Ok
-    Modified
-    Missing
-end
-
 pub struct PackageCheck
     id: string
     path: string
     status: Status
     expected_hash: string
     actual_hash: ?string = null
+end
+
+pub enum Status
+    Ok
+    Modified
+    Missing
 end
 
 pub func find_dir() -> ?string

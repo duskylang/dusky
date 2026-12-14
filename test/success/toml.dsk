@@ -97,6 +97,7 @@ func main() -> !void
     try test_generic_decode_encode()
     try test_special_floats_roundtrip()
     try test_null_field_omission_on_encode()
+    try test_max_section_depth_on_encode()
 end
 
 func test_basic_decode_and_roundtrip() -> !void
@@ -371,4 +372,47 @@ func test_null_field_omission_on_encode() -> !void
     else
         assert(false, "expected nested server")
     end
+end
+
+struct Dep
+    git: ?string = null
+    rev: ?string = null
+    path: ?string = null
+end
+
+struct Pin
+    id: string
+    deps: map[string, string] = {}
+end
+
+struct Project
+    name: string
+    dependencies: map[string, Dep] = {}
+    pins: []Pin = []
+end
+
+func test_max_section_depth_on_encode() -> !void
+    let mut deps: map[string, Dep] = {}
+    deps["zlib"] = Dep(git = "https://example.com/zlib", rev = "abc")
+    deps["http"] = Dep(path = "C:\\deps\\http")
+    let mut pin_deps: map[string, string] = {}
+    pin_deps["http"] = "http@1"
+    let project = Project(name = "app", dependencies = deps, pins = [Pin(id = "zlib@1", deps = pin_deps)])
+
+    let sectioned = try toml::encode(project)
+    assert(str::contains(sectioned, "[dependencies.zlib]\n"))
+    assert(str::contains(sectioned, "[pins.deps]\n"))
+
+    let at_depth_one = try toml::encode(project, toml::EncodeOptions(max_section_depth = 1))
+    let expected = "name = \"app\"\n\n[dependencies]\nzlib = { git = \"https://example.com/zlib\", rev = \"abc\" }\nhttp = { path = \"C:\\\\deps\\\\http\" }\n\n[[pins]]\nid = \"zlib@1\"\ndeps = { http = \"http@1\" }\n"
+    assert(at_depth_one == expected)
+    let decoded: Project = try toml::decode(at_depth_one)
+    assert(decoded.dependencies["http"]?.path == "C:\\deps\\http")
+    assert(decoded.pins[0].deps["http"] == "http@1")
+
+    let all_inline = try toml::encode(project, toml::EncodeOptions(max_section_depth = 0))
+    assert(str::starts_with(all_inline, "name = \"app\"\ndependencies = { zlib = { "))
+    assert(str::contains(all_inline, "\npins = [{ id = \"zlib@1\", deps = { http = \"http@1\" } }]\n"))
+    let decoded_inline: Project = try toml::decode(all_inline)
+    assert(decoded_inline.pins[0].id == "zlib@1")
 end

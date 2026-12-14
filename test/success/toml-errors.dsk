@@ -178,6 +178,7 @@ func test_options_depth_and_cycles() -> void
     expect_decode_error[Simple]("name = \"a\"\nport = 1\n", toml::TomlError.InvalidOptions, toml::DecodeOptions(max_depth = 513))
     expect_encode_error(Simple(name = "a", port = 1), toml::TomlError.InvalidOptions, toml::EncodeOptions(max_depth = 0))
     expect_encode_error(Simple(name = "a", port = 1), toml::TomlError.InvalidOptions, toml::EncodeOptions(max_depth = 513))
+    expect_encode_error(Simple(name = "a", port = 1), toml::TomlError.InvalidOptions, toml::EncodeOptions(max_section_depth = -1))
 
     expect_decode_error[map[string, map[string, map[string, int]]]]("[a.b.c]\nx = 1\n", toml::TomlError.DepthExceeded(@()), toml::DecodeOptions(max_depth = 2))
     let deep = Node(next = Node(next = Node(next = Node())))

@@ -77,6 +77,7 @@ end
 
 pub struct EncodeOptions
     max_depth: int = 128
+    max_section_depth: ?int = null
 end
 
 pub func decode[T, S: schema](text: string, options: DecodeOptions = @()) -> TomlError!T
@@ -100,6 +101,11 @@ pub func encode[T, S: schema](value: T, options: EncodeOptions = @()) -> TomlErr
     if !is_valid_max_depth(options.max_depth) then
         return TomlError.InvalidOptions
     end
+    if options.max_section_depth: section_depth then
+        if section_depth < 0 then
+            return TomlError.InvalidOptions
+        end
+    end
     let mut writer = TomlWriter(max_depth = options.max_depth)
     serialization::encode[T, TomlWriter, S](value, writer) catch e then
         let raw = writer.error_kind orelse map_serialization_error(e)
@@ -108,7 +114,7 @@ pub func encode[T, S: schema](value: T, options: EncodeOptions = @()) -> TomlErr
     let root_node = writer.root orelse return TomlError.InvalidRoot
     when root_node.value do
         table_val: tbl then
-            return emit_document(tbl)
+            return emit_document(tbl, options.max_section_depth)
         end
         else then
             return TomlError.InvalidRoot
@@ -2100,18 +2106,19 @@ struct TomlWriter
     end
 end
 
-func emit_document(root: TomlTable) -> string
+func emit_document(root: TomlTable, max_section_depth: ?int) -> string
     let mut parts: []string = []
     let empty_path: []string = []
-    emit_table(root, empty_path, parts, true, false)
+    emit_table(tbl = root, path = empty_path, parts = parts, max_section_depth = max_section_depth, is_root = true, is_array_element = false)
     return str::join(parts)
 end
 
-func emit_table(tbl: TomlTable, path: []string, mut parts: []string, is_root: bool, is_array_element: bool) -> void
+func emit_table(tbl: TomlTable, path: []string, mut parts: []string, max_section_depth: ?int, is_root: bool, is_array_element: bool) -> void
+    let can_hold_sections = is_within_section_depth(array::len(path) + 1, max_section_depth)
     let mut inline_keys: []string = []
     let mut section_keys: []string = []
     for tbl.entries: node, key do
-        if is_section_node(node) then
+        if can_hold_sections and is_section_node(node) then
             array::append(section_keys, key)
         else
             array::append(inline_keys, key)
@@ -2142,13 +2149,13 @@ func emit_table(tbl: TomlTable, path: []string, mut parts: []string, is_root: bo
             array::append(child_path, key)
             when node.value do
                 table_val: sub then
-                    emit_table(sub, child_path, parts, false, false)
+                    emit_table(tbl = sub, path = child_path, parts = parts, max_section_depth = max_section_depth, is_root = false, is_array_element = false)
                 end
                 array_val: arr then
                     for arr.items: item do
                         when item.value do
                             table_val: el_tbl then
-                                emit_table(el_tbl, child_path, parts, false, true)
+                                emit_table(tbl = el_tbl, path = child_path, parts = parts, max_section_depth = max_section_depth, is_root = false, is_array_element = true)
                             end
                             else then
                             end
@@ -2160,6 +2167,11 @@ func emit_table(tbl: TomlTable, path: []string, mut parts: []string, is_root: bo
             end
         end
     end
+end
+
+func is_within_section_depth(depth: int, max_section_depth: ?int) -> bool
+    let limit = max_section_depth orelse return true
+    return depth <= limit
 end
 
 func is_section_node(node: TomlNode) -> bool

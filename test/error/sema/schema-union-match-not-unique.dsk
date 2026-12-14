@@ -1,0 +1,23 @@
+import "std/json"
+
+schema Api end
+
+struct A
+    shared: int
+end
+
+struct B
+    shared: int
+    extra: int
+end
+
+union U
+    One: A
+    Two: B
+
+    schema Api(match = "keys") end
+end
+
+func main() -> void
+    let _ = json::encode[U, Api](U(One = A(shared = 1))) catch ""
+end

@@ -221,6 +221,12 @@ test "serialization: schemas rename, alias, skip and omit fields for each consum
     try runCaseError("sema/schema-sort-keys-not-bool.dsk", error.InvalidSchema);
     try runCase("schema-inline-struct.dsk");
     try runCaseError("parser/inline-struct-schema-before-field.dsk", error.ParserError);
+    try runCase("schema-union-polymorphic.dsk");
+    try runCaseError("sema/schema-union-tag-and-match.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-union-content-without-tag.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-union-tag-clash.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-union-match-not-unique.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-struct-options.dsk", error.InvalidSchema);
 }
 
 test "serialization: proxies convert values through two functions" {

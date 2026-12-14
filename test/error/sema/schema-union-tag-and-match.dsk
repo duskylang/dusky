@@ -1,0 +1,11 @@
+schema Api end
+
+struct A
+    x: int
+end
+
+union U
+    One: A
+
+    schema Api(tag = "type", match = "keys") end
+end

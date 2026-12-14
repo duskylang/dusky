@@ -170,6 +170,7 @@ func map_serialization_error(err: serialization::SerializationError) -> RawTomlE
         serialization::SerializationError.OutOfRange then return RawTomlError.NumberOutOfRange end
         serialization::SerializationError.InvalidValue then return RawTomlError.InvalidValue end
         serialization::SerializationError.UnknownVariant then return RawTomlError.UnknownVariant end
+        serialization::SerializationError.InvalidUnion then return RawTomlError.InvalidUnion end
         serialization::SerializationError.DepthExceeded then return RawTomlError.DepthExceeded end
         serialization::SerializationError.CycleDetected then return RawTomlError.CycleDetected end
     end
@@ -1536,6 +1537,7 @@ struct TableReaderFrame
     keys: []string
     index: int = 0
     has_pushed_path: bool = false
+    skip_key: string = ""
 end
 
 struct ArrayReaderFrame
@@ -1640,6 +1642,9 @@ struct TomlReader
                 for frame.index < array::len(frame.keys) do
                     let key = frame.keys[frame.index]
                     frame.index = frame.index + 1
+                    if frame.skip_key != "" and key == frame.skip_key then
+                        continue
+                    end
                     let mut node = frame.table.entries[key] orelse continue
                     let field_index = serialization::find_field(fields, key)
                     if field_index >= 0 then
@@ -1819,6 +1824,92 @@ struct TomlReader
             else then
             end
         end
+    end
+
+    pub func peek_tag(mut self: @, field: string) -> serialization::SerializationError!?string
+        when self.current.value
+            table_val: tbl then
+                if tbl.entries[field]: node then
+                    when node.value
+                        string_val: text then
+                            return text
+                        end
+                        else then
+                            array::append(self.path, PathSegment(key = field))
+                            return self.fail_at(RawTomlError.TypeMismatch, serialization::SerializationError.TypeMismatch, node.span)
+                        end
+                    end
+                end
+                return null
+            end
+            else then
+                return self.fail_current(RawTomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)
+            end
+        end
+    end
+
+    pub func peek_keys(mut self: @) -> serialization::SerializationError![]string
+        when self.current.value
+            table_val: tbl then
+                return map::keys(tbl.entries)
+            end
+            else then
+                return self.fail_current(RawTomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)
+            end
+        end
+    end
+
+    pub func begin_tagged_struct(mut self: @, fields: int, skip_key: string) -> serialization::SerializationError!void
+        when self.current.value
+            table_val: mut tbl then
+                let mut frame = TableReaderFrame(table = tbl, keys = map::keys(tbl.entries), skip_key = skip_key)
+                array::append(self.frames, ReaderFrame(table_frame = frame))
+            end
+            else then
+                return self.fail_current(RawTomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)
+            end
+        end
+    end
+
+    pub func begin_content_union(mut self: @, tag_field: string, content_field: string, has_payload: bool) -> serialization::SerializationError!void
+        when self.current.value
+            table_val: mut tbl then
+                if self.should_reject_unknown_fields then
+                    let keys = map::keys(tbl.entries)
+                    for keys: key do
+                        let is_tag = key == tag_field
+                        let is_content = has_payload and key == content_field
+                        if !is_tag and !is_content then
+                            let node = tbl.entries[key] orelse continue
+                            array::append(self.path, PathSegment(key = key))
+                            return self.fail_at(RawTomlError.UnknownField, serialization::SerializationError.UnknownField, node.key_span)
+                        end
+                    end
+                end
+                if has_payload then
+                    if !map::has(tbl.entries, content_field) then
+                        array::append(self.path, PathSegment(key = content_field))
+                        return self.fail_at(RawTomlError.MissingField, serialization::SerializationError.MissingField, self.current.span)
+                    end
+                    let mut node = tbl.entries[content_field] orelse return self.fail_at(RawTomlError.MissingField, serialization::SerializationError.MissingField, self.current.span)
+                    array::append(self.path, PathSegment(key = content_field))
+                    self.current = node
+                    array::append(self.frames, ReaderFrame(union_frame = UnionReaderFrame(has_pushed_path = true)))
+                    return
+                end
+                if content_field != "" and map::has(tbl.entries, content_field) then
+                    return self.fail_current(RawTomlError.InvalidUnion, serialization::SerializationError.InvalidUnion)
+                end
+                array::append(self.frames, ReaderFrame(union_frame = UnionReaderFrame(has_pushed_path = false)))
+            end
+            else then
+                return self.fail_current(RawTomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)
+            end
+        end
+    end
+
+    pub func end_content_union(mut self: @) -> serialization::SerializationError!void
+        try self.end_union()
     end
 
     pub func end_document(mut self: @) -> serialization::SerializationError!void

@@ -100,9 +100,21 @@ pub const EnumVariant = struct {
     }
 };
 
+pub const UnionRepresentation = union(enum) {
+    external,
+    tagged: TaggedUnionStyle,
+    match_keys,
+};
+
+pub const TaggedUnionStyle = struct {
+    tag_field: []const u8,
+    content_field: ?[]const u8 = null,
+};
+
 pub const TaggedUnion = struct {
     descriptor: u16,
     variants: []const Variant,
+    representation: UnionRepresentation = .external,
 };
 
 pub const Variant = struct {
@@ -116,6 +128,29 @@ pub const Variant = struct {
         return isAnyName(self.name, self.aliases, text);
     }
 };
+
+pub fn uniqueVariantForKey(plans: []const Plan, tagged: TaggedUnion, key: []const u8) ?usize {
+    var matched: ?usize = null;
+    for (tagged.variants, 0..) |variant, i| {
+        const payload_plan = variant.plan orelse continue;
+        if (plans[payload_plan].shape != .structure) continue;
+        if (!structureHasKey(plans[payload_plan].shape.structure, key)) continue;
+        if (matched != null) {
+            return null;
+        }
+        matched = i;
+    }
+    return matched;
+}
+
+pub fn structureHasKey(structure: Structure, key: []const u8) bool {
+    for (structure.fields) |field| {
+        if (field.isNamed(key)) {
+            return true;
+        }
+    }
+    return false;
+}
 
 fn isAnyName(name: []const u8, aliases: []const []const u8, text: []const u8) bool {
     if (std.mem.eql(u8, name, text)) {

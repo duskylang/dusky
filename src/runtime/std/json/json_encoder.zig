@@ -157,20 +157,7 @@ const Encoder = struct {
                     try writeByte('{');
                 }
                 var is_first = true;
-                for (structure.fields) |field| {
-                    const item = object.get(field.slot);
-                    const is_omitted = field.omits_null and @as(u64, @bitCast(item)) == 0;
-                    if (is_omitted) continue;
-                    if (mode == .write) {
-                        try writeKey(field.name, is_first);
-                    }
-                    is_first = false;
-                    if (field.proxy) |proxy_site| {
-                        try self.visitProxySite(mode, proxy_site, item, depth + 1);
-                        continue;
-                    }
-                    try self.visit(mode, field.plan, item, depth + 1);
-                }
+                try self.visitStructFields(mode, structure, object, depth, &is_first);
                 if (mode == .write) {
                     try writeByte('}');
                 }
@@ -229,23 +216,66 @@ const Encoder = struct {
                         break candidate;
                     }
                 } else return error.InvalidUnion;
-                const payload_plan = variant.plan orelse {
-                    if (mode == .write) {
-                        try writeString(variant.name);
-                    }
-                    return;
-                };
-                if (mode == .write) {
-                    try writeByte('{');
-                    try writeKey(variant.name, true);
-                }
-                if (variant.proxy) |proxy_site| {
-                    try self.visitProxySite(mode, proxy_site, object.get(variant.tag), depth + 1);
-                } else {
-                    try self.visit(mode, payload_plan, object.get(variant.tag), depth + 1);
-                }
-                if (mode == .write) {
-                    try writeByte('}');
+                switch (tagged.representation) {
+                    .external => {
+                        const payload_plan = variant.plan orelse {
+                            if (mode == .write) {
+                                try writeString(variant.name);
+                            }
+                            return;
+                        };
+                        if (mode == .write) {
+                            try writeByte('{');
+                            try writeKey(variant.name, true);
+                        }
+                        if (variant.proxy) |proxy_site| {
+                            try self.visitProxySite(mode, proxy_site, object.get(variant.tag), depth + 1);
+                        } else {
+                            try self.visit(mode, payload_plan, object.get(variant.tag), depth + 1);
+                        }
+                        if (mode == .write) {
+                            try writeByte('}');
+                        }
+                    },
+                    .match_keys => {
+                        const payload_plan = variant.plan orelse return error.InvalidUnion;
+                        try self.visit(mode, payload_plan, object.get(variant.tag), depth);
+                    },
+                    .tagged => |style| {
+                        if (mode == .write) {
+                            try writeByte('{');
+                            try writeKey(style.tag_field, true);
+                            try writeString(variant.name);
+                        }
+                        if (style.content_field) |content_field| {
+                            if (variant.plan) |payload_plan| {
+                                if (mode == .write) {
+                                    try writeKey(content_field, false);
+                                }
+                                if (variant.proxy) |proxy_site| {
+                                    try self.visitProxySite(mode, proxy_site, object.get(variant.tag), depth + 1);
+                                } else {
+                                    try self.visit(mode, payload_plan, object.get(variant.tag), depth + 1);
+                                }
+                            }
+                        } else if (variant.plan) |payload_plan| {
+                            const payload_shape = self.vm.program.serialization_plans[payload_plan].shape.structure;
+                            const payload_value = object.get(variant.tag);
+                            const payload_obj = payload_value.heap_obj.followRelocated();
+                            for (self.ancestors.items) |ancestor| {
+                                if (ancestor == payload_obj) {
+                                    return error.CycleDetected;
+                                }
+                            }
+                            try self.ancestors.append(self.allocator, payload_obj);
+                            defer _ = self.ancestors.pop();
+                            var is_first = false;
+                            try self.visitStructFields(mode, payload_shape, v.HeapValue.getParentPtr(v.Struct, payload_value.heap_obj), depth, &is_first);
+                        }
+                        if (mode == .write) {
+                            try writeByte('}');
+                        }
+                    },
                 }
             },
             .proxy => |proxy_site| try self.visitProxySite(mode, proxy_site, value, depth),
@@ -259,6 +289,23 @@ const Encoder = struct {
 
     fn proxySiteValueKind(self: *Encoder, proxy_site: serialization_plan.ProxySite) v.ValueType {
         return self.vm.program.functions[proxy_site.encode_function].kind.dusky.capture_kinds[0];
+    }
+
+    fn visitStructFields(self: *Encoder, comptime mode: Mode, structure: serialization_plan.Structure, object: *v.Struct, depth: usize, is_first: *bool) anyerror!void {
+        for (structure.fields) |field| {
+            const item = object.get(field.slot);
+            const is_omitted = field.omits_null and @as(u64, @bitCast(item)) == 0;
+            if (is_omitted) continue;
+            if (mode == .write) {
+                try writeKey(field.name, is_first.*);
+            }
+            is_first.* = false;
+            if (field.proxy) |proxy_site| {
+                try self.visitProxySite(mode, proxy_site, item, depth + 1);
+                continue;
+            }
+            try self.visit(mode, field.plan, item, depth + 1);
+        }
     }
 
     fn visitMapEntry(self: *Encoder, comptime mode: Mode, items: serialization_plan.Items, entry: v.MapEntry, depth: usize, is_first: *bool) anyerror!void {

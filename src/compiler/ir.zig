@@ -48,8 +48,24 @@ pub const PlanShape = union(enum) {
     map: usize,
     structure: PlanStructure,
     enumeration: []const PlanVariant,
-    tagged_union: []const PlanVariant,
+    tagged_union: PlanTaggedUnion,
     proxy: PlanProxy,
+};
+
+pub const UnionRepresentation = union(enum) {
+    external,
+    tagged: TaggedUnionStyle,
+    match_keys,
+};
+
+pub const TaggedUnionStyle = struct {
+    tag_field: []const u8,
+    content_field: ?[]const u8 = null,
+};
+
+pub const PlanTaggedUnion = struct {
+    variants: []const PlanVariant,
+    representation: UnionRepresentation = .external,
 };
 
 pub const PlanProxy = struct {

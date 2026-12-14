@@ -2083,9 +2083,9 @@ pub const BytecodeGen = struct {
                 }
                 break :blk .{ .enumeration = runtime_variants };
             },
-            .tagged_union => |variants| blk: {
-                const runtime_variants = try self.allocator.alloc(serialization_plan.Variant, variants.len);
-                for (variants, runtime_variants) |variant, *runtime_variant| {
+            .tagged_union => |tagged| blk: {
+                const runtime_variants = try self.allocator.alloc(serialization_plan.Variant, tagged.variants.len);
+                for (tagged.variants, runtime_variants) |variant, *runtime_variant| {
                     runtime_variant.* = .{
                         .name = try self.allocator.dupe(u8, variant.name),
                         .aliases = try self.copyNames(variant.aliases),
@@ -2094,7 +2094,19 @@ pub const BytecodeGen = struct {
                         .proxy = try self.runtimeProxySite(variant.proxy_site, funcs),
                     };
                 }
-                break :blk .{ .tagged_union = .{ .descriptor = try self.getOrCreateUnionDescriptor(plan.type_id), .variants = runtime_variants } };
+                const representation: serialization_plan.UnionRepresentation = switch (tagged.representation) {
+                    .external => .external,
+                    .match_keys => .match_keys,
+                    .tagged => |style| .{ .tagged = .{
+                        .tag_field = try self.allocator.dupe(u8, style.tag_field),
+                        .content_field = if (style.content_field) |field| try self.allocator.dupe(u8, field) else null,
+                    } },
+                };
+                break :blk .{ .tagged_union = .{
+                    .descriptor = try self.getOrCreateUnionDescriptor(plan.type_id),
+                    .variants = runtime_variants,
+                    .representation = representation,
+                } };
             },
         };
     }

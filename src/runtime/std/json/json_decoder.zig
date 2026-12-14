@@ -392,12 +392,22 @@ const Decoder = struct {
 
     fn readStruct(self: *Decoder, shape: serialization_plan.Structure, depth: usize) !usize {
         try self.enterContainer(.object, depth);
+        return self.readStructBody(shape, depth, null);
+    }
+
+    fn readStructBody(self: *Decoder, shape: serialization_plan.Structure, depth: usize, skip_key: ?[]const u8) !usize {
         const object = try self.allocRootedStruct(shape.descriptor);
         var seen_fields = try SeenFields.init(self.allocator, shape.fields.len);
         var unknown_keys: SeededKeySet = .empty;
         var guess: usize = 0;
         var is_first = true;
         while (try self.lexer.nextKey(&is_first)) |key| {
+            if (skip_key) |ignored| {
+                if (std.mem.eql(u8, key, ignored)) {
+                    try self.skipValue(depth + 1);
+                    continue;
+                }
+            }
             const path_base = self.path.items.len;
             try self.appendFieldPath(key, false);
             const field_index = findField(shape, key, guess);
@@ -534,6 +544,184 @@ const Decoder = struct {
     }
 
     fn readUnion(self: *Decoder, shape: serialization_plan.TaggedUnion, depth: usize) !usize {
+        return switch (shape.representation) {
+            .external => self.readExternalUnion(shape, depth),
+            .tagged => |style| self.readTaggedUnion(shape, style, depth),
+            .match_keys => self.readMatchKeysUnion(shape, depth),
+        };
+    }
+
+    fn readTaggedUnion(self: *Decoder, shape: serialization_plan.TaggedUnion, style: serialization_plan.TaggedUnionStyle, depth: usize) !usize {
+        try self.enterContainer(.object, depth);
+        const saved_lexer = self.lexer;
+        const variant_index = try self.scanTagVariant(shape, style.tag_field, depth);
+        self.lexer = saved_lexer;
+        const variant = shape.variants[variant_index];
+        if (style.content_field) |content_field| {
+            return self.readContentUnion(shape, variant, style.tag_field, content_field, depth);
+        }
+        if (variant.plan) |payload_plan| {
+            const struct_shape = self.vm.program.serialization_plans[payload_plan].shape.structure;
+            const union_base = self.vm.heap.temporary_roots.items.len;
+            const payload = try self.readStructBody(struct_shape, depth, style.tag_field);
+            const result = try self.allocUnionWithPayload(shape.descriptor, variant.tag, payload);
+            self.vm.heap.restoreRootCount(union_base);
+            return self.vm.heap.protectValue(result, .@"union");
+        }
+        try self.finishUnitTaggedObject(style.tag_field, null, depth);
+        const result = try self.allocUnionWithPayload(shape.descriptor, variant.tag, null);
+        return self.vm.heap.protectValue(result, .@"union");
+    }
+
+    fn scanTagVariant(self: *Decoder, shape: serialization_plan.TaggedUnion, tag_field: []const u8, depth: usize) !usize {
+        var found_variant: ?usize = null;
+        var is_first = true;
+        while (try self.lexer.nextKey(&is_first)) |key| {
+            if (std.mem.eql(u8, key, tag_field)) {
+                const path_base = self.path.items.len;
+                try self.appendFieldPath(key, false);
+                if (found_variant != null) {
+                    return error.DuplicateKey;
+                }
+                const tag_name = try self.readStringText();
+                found_variant = for (shape.variants, 0..) |candidate, i| {
+                    if (candidate.isNamed(tag_name)) {
+                        break i;
+                    }
+                } else return error.UnknownVariant;
+                self.path.shrinkRetainingCapacity(path_base);
+                continue;
+            }
+            try self.skipValue(depth + 1);
+        }
+        return found_variant orelse error.InvalidUnion;
+    }
+
+    fn readContentUnion(self: *Decoder, shape: serialization_plan.TaggedUnion, variant: serialization_plan.Variant, tag_field: []const u8, content_field: []const u8, depth: usize) !usize {
+        const payload_plan = variant.plan orelse {
+            try self.finishUnitTaggedObject(tag_field, content_field, depth);
+            const result = try self.allocUnionWithPayload(shape.descriptor, variant.tag, null);
+            return self.vm.heap.protectValue(result, .@"union");
+        };
+        const union_base = self.vm.heap.temporary_roots.items.len;
+        const result = try self.vm.heap.protectValue(v.NULL_VALUE, .@"union");
+        var has_content = false;
+        var item_root: usize = 0;
+        var proxy_site_value: ?ProxySiteValue = null;
+        var unknown_keys: SeededKeySet = .empty;
+        var is_first = true;
+        while (try self.lexer.nextKey(&is_first)) |key| {
+            if (std.mem.eql(u8, key, tag_field)) {
+                try self.skipValue(depth + 1);
+                continue;
+            }
+            const path_base = self.path.items.len;
+            try self.appendFieldPath(key, false);
+            if (std.mem.eql(u8, key, content_field)) {
+                if (has_content) {
+                    return error.DuplicateKey;
+                }
+                has_content = true;
+                if (variant.proxy) |proxy_site| {
+                    proxy_site_value = try self.decodeProxySite(proxy_site, depth + 1);
+                    item_root = try self.vm.heap.protectValue(v.NULL_VALUE, self.vm.program.serialization_plans[payload_plan].kind);
+                } else {
+                    item_root = try self.decodeValue(payload_plan, depth + 1);
+                }
+            } else {
+                if (self.should_reject_unknown_fields) {
+                    return error.UnknownField;
+                }
+                const entry = try unknown_keys.getOrPutContext(self.allocator, key, self.keySeedContext());
+                if (entry.found_existing) {
+                    return error.DuplicateKey;
+                }
+                entry.key_ptr.* = try self.persistKey(key);
+                try self.skipValue(depth + 1);
+            }
+            self.path.shrinkRetainingCapacity(path_base);
+        }
+        if (!has_content) {
+            try self.appendFieldPath(content_field, false);
+            return error.MissingField;
+        }
+        const union_value = try self.allocUnionWithPayload(shape.descriptor, variant.tag, item_root);
+        self.vm.heap.temporary_roots.items[result].value = union_value;
+        if (proxy_site_value) |found| {
+            const tag = try self.vm.heap.protectValue(.{ .int64 = variant.tag }, .int64);
+            try self.queueConversion(variant.proxy.?.decode_function, &.{ result, tag }, found);
+        }
+        self.vm.heap.restoreRootCount(union_base + 1);
+        return result;
+    }
+
+    fn finishUnitTaggedObject(self: *Decoder, tag_field: []const u8, content_field: ?[]const u8, depth: usize) !void {
+        var unknown_keys: SeededKeySet = .empty;
+        var is_first = true;
+        while (try self.lexer.nextKey(&is_first)) |key| {
+            if (std.mem.eql(u8, key, tag_field)) {
+                try self.skipValue(depth + 1);
+                continue;
+            }
+            if (content_field) |content| {
+                if (std.mem.eql(u8, key, content)) {
+                    return error.InvalidUnion;
+                }
+            }
+            const path_base = self.path.items.len;
+            try self.appendFieldPath(key, false);
+            if (self.should_reject_unknown_fields) {
+                return error.UnknownField;
+            }
+            const entry = try unknown_keys.getOrPutContext(self.allocator, key, self.keySeedContext());
+            if (entry.found_existing) {
+                return error.DuplicateKey;
+            }
+            entry.key_ptr.* = try self.persistKey(key);
+            try self.skipValue(depth + 1);
+            self.path.shrinkRetainingCapacity(path_base);
+        }
+    }
+
+    fn readMatchKeysUnion(self: *Decoder, shape: serialization_plan.TaggedUnion, depth: usize) !usize {
+        try self.enterContainer(.object, depth);
+        const saved_lexer = self.lexer;
+        var matched: ?usize = null;
+        var is_first = true;
+        while (try self.lexer.nextKey(&is_first)) |key| {
+            if (serialization_plan.uniqueVariantForKey(self.vm.program.serialization_plans, shape, key)) |variant_index| {
+                if (matched) |previous| {
+                    if (previous != variant_index) {
+                        return error.InvalidUnion;
+                    }
+                } else {
+                    matched = variant_index;
+                }
+            }
+            try self.skipValue(depth + 1);
+        }
+        const variant_index = matched orelse return error.InvalidUnion;
+        self.lexer = saved_lexer;
+        const variant = shape.variants[variant_index];
+        const struct_shape = self.vm.program.serialization_plans[variant.plan.?].shape.structure;
+        const union_base = self.vm.heap.temporary_roots.items.len;
+        const payload = try self.readStructBody(struct_shape, depth, null);
+        const result = try self.allocUnionWithPayload(shape.descriptor, variant.tag, payload);
+        self.vm.heap.restoreRootCount(union_base);
+        return self.vm.heap.protectValue(result, .@"union");
+    }
+
+    fn allocUnionWithPayload(self: *Decoder, descriptor: u16, tag: u16, payload_root: ?usize) !v.Value {
+        const size = v.Union.calc_size();
+        try self.vm.maybeCollectGarbage(size);
+        const object = try v.Union.init(self.vm.getCurrentHeapAllocator(), descriptor);
+        self.vm.increaseHeapAllocationCount(size);
+        const payload = if (payload_root) |root| self.vm.heap.protectedValue(root) else v.NULL_VALUE;
+        object.set(tag, payload);
+        return .{ .heap_obj = &object.obj };
+    }
+
+    fn readExternalUnion(self: *Decoder, shape: serialization_plan.TaggedUnion, depth: usize) !usize {
         if (self.lexer.peekKind() == .string) {
             const name = try self.readStringText();
             const variant = for (shape.variants) |candidate| {
@@ -786,28 +974,118 @@ const Decoder = struct {
                 }
             },
             .tagged_union => |shape| {
-                if (self.lexer.peekKind() == .string) {
-                    try self.skipJsonTokens();
-                    return;
+                switch (shape.representation) {
+                    .external => {
+                        if (self.lexer.peekKind() == .string) {
+                            try self.skipJsonTokens();
+                            return;
+                        }
+                        self.lexer.pos += 1;
+                        var is_first = true;
+                        const key = try self.lexer.nextKey(&is_first) orelse return;
+                        const path_base = self.path.items.len;
+                        try self.appendFieldPath(key, false);
+                        for (shape.variants) |variant| {
+                            if (!variant.isNamed(key)) continue;
+                            if (variant.proxy) |proxy_site| {
+                                try self.findPathInProxySite(proxy_site, target_offset);
+                            } else if (variant.plan) |payload_plan| {
+                                try self.findPathInValue(payload_plan, target_offset);
+                            } else {
+                                try self.skipJsonTokens();
+                            }
+                            break;
+                        }
+                        _ = try self.lexer.nextKey(&is_first);
+                        self.path.shrinkRetainingCapacity(path_base);
+                    },
+                    .tagged => |style| {
+                        self.lexer.pos += 1;
+                        const saved_lexer = self.lexer;
+                        const variant_index = self.scanTagVariant(shape, style.tag_field, 0) catch return;
+                        self.lexer = saved_lexer;
+                        const variant = shape.variants[variant_index];
+                        if (style.content_field) |content_field| {
+                            var is_first = true;
+                            while (try self.lexer.nextKey(&is_first)) |key| {
+                                const path_base = self.path.items.len;
+                                try self.appendFieldPath(key, false);
+                                if (std.mem.eql(u8, key, content_field)) {
+                                    if (variant.proxy) |proxy_site| {
+                                        try self.findPathInProxySite(proxy_site, target_offset);
+                                    } else if (variant.plan) |payload_plan| {
+                                        try self.findPathInValue(payload_plan, target_offset);
+                                    } else {
+                                        try self.skipJsonTokens();
+                                    }
+                                } else {
+                                    try self.skipJsonTokens();
+                                }
+                                self.path.shrinkRetainingCapacity(path_base);
+                            }
+                        } else if (variant.plan) |payload_plan| {
+                            const struct_shape = self.vm.program.serialization_plans[payload_plan].shape.structure;
+                            var guess: usize = 0;
+                            var is_first = true;
+                            while (try self.lexer.nextKey(&is_first)) |key| {
+                                if (std.mem.eql(u8, key, style.tag_field)) {
+                                    try self.skipJsonTokens();
+                                    continue;
+                                }
+                                const path_base = self.path.items.len;
+                                try self.appendFieldPath(key, false);
+                                if (findField(struct_shape, key, guess)) |i| {
+                                    guess = i + 1;
+                                    if (struct_shape.fields[i].proxy) |proxy_site| {
+                                        try self.findPathInProxySite(proxy_site, target_offset);
+                                    } else {
+                                        try self.findPathInValue(struct_shape.fields[i].plan, target_offset);
+                                    }
+                                } else {
+                                    try self.skipJsonTokens();
+                                }
+                                self.path.shrinkRetainingCapacity(path_base);
+                            }
+                        } else {
+                            var is_first = true;
+                            while (try self.lexer.nextKey(&is_first)) |_| {
+                                try self.skipJsonTokens();
+                            }
+                        }
+                    },
+                    .match_keys => {
+                        self.lexer.pos += 1;
+                        const saved_lexer = self.lexer;
+                        var matched: ?usize = null;
+                        var is_first = true;
+                        while (try self.lexer.nextKey(&is_first)) |key| {
+                            if (serialization_plan.uniqueVariantForKey(self.vm.program.serialization_plans, shape, key)) |variant_index| {
+                                matched = variant_index;
+                            }
+                            try self.skipJsonTokens();
+                        }
+                        const variant_index = matched orelse return;
+                        self.lexer = saved_lexer;
+                        const struct_shape = self.vm.program.serialization_plans[shape.variants[variant_index].plan.?].shape.structure;
+                        var guess: usize = 0;
+                        is_first = true;
+                        while (try self.lexer.nextKey(&is_first)) |key| {
+                            const path_base = self.path.items.len;
+                            try self.appendFieldPath(key, false);
+                            if (findField(struct_shape, key, guess)) |i| {
+                                guess = i + 1;
+                                if (struct_shape.fields[i].proxy) |proxy_site| {
+                                    try self.findPathInProxySite(proxy_site, target_offset);
+                                } else {
+                                    try self.findPathInValue(struct_shape.fields[i].plan, target_offset);
+                                }
+                            } else {
+                                try self.skipJsonTokens();
+                            }
+                            self.path.shrinkRetainingCapacity(path_base);
+                        }
+                    },
                 }
-                self.lexer.pos += 1;
-                var is_first = true;
-                const key = try self.lexer.nextKey(&is_first) orelse return;
-                const path_base = self.path.items.len;
-                try self.appendFieldPath(key, false);
-                for (shape.variants) |variant| {
-                    if (!variant.isNamed(key)) continue;
-                    if (variant.proxy) |proxy_site| {
-                        try self.findPathInProxySite(proxy_site, target_offset);
-                    } else if (variant.plan) |payload_plan| {
-                        try self.findPathInValue(payload_plan, target_offset);
-                    } else {
-                        try self.skipJsonTokens();
-                    }
-                    break;
-                }
-                _ = try self.lexer.nextKey(&is_first);
-                self.path.shrinkRetainingCapacity(path_base);
             },
             .proxy => |proxy_site| return self.findPathInProxySite(proxy_site, target_offset),
             .nullable => unreachable,

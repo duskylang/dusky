@@ -24,6 +24,7 @@ pub const Plan = struct {
     shape: PlanShape,
     item_proxy_site: ?PlanProxySite = null,
     root_proxy_site: ?PlanProxySite = null,
+    should_sort_keys: bool = false,
 };
 
 pub const PlanProxySite = struct {

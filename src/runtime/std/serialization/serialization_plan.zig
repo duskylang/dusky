@@ -25,6 +25,7 @@ pub const Shape = union(enum) {
 pub const Items = struct {
     item: u32,
     proxy: ?ProxySite = null,
+    should_sort_keys: bool = false,
 };
 
 pub const ProxySite = struct {

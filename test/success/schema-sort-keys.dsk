@@ -1,0 +1,73 @@
+import "std/json"
+import "std/toml"
+
+schema Sorted(sort_keys = true) end
+schema Unsorted(sort_keys = false) end
+
+struct Tag
+    raw: string
+end
+
+func tag_to_string(tag: Tag) -> string
+    return tag.raw
+end
+
+func string_to_tag(raw: string) -> Tag
+    return Tag(raw = raw)
+end
+
+schema SortedProxied(sort_keys = true)
+    Tag: via(tag_to_string, string_to_tag)
+end
+
+struct Doc
+    z_first: int
+    a_second: map[string, int]
+end
+
+struct NullableDoc
+    items: map[string, ?int]
+end
+
+struct ProxiedDoc
+    tags: map[string, Tag]
+end
+
+func main() -> void
+    let mut counts: map[string, int] = {}
+    counts["c"] = 3
+    counts["a"] = 1
+    counts["b"] = 2
+
+    let doc = Doc(z_first = 10, a_second = counts)
+
+    let json_sorted = json::encode[Doc, Sorted](doc) catch ""
+    assert(json_sorted == "{\"z_first\":10,\"a_second\":{\"a\":1,\"b\":2,\"c\":3}}")
+
+    let json_unsorted = json::encode[Doc, Unsorted](doc) catch ""
+    assert(json_unsorted == "{\"z_first\":10,\"a_second\":{\"c\":3,\"a\":1,\"b\":2}}")
+
+    let toml_sorted = toml::encode[Doc, Sorted](doc) catch ""
+    assert(toml_sorted == "z_first = 10\n\n[a_second]\na = 1\nb = 2\nc = 3\n")
+
+    let toml_unsorted = toml::encode[Doc, Unsorted](doc) catch ""
+    assert(toml_unsorted == "z_first = 10\n\n[a_second]\nc = 3\na = 1\nb = 2\n")
+
+    let mut nullable_items: map[string, ?int] = {}
+    nullable_items["b"] = null
+    nullable_items["a"] = 5
+    let nullable_doc = NullableDoc(items = nullable_items)
+    let json_nullable = json::encode[NullableDoc, Sorted](nullable_doc) catch ""
+    assert(json_nullable == "{\"items\":{\"a\":5,\"b\":null}}")
+
+    let mut tags: map[string, Tag] = {}
+    tags["z"] = Tag(raw = "last")
+    tags["a"] = Tag(raw = "first")
+    tags["m"] = Tag(raw = "mid")
+    let proxied_doc = ProxiedDoc(tags = tags)
+    let json_proxied = json::encode[ProxiedDoc, SortedProxied](proxied_doc) catch ""
+    assert(json_proxied == "{\"tags\":{\"a\":\"first\",\"m\":\"mid\",\"z\":\"last\"}}")
+
+    let toml_proxied = toml::encode[ProxiedDoc, SortedProxied](proxied_doc) catch ""
+    assert(toml_proxied == "[tags]\na = \"first\"\nm = \"mid\"\nz = \"last\"\n")
+end

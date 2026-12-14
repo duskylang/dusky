@@ -7969,7 +7969,22 @@ pub const SemaAnalyzer = struct {
     }
 
     fn emitMapEncode(self: *Self, out: *std.ArrayList(u8), value_type: tt.TypeId, loc: err.Loc) CompileError!void {
-        try out.appendSlice(self.allocator, "try writer.begin_map(map::len(value))\nfor value: item, entry_key do\ntry writer.key(entry_key)\n");
+        const should_sort_keys = if (self.schemaEntryOf(self.derive_schema)) |entry| entry.should_sort_keys else false;
+        try out.appendSlice(self.allocator, "try writer.begin_map(map::len(value))\n");
+        if (should_sort_keys) {
+            try out.appendSlice(self.allocator, "let mut sorted_keys = map::keys(value)\narray::sort(sorted_keys)\nfor sorted_keys: entry_key do\n");
+            if (self.type_table.getTypePtrById(value_type).is_nullable) {
+                try out.appendSlice(self.allocator, "try writer.key(entry_key)\nlet item = value[entry_key]\n");
+                try self.emitEncode(out, "item", value_type, 0, loc);
+            } else {
+                try out.appendSlice(self.allocator, "if value[entry_key]: item then\ntry writer.key(entry_key)\n");
+                try self.emitEncode(out, "item", value_type, 0, loc);
+                try out.appendSlice(self.allocator, "end\n");
+            }
+            try out.appendSlice(self.allocator, "end\ntry writer.end_map()\n");
+            return;
+        }
+        try out.appendSlice(self.allocator, "for value: item, entry_key do\ntry writer.key(entry_key)\n");
         try self.emitEncode(out, "item", value_type, 0, loc);
         try out.appendSlice(self.allocator, "end\ntry writer.end_map()\n");
     }
@@ -8049,7 +8064,8 @@ pub const SemaAnalyzer = struct {
             return index;
         }
         const index = self.serialization_plans.items.len;
-        try self.serialization_plans.append(self.allocator, .{ .type_id = type_id, .shape = .scalar });
+        const should_sort_keys = if (self.schemaEntryOf(schema)) |entry| entry.should_sort_keys else false;
+        try self.serialization_plans.append(self.allocator, .{ .type_id = type_id, .shape = .scalar, .should_sort_keys = should_sort_keys });
         try self.plan_by_key.put(self.allocator, key, index);
         const shape = try self.planShape(index, type_id, schema, path, loc);
         self.serialization_plans.items[index].shape = shape;
@@ -8467,6 +8483,7 @@ pub const SemaAnalyzer = struct {
     fn declareSchema(self: *Self, stmt: *const ast.SchemaStmt, loc: err.Loc) CompileError!void {
         var case: NameCase = .exact;
         var omits_null = false;
+        var should_sort_keys = false;
         for (stmt.options) |option| {
             if (std.mem.eql(u8, option.name, "omit_null")) {
                 omits_null = switch (option.value.data) {
@@ -8475,8 +8492,15 @@ pub const SemaAnalyzer = struct {
                 };
                 continue;
             }
+            if (std.mem.eql(u8, option.name, "sort_keys")) {
+                should_sort_keys = switch (option.value.data) {
+                    .bool_literal => |value| value,
+                    else => return self.err_reporter.invalidSchema("'sort_keys' takes true or false", option.value.loc),
+                };
+                continue;
+            }
             if (!std.mem.eql(u8, option.name, "case")) {
-                return self.err_reporter.invalidSchema(try allocPrint(self.allocator, "'{s}' isn't a schema option: use 'case' or 'omit_null'", .{option.name}), option.loc);
+                return self.err_reporter.invalidSchema(try allocPrint(self.allocator, "'{s}' isn't a schema option: use 'case', 'omit_null' or 'sort_keys'", .{option.name}), option.loc);
             }
             const text = switch (option.value.data) {
                 .string_literal => |value| value,
@@ -8488,7 +8512,7 @@ pub const SemaAnalyzer = struct {
         }
         const index = self.schemas.items.len;
         const type_id = try self.type_table.addType(.{ .kind = .{ .schema = .{ .identifier = stmt.identifier, .index = index } }, .is_nullable = false });
-        try self.schemas.append(self.allocator, .{ .stmt = stmt, .module = self.module, .type_id = type_id, .case = case, .omits_null = omits_null });
+        try self.schemas.append(self.allocator, .{ .stmt = stmt, .module = self.module, .type_id = type_id, .case = case, .omits_null = omits_null, .should_sort_keys = should_sort_keys });
         self.scope.symbol_table.put(.{
             .identifier = stmt.identifier,
             .uid = self.scope.genUid(),
@@ -11529,6 +11553,7 @@ const SchemaEntry = struct {
     type_id: tt.TypeId,
     case: NameCase,
     omits_null: bool,
+    should_sort_keys: bool = false,
 };
 
 const TypeSections = struct {

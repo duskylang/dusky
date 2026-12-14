@@ -201,21 +201,21 @@ const Encoder = struct {
                 }
                 if (map.getStorage()) |storage| {
                     var is_first = true;
-                    for (storage.entries()[0..storage.len]) |entry| {
-                        if (entry.isRemoved()) continue;
-                        if (mode == .write) {
-                            const key = codec.bytes(entry.key);
-                            if (!std.unicode.utf8ValidateSlice(key)) {
-                                return error.InvalidJson;
-                            }
-                            try writeKey(key, is_first);
+                    if (items.should_sort_keys) {
+                        var sorted_entries: std.ArrayList(v.MapEntry) = .empty;
+                        for (storage.entries()[0..storage.len]) |entry| {
+                            if (entry.isRemoved()) continue;
+                            try sorted_entries.append(self.allocator, entry);
                         }
-                        is_first = false;
-                        if (items.proxy) |proxy_site| {
-                            try self.visitProxySite(mode, proxy_site, entry.value, depth + 1);
-                            continue;
+                        std.mem.sort(v.MapEntry, sorted_entries.items, {}, lessThanMapEntryKey);
+                        for (sorted_entries.items) |entry| {
+                            try self.visitMapEntry(mode, items, entry, depth, &is_first);
                         }
-                        try self.visit(mode, items.item, entry.value, depth + 1);
+                    } else {
+                        for (storage.entries()[0..storage.len]) |entry| {
+                            if (entry.isRemoved()) continue;
+                            try self.visitMapEntry(mode, items, entry, depth, &is_first);
+                        }
                     }
                 }
                 if (mode == .write) {
@@ -259,6 +259,22 @@ const Encoder = struct {
 
     fn proxySiteValueKind(self: *Encoder, proxy_site: serialization_plan.ProxySite) v.ValueType {
         return self.vm.program.functions[proxy_site.encode_function].kind.dusky.capture_kinds[0];
+    }
+
+    fn visitMapEntry(self: *Encoder, comptime mode: Mode, items: serialization_plan.Items, entry: v.MapEntry, depth: usize, is_first: *bool) anyerror!void {
+        if (mode == .write) {
+            const key = codec.bytes(entry.key);
+            if (!std.unicode.utf8ValidateSlice(key)) {
+                return error.InvalidJson;
+            }
+            try writeKey(key, is_first.*);
+        }
+        is_first.* = false;
+        if (items.proxy) |proxy_site| {
+            try self.visitProxySite(mode, proxy_site, entry.value, depth + 1);
+            return;
+        }
+        try self.visit(mode, items.item, entry.value, depth + 1);
     }
 
     fn visitProxySite(self: *Encoder, comptime mode: Mode, proxy_site: serialization_plan.ProxySite, value: v.Value, depth: usize) !void {
@@ -477,4 +493,8 @@ fn writeEscapeInto(out: []u8, char: u8) usize {
     const hex = "0123456789abcdef";
     @memcpy(out[1..6], &[_]u8{ 'u', '0', '0', hex[char >> 4], hex[char & 0xF] });
     return 6;
+}
+
+fn lessThanMapEntryKey(_: void, a: v.MapEntry, b: v.MapEntry) bool {
+    return std.mem.order(u8, codec.bytes(a.key), codec.bytes(b.key)) == .lt;
 }

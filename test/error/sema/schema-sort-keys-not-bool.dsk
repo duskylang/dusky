@@ -1,0 +1,1 @@
+schema Bad(sort_keys = "yes") end

@@ -231,19 +231,22 @@ func cmd_cache(args: []string) -> PkgError!void
     let parsed = parse_args(args)
     let subcommand = parsed.positional(0) orelse return CliError.Message("'dusky cache' requires a command: dir, clean or verify")
     let cache_dir = cache::find_dir() orelse return ResolveError.NoCacheDir
-    if subcommand == "dir" then
-        io::println(cache_dir)
-        return
+
+    when subcommand do
+        "dir" then
+            io::println(cache_dir)
+        end
+        "clean" then
+            try clean_cache(cache_dir)
+        end
+        "verify" then
+            try verify_cache(cache_dir)
+        end
+        else then
+            return CliError.Message("unknown cache command '${subcommand}'; use dir, clean or verify")
+        end
     end
-    if subcommand == "clean" then
-        try clean_cache(cache_dir)
-        return
-    end
-    if subcommand == "verify" then
-        try verify_cache(cache_dir)
-        return
-    end
-    return CliError.Message("unknown cache command '${subcommand}'; use dir, clean or verify")
+
 end
 
 func clean_cache(cache_dir: string) -> PkgError!void

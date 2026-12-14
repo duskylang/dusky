@@ -240,11 +240,16 @@ func are_lockfiles_equal(a: manifest::LockfileDoc, b: manifest::LockfileDoc) -> 
         let b_pkg = b.package[b_index]
         let is_same_source = a_pkg.source == b_pkg.source and a_pkg.url == b_pkg.url
         let is_same_pin = a_pkg.version == b_pkg.version and a_pkg.rev == b_pkg.rev and a_pkg.hash == b_pkg.hash
-        if !is_same_source or !is_same_pin or !are_string_maps_equal(a_pkg.deps, b_pkg.deps) then
+        if !is_same_source or !is_same_pin or !are_dep_ids_equal(a_pkg.deps, b_pkg.deps) then
             return false
         end
     end
     return true
+end
+
+func are_dep_ids_equal(a: ?map[string, string], b: ?map[string, string]) -> bool
+    let empty_deps: map[string, string] = {}
+    return are_string_maps_equal(a orelse empty_deps, b orelse empty_deps)
 end
 
 func are_string_maps_equal(a: map[string, string], b: map[string, string]) -> bool

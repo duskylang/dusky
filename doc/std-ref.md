@@ -9,6 +9,7 @@ Each module is imported with `import "std/<name>"` and used through its name (`i
 - [std/array](#stdarray)
 - [std/map](#stdmap)
 - [std/str](#stdstr)
+- [std/ascii](#stdascii)
 - [std/buffer](#stdbuffer)
 - [std/compression](#stdcompression)
 - [std/crypto](#stdcrypto)
@@ -178,6 +179,45 @@ func main() -> void
     io::println(describe_age("abc"))    # not a number
 end
 ```
+
+## std/ascii
+
+Checks and case changes for one `byte`, by its ASCII meaning. Bytes from 128 to 255 (parts of multi-byte UTF-8 characters) are never letters, digits, whitespace or control bytes, and the case functions return them unchanged.
+
+```dusky
+import "std/ascii"
+import "std/str"
+
+func is_identifier(text: string) -> bool
+    let mut i = 0
+    for i < str::len(text) do
+        let b = str::byte_at(text, i) orelse return false
+        let can_start = ascii::is_alphabetic(b) or b == '_'
+        let can_continue = ascii::is_alphanumeric(b) or b == '_'
+        if i == 0 and !can_start then
+            return false
+        end
+        if !can_continue then
+            return false
+        end
+        i = i + 1
+    end
+    return str::len(text) > 0
+end
+```
+
+| Function | Returns | Description |
+| :------- | :------ | :---------- |
+| `is_alphanumeric(b: byte)` | `bool` | `a`-`z`, `A`-`Z` or `0`-`9`. |
+| `is_alphabetic(b: byte)` | `bool` | `a`-`z` or `A`-`Z`. |
+| `is_lower(b: byte)` | `bool` | `a`-`z`. |
+| `is_upper(b: byte)` | `bool` | `A`-`Z`. |
+| `is_digit(b: byte)` | `bool` | `0`-`9`. |
+| `is_hex(b: byte)` | `bool` | `0`-`9`, `a`-`f` or `A`-`F`. |
+| `is_whitespace(b: byte)` | `bool` | Space, `\t`, `\n`, `\r`, vertical tab (11) or form feed (12). |
+| `is_control(b: byte)` | `bool` | Below 32, or 127 (delete). |
+| `to_lower(b: byte)` | `byte` | The lowercase letter for `A`-`Z`; any other byte unchanged. |
+| `to_upper(b: byte)` | `byte` | The uppercase letter for `a`-`z`; any other byte unchanged. |
 
 ## std/buffer
 

@@ -12,7 +12,7 @@ end
 
 func main() -> void
     let _ = fail() catch e then
-        when e
+        when e do
             A then return end
             B then return end
         end

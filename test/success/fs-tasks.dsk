@@ -29,7 +29,7 @@ func main() -> void
     let bad = spawn(func() -> return try parse("x"))
     let mut parsed_error = 0
     await(bad) catch e then
-        parsed_error = when e
+        parsed_error = when e do
             ConversionError.Invalid then 1 end
             else then 2 end
         end
@@ -38,7 +38,7 @@ func main() -> void
 
     let mut stat_error = 0
     fs::stat("test/fixtures/fs/missing.txt") catch e then
-        stat_error = when e
+        stat_error = when e do
             fs::FsError.NotFound then 1 end
             else then 2 end
         end

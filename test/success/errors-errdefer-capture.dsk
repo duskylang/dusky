@@ -5,7 +5,7 @@ error ParseError
     BadDigit: int
 
     pub func message(self: @) -> string
-        when self
+        when self do
             ParseError.Empty then return "empty" end
             ParseError.BadDigit: pos then return "bad:$pos" end
         end
@@ -19,7 +19,7 @@ func fail_direct(should_fail: bool, mut log: []string) -> ParseError!int
     end
     errdefer append(log, "plain-errdefer")
     errdefer err then
-        when err
+        when err do
             ParseError.Empty then append(log, "err2:empty") end
             ParseError.BadDigit: p then append(log, "err2:pos=$p") end
         end

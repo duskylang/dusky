@@ -1,5 +1,5 @@
 func main() -> void
-    when 3
+    when 3 do
         1..5.0 then
         end
 

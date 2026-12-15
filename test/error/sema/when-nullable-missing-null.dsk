@@ -13,7 +13,7 @@ end
 
 func main() -> void
     let c: ?Color = Color.Red
-    when c
+    when c do
         Color.Red then io::println("${1}") end
         Color.Green then io::println("${2}") end
         Color.Blue then io::println("${3}") end

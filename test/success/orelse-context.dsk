@@ -41,7 +41,7 @@ func main() -> void
     let choice: ?Choice = null
     let selected_choice = choice orelse @(number = 9)
 
-    when selected_choice
+    when selected_choice do
         number: number then
             assert(number == 9)
         end

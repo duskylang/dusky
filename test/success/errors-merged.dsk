@@ -92,7 +92,7 @@ func internal_work() -> InternalError!int
 end
 
 func take_combined(e: Combined) -> int
-    when e
+    when e do
         LocalA.Alpha then return 1 end
         LocalA.Beta then return 2 end
         LocalB.Gamma then return 3 end
@@ -111,7 +111,7 @@ end
 
 func classify_all(step: int) -> int
     let _ = all_work(step) catch e then
-        when e
+        when e do
             LocalA.Alpha then return 1 end
             LocalA.Beta then return 2 end
             LocalB.Gamma then return 3 end
@@ -196,7 +196,7 @@ end
 
 func test_hoisted(flag: bool) -> int
     let _ = use_hoisted(flag) catch e then
-        when e
+        when e do
             LocalA.Alpha then return 10 end
             LocalA.Beta then return 20 end
             LocalB.Gamma then return 30 end
@@ -207,7 +207,7 @@ end
 
 func test_dup() -> int
     let _ = dup_work() catch e then
-        when e
+        when e do
             LocalA.Alpha then return 1 end
             LocalA.Beta then return 2 end
         end
@@ -217,7 +217,7 @@ end
 
 func test_diamond() -> int
     let _ = diamond_work() catch e then
-        when e
+        when e do
             LocalC.Delta then return 99 end
             else then return 0 end
         end
@@ -227,7 +227,7 @@ end
 
 func test_internal() -> int
     let _ = internal_work() catch e then
-        when e
+        when e do
             SecretError.Hidden then return 77 end
             LocalA.Alpha then return 1 end
             LocalA.Beta then return 2 end

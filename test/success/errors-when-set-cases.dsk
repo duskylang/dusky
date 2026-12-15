@@ -6,7 +6,7 @@ error GitError
     Timeout
 
     func label(self: @) -> string
-        when self
+        when self do
             GitError.CloneFailed: repo then return "clone:$repo" end
             GitError.AuthFailed then return "auth" end
             GitError.Timeout then return "timeout" end
@@ -19,7 +19,7 @@ error ManifestError
     BadToml: int
 
     func label(self: @) -> string
-        when self
+        when self do
             ManifestError.NotFound then return "missing" end
             ManifestError.BadToml: line then return "toml:$line" end
         end
@@ -35,7 +35,7 @@ error InnerError = GitError | ManifestError
 error PkgError = InnerError | NetError | str::StringError
 
 func describe_pkg(e: PkgError) -> string
-    when e
+    when e do
         GitError.AuthFailed then return "special-auth" end
         GitError: ge then return ge.label() end
         ManifestError: me then return me.label() end
@@ -45,9 +45,9 @@ func describe_pkg(e: PkgError) -> string
 end
 
 func describe_nested(e: PkgError) -> string
-    return when e
+    return when e do
         InnerError: ie then
-            when ie
+            when ie do
                 GitError: ge then "inner-git:${ge.label()}" end
                 ManifestError: me then "inner-manifest:${me.label()}" end
             end
@@ -57,7 +57,7 @@ func describe_nested(e: PkgError) -> string
 end
 
 func describe_nullable(e: ?PkgError) -> string
-    return when e
+    return when e do
         null then "none" end
         GitError: _ then "git" end
         ManifestError, NetError, str::StringError then "non-git" end
@@ -79,7 +79,7 @@ end
 
 func handle_inferred(kind: int) -> string
     let v = inferred_fail(kind) catch e then
-        when e
+        when e do
             GitError: ge then return "inf-git:${ge.label()}" end
             ManifestError: me then return "inf-man:${me.label()}" end
             NetError then return "inf-net" end

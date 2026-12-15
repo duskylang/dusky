@@ -1,7 +1,7 @@
 import "std/fs"
 
 func error_name(e: fs::FsError) -> string
-    return when e
+    return when e do
         fs::FsError.NotFound then "NotFound" end
         fs::FsError.PermissionDenied then "PermissionDenied" end
         else then "other" end

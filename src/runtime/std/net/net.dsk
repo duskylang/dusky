@@ -167,19 +167,15 @@ pub func tls_connect(host: string, port: int, timeout: ?time::Duration = null, c
     let started_ns = time::monotonic_ns()
     let total_ms = timeout_ms(timeout)
     let conn = try tcp_connect(host, port, timeout)
-    stream_start_tls(conn.stream_id, host, ca, verify, remaining_ms(total_ms, started_ns)) catch e then
-        conn.close()
-        return e
-    end
+    errdefer conn.close()
+    try stream_start_tls(conn.stream_id, host, ca, verify, remaining_ms(total_ms, started_ns))
     return conn
 end
 
 pub func tls_listen(host: string, port: int, cert: Certificate, backlog: int = 128, reuse_port: bool = false) -> NetError!TcpListener
     let listener = try tcp_listen(host, port, backlog, reuse_port)
-    listener_use_tls(listener.listener_id, cert.certificate_id) catch e then
-        listener.close()
-        return e
-    end
+    errdefer listener.close()
+    try listener_use_tls(listener.listener_id, cert.certificate_id)
     return listener
 end
 

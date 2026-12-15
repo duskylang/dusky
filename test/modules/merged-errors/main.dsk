@@ -20,7 +20,7 @@ func run(mode: int) -> Combined!int
 end
 
 func classify(e: Combined) -> int
-    when e
+    when e do
         LocalError.BadInput then return 10 end
         lib::RemoteError.Lost then return 20 end
         lib::RemoteError.Timeout then return 30 end

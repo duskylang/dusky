@@ -18,7 +18,7 @@ func describe(req: http::Request) -> !http::Response
 end
 
 func route(req: http::Request) -> !http::Response
-    when req.path
+    when req.path do
         "/echo" then return try describe(req)
         end
         "/refuse" then return http::status(413) end

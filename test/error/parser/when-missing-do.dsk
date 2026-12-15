@@ -1,0 +1,6 @@
+func main() -> void
+    when 1
+        1 then return end
+        else then return end
+    end
+end

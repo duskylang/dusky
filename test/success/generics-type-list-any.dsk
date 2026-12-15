@@ -78,7 +78,7 @@ func main() -> void
     assert(bs.value == "hi")
 
     let tok = keep_token_or_int(Token(number = 42))
-    when tok
+    when tok do
         number: n then assert(n == 42) end
         text: _ then assert(false) end
     end

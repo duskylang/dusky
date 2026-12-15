@@ -102,7 +102,7 @@ end
 
 func is_invalid_union_json(err: ?json::JsonError) -> bool
     if err: e then
-        when e
+        when e do
             json::JsonError.InvalidUnion: d then return true end
             else then return false end
         end
@@ -112,7 +112,7 @@ end
 
 func is_unknown_field_json(err: ?json::JsonError) -> bool
     if err: e then
-        when e
+        when e do
             json::JsonError.UnknownField: d then return true end
             else then return false end
         end
@@ -122,7 +122,7 @@ end
 
 func is_invalid_union_toml(err: ?toml::TomlError) -> bool
     if err: e then
-        when e
+        when e do
             toml::TomlError.InvalidUnion: d then return true end
             else then return false end
         end
@@ -132,7 +132,7 @@ end
 
 func is_unknown_field_toml(err: ?toml::TomlError) -> bool
     if err: e then
-        when e
+        when e do
             toml::TomlError.UnknownField: d then return true end
             else then return false end
         end
@@ -165,10 +165,10 @@ func main() -> void
     assert(git_json == "{\"git\":\"https://example.com/a.git\",\"version\":\"1.2.0\"}")
 
     let git_back = json::decode[DepSpec, Manifest](git_json) catch DepSpec(Path = PathDep(path = ""))
-    when git_back
+    when git_back do
         Git: g then
             assert(g.git == "https://example.com/a.git")
-            when g.pin
+            when g.pin do
                 Version: v then assert(v.version == "1.2.0") end
                 else then assert(false) end
             end
@@ -190,10 +190,10 @@ func main() -> void
     let mf_toml = toml::encode[ManifestFile, Manifest](mf) catch ""
     let mf_back = toml::decode[ManifestFile, Manifest](mf_toml) catch ManifestFile(dependencies = {})
     if mf_back.dependencies["alpha"]: alpha_dep then
-        when alpha_dep
+        when alpha_dep do
             Git: g then
                 assert(g.git == "https://example.com/a.git")
-                when g.pin
+                when g.pin do
                     Version: v then assert(v.version == "1.2.0") end
                     else then assert(false) end
                 end
@@ -204,9 +204,9 @@ func main() -> void
         assert(false)
     end
     if mf_back.dependencies["mid"]: mid_dep then
-        when mid_dep
+        when mid_dep do
             Git: g then
-                when g.pin
+                when g.pin do
                     Rev: r then assert(r.rev == "a1b2c3") end
                     else then assert(false) end
                 end
@@ -217,7 +217,7 @@ func main() -> void
         assert(false)
     end
     if mf_back.dependencies["zeta"]: zeta_dep then
-        when zeta_dep
+        when zeta_dep do
             Path: p then assert(p.path == "../zeta") end
             else then assert(false) end
         end
@@ -234,7 +234,7 @@ func main() -> void
     assert(env_json == "{\"id\":7,\"kind\":\"circle\",\"radius\":3}")
     let env_back = json::decode[TaggedEnvelope, Api](env_json) catch TaggedEnvelope(id = 0, body = TaggedKind(Empty))
     assert(env_back.id == 7)
-    when env_back.body
+    when env_back.body do
         Circle: c then assert(c.radius == 3.0) end
         else then assert(false) end
     end
@@ -242,7 +242,7 @@ func main() -> void
     let env_toml = toml::encode[TaggedEnvelope, Api](env) catch ""
     let env_toml_back = toml::decode[TaggedEnvelope, Api](env_toml) catch TaggedEnvelope(id = 0, body = TaggedKind(Empty))
     assert(env_toml_back.id == 7)
-    when env_toml_back.body
+    when env_toml_back.body do
         Circle: c then assert(c.radius == 3.0) end
         else then assert(false) end
     end

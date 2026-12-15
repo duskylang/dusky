@@ -1,5 +1,5 @@
 func main() -> void
-    let value = when 1
+    let value = when 1 do
     1 then let local = 1 end
     else then 2 end
     end

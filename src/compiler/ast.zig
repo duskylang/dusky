@@ -342,6 +342,7 @@ pub const Exp = union(enum) {
     string_interpolation: []const *ExpNode,
     bool_literal: bool,
     identifier: []const u8,
+    type_self: void,
     anonymous_init: AnonymousInit,
     array_literal: ArrayLiteral,
     map_literal: MapLiteral,

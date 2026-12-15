@@ -4,7 +4,7 @@ import "std/io"
 
 func repeat_reason(count: int) -> string
     let repeated = str::repeat("ab", count) catch e then
-        return when e
+        return when e do
             str::StringError.NegativeCount then "negative count" end
             else then "other" end
         end

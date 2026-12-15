@@ -20,7 +20,7 @@ func main() -> !void
     assert(dual.stderr[0] == 'e' and dual.stderr[199999] == 'e')
     let nonzero = try process::run([helper, "exit", "23"])
     assert(!nonzero.is_success())
-    when nonzero.termination
+    when nonzero.termination do
         Exited: code then assert(code == 23) end
         else then assert(false) end
     end
@@ -43,7 +43,7 @@ func main() -> !void
     end
     assert(is_missing)
     let started = try process::start([bare, "exit", "3"])
-    when try started.wait()
+    when try started.wait() do
         Exited: code then assert(code == 3) end
         else then assert(false) end
     end
@@ -63,7 +63,7 @@ func main() -> !void
     if os::platform() != os::Platform.Windows then
         let signaled = try process::run([helper, "signal"])
         assert(!signaled.is_success())
-        when signaled.termination
+        when signaled.termination do
             Signaled: number then assert(number == 15) end
             else then assert(false) end
         end

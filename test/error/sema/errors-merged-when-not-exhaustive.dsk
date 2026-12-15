@@ -9,7 +9,7 @@ end
 error Combined = A | B
 
 func check(e: Combined) -> int
-    when e
+    when e do
         A.Foo then return 1 end
     end
 end

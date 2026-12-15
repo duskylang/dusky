@@ -1,0 +1,27 @@
+import "std/ascii"
+
+func main() -> void
+    assert(ascii::is_digit('0') and ascii::is_digit('9'))
+    assert(!ascii::is_digit('a') and !ascii::is_digit('/') and !ascii::is_digit(':'))
+
+    assert(ascii::is_lower('a') and ascii::is_lower('z') and !ascii::is_lower('A') and !ascii::is_lower('{'))
+    assert(ascii::is_upper('A') and ascii::is_upper('Z') and !ascii::is_upper('a') and !ascii::is_upper('@'))
+    assert(ascii::is_alphabetic('q') and ascii::is_alphabetic('Q') and !ascii::is_alphabetic('5'))
+    assert(ascii::is_alphanumeric('q') and ascii::is_alphanumeric('Q') and ascii::is_alphanumeric('5'))
+    assert(!ascii::is_alphanumeric('_') and !ascii::is_alphanumeric('-') and !ascii::is_alphanumeric(200))
+
+    assert(ascii::is_hex('0') and ascii::is_hex('f') and ascii::is_hex('F'))
+    assert(!ascii::is_hex('g') and !ascii::is_hex('G'))
+
+    assert(ascii::is_whitespace(' ') and ascii::is_whitespace('\t') and ascii::is_whitespace('\n'))
+    assert(ascii::is_whitespace('\r') and ascii::is_whitespace(11) and ascii::is_whitespace(12))
+    assert(!ascii::is_whitespace('a') and !ascii::is_whitespace(0))
+
+    assert(ascii::is_control(0) and ascii::is_control('\n') and ascii::is_control(31) and ascii::is_control(127))
+    assert(!ascii::is_control(' ') and !ascii::is_control('~') and !ascii::is_control(128))
+
+    assert(ascii::to_lower('A') == 'a' and ascii::to_lower('Z') == 'z')
+    assert(ascii::to_lower('a') == 'a' and ascii::to_lower('1') == '1' and ascii::to_lower(200) == 200)
+    assert(ascii::to_upper('a') == 'A' and ascii::to_upper('z') == 'Z')
+    assert(ascii::to_upper('A') == 'A' and ascii::to_upper('_') == '_')
+end

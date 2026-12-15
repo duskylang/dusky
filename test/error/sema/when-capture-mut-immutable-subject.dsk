@@ -8,7 +8,7 @@ end
 func main() -> void
     let u = U(list = [1])
 
-    when u
+    when u do
         list: mut l then l[0] = 2 end
         n: k then io::println("${k}") end
     end

@@ -16,7 +16,7 @@ func main() -> void
     for index < 3000 do
         let item = make_item(index)
 
-        let values = when item
+        let values = when item do
             text: text then [len([text]), 2] end
             values: values then values end
         end

@@ -46,7 +46,7 @@ func main() -> void
 
     if nullable_items[0]: number then assert(number == 1) else assert(false) end
 
-    let mixed = when 1
+    let mixed = when 1 do
         0 then null end
         1 then 3 end
         else then 4.5 end
@@ -54,7 +54,7 @@ func main() -> void
 
     if mixed: number then assert(number == 3.0) else assert(false) end
 
-    let reversed = when 1
+    let reversed = when 1 do
         0 then 4.5 end
         1 then 3 end
         else then null end

@@ -3,7 +3,7 @@ import "std/io"
 union Item number: int end
 
 func main() -> void
-    let value = when Item(number = 1)
+    let value = when Item(number = 1) do
     number: captured then captured end
     end
 

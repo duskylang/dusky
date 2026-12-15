@@ -414,7 +414,7 @@ func main() -> !void
     assert(chain_depth_failed)
 
     let shade_some = try json::decode[ShadeChoice, ShadeSchema]("{\"shade\":2}")
-    when shade_some
+    when shade_some do
         shade: found then
             assert(found == Shade.Dark)
         end
@@ -424,7 +424,7 @@ func main() -> !void
     end
     assert((try json::encode[ShadeChoice, ShadeSchema](shade_some)) == "{\"shade\":2}")
     let shade_null = try json::decode[ShadeChoice, ShadeSchema]("{\"shade\":null}")
-    when shade_null
+    when shade_null do
         shade: found then
             assert(found == null)
         end

@@ -43,7 +43,7 @@ func main() -> void
     assert(items[0b10] == 30)
 
     let code = 0x41
-    when code
+    when code do
         0x41 then assert(true) end
         0o100..0x40 then assert(false) end
         else then assert(false) end

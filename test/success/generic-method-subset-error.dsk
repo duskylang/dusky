@@ -79,7 +79,7 @@ func main() -> !void
     let mut bad_ctx = Context(token = "", calls = 0)
     let mut got_unauthorized = false
     let _ = g1.run(bad_ctx) catch err then
-        when err
+        when err do
             AuthError.Unauthorized then
                 got_unauthorized = true
             end

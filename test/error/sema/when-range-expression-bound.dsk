@@ -1,5 +1,5 @@
 func check(offset: int) -> void
-    when 3
+    when 3 do
         offset + 1..5 then
         end
 

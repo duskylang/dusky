@@ -75,7 +75,7 @@ func main() -> void
     assert(catch_exit_init(false) == "Cy")
 
     let label: string
-    when user.role
+    when user.role do
         Role.Admin then label = "admin" end
         Role.Member then label = "member" end
     end

@@ -1,7 +1,7 @@
 enum Color Red Blue end
 
 func main() -> void
-    let value = when Color.Red
+    let value = when Color.Red do
     Color.Red then 1 end
     Color.Blue then 2 end
     else then 3 end

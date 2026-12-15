@@ -305,306 +305,306 @@ func main() -> void
     if x == 298 then x = x + 1 end
     if x == 299 then x = x + 1 end
     assert(x == 300)
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
-    when x 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
+    when x do 300 then x = x + 0 end else then x = 0 end end
     assert(x == 300)
     if maybe: v then x = x + v end
     if maybe: v then x = x + v end

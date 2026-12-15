@@ -61,7 +61,7 @@ func main() -> void
     let shape_json = json::encode[Shape, Api](shape) catch ""
     assert(shape_json == "{\"Circle\":{\"r\":2.5}}")
     let shape_back = json::decode[Shape, Api](shape_json) catch Shape(Circle = @(radius = 0.0))
-    when shape_back
+    when shape_back do
         Circle: c then
             assert(c.radius == 2.5)
         end

@@ -6,7 +6,7 @@ let n = 200
 let e: int = c
 let f = c + 1
 func kind(x: byte) -> string
-    return when x
+    return when x do
         'a'..'z' then "lower" end
         '0'..'9' then "digit" end
         '\n' then "newline" end

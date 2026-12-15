@@ -9,7 +9,7 @@ error ParseError
     Missing: ?int
 
     pub func text(self: @) -> string
-        when self
+        when self do
             ParseError.Empty then
                 return "empty"
             end
@@ -35,7 +35,7 @@ struct Record
 end
 
 func first_value(failure: RecordError) -> int
-    when failure
+    when failure do
         RecordError.Invalid: record then
             return record.values[0]
         end
@@ -55,7 +55,7 @@ error SpanError
     Bare
 
     pub func value(self: @) -> ?int
-        when self
+        when self do
             SpanError.Start, SpanError.Stop, SpanError.Limit, SpanError.Step: n then
                 return n
             end
@@ -133,7 +133,7 @@ func main() -> void
     assert(maybe_app == ParseError.Offset)
     assert("$maybe_app" == "ParseError.Offset(5)")
 
-    let grouped = when app_offset
+    let grouped = when app_offset do
         ParseError.Empty, ParseError.Offset then "empty-or-offset" end
         ParseError.Detail then "detail" end
         ParseError.Missing then "missing" end
@@ -143,18 +143,18 @@ func main() -> void
 
     let merged_a: InputError = ParseError.Detail("from-parse")
     let merged_b: InputError = ReadError.Message("from-read")
-    let captured_a = when merged_a
+    let captured_a = when merged_a do
         ParseError.Detail, ReadError.Message: text then text end
         else then "other" end
     end
-    let captured_b = when merged_b
+    let captured_b = when merged_b do
         ParseError.Detail, ReadError.Message: text then text end
         else then "other" end
     end
     assert(captured_a == "from-parse")
     assert(captured_b == "from-read")
 
-    let ignored = when merged_b
+    let ignored = when merged_b do
         ParseError.Detail, ReadError.Message: _ then "matched" end
         else then "other" end
     end
@@ -174,7 +174,7 @@ func main() -> void
     let pending = spawn(func() -> return try forward(19))
     await(pending) catch failure then
         churn()
-        when failure
+        when failure do
             ParseError.Detail: message then
                 assert(message == "at 19")
                 caught = caught + 1
@@ -189,7 +189,7 @@ func main() -> void
     task::sleep(time::milliseconds(1))
     churn()
     await(done) catch failure then
-        when failure
+        when failure do
             ParseError.Detail: message then
                 assert(message == "at 23")
                 caught = caught + 1

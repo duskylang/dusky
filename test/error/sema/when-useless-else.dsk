@@ -14,7 +14,7 @@ end
 let c = Color.Red
 
 func main() -> void
-    when c
+    when c do
         Color.Red then io::println("${1}") end
         Color.Green, Color.Blue then io::println("${2}") end
         else then io::println("${3}") end

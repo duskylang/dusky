@@ -1422,7 +1422,7 @@ pub const SemaAnalyzer = struct {
 
     fn validateGlobalInitExp(self: *Self, exp: *const ast.ExpNode) CompileError!void {
         switch (exp.data) {
-            .float_literal, .int_literal, .byte_literal, .string_literal, .bool_literal, .null_literal, .void_literal => {},
+            .float_literal, .int_literal, .byte_literal, .string_literal, .bool_literal, .null_literal, .void_literal, .type_self => {},
             .identifier => |name| {
                 const symbol = self.scope.symbol_table.get(name) orelse return;
                 switch (symbol.kind) {
@@ -6554,6 +6554,12 @@ pub const SemaAnalyzer = struct {
             .identifier => {
                 return self.evalIdentifier(exp);
             },
+            .type_self => {
+                if (self.enclosing_type_id == null) {
+                    return self.err_reporter.selfTypeOutsideType(exp.loc);
+                }
+                return self.err_reporter.invalidExpression("a value", "@", exp.loc);
+            },
             .fn_call => return self.evalHandledCall(exp, null),
             .type_application => |application| {
                 if (try self.evalExplicitMethodRef(application.target, application.arguments, exp.loc)) |method_ref| {
@@ -7773,7 +7779,7 @@ pub const SemaAnalyzer = struct {
         }
         try self.emit(out, "for true do\nlet index_{d} = try reader.next_field({d})\nif index_{d} < 0 then\nbreak\nend\n", .{ plan, plan, plan });
         if (non_flat_count > 0) {
-            try self.emit(out, "when index_{d}\n", .{plan});
+            try self.emit(out, "when index_{d} do\n", .{plan});
             for (structure.fields, 0..) |plan_field, i| {
                 if (plan_field.is_flattened) continue;
                 const field = struct_fields[plan_field.field_index];
@@ -7842,7 +7848,7 @@ pub const SemaAnalyzer = struct {
         const variants = union_plan.variants;
         switch (union_plan.representation) {
             .external => {
-                try self.emit(out, "let flat_keys_{d} = try reader.peek_keys()\nlet mut flat_idx_{d} = -1\nfor flat_keys_{d}: fk do\nlet cand = find_variant({d}, fk)\nif cand >= 0 then\nif flat_idx_{d} >= 0 then\nreturn SerializationError.InvalidUnion\nend\nflat_idx_{d} = cand\nend\nend\nif flat_idx_{d} < 0 then\nreturn SerializationError.InvalidUnion\nend\nwhen flat_idx_{d}\n", .{ plan, plan, plan, plan, plan, plan, plan, plan });
+                try self.emit(out, "let flat_keys_{d} = try reader.peek_keys()\nlet mut flat_idx_{d} = -1\nfor flat_keys_{d}: fk do\nlet cand = find_variant({d}, fk)\nif cand >= 0 then\nif flat_idx_{d} >= 0 then\nreturn SerializationError.InvalidUnion\nend\nflat_idx_{d} = cand\nend\nend\nif flat_idx_{d} < 0 then\nreturn SerializationError.InvalidUnion\nend\nwhen flat_idx_{d} do\n", .{ plan, plan, plan, plan, plan, plan, plan, plan });
                 for (variants, 0..) |variant, i| {
                     try self.emit(out, "{d} then\n", .{i});
                     if (tagged.variants.get(variant.declared_name).?) |payload_type| {
@@ -7866,7 +7872,7 @@ pub const SemaAnalyzer = struct {
             .tagged => |style| {
                 try self.emit(out, "let maybe_tag_{d} = try reader.peek_tag(", .{plan});
                 try self.emitDuskyString(out, style.tag_field);
-                try self.emit(out, ")\nlet tag_val_{d} = maybe_tag_{d} orelse return SerializationError.InvalidUnion\nlet flat_idx_{d} = find_variant({d}, tag_val_{d})\nif flat_idx_{d} < 0 then\nreturn SerializationError.UnknownVariant\nend\nwhen flat_idx_{d}\n", .{ plan, plan, plan, plan, plan, plan, plan });
+                try self.emit(out, ")\nlet tag_val_{d} = maybe_tag_{d} orelse return SerializationError.InvalidUnion\nlet flat_idx_{d} = find_variant({d}, tag_val_{d})\nif flat_idx_{d} < 0 then\nreturn SerializationError.UnknownVariant\nend\nwhen flat_idx_{d} do\n", .{ plan, plan, plan, plan, plan, plan, plan });
                 for (variants, 0..) |variant, i| {
                     try self.emit(out, "{d} then\n", .{i});
                     if (style.content_field) |content_field| {
@@ -7898,7 +7904,7 @@ pub const SemaAnalyzer = struct {
                 try out.appendSlice(self.allocator, "else then\nreturn SerializationError.UnknownVariant\nend\nend\n");
             },
             .match_keys => {
-                try self.emit(out, "let flat_keys_{d} = try reader.peek_keys()\nlet flat_idx_{d} = match_variant_keys({d}, flat_keys_{d})\nif flat_idx_{d} < 0 then\nreturn SerializationError.InvalidUnion\nend\nwhen flat_idx_{d}\n", .{ plan, plan, plan, plan, plan, plan });
+                try self.emit(out, "let flat_keys_{d} = try reader.peek_keys()\nlet flat_idx_{d} = match_variant_keys({d}, flat_keys_{d})\nif flat_idx_{d} < 0 then\nreturn SerializationError.InvalidUnion\nend\nwhen flat_idx_{d} do\n", .{ plan, plan, plan, plan, plan, plan });
                 for (variants, 0..) |variant, i| {
                     const payload_type = tagged.variants.get(variant.declared_name).?.?;
                     const payload_var = try allocPrint(self.allocator, "payload_{d}_{d}", .{ plan, i });
@@ -7952,7 +7958,7 @@ pub const SemaAnalyzer = struct {
             try out.appendSlice(self.allocator, "return SerializationError.UnknownVariant\n");
             return;
         }
-        try out.appendSlice(self.allocator, "when index\n");
+        try out.appendSlice(self.allocator, "when index do\n");
         for (variants, 0..) |variant, i| {
             try self.emit(out, "{d} then\nreturn {s}.{s}\nend\n", .{ i, type_text, variant.declared_name });
         }
@@ -7970,7 +7976,7 @@ pub const SemaAnalyzer = struct {
                     try out.appendSlice(self.allocator, "return SerializationError.UnknownVariant\n");
                     return;
                 }
-                try out.appendSlice(self.allocator, "when index\n");
+                try out.appendSlice(self.allocator, "when index do\n");
                 for (variants, 0..) |variant, i| {
                     try self.emit(out, "{d} then\n", .{i});
                     if (tagged.variants.get(variant.declared_name).?) |payload_type| {
@@ -7997,7 +8003,7 @@ pub const SemaAnalyzer = struct {
                     try out.appendSlice(self.allocator, "return SerializationError.UnknownVariant\n");
                     return;
                 }
-                try out.appendSlice(self.allocator, "when index\n");
+                try out.appendSlice(self.allocator, "when index do\n");
                 for (variants, 0..) |variant, i| {
                     try self.emit(out, "{d} then\n", .{i});
                     if (style.content_field) |content_field| {
@@ -8043,7 +8049,7 @@ pub const SemaAnalyzer = struct {
                     try out.appendSlice(self.allocator, "return SerializationError.InvalidUnion\n");
                     return;
                 }
-                try out.appendSlice(self.allocator, "when index\n");
+                try out.appendSlice(self.allocator, "when index do\n");
                 for (variants, 0..) |variant, i| {
                     const payload_type = tagged.variants.get(variant.declared_name).?.?;
                     try self.emit(out, "{d} then\nreturn {s}({s} = {s})\nend\n", .{ i, type_text, variant.declared_name, try self.decodeExpression(payload_type, loc) });
@@ -8192,7 +8198,7 @@ pub const SemaAnalyzer = struct {
         const union_plan = self.serialization_plans.items[plan].shape.tagged_union;
         const variants = union_plan.variants;
         if (variants.len == 0) return;
-        try self.emit(out, "when {s}\n", .{source_expr});
+        try self.emit(out, "when {s} do\n", .{source_expr});
         for (variants, 0..) |variant, i| {
             const payload_var = try allocPrint(self.allocator, "flat_u_{d}_{d}", .{ plan, i });
             switch (union_plan.representation) {
@@ -8309,7 +8315,7 @@ pub const SemaAnalyzer = struct {
         const union_plan = self.serialization_plans.items[plan].shape.tagged_union;
         const variants = union_plan.variants;
         if (variants.len == 0) return;
-        try out.appendSlice(self.allocator, "when value\n");
+        try out.appendSlice(self.allocator, "when value do\n");
         for (variants, 0..) |variant, i| {
             switch (union_plan.representation) {
                 .external => {
@@ -9977,7 +9983,7 @@ pub const SemaAnalyzer = struct {
         }
 
         const ret_type_text = try self.mergedMethodTypeText(table, template_func.return_type_id);
-        try self.emit(&out, ") -> {s}\nwhen self\n", .{ret_type_text});
+        try self.emit(&out, ") -> {s}\nwhen self do\n", .{ret_type_text});
 
         const ret_ptr = self.type_table.getTypePtrById(template_func.return_type_id);
         const void_type = self.type_table.getPrimitive(.void);
@@ -10439,6 +10445,7 @@ pub const SemaAnalyzer = struct {
 
     fn resolveStaticTypeTarget(self: *Self, exp: *const ast.ExpNode) CompileError!?tt.TypeId {
         switch (exp.data) {
+            .type_self => return self.enclosing_type_id orelse self.err_reporter.selfTypeOutsideType(exp.loc),
             .identifier => |name| {
                 const sym = self.scope.symbol_table.get(name) orelse return null;
                 if (sym.kind != .defined_type) return null;
@@ -10863,6 +10870,9 @@ pub const SemaAnalyzer = struct {
     }
 
     fn definedTypeOf(self: *Self, exp: *const ast.ExpNode) ?tt.TypeId {
+        if (exp.data == .type_self) {
+            return self.enclosing_type_id;
+        }
         if (exp.data != .identifier) return null;
         const sym = self.scope.symbol_table.get(exp.data.identifier) orelse return null;
         if (sym.kind == .generic_type) {

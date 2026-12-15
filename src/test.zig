@@ -7343,3 +7343,114 @@ test "packages: entry file outside [package].root does not collide with @/<stem>
     try dusky.runFile(script_file);
     try testing.expectEqual(@as(u8, 0), dusky.exit_code);
 }
+
+test "packages: semver lock matching, manifest field validation, and symlink manifest discovery" {
+    const packages = @import("compiler/packages.zig");
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const cwd = try std.process.currentPathAlloc(testing.io, alloc);
+    const base = try std.fs.path.resolve(alloc, &.{ cwd, ".zig-cache", "tmp", &tmp.sub_path });
+    const cache_dir = try std.fs.path.join(alloc, &.{ base, "cache" });
+    const fake_hash_hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    try writeTmpFile(tmp.dir, "cache/pkg/" ++ fake_hash_hex ++ "/dusky.toml",
+        \\[package]
+        \\name = "lib"
+        \\version = "1.3.0"
+        \\
+        \\[exports]
+        \\"." = "lib.dsk"
+    );
+    try writeTmpFile(tmp.dir, "cache/pkg/" ++ fake_hash_hex ++ "/lib.dsk",
+        \\pub func ok() -> int
+        \\    return 1
+        \\end
+    );
+
+    var env_map = std.process.Environ.Map.init(alloc);
+    try env_map.put("DUSKY_CACHE_DIR", cache_dir);
+
+    try writeTmpFile(tmp.dir, "pre_release/dusky.toml",
+        \\[package]
+        \\name = "app"
+        \\
+        \\[dependencies]
+        \\lib = { git = "https://example.com/org/lib", version = "1.3.0" }
+    );
+    try writeTmpFile(tmp.dir, "pre_release/dusky.lock",
+        \\lock_version = 1
+        \\
+        \\[root]
+        \\lib = "https://example.com/org/lib#1"
+        \\
+        \\[[package]]
+        \\id = "https://example.com/org/lib#1"
+        \\source = "git"
+        \\url = "https://example.com/org/lib"
+        \\version = "1.3.0-rc.1"
+        \\rev = "abcdef1"
+        \\hash = "h1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    );
+    const pre_release_graph = try packages.PackageGraph.load(alloc, testing.io, try std.fs.path.join(alloc, &.{ base, "pre_release" }), &env_map);
+    try testing.expect(pre_release_graph.needs_fetch);
+
+    try writeTmpFile(tmp.dir, "numeric_pre/dusky.toml",
+        \\[package]
+        \\name = "app"
+        \\
+        \\[dependencies]
+        \\lib = { git = "https://example.com/org/lib", version = " 1.3.0-rc.9" }
+    );
+    try writeTmpFile(tmp.dir, "numeric_pre/dusky.lock",
+        \\lock_version = 1
+        \\
+        \\[root]
+        \\lib = "https://example.com/org/lib#1"
+        \\
+        \\[[package]]
+        \\id = "https://example.com/org/lib#1"
+        \\source = "git"
+        \\url = "https://example.com/org/lib"
+        \\version = "1.3.0-rc.10"
+        \\rev = "abcdef1"
+        \\hash = "h1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    );
+    const numeric_pre_graph = try packages.PackageGraph.load(alloc, testing.io, try std.fs.path.join(alloc, &.{ base, "numeric_pre" }), &env_map);
+    try testing.expect(!numeric_pre_graph.needs_fetch);
+
+    const invalid_manifests = [_][]const u8{
+        "[package]\nname = \"app\"\n[dependencies]\nlib = { git = \"https://example.com/org/lib\", version = \"latest\" }\n",
+        "[package]\nname = \"app\"\n[dependencies]\nlib = { git = \"https://example.com/org/lib\", version = \"1.2\" }\n",
+        "[package]\nname = \"app\"\n[dependencies]\nlib = { git = \"https://example.com/org/lib\", version = \"vv1.2.3\" }\n",
+        "[package]\nname = \"app\"\n[dependencies]\nlib = { git = \"https://example.com/org/lib\", version = \"1_0.0.0\" }\n",
+        "[package]\nname = \"app\"\n[dependencies]\nlib = { git = \"https://example.com/org/lib\", rev = \"abcdef1\", hash = \"h1:" ++ fake_hash_hex ++ "\" }\n",
+        "[package]\nname = \"app\"\n[dependencies]\nlib = { url = \"https://example.com/a.tar.gz\", version = \"1.0.0\" }\n",
+        "[package]\nname = \"app\"\n[dependencies]\nlib = { path = \"../lib\", hash = \"h1:" ++ fake_hash_hex ++ "\" }\n",
+    };
+
+    for (invalid_manifests, 0..) |toml_text, i| {
+        const dir_name = try std.fmt.allocPrint(alloc, "invalid_{d}", .{i});
+        const manifest_rel = try std.fmt.allocPrint(alloc, "{s}/dusky.toml", .{dir_name});
+        try writeTmpFile(tmp.dir, manifest_rel, toml_text);
+        try testing.expectError(error.InvalidManifest, packages.Manifest.loadFromDir(alloc, testing.io, try std.fs.path.join(alloc, &.{ base, dir_name })));
+    }
+
+    if (@import("builtin").os.tag != .windows) {
+        try writeTmpFile(tmp.dir, "real_proj/dusky.toml",
+            \\[package]
+            \\name = "real_proj"
+        );
+        try tmp.dir.createDirPath(testing.io, "real_proj/sub");
+        const target_sub = try std.fs.path.join(alloc, &.{ base, "real_proj", "sub" });
+        try tmp.dir.symLink(testing.io, target_sub, "link_sub", .{ .is_directory = true });
+        const link_dir = try std.fs.path.join(alloc, &.{ base, "link_sub" });
+        const found = try packages.PackageGraph.findManifestDir(alloc, testing.io, link_dir);
+        try testing.expect(found != null);
+        const expected_proj = try std.Io.Dir.cwd().realPathFileAlloc(testing.io, try std.fs.path.join(alloc, &.{ base, "real_proj" }), alloc);
+        try testing.expectEqualStrings(expected_proj, found.?);
+    }
+}

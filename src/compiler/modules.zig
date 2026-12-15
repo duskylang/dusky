@@ -177,10 +177,11 @@ pub const ModuleLoader = struct {
             return reporter.unknownLibrary(dep_alias, true, import.path_loc);
         };
         const target = self.packages[target_index];
-        if (!target.has_exports) {
+        const exports = target.exports orelse {
             return reporter.libraryHasNoExports(dep_alias, import.path_loc);
-        }
-        const exported_file = target.exports.get(subpath) orelse {
+        };
+
+        const exported_file = exports.get(subpath) orelse {
             return reporter.libraryExportNotFound(dep_alias, subpath, import.path_loc);
         };
         const path = try std.fmt.allocPrint(self.allocator, "pkg:{s}/{s}", .{ target.id, exported_file });

@@ -96,7 +96,85 @@ pub func compare(a: Version, b: Version) -> int
         return -1
     end
 
-    return str::compare(a.prerelease, b.prerelease)
+    return compare_prerelease(a.prerelease, b.prerelease)
+end
+
+func compare_prerelease(a: string, b: string) -> int
+    let a_parts = str::split(a, ".")
+    let b_parts = str::split(b, ".")
+    let a_len = array::len(a_parts)
+    let b_len = array::len(b_parts)
+    let mut i = 0
+
+    for i < a_len and i < b_len do
+        let part_order = compare_prerelease_part(a_parts[i], b_parts[i])
+
+        if part_order != 0 then
+            return part_order
+        end
+
+        i = i + 1
+    end
+
+    if a_len < b_len then
+        return -1
+    end
+
+    if a_len > b_len then
+        return 1
+    end
+
+    return 0
+end
+
+func compare_prerelease_part(a: string, b: string) -> int
+    let a_is_num = is_all_digits(a)
+    let b_is_num = is_all_digits(b)
+
+    if a_is_num and b_is_num then
+        let a_num = str::to_int(a) catch return str::compare(a, b)
+        let b_num = str::to_int(b) catch return str::compare(a, b)
+
+        if a_num < b_num then
+            return -1
+        end
+
+        if a_num > b_num then
+            return 1
+        end
+
+        return 0
+    end
+
+    if a_is_num != b_is_num then
+        if a_is_num then
+            return -1
+        end
+
+        return 1
+    end
+
+    return str::compare(a, b)
+end
+
+func is_all_digits(part: string) -> bool
+    if str::len(part) == 0 then
+        return false
+    end
+
+    let mut i = 0
+
+    for i < str::len(part) do
+        let b = str::byte_at(part, i) orelse return false
+
+        if !ascii::is_digit(b) then
+            return false
+        end
+
+        i = i + 1
+    end
+
+    return true
 end
 
 pub func compatibility_key(v: Version) -> string

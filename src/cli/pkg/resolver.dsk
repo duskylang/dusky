@@ -216,6 +216,8 @@ func enqueue_local_deps(
     mut visited_paths: map[string, bool]
 ) -> ResolveError!void
     for deps: dep, alias do
+        try validate_dep_fields(alias, dep)
+
         if dep.path: rel_path then
             let dep_dir = path::resolve(base_dir, rel_path) catch e then
                 return ResolveError.IoFailed("failed to resolve path '${rel_path}' (${e})")
@@ -317,7 +319,52 @@ func record_resolved_pkg(
             return ResolveError.InvalidDependency("remote dependency '${alias}' cannot declare local path dependency '${child_alias}'")
         end
 
+        try validate_dep_fields(child_alias, child_dep)
         array::append(queue, WorkItem(dep = copy(child_dep), alias = child_alias, is_from_network = pkg.child_is_from_network))
+    end
+end
+
+func validate_dep_fields(alias: string, dep: manifest::DepSpec) -> ResolveError!void
+    let mut source_count = 0
+
+    if dep.path != null then
+        source_count = source_count + 1
+    end
+
+    if dep.git != null then
+        source_count = source_count + 1
+    end
+
+    if dep.url != null then
+        source_count = source_count + 1
+    end
+
+    if source_count != 1 then
+        return ResolveError.InvalidDependency("dependency '${alias}' must specify exactly one of 'git', 'url', or 'path'")
+    end
+
+    if dep.path != null then
+        if dep.version != null or dep.rev != null or dep.hash != null then
+            return ResolveError.InvalidDependency("path dependency '${alias}' cannot specify 'version', 'rev', or 'hash'")
+        end
+
+        return
+    end
+
+    if dep.git != null then
+        if dep.hash != null then
+            return ResolveError.InvalidDependency("git dependency '${alias}' cannot specify 'hash'")
+        end
+
+        if dep.version != null and dep.rev != null then
+            return ResolveError.InvalidDependency("git dependency '${alias}' must specify exactly one of 'version' or 'rev'")
+        end
+
+        return
+    end
+
+    if dep.version != null or dep.rev != null then
+        return ResolveError.InvalidDependency("url dependency '${alias}' cannot specify 'version' or 'rev'")
     end
 end
 

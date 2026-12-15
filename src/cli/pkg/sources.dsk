@@ -75,24 +75,30 @@ func is_explicit_local_path(source: string) -> bool
     if path::is_absolute(source) then
         return true
     end
+
     if str::starts_with(source, "./") or str::starts_with(source, "../") then
         return true
     end
+
     if os::platform() != os::Platform.Windows then
         return false
     end
+
     return str::starts_with(source, ".\\") or str::starts_with(source, "..\\") or str::starts_with(source, "\\")
 end
 
 func resolve_local_path(req: AddRequest) -> (SourceError | GitError | ResolveError)!ResolvedSource
     try reject_flag(req.rev_override, "--rev", "path dependencies")
     try reject_flag(req.hash_override, "--hash", "path dependencies")
+
     let resolved_dir = path::resolve(req.project_dir, req.source) catch e then
         return SourceError.Message("invalid path '${req.source}' (${e})")
     end
+
     let target_manifest = manifest::read(resolved_dir) catch e then
         return SourceError.Message("local package at '${req.source}': ${e.message()}")
     end
+
     let alias = req.alias_override orelse target_manifest.package.name
     return ResolvedSource(
         alias = alias,
@@ -111,9 +117,11 @@ end
 func is_tarball_request(req: AddRequest) -> bool
     let source = req.source
     let is_http = str::starts_with(source, "http://") or str::starts_with(source, "https://")
+
     if !is_http then
         return false
     end
+
     let lower = str::lower(source)
     return str::ends_with(lower, ".tar.gz") or str::ends_with(lower, ".tgz") or str::ends_with(lower, ".tar")
 end
@@ -155,6 +163,7 @@ func resolve_git(req: AddRequest) -> (SourceError | GitError | ResolveError)!Res
         else
             try git::find_latest_stable(url)
         end
+
         let formatted = semver::format(tag.version)
         dep = manifest::DepSpec(git = url, version = formatted)
         summary = "${url} v${formatted}"
@@ -165,6 +174,7 @@ func resolve_git(req: AddRequest) -> (SourceError | GitError | ResolveError)!Res
 
     let mut alias = req.alias_override orelse ""
     let mut prefetched: ?manifest::LockedPackage = null
+
     if str::len(alias) == 0 then
         let meta = try resolver::fetch_git_meta(url, resolved_rev)
         alias = meta.name

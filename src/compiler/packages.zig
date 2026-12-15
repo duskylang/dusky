@@ -598,9 +598,15 @@ fn parseDependencySpec(table: *toml.Table, alias: []const u8, manifest_path: []c
         );
     }
 
-    const expected_hash = hash orelse "";
+    const expected_hash = hash orelse {
+        return reportPackageError(
+            error.InvalidManifest,
+            "'{s}': url dependency '{s}' must specify 'hash' (use 'dusky add <url>' to compute it)",
+            .{ manifest_path, alias },
+        );
+    };
 
-    if (expected_hash.len > 0 and !isValidPackageHash(expected_hash)) {
+    if (!isValidPackageHash(expected_hash)) {
         return reportPackageError(
             error.InvalidManifest,
             "'{s}': dependency '{s}' has invalid hash '{s}'",
@@ -1130,11 +1136,7 @@ fn doesLockedPackageMatchSpec(locked: LockedPackage, spec: DependencySpec, norma
                 return false;
             }
 
-            if (url_dep.hash.len > 0) {
-                return std.mem.eql(u8, locked.hash, url_dep.hash);
-            }
-
-            return true;
+            return std.mem.eql(u8, locked.hash, url_dep.hash);
         },
     }
 }

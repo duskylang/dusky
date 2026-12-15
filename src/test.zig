@@ -7429,6 +7429,8 @@ test "packages: semver lock matching, manifest field validation, and symlink man
         "[package]\nname = \"app\"\n[dependencies]\nlib = { git = \"https://example.com/org/lib\", version = \"1_0.0.0\" }\n",
         "[package]\nname = \"app\"\n[dependencies]\nlib = { git = \"https://example.com/org/lib\", rev = \"abcdef1\", hash = \"h1:" ++ fake_hash_hex ++ "\" }\n",
         "[package]\nname = \"app\"\n[dependencies]\nlib = { url = \"https://example.com/a.tar.gz\", version = \"1.0.0\" }\n",
+        "[package]\nname = \"app\"\n[dependencies]\nlib = { url = \"https://example.com/a.tar.gz\" }\n",
+        "[package]\nname = \"app\"\n[dependencies]\nlib = { url = \"https://example.com/a.tar.gz\", hash = \"\" }\n",
         "[package]\nname = \"app\"\n[dependencies]\nlib = { path = \"../lib\", hash = \"h1:" ++ fake_hash_hex ++ "\" }\n",
     };
 

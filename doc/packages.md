@@ -64,7 +64,7 @@ Importing a package without `[exports]` fails with `LibraryHasNoExports`, and im
 Each key under `[dependencies]` is the local import alias (same naming rules as `package.name`). Three source kinds are supported:
 
 - **Git** (`git` + `version` or `rev`): accepts `https://`, `ssh://`, `git@host:org/repo`, host shorthands like `example.com/org/repo`, and `file://` for local repositories. `version` resolves a semver tag (`vX.Y.Z` or `X.Y.Z`); `rev` pins a specific commit SHA.
-- **Archive URL** (`url` + optional `hash`): downloads a `.tar.gz`, `.tgz`, or `.tar` archive. Must use `https://` (`http://` is allowed only for `localhost` / `127.0.0.1` / `::1` in local projects). `hash` is an `h1:<sha256>` directory hash and is required when a remote package declares a `url` dependency.
+- **Archive URL** (`url` + `hash`): downloads a `.tar.gz`, `.tgz`, or `.tar` archive. Must use `https://` (`http://` is allowed only for `localhost` / `127.0.0.1` / `::1` in local projects). `hash` is a required `h1:<sha256>` directory hash (`dusky add <url>` computes and writes it automatically).
 - **Local path** (`path`): relative or absolute path to another package directory on disk. Local `path` dependencies are only allowed in local projects, not inside remote dependencies.
 
 ## Imports

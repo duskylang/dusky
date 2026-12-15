@@ -4,7 +4,6 @@ const allocPrint = std.fmt.allocPrint;
 const Token = @import("lexer.zig").Token;
 pub const Loc = @import("lexer.zig").Loc;
 
-/// Why a visibility marker ('pub' or '~') is refused where it was written.
 pub const MarkerRefusal = enum {
     declaration,
     local_variable,
@@ -122,7 +121,7 @@ pub const CompileErrorReporter = struct {
         return error.NotDefined;
     }
 
-        pub fn importNotAtTop(self: *Self, loc: Loc) CompileError {
+    pub fn importNotAtTop(self: *Self, loc: Loc) CompileError {
         self.log("Imports must come first in the file, before any other declaration", loc);
         return CompileError.ParserError;
     }
@@ -373,7 +372,6 @@ pub const CompileErrorReporter = struct {
         self.log("Cannot infer type for 'null': add a type annotation like 'let x: ?int = null'", loc);
         return error.CantInferNullType;
     }
-
 
     pub fn unwrappedValueCantBeMutable(self: *Self, identifier: []const u8, loc: Loc) CompileError {
         self.log(try allocPrint(self.allocator, "Unwrapped value '{s}' cannot be mutable", .{identifier}), loc);

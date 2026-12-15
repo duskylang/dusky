@@ -236,12 +236,15 @@ func cmd_cache(args: []string) -> PkgError!void
         "dir" then
             io::println(cache_dir)
         end
+
         "clean" then
             try clean_cache(cache_dir)
         end
+
         "verify" then
             try verify_cache(cache_dir)
         end
+
         else then
             return CliError.Message("unknown cache command '${subcommand}'; use dir, clean or verify")
         end
@@ -264,6 +267,7 @@ func verify_cache(cache_dir: string) -> PkgError!void
     let checks = try cache::verify(cache_dir, lock_doc)
     let mut verified_count = 0
     let mut modified_count = 0
+
     for checks: check do
         when check.status do
             cache::Status.Ok then
@@ -282,9 +286,11 @@ func verify_cache(cache_dir: string) -> PkgError!void
             end
         end
     end
+
     if modified_count > 0 then
         return CliError.Message("${modified_count} package(s) modified; run 'dusky cache clean' and 'dusky fetch'")
     end
+
     io::println("Verified ${verified_count} package(s)")
 end
 

@@ -1326,6 +1326,16 @@ test "pkg CLI: unreadable lockfiles and flags that don't fit the source are reje
         try expectExit(add_res, 1);
         try testing.expect(std.mem.indexOf(u8, add_res.stderr, misplaced[3]) != null);
     }
+
+    const unrecognized_sources = [_][]const u8{
+        "not-a-source",
+        "http://example.invalid/org/repo",
+    };
+    for (unrecognized_sources) |bad_source| {
+        const add_res = try runInDir(alloc, app_dir, &.{ cli.dusky, "add", bad_source }, env);
+        try expectExit(add_res, 1);
+        try testing.expect(std.mem.indexOf(u8, add_res.stderr, "unrecognized package source") != null);
+    }
     const manifest_after = try cli.temporary.dir.readFileAlloc(testing.io, "app/dusky.toml", alloc, .unlimited);
     try testing.expect(std.mem.indexOf(u8, manifest_after, "[dependencies]\nlib") == null);
 }

@@ -41,14 +41,17 @@ end
 pub func resolve(req: AddRequest) -> (SourceError | GitError | ResolveError)!ResolvedSource
     let handlers = [
         SourceHandler(matches = is_local_path_request, resolve = resolve_local_path),
-        SourceHandler(matches = is_tarball_request, resolve = resolve_tarball)
+        SourceHandler(matches = is_tarball_request, resolve = resolve_tarball),
+        SourceHandler(matches = is_git_request, resolve = resolve_git)
     ]
+
     for handlers: handler do
         if handler.matches(req) then
             return try handler.resolve(req)
         end
     end
-    return try resolve_git(req)
+
+    return SourceError.Message("unrecognized package source '${req.source}' (expected a local path, archive URL, or git URL)")
 end
 
 func is_local_path_request(req: AddRequest) -> bool
@@ -110,6 +113,10 @@ func resolve_tarball(req: AddRequest) -> (SourceError | GitError | ResolveError)
         dep = manifest::DepSpec(url = req.source, hash = meta.hash),
         summary = "url ${req.source} (${meta.hash})",
     )
+end
+
+func is_git_request(req: AddRequest) -> bool
+    return git::is_valid_url(split_source_and_version(req.source).url)
 end
 
 func resolve_git(req: AddRequest) -> (SourceError | GitError | ResolveError)!ResolvedSource

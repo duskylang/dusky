@@ -1,4 +1,5 @@
 import "std/fs"
+import "std/os"
 import "std/path"
 import "std/str"
 import "@/semver"
@@ -59,7 +60,7 @@ func is_local_path_request(req: AddRequest) -> bool
     if str::contains(source, "://") or str::starts_with(source, "git@") then
         return false
     end
-    if str::starts_with(source, "./") or str::starts_with(source, "../") or str::starts_with(source, "/") then
+    if is_explicit_local_path(source) then
         return true
     end
     let candidate = path::resolve(req.project_dir, source) catch return false
@@ -68,6 +69,19 @@ func is_local_path_request(req: AddRequest) -> bool
     end
     let info = fs::stat(candidate) catch return false
     return info.is_dir
+end
+
+func is_explicit_local_path(source: string) -> bool
+    if path::is_absolute(source) then
+        return true
+    end
+    if str::starts_with(source, "./") or str::starts_with(source, "../") then
+        return true
+    end
+    if os::platform() != os::Platform.Windows then
+        return false
+    end
+    return str::starts_with(source, ".\\") or str::starts_with(source, "..\\") or str::starts_with(source, "\\")
 end
 
 func resolve_local_path(req: AddRequest) -> (SourceError | GitError | ResolveError)!ResolvedSource

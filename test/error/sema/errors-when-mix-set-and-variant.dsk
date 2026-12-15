@@ -10,7 +10,7 @@ end
 error All = A | B
 
 func check(e: All) -> int
-    when e
+    when e do
         A, B.Two then return 1 end
         B.Three then return 2 end
     end

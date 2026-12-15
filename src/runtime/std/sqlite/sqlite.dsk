@@ -26,22 +26,22 @@ pub error SqliteError
     Other: Diagnostic
 
     pub func diagnostic(self: @) -> Diagnostic
-        when self
-            SqliteError.CantOpen,
-            SqliteError.ReadOnly,
-            SqliteError.Busy,
-            SqliteError.Constraint,
-            SqliteError.InvalidSql,
-            SqliteError.MissingParameter,
-            SqliteError.UnknownParameter,
-            SqliteError.TypeMismatch,
-            SqliteError.MissingColumn,
-            SqliteError.TooLarge,
-            SqliteError.TimedOut,
-            SqliteError.Full,
-            SqliteError.Corrupt,
-            SqliteError.Closed,
-            SqliteError.Other: diag then
+        when self do
+            @.CantOpen,
+            @.ReadOnly,
+            @.Busy,
+            @.Constraint,
+            @.InvalidSql,
+            @.MissingParameter,
+            @.UnknownParameter,
+            @.TypeMismatch,
+            @.MissingColumn,
+            @.TooLarge,
+            @.TimedOut,
+            @.Full,
+            @.Corrupt,
+            @.Closed,
+            @.Other: diag then
                 return diag
             end
         end
@@ -161,12 +161,9 @@ pub struct Database
         db_begin(self.database_id) catch e then
             return wrap_sqlite_error(e, take_diagnostic())
         end
-        let value = body(Tx(database_id = self.database_id)) catch e then
-            db_rollback(self.database_id)
-            return e
-        end
+        errdefer db_rollback(self.database_id)
+        let value = try body(Tx(database_id = self.database_id))
         db_commit(self.database_id) catch e then
-            db_rollback(self.database_id)
             return wrap_sqlite_error(e, take_diagnostic())
         end
         return value
@@ -393,7 +390,7 @@ struct Rows
     end
 
     pub func mismatch(mut self: @, expected: string) -> serialization::SerializationError!void
-        let found = when self.kind()
+        let found = when self.kind() do
             0 then "NULL" end
             1 then "an int" end
             2 then "a float" end
@@ -425,7 +422,7 @@ func run_execute_many[P, S: schema](database_id: int, sql: string, rows: []P, is
     let mut counts: []int = []
     for rows: row do
         let before = len(writer.kinds)
-        serialization::encode[P, ParamWriter, S](row, writer) catch e then
+        serialization::encode[P, ParamWriter, S](row, writer) catch then
             return SqliteError.TypeMismatch(Diagnostic(message = "parameters must be a struct whose fields are ints, floats, bools, strings, enums or nullables of them"))
         end
         append(counts, len(writer.kinds) - before)
@@ -438,7 +435,7 @@ end
 
 func params_of[P, S: schema](params: P) -> SqliteError!ParamWriter
     let mut writer = ParamWriter()
-    serialization::encode[P, ParamWriter, S](params, writer) catch e then
+    serialization::encode[P, ParamWriter, S](params, writer) catch then
         return SqliteError.TypeMismatch(Diagnostic(message = "parameters must be a struct whose fields are ints, floats, bools, strings, enums or nullables of them"))
     end
     return writer
@@ -496,7 +493,7 @@ func take_diagnostic() -> Diagnostic
 end
 
 func wrap_sqlite_error(raw: RawSqliteError, diag: Diagnostic) -> SqliteError
-    when raw
+    when raw do
         RawSqliteError.CantOpen then return SqliteError.CantOpen(diag) end
         RawSqliteError.ReadOnly then return SqliteError.ReadOnly(diag) end
         RawSqliteError.Busy then return SqliteError.Busy(diag) end

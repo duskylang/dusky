@@ -1,7 +1,7 @@
 import "std/str"
 
 func classify(command: string) -> int
-    when command
+    when command do
         "start", "run" then return 1 end
         "stop" then return 2 end
         "" then return 3 end
@@ -14,7 +14,7 @@ let word = "olá"
 let name = "dusk"
 
 func describe(value: ?string) -> string
-    return when value
+    return when value do
         null then "none" end
         "a" then "letter a" end
         else then "other" end
@@ -22,7 +22,7 @@ func describe(value: ?string) -> string
 end
 
 func describeNoNullCase(value: ?string) -> int
-    return when value
+    return when value do
         "a" then 1 end
         else then 2 end
     end
@@ -41,13 +41,13 @@ func main() -> void
     let pieces = str::split("run,stop,olá", ",")
     assert(classify(pieces[0]) == 1)
     assert(classify(pieces[1]) == 2)
-    let size = when word
+    let size = when word do
         "olá" then 3 end
         "ola" then 4 end
         else then 0 end
     end
     assert(size == 3)
-    let greeting = when name
+    let greeting = when name do
         "dusk" then "hi ${name}" end
         else then "who?" end
     end
@@ -63,7 +63,7 @@ func main() -> void
     let mut hits = 0
     for 0..1999: i do
         let key = "k${i % 3}"
-        when key
+        when key do
             "k0" then hits = hits + 1 end
             "k1", "k2" then hits = hits + 0 end
             else then assert(false) end

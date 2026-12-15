@@ -25,7 +25,7 @@ end
 func main() -> void
     rethrow(42) catch failure then
         assert(last == failure)
-        when failure
+        when failure do
             Failure.Offset: offset then
                 assert(offset == 42)
             end

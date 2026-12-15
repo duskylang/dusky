@@ -15,7 +15,7 @@ end
 
 func classify(size: float) -> string
     let result = shapes::check(size) catch e then
-        when e
+        when e do
             shapes::ShapeError.TooSmall then return "small" end
             shapes::ShapeError.TooBig then return "big" end
         end
@@ -52,7 +52,7 @@ func main() -> void
     assert(typed.get() == "x")
 
     let shape: shapes::Shape = shapes::Shape(circle = 2.0)
-    when shape
+    when shape do
         square: s then assert(false) end
         circle: r then assert(r == 2.0) end
     end

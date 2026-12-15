@@ -44,7 +44,7 @@ union Shape
     square: float
 
     func area(self: @) -> float
-        return when self
+        return when self do
             circle: r then 3.0 * r * r end
             square: s then s * s end
         end

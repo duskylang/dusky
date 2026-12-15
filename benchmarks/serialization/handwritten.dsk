@@ -32,7 +32,7 @@ func decode_address(mut reader: format::JsonReader, fields: int) -> serializatio
         if index < 0 then
             break
         end
-        when index
+        when index do
             0 then
                 if has_city then
                     return serialization::SerializationError.DuplicateField
@@ -93,7 +93,7 @@ func decode_user(mut reader: format::JsonReader, user_fields: int, address_field
         if index < 0 then
             break
         end
-        when index
+        when index do
             0 then
                 id = try reader.read_int()
                 has_id = true

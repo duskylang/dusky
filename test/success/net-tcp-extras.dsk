@@ -13,7 +13,7 @@ func text_of(data: ?buffer) -> !string
 end
 
 func io_error_name(e: io::IoError) -> string
-    return when e
+    return when e do
         io::IoError.UnexpectedEnd then "unexpected end" end
         io::IoError.Closed then "closed" end
         else then "other" end

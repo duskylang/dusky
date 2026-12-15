@@ -49,7 +49,7 @@ func main() -> void
     end
     let selected_choice = no_choice orelse Choice(number = 4)
 
-    when selected_choice
+    when selected_choice do
         number: number then
             assert(number == 4)
         end

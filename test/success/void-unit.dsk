@@ -97,7 +97,7 @@ func main() -> void
 
     let res = Outcome[void](ok = void)
     let mut is_ok = false
-    when res
+    when res do
         ok: _ then
             is_ok = true
         end

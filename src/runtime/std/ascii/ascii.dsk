@@ -1,0 +1,47 @@
+pub func is_alphanumeric(b: byte) -> bool
+    return is_alphabetic(b) or is_digit(b)
+end
+
+pub func is_alphabetic(b: byte) -> bool
+    return is_lower(b) or is_upper(b)
+end
+
+pub func is_lower(b: byte) -> bool
+    return b >= 'a' and b <= 'z'
+end
+
+pub func is_upper(b: byte) -> bool
+    return b >= 'A' and b <= 'Z'
+end
+
+pub func is_digit(b: byte) -> bool
+    return b >= '0' and b <= '9'
+end
+
+pub func is_hex(b: byte) -> bool
+    let is_lower_hex = b >= 'a' and b <= 'f'
+    let is_upper_hex = b >= 'A' and b <= 'F'
+    return is_digit(b) or is_lower_hex or is_upper_hex
+end
+
+pub func is_whitespace(b: byte) -> bool
+    return b == ' ' or b == '\t' or b == '\n' or b == '\r' or b == 11 or b == 12
+end
+
+pub func is_control(b: byte) -> bool
+    return b < 32 or b == 127
+end
+
+pub func to_lower(b: byte) -> byte
+    if !is_upper(b) then
+        return b
+    end
+    return to_byte(b - 'A' + 'a') catch b
+end
+
+pub func to_upper(b: byte) -> byte
+    if !is_lower(b) then
+        return b
+    end
+    return to_byte(b - 'a' + 'A') catch b
+end

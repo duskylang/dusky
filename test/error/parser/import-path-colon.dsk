@@ -1,0 +1,4 @@
+import "@/C:secret"
+
+func main() -> void
+end

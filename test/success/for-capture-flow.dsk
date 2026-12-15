@@ -73,7 +73,7 @@ func main() -> void
     assert(total == 8)
 
     for [1, 2, 3]: item do
-        let value = when item
+        let value = when item do
             2 then
                 break
             end

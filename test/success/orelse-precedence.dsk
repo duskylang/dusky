@@ -37,7 +37,7 @@ func main() -> void
     assert((present orelse failing() catch 9) == 3)
     assert(((maybe_failing(true) catch absent orelse 8) orelse 0) == 8)
     assert(((maybe_failing(false) catch absent orelse 8) orelse 0) == 0)
-    let conditional = absent orelse when 1
+    let conditional = absent orelse when 1 do
         1 then
             12
         end

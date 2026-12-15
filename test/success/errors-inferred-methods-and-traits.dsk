@@ -3,7 +3,7 @@ error A
     Detail: string
 
     func message(self: @, prefix: string = "err") -> string
-        when self
+        when self do
             A.One then return "$prefix:a" end
             A.Detail: text then return "$prefix:$text" end
         end
@@ -14,7 +14,7 @@ error B
     Two: int
 
     func message(self: @, prefix: string = "err") -> string
-        when self
+        when self do
             B.Two: code then return "$prefix:b:$code" end
         end
     end

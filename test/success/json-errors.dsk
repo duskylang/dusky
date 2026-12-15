@@ -96,7 +96,7 @@ func main() -> !void
     end
     json::decode[[]int]("[1,\"x\"]") catch e then
         assert(e == json::JsonError.TypeMismatch)
-        when e
+        when e do
             json::JsonError.TypeMismatch: diag then
                 assert(diag.path == "[1]")
                 assert(diag.byte_offset == 3)

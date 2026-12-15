@@ -9,6 +9,7 @@ Each module is imported with `import "std/<name>"` and used through its name (`i
 - [std/array](#stdarray)
 - [std/map](#stdmap)
 - [std/str](#stdstr)
+- [std/ascii](#stdascii)
 - [std/buffer](#stdbuffer)
 - [std/compression](#stdcompression)
 - [std/crypto](#stdcrypto)
@@ -160,7 +161,7 @@ import "std/io"
 
 func describe_age(text: string) -> string
     let age = str::to_int(text) catch e then
-        return when e
+        return when e do
             ConversionError.Invalid then "not a number" end
             ConversionError.Overflow then "too big" end
         end
@@ -178,6 +179,45 @@ func main() -> void
     io::println(describe_age("abc"))    # not a number
 end
 ```
+
+## std/ascii
+
+Checks and case changes for one `byte`, by its ASCII meaning. Bytes from 128 to 255 (parts of multi-byte UTF-8 characters) are never letters, digits, whitespace or control bytes, and the case functions return them unchanged.
+
+```dusky
+import "std/ascii"
+import "std/str"
+
+func is_identifier(text: string) -> bool
+    let mut i = 0
+    for i < str::len(text) do
+        let b = str::byte_at(text, i) orelse return false
+        let can_start = ascii::is_alphabetic(b) or b == '_'
+        let can_continue = ascii::is_alphanumeric(b) or b == '_'
+        if i == 0 and !can_start then
+            return false
+        end
+        if !can_continue then
+            return false
+        end
+        i = i + 1
+    end
+    return str::len(text) > 0
+end
+```
+
+| Function | Returns | Description |
+| :------- | :------ | :---------- |
+| `is_alphanumeric(b: byte)` | `bool` | `a`-`z`, `A`-`Z` or `0`-`9`. |
+| `is_alphabetic(b: byte)` | `bool` | `a`-`z` or `A`-`Z`. |
+| `is_lower(b: byte)` | `bool` | `a`-`z`. |
+| `is_upper(b: byte)` | `bool` | `A`-`Z`. |
+| `is_digit(b: byte)` | `bool` | `0`-`9`. |
+| `is_hex(b: byte)` | `bool` | `0`-`9`, `a`-`f` or `A`-`F`. |
+| `is_whitespace(b: byte)` | `bool` | Space, `\t`, `\n`, `\r`, vertical tab (11) or form feed (12). |
+| `is_control(b: byte)` | `bool` | Below 32, or 127 (delete). |
+| `to_lower(b: byte)` | `byte` | The lowercase letter for `A`-`Z`; any other byte unchanged. |
+| `to_upper(b: byte)` | `byte` | The uppercase letter for `a`-`z`; any other byte unchanged. |
 
 ## std/buffer
 
@@ -825,6 +865,7 @@ The program's surroundings: its arguments, environment, current folder and exit 
 | `platform()` | `Platform` | The system the program runs on: `Linux`, `MacOS`, `Windows` or `Other`. |
 | `args()` | `OsError![]string` | The program's arguments. |
 | `env(name: string)` | `OsError!?string` | An environment variable's value, or `null` when it isn't set (a variable set to nothing is `""`). |
+| `environ()` | `OsError!map[string, string]` | Every environment variable, by name. Handy for running a program with one variable added: `let mut vars = try os::environ()` then `vars["NAME"] = "value"` and `process::run(args, env = vars)`. |
 | `cwd()` | `OsError!string` | The current folder, as an absolute path. |
 | `set_exit_code(code: int)` | `OsError!void` | The code the program exits with when it ends normally. The program keeps running. |
 | `watch_signal(signal: Signal)` | `OsError!SignalStream` | Starts listening for a signal. |
@@ -1338,7 +1379,7 @@ func main() -> !void
     try fs::delete("out", recursive = true)
 
     let config = fs::read("config.json") catch e then
-        when e
+        when e do
             fs::FsError.NotFound then io::println("no config, using defaults") end
             else then io::eprintln("can't read config.json") end
         end
@@ -1837,7 +1878,7 @@ func main() -> !void
     let server = try http::listen("0.0.0.0", 8080)
     io::println("listening on ${server.port()}")
     server.serve(func(req: http::Request) -> !http::Response
-        when req.path
+        when req.path do
             "/" then return http::text("hello ${req.query_param("name") orelse "world"}") end
             "/users" then
                 if req.method != "POST" then
@@ -1984,7 +2025,7 @@ Server-sent events are a stream with `content_type = "text/event-stream"` and a 
 
 ```nim
 server.serve(handler, on_error = func(req, failure) -> void
-    when failure
+    when failure do
         handler: e then io::eprintln("${req.method} ${req.path}: handler failed: $e") end
         invalid_response: why then io::eprintln("${req.method} ${req.path}: $why") end
         streaming: e then io::eprintln("${req.method} ${req.path}: stream failed: $e") end
@@ -2346,7 +2387,7 @@ Supported types are the ones `std/serialization` supports, with the TOML require
 
 **Dates and times.** Offset date-time, local date-time, local date, and local time literals are parsed and calendar-validated. Decoding them into a `string` (or a `time::Timestamp` via a schema `via(time::to_utc_iso_string, time::from_iso_string)` proxy) yields canonical ISO-8601 text (`T` separator and uppercase `Z`).
 
-**Options and diagnostics.** `DecodeOptions` has `should_reject_unknown_fields: bool = false` and `max_depth: int = 128`. `EncodeOptions` has `max_depth: int = 128`. Depth limits must be between 1 and 512 (`InvalidOptions`). Decode errors carry a `toml::Diagnostic` payload (`path`, `byte_offset`, `line`, `column`), readable via `e.diagnostic()` (`?Diagnostic`) or `when`.
+**Options and diagnostics.** `DecodeOptions` has `should_reject_unknown_fields: bool = false` and `max_depth: int = 128`. `EncodeOptions` has `max_depth: int = 128` and `max_section_depth: ?int = null`. Depth limits must be between 1 and 512 (`InvalidOptions`). `max_section_depth` decides how deep `[table]` and `[[array_of_tables]]` sections go: tables nested deeper are written inline (`{ ... }`), so `1` gives `[dependencies]` followed by `zlib = { git = "..." }` lines, and `0` writes everything under the root inline. `null` (the default) has no limit; a negative value is `InvalidOptions`. Decode errors carry a `toml::Diagnostic` payload (`path`, `byte_offset`, `line`, `column`), readable via `e.diagnostic()` (`?Diagnostic`) or `when`.
 
 `TomlError` contains `InvalidToml: Diagnostic`, `TypeMismatch: Diagnostic`, `MissingField: Diagnostic`, `UnknownField: Diagnostic`, `DuplicateKey: Diagnostic`, `NumberOutOfRange: Diagnostic`, `UnknownVariant: Diagnostic`, `InvalidUnion: Diagnostic`, `DepthExceeded: Diagnostic`, `InvalidValue: Diagnostic`, plus bare variants `CycleDetected`, `InvalidOptions`, `InvalidRoot` and `NullNotSupported`.
 

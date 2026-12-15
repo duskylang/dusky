@@ -10,7 +10,7 @@ error B
     Two: int
 
     pub func message(self: @) -> string
-        when self
+        when self do
             B.Two: n then return "b:$n" end
         end
     end
@@ -53,7 +53,7 @@ end
 
 func apply(f: func(int) -> (A | B)!int, n: int) -> string
     let v = f(n) catch e then
-        when e
+        when e do
             A: a then return "A:${a.message()}" end
             B: b then return "B:${b.message()}" end
         end

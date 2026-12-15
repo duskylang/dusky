@@ -146,6 +146,15 @@ pub const Parser = struct {
         if (module_path[0] == '/') {
             return self.err_reporter.invalidImportPath("Import path cannot contain empty segments", loc);
         }
+        if (std.mem.indexOfScalar(u8, module_path, '\\') != null) {
+            return self.err_reporter.invalidImportPath("Import path separates folders with '/', not '\\'", loc);
+        }
+        if (std.mem.indexOfScalar(u8, module_path, ':') != null) {
+            return self.err_reporter.invalidImportPath("Import path cannot contain ':'", loc);
+        }
+        if (std.mem.indexOfScalar(u8, module_path, 0) != null) {
+            return self.err_reporter.invalidImportPath("Import path cannot contain a NUL byte", loc);
+        }
 
         var last_segment: []const u8 = "";
         var segments = std.mem.splitScalar(u8, module_path, '/');
@@ -155,6 +164,9 @@ pub const Parser = struct {
             }
             if (std.mem.eql(u8, segment, "..")) {
                 return self.err_reporter.invalidImportPath("Import path cannot contain '..'", loc);
+            }
+            if (std.mem.eql(u8, segment, ".")) {
+                return self.err_reporter.invalidImportPath("Import path cannot contain '.' segments", loc);
             }
             last_segment = segment;
         }
@@ -819,6 +831,9 @@ pub const Parser = struct {
 
     fn parseWhenStmt(self: *Self) CompileError!ast.WhenStmt {
         const subject = try self.parseExp(0);
+        if (!self.match(.do_kw)) {
+            return self.err_reporter.invalidSyntax("'do' after the 'when' subject", self.peekCurrent());
+        }
 
         var prongs: std.ArrayList(ast.WhenProng) = .empty;
         var else_block: ?ast.Block = null;
@@ -838,7 +853,9 @@ pub const Parser = struct {
             }
 
             const pattern: @FieldType(ast.WhenProng, "pattern") = blk: {
-                if (self.match(.null_literal)) break :blk .null_case;
+                if (self.match(.null_literal)) {
+                    break :blk .null_case;
+                }
 
                 if (tk.tag == .identifier and self.peekNext().tag == .colon) {
                     self.walk();
@@ -1957,8 +1974,11 @@ pub const Parser = struct {
             },
             .at => {
                 const l_paren = self.peekCurrent();
+                if (l_paren.tag == .dot) {
+                    return ast.ExpNode.init(self.allocator, .{ .data = .{ .type_self = {} }, .loc = tk.loc });
+                }
                 if (l_paren.tag != .l_paren) {
-                    return self.err_reporter.invalidSyntax("'(' after '@'", l_paren);
+                    return self.err_reporter.invalidSyntax("'(' or '.' after '@'", l_paren);
                 }
                 self.walk();
                 const args = try self.parseFnCallArgs();

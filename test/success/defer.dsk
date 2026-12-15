@@ -148,7 +148,7 @@ func branch_value(mut log: Log, flag: bool) -> int
 end
 
 func when_case(mut log: Log, n: int) -> void
-    when n
+    when n do
         1 then
             defer log.add("case one done")
             log.add("case one")

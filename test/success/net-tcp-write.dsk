@@ -18,7 +18,7 @@ func echo_lines(conn: net::TcpConn) -> io::IoError!void
 end
 
 func io_error_name(e: io::IoError) -> string
-    return when e
+    return when e do
         io::IoError.BrokenPipe then "broken" end
         io::IoError.ConnectionReset then "reset" end
         io::IoError.Closed then "closed" end

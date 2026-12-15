@@ -50,7 +50,7 @@ union Maybe[T]
     none: bool
 
     func map_or[U](self: @, f: func(T) -> U, fallback: U) -> U
-        return when self
+        return when self do
             some: v then f(v) end
             none: n then fallback end
         end

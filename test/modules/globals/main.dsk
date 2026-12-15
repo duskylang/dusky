@@ -110,7 +110,7 @@ func main() -> void
     assert(with_default() == 42)
     assert(BYTE_VAL == 65)
     assert(GREETING == "hi")
-    when MAGIC
+    when MAGIC do
         42 then assert(true) end
         else then assert(false) end
     end

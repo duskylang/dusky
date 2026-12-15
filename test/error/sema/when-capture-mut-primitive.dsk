@@ -8,7 +8,7 @@ end
 func main() -> void
     let mut u = U(n = 1)
 
-    when u
+    when u do
         n: mut k then io::println("${k}") end
         s: v then io::println("${v}") end
     end

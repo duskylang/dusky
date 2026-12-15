@@ -13,7 +13,7 @@ end
 error AB = A | B
 
 func check(e: AB) -> int
-    when e
+    when e do
         A then return 1 end
         B then return 2 end
         C then return 3 end

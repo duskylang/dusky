@@ -7,7 +7,7 @@ end
 error All = A | str::StringError
 
 func check(e: All) -> void
-    when e
+    when e do
         A then return end
         str::StringError: mut se then return end
     end

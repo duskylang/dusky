@@ -8,9 +8,9 @@ end
 
 func kind(n: int) -> string
     let mut out = ""
-    when n
-        0 then out = "zero" end
+    when n do
         -1 then out = "minus one" end
+        0 then out = "zero" end
         LOW then out = "low" end
         LOW + 1 then out = "low plus one" end
         Grid.SIZE then out = "size" end

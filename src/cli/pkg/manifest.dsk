@@ -1,0 +1,222 @@
+import "std/toml": TomlError
+import "std/fs": FsError
+import "std/path"
+import "std/str"
+import "std/array"
+import "std/map"
+import "std/ascii"
+
+pub struct TomlFailure
+    path: string
+    cause: TomlError
+end
+
+pub struct IoFailure
+    path: string
+    cause: FsError
+end
+
+pub error ManifestError
+    NotFound: string
+    InvalidToml: TomlFailure
+    IoFailed: IoFailure
+    InvalidName: string
+    UnsupportedLockVersion: string
+
+    pub func message(self: @) -> string
+        when self do
+            @.NotFound: file_path then
+                return "missing '${file_path}'"
+            end
+            @.InvalidToml: info then
+                if info.cause.diagnostic(): diag then
+                    if diag.line: line then
+                        if diag.column: col then
+                            if str::len(diag.path) > 0 then
+                                return "invalid TOML in '${info.path}' at line ${line}, col ${col} (${diag.path})"
+                            end
+                            return "invalid TOML in '${info.path}' at line ${line}, col ${col}"
+                        end
+                        return "invalid TOML in '${info.path}' at line ${line}"
+                    end
+                    if str::len(diag.path) > 0 then
+                        return "invalid TOML in '${info.path}' at '${diag.path}'"
+                    end
+                end
+                return "invalid TOML in '${info.path}' (${info.cause})"
+            end
+            @.IoFailed: info then
+                return "I/O error on '${info.path}' (${info.cause})"
+            end
+            @.InvalidName: reason then
+                return reason
+            end
+            @.UnsupportedLockVersion: file_path then
+                return "'${file_path}': unsupported lock_version"
+            end
+        end
+    end
+end
+
+pub struct PackageMeta
+    name: string
+    version: string = "0.1.0"
+    dusky: ?string = null
+    entry: ?string = null
+    root: ?string = null
+end
+
+pub struct DepSpec
+    git: ?string = null
+    version: ?string = null
+    rev: ?string = null
+    url: ?string = null
+    hash: ?string = null
+    path: ?string = null
+end
+
+pub struct Doc
+    package: PackageMeta
+    exports: map[string, string] = {}
+    dependencies: map[string, DepSpec] = {}
+end
+
+pub struct LockedPackage
+    id: string
+    source: string
+    url: string
+    version: ?string = null
+    rev: ?string = null
+    hash: string
+    deps: ?map[string, string] = null
+end
+
+pub struct LockfileDoc
+    lock_version: int
+    root: map[string, string] = {}
+    package: []LockedPackage = []
+end
+
+pub func validate_package_name(name: string) -> ManifestError!void
+    if str::len(name) == 0 then
+        return ManifestError.InvalidName("cannot be empty")
+    end
+    if name == "std" or name == "@" then
+        return ManifestError.InvalidName("'${name}' is reserved")
+    end
+    if !is_valid_name_text(name) then
+        return ManifestError.InvalidName("'${name}' is not a valid package name: use letters, digits, '_' and '-', starting with a letter or digit")
+    end
+end
+
+func is_valid_name_text(name: string) -> bool
+    let mut i = 0
+    for i < str::len(name) do
+        let b = str::byte_at(name, i) orelse return false
+        let is_inner_symbol = i > 0 and (b == '_' or b == '-')
+        if !ascii::is_alphanumeric(b) and !is_inner_symbol then
+            return false
+        end
+        i = i + 1
+    end
+    return true
+end
+
+pub func find_project_dir(start_dir: string) -> ?string
+    let mut current = fs::real_path(start_dir) catch start_dir
+    for true do
+        let candidate = path::join([current, "dusky.toml"])
+        if fs::exists(candidate) then
+            return current
+        end
+        let parent = path::dirname(current) orelse return null
+        if parent == current then
+            return null
+        end
+        current = parent
+    end
+end
+
+pub func read(dir: string) -> ManifestError!Doc
+    let file_path = path::join([dir, "dusky.toml"])
+    if !fs::exists(file_path) then
+        return ManifestError.NotFound(file_path)
+    end
+    let text = fs::read(file_path) catch e then
+        return ManifestError.IoFailed(IoFailure(path = file_path, cause = e))
+    end
+    return toml::decode[Doc](text) catch e then
+        return ManifestError.InvalidToml(TomlFailure(path = file_path, cause = e))
+    end
+end
+
+pub func write(dir: string, doc: Doc) -> ManifestError!void
+    let file_path = path::join([dir, "dusky.toml"])
+    let mut sorted_doc = copy(doc)
+    sorted_doc.exports = sort_by_key(doc.exports)
+    sorted_doc.dependencies = sort_by_key(doc.dependencies)
+    try write_toml(file_path, sorted_doc)
+end
+
+pub func read_lockfile(dir: string) -> ManifestError!?LockfileDoc
+    let file_path = path::join([dir, "dusky.lock"])
+    if !fs::exists(file_path) then
+        return null
+    end
+    let text = fs::read(file_path) catch e then
+        return ManifestError.IoFailed(IoFailure(path = file_path, cause = e))
+    end
+    let lock_doc = toml::decode[LockfileDoc](text) catch e then
+        return ManifestError.InvalidToml(TomlFailure(path = file_path, cause = e))
+    end
+    if lock_doc.lock_version != 1 then
+        return ManifestError.UnsupportedLockVersion(file_path)
+    end
+    return lock_doc
+end
+
+pub func write_lockfile(dir: string, doc: LockfileDoc) -> ManifestError!void
+    let file_path = path::join([dir, "dusky.lock"])
+    let mut sorted_doc = copy(doc)
+    sorted_doc.root = sort_by_key(doc.root)
+    sorted_doc.package = []
+    let mut packages_by_id: map[string, LockedPackage] = {}
+    for doc.package: pkg do
+        packages_by_id[pkg.id] = copy(pkg)
+    end
+    for sort_by_key(packages_by_id): pkg do
+        let mut sorted_pkg = copy(pkg)
+        sorted_pkg.deps = sort_non_empty_by_key(pkg.deps)
+        array::append(sorted_doc.package, sorted_pkg)
+    end
+    try write_toml(file_path, sorted_doc)
+end
+
+func sort_by_key[V](entries: map[string, V]) -> map[string, V]
+    let mut sorted_keys = map::keys(entries)
+    array::sort(sorted_keys)
+    let mut sorted_entries: map[string, V] = {}
+    for sorted_keys: key do
+        if entries[key]: value then
+            sorted_entries[key] = value
+        end
+    end
+    return sorted_entries
+end
+
+func sort_non_empty_by_key(entries: ?map[string, string]) -> ?map[string, string]
+    let present_entries = entries orelse return null
+    if map::len(present_entries) == 0 then
+        return null
+    end
+    return sort_by_key(present_entries)
+end
+
+func write_toml[T](file_path: string, doc: T) -> ManifestError!void
+    let content = toml::encode(doc, @(max_section_depth = 1)) catch e then
+        return ManifestError.InvalidToml(TomlFailure(path = file_path, cause = e))
+    end
+    fs::write_atomic(file_path, content) catch e then
+        return ManifestError.IoFailed(IoFailure(path = file_path, cause = e))
+    end
+end

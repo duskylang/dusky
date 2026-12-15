@@ -366,6 +366,12 @@ func validate_dep_fields(alias: string, dep: manifest::DepSpec) -> ResolveError!
     if dep.version != null or dep.rev != null then
         return ResolveError.InvalidDependency("url dependency '${alias}' cannot specify 'version' or 'rev'")
     end
+
+    let declared_hash = dep.hash orelse return ResolveError.InvalidDependency("url dependency '${alias}' must specify 'hash' (use 'dusky add <url>' to compute it)")
+
+    if !dirhash::is_valid_hash(declared_hash) then
+        return ResolveError.InvalidDependency("url dependency '${alias}' has invalid hash '${declared_hash}'")
+    end
 end
 
 func is_git_dep(dep: manifest::DepSpec) -> bool
@@ -565,26 +571,18 @@ func resolve_url_dep(item: WorkItem, ctx: ResolveContext, selected: map[string, 
     let dep = item.dep
     let archive_url = dep.url orelse return null
     let id = url_dep_id(archive_url)
-    let mut expected_hash: ?string = null
+    let expected_hash = dep.hash orelse return ResolveError.InvalidDependency("url dependency '${item.alias}' must specify 'hash' (use 'dusky add <url>' to compute it)")
 
-    if dep.hash: declared_hash then
-        if str::len(declared_hash) > 0 then
-            expected_hash = declared_hash
-        end
+    if !dirhash::is_valid_hash(expected_hash) then
+        return ResolveError.InvalidDependency("url dependency '${item.alias}' has invalid hash '${expected_hash}'")
     end
 
     if selected[id]: existing then
-        if expected_hash: expected then
-            if expected != existing.hash then
-                return ResolveError.HashMismatch(HashMismatchInfo(label = archive_url, expected = expected, actual = existing.hash))
-            end
+        if expected_hash != existing.hash then
+            return ResolveError.HashMismatch(HashMismatchInfo(label = archive_url, expected = expected_hash, actual = existing.hash))
         end
 
         return null
-    end
-
-    if item.is_from_network and expected_hash == null then
-        return ResolveError.InvalidDependency("dependency '${item.alias}' comes from another package, so its url needs a 'hash'")
     end
 
     let locked = ctx.locked_by_id[id]
@@ -594,14 +592,8 @@ func resolve_url_dep(item: WorkItem, ctx: ResolveContext, selected: map[string, 
     end
 
     if locked: locked_pkg then
-        let is_lock_mismatch = expected_hash != null and expected_hash != locked_pkg.hash
-
-        if ctx.mode.is_frozen and is_lock_mismatch then
+        if ctx.mode.is_frozen and expected_hash != locked_pkg.hash then
             return ResolveError.LockfileOutOfDate
-        end
-
-        if expected_hash == null then
-            expected_hash = locked_pkg.hash
         end
     end
 

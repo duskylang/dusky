@@ -1120,7 +1120,21 @@ test "pkg CLI: tarball url dependency with wrapper dir stripping and content has
     const unhashed_url = try std.fmt.allocPrint(alloc, "http://127.0.0.1:{s}/unhashed.tar.gz", .{port_str});
     const unhashed_res = try runInDir(alloc, app_dir, &.{ cli.dusky, "add", unhashed_url, "--as", "unhashed" }, env);
     try expectExit(unhashed_res, 1);
-    try testing.expect(std.mem.indexOf(u8, unhashed_res.stderr, "so its url needs a 'hash'") != null);
+    try testing.expect(std.mem.indexOf(u8, unhashed_res.stderr, "must specify 'hash'") != null);
+
+    const root_unhashed_toml = try std.fmt.allocPrint(alloc,
+        \\[package]
+        \\name = "root-unhashed"
+        \\version = "0.1.0"
+        \\
+        \\[dependencies]
+        \\tarlib = {{ url = "http://127.0.0.1:{s}/pkg.tar.gz" }}
+    , .{port_str});
+    try makeDirAndWrite(cli.temporary.dir, "root-unhashed/dusky.toml", root_unhashed_toml);
+    const root_unhashed_dir = try cli.pathOf("root-unhashed");
+    const root_unhashed_res = try runInDir(alloc, root_unhashed_dir, &.{ cli.dusky, "fetch" }, env);
+    try expectExit(root_unhashed_res, 1);
+    try testing.expect(std.mem.indexOf(u8, root_unhashed_res.stderr, "must specify 'hash'") != null);
 
     const loopback_toml = try std.fmt.allocPrint(alloc,
         \\[package]

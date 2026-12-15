@@ -103,7 +103,7 @@ Dependencies on different compatibility tracks (for example `1.x` and `2.x`) coe
 | `dusky cache verify` | Rehash every cached package pinned in `dusky.lock` and fail if any was modified. |
 | `dusky run [--watch] [--offline] [file.dsk] [-- args...]` | Run the project's `entry` (or a specific file), fetching missing locked packages unless `--offline` is set. |
 
-## Cache & security
+## Cache
 
 Downloaded packages are stored by content hash under `<cache>/pkg/<sha256-hex>`. The cache directory is resolved in this order:
 
@@ -114,11 +114,3 @@ Downloaded packages are stored by content hash under `<cache>/pkg/<sha256-hex>`.
    - Windows: `%LOCALAPPDATA%\dusky` or `%USERPROFILE%\.cache\dusky`
 
 If none of these can be determined, commands that need the cache ask you to set `DUSKY_CACHE_DIR`. Local `path` dependencies work without a cache directory.
-
-Safety checks applied when fetching remote packages:
-
-- Remote packages cannot declare local `path` dependencies, `file://` git URLs, unhashed `url` dependencies, or `http://` archive URLs.
-- Symlinks are removed before hashing and caching; cached files are marked read-only on Unix.
-- Downloading a cold cache entry for a version-pinned `dusky.lock` entry verifies that the remote tag still points to the locked commit before fetching.
-- Git runs with hooks disabled, terminal prompts disabled, a time limit, and enclosing repository environment variables (`GIT_DIR`, `GIT_WORK_TREE`, ...) cleared.
-- Archive downloads time out after 60 seconds, cap redirects at 10, and refuse `https` to `http` downgrades.

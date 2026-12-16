@@ -2305,11 +2305,11 @@ Supported types, at the root and inside other values, are the ones `std/serializ
 | `map[string, T]` | Object |
 | Struct | Object with the field names (or the schema's names) |
 | Enum | Variant name as a string |
-| Union | Object with one variant-named member and its payload, or the variant name as a string when payload-less |
+| Union | Object with one variant-named member and its payload, or the variant name as a string when payload-less (other shapes through the schema's `tag`, `content` or `match` options) |
 
 Concrete generic and recursive types work. A union built as `Response(success = value)` uses `{"success": ...}`, and a payload-less variant like `Token(eof)` uses `"eof"`. Static fields and methods do not participate.
 
-**Polymorphic JSON.** A union is always written with its variant name as the key. Other shapes are not supported yet: a tag field inside the object (`{"type": "circle", "radius": 2.5}`), a tag and a content field (`{"type": "circle", "data": {...}}`), or no tag at all, where the variant depends on the value's shape (`"api"` or `["api", "web"]`). To read a tag field inside the object, decode into a struct holding the tag and every variant's fields as nullable, and build the union from it with a `via` proxy or by hand.
+**Polymorphic JSON.** By default a union is written with its variant name as the key. A schema can choose another shape (see [Schemas](#schemas)): a tag field inside the object with `tag = "type"` (`{"type": "circle", "radius": 2.5}`), a tag and a content field with `tag = "type", content = "data"` (`{"type": "circle", "data": {...}}`), or no tag at all with `match = "keys"`, where the variant is picked from the keys present (`{"radius": 2.5}`). The tag can appear anywhere in the object. A union whose variant depends on the kind of value (`"api"` or `["api", "web"]`) is not supported: read it into a type that fits and convert it with a `via` proxy.
 
 **Fields and numbers.** Missing fields and defaults follow `std/serialization`: an absent field uses its declared default or fails with `MissingField`, and defaults that call functions run only after the whole document passed. Explicit JSON null is accepted only for nullable fields, regardless of defaults.
 
@@ -2385,7 +2385,7 @@ Supported types are the ones `std/serialization` supports, with the TOML require
 | `map[string, T]` | Table (`[section]` or inline `{ ... }`) |
 | Struct | Table with the field names (or the schema's names) |
 | Enum | Variant name as a string |
-| Union | Single-key table `{ variant = payload }` (or section), or variant name as a string when payload-less |
+| Union | Single-key table `{ variant = payload }` (or section), or variant name as a string when payload-less (other shapes through the schema's `tag`, `content` or `match` options) |
 
 **Nulls and root values.** TOML has no null value. When encoding, `null` struct fields and map entries are omitted automatically, while `null` inside an array, as a union payload, or at the root fails with `NullNotSupported`. Encoding a non-table value (a scalar, array, enum, or payload-less union variant) at the root fails with `InvalidRoot`. When decoding, absent nullable fields use their declared default (or fail with `MissingField` if they have none).
 
@@ -2548,5 +2548,5 @@ These are known gaps in v0.19. Most are planned in the [roadmap](https://github.
 - **Building strings in a loop**: `s = str::concat(s, x)` copies the whole string every time. To build a long string, collect the pieces in an array and call `str::join` once.
 - **Network**: TCP and TLS only: no UDP, no half-closing a connection and no socket options other than `reuse_port` on listeners. Only one task at a time can wait in `accept` on a listener. TLS has no client certificates, no choosing a server certificate by host name, and no revocation checks.
 - **HTTP**: HTTP/1.1 only: no HTTP/2 and no WebSocket. The client uses only `http://` and `https://` proxies (no SOCKS, and `HTTP_PROXY` and similar variables aren't read on their own), doesn't store cookies between requests, has no client certificates, and decompresses only gzip and deflate (not `br` or `zstd`). The server has no router (handlers match `req.path` themselves) and compresses only with gzip.
-- **Serialization**: map keys must be strings, and schemas have no flattening of nested structs and no unions written without their variant name. Values written through `std/serialization` are read field by field into the type, never into a general tree of values.
+- **Serialization**: map keys must be strings, and unions can't pick their variant from the kind of value (a string or an array) rather than from a tag or keys. Values written through `std/serialization` are read field by field into the type, never into a general tree of values.
 - **SQLite**: `buffer` parameters and `BLOB` columns are not supported yet, and queries load their rows (up to `max_bytes`) rather than streaming a cursor.

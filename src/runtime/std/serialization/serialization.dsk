@@ -17,6 +17,18 @@ pub error SerializationError
     CycleDetected
 end
 
+pub struct Raw
+    ~source: string = ""
+
+    pub func text(self: @) -> string
+        return self.source
+    end
+end
+
+pub func raw(text: string) -> Raw
+    return Raw(source = text)
+end
+
 pub trait ScalarReader
     func read_int(mut self: @) -> SerializationError!int
     func read_float(mut self: @) -> SerializationError!float
@@ -26,6 +38,10 @@ end
 
 pub trait NullReader
     func read_null(mut self: @) -> SerializationError!bool
+end
+
+pub trait RawReader
+    func read_raw(mut self: @) -> SerializationError!string
 end
 
 pub trait StructReader
@@ -59,7 +75,7 @@ pub trait ObjectReader
     func begin_tagged_struct(mut self: @, fields: int, skip_key: string) -> SerializationError!void
     func begin_flat_struct(mut self: @, fields: int) -> SerializationError!void
     func check_flat_unknown(mut self: @, plan: int) -> SerializationError!void
-    func begin_content_union(mut self: @, tag_field: string, content_field: string, has_payload: bool) -> SerializationError!void
+    func begin_content_union(mut self: @, tag_field: string, content_field: string, has_payload: bool, check_unknown: bool) -> SerializationError!void
     func end_content_union(mut self: @) -> SerializationError!void
 end
 
@@ -76,6 +92,10 @@ end
 
 pub trait NullWriter
     func write_null(mut self: @) -> SerializationError!void
+end
+
+pub trait RawWriter
+    func write_raw(mut self: @, text: string) -> SerializationError!void
 end
 
 pub trait StructWriter
@@ -103,6 +123,10 @@ end
 pub trait UnionWriter
     func begin_union(mut self: @, variants: int, index: int) -> SerializationError!void
     func end_union(mut self: @) -> SerializationError!void
+end
+
+pub trait ObjectWriter
+    func required_key(mut self: @, name: string) -> SerializationError!void
 end
 
 pub extern func field_count(fields: int) -> int

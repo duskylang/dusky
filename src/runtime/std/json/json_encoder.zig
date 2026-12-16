@@ -4,6 +4,7 @@ const VM = @import("../../vm.zig").VM;
 const serialization_plan = @import("../serialization/serialization_plan.zig");
 const native = @import("../../native.zig");
 const codec = @import("json_codec.zig");
+const json_lexer = @import("json_lexer.zig");
 
 var encoded: std.ArrayList(u8) = .empty;
 
@@ -150,6 +151,13 @@ const Encoder = struct {
             .int, .byte, .float, .boolean, .string, .enumeration => {
                 if (mode == .collect) return;
                 try writeScalar(plan.shape, value);
+            },
+            .raw => {
+                if (mode == .collect) return;
+                const object = v.HeapValue.getParentPtr(v.Struct, value.heap_obj);
+                const source = codec.bytes(object.get(0));
+                const valid = try validateRawJson(source, depth, self.max_depth);
+                try writeAll(valid);
             },
             .structure => |structure| {
                 const object = v.HeapValue.getParentPtr(v.Struct, value.heap_obj);
@@ -617,4 +625,49 @@ fn writeEscapeInto(out: []u8, char: u8) usize {
 
 fn lessThanMapEntryKey(_: void, a: v.MapEntry, b: v.MapEntry) bool {
     return std.mem.order(u8, codec.bytes(a.key), codec.bytes(b.key)) == .lt;
+}
+
+fn validateRawJson(source: []const u8, depth: usize, max_depth: usize) anyerror![]const u8 {
+    if (!std.unicode.utf8ValidateSlice(source)) {
+        return error.InvalidValue;
+    }
+    var lexer = json_lexer.Lexer{ .source = source };
+    _ = lexer.peekKind();
+    const start = lexer.token_start;
+    skipRawJsonValue(&lexer, depth, max_depth) catch |failure| {
+        if (failure == error.DepthExceeded) return error.DepthExceeded;
+        return error.InvalidValue;
+    };
+    const end = lexer.pos;
+    if (lexer.peekKind() != .end) {
+        return error.InvalidValue;
+    }
+    return source[start..end];
+}
+
+fn skipRawJsonValue(lexer: *json_lexer.Lexer, depth: usize, max_depth: usize) anyerror!void {
+    switch (lexer.peekKind()) {
+        .object => {
+            if (depth >= max_depth) return error.DepthExceeded;
+            lexer.pos += 1;
+            var is_first = true;
+            while (try lexer.nextKey(&is_first)) |_| {
+                try skipRawJsonValue(lexer, depth + 1, max_depth);
+            }
+        },
+        .array => {
+            if (depth >= max_depth) return error.DepthExceeded;
+            lexer.pos += 1;
+            var is_first = true;
+            while (try lexer.hasItem(&is_first)) {
+                try skipRawJsonValue(lexer, depth + 1, max_depth);
+            }
+        },
+        .string => try lexer.skipString(),
+        .number => _ = try lexer.readNumber(),
+        .literal_true => try lexer.readLiteral("true"),
+        .literal_false => try lexer.readLiteral("false"),
+        .literal_null => try lexer.readLiteral("null"),
+        .end, .invalid => return error.InvalidJson,
+    }
 }

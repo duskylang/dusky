@@ -13,6 +13,7 @@ pub const Shape = union(enum) {
     float,
     boolean,
     string,
+    raw: u16,
     nullable: u32,
     array: Items,
     map: Items,

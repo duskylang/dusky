@@ -1,0 +1,23 @@
+import "std/json"
+
+schema Api(omit_null = true) end
+
+struct OnlyNullable
+    x: ?int
+end
+
+struct Other
+    y: int
+end
+
+union Choice
+    first: OnlyNullable
+    second: Other
+
+    schema Api(match = "keys")
+    end
+end
+
+func main() -> !void
+    let _ = try json::encode[Choice, Api](Choice(first = OnlyNullable(x = null)))
+end

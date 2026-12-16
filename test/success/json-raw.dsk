@@ -1,0 +1,365 @@
+import "std/json"
+import "std/serialization"
+import "std/toml"
+import "std/str"
+import "std/array"
+import "std/map"
+
+error ProxyError
+    BadValue
+end
+
+struct Order
+    id: int
+    total: float
+end
+
+struct Webhook
+    kind: string
+    payload: json::Raw
+    extra: ?json::Raw = null
+    fallback: json::Raw = serialization::raw("null")
+end
+
+union Dynamic
+    known: Order
+    raw_event: json::Raw
+end
+
+func tags_from_raw(raw: json::Raw) -> json::JsonError![]string
+    let text = str::trim_start(raw.text())
+    if str::starts_with(text, "\"") then
+        return [try json::decode[string](text)]
+    end
+    return try json::decode[[]string](text)
+end
+
+func tags_to_raw(tags: []string) -> json::JsonError!json::Raw
+    if array::len(tags) == 1 then
+        return try json::raw(try json::encode(tags[0]))
+    end
+    return try json::raw(try json::encode(tags))
+end
+
+func fail_on_empty_to_raw(tags: []string) -> ProxyError!json::Raw
+    if array::len(tags) == 0 then
+        return ProxyError.BadValue
+    end
+    let encoded = json::encode(tags) catch _ then
+        return ProxyError.BadValue
+    end
+    let r = json::raw(encoded) catch _ then
+        return ProxyError.BadValue
+    end
+    return r
+end
+
+func raw_to_string(r: json::Raw) -> string
+    return r.text()
+end
+
+func string_to_raw(text: string) -> json::JsonError!json::Raw
+    return try json::raw(text)
+end
+
+func fail_int_to_string(n: int) -> ProxyError!string
+    if n < 0 then
+        return ProxyError.BadValue
+    end
+    return "${n}"
+end
+
+func string_to_int(text: string) -> int
+    return 42
+end
+
+schema Api end
+
+schema StrictApi end
+
+schema TomlSchema
+    json::Raw: via(raw_to_string, string_to_raw)
+end
+
+struct Route
+    path: string
+    tags: []string
+
+    schema Api
+        tags: via(tags_to_raw, tags_from_raw)
+    end
+
+    schema StrictApi
+        tags: via(fail_on_empty_to_raw, tags_from_raw)
+    end
+end
+
+struct PositiveConfig
+    count: int
+
+    schema Api
+        count: via(fail_int_to_string, string_to_int)
+    end
+end
+
+struct TomlWithRaw
+    name: string
+    blob: json::Raw
+end
+
+struct CustomRawReader
+    raw_value: string = ""
+    field_done: bool = false
+
+    pub func read_int(mut self: @) -> serialization::SerializationError!int
+        return 0
+    end
+    pub func read_float(mut self: @) -> serialization::SerializationError!float
+        return 0.0
+    end
+    pub func read_bool(mut self: @) -> serialization::SerializationError!bool
+        return false
+    end
+    pub func read_string(mut self: @) -> serialization::SerializationError!string
+        return ""
+    end
+    pub func read_raw(mut self: @) -> serialization::SerializationError!string
+        return self.raw_value
+    end
+    pub func begin_struct(mut self: @, fields: int) -> serialization::SerializationError!void
+        self.field_done = false
+    end
+    pub func next_field(mut self: @, fields: int) -> serialization::SerializationError!int
+        if self.field_done then
+            return -1
+        end
+        self.field_done = true
+        return 0
+    end
+    pub func missing_field(mut self: @, fields: int, index: int) -> serialization::SerializationError!void
+        return serialization::SerializationError.MissingField
+    end
+end
+
+struct CustomRawWriter
+    written: []string = []
+
+    pub func write_int(mut self: @, value: int) -> serialization::SerializationError!void
+    end
+    pub func write_float(mut self: @, value: float) -> serialization::SerializationError!void
+    end
+    pub func write_bool(mut self: @, value: bool) -> serialization::SerializationError!void
+    end
+    pub func write_string(mut self: @, value: string) -> serialization::SerializationError!void
+    end
+    pub func write_raw(mut self: @, text: string) -> serialization::SerializationError!void
+        array::append(self.written, text)
+    end
+    pub func begin_struct(mut self: @, fields: int, count: int) -> serialization::SerializationError!void
+    end
+    pub func field(mut self: @, fields: int, index: int) -> serialization::SerializationError!void
+        array::append(self.written, "${serialization::field_name(fields, index)}=")
+    end
+    pub func end_struct(mut self: @) -> serialization::SerializationError!void
+    end
+end
+
+struct RawEnvelope
+    body: serialization::Raw
+end
+
+func main() -> !void
+    # 1. Root decode, encode, and json::raw
+    let r1 = try json::raw("  { \"b\": 2, \"a\": [1, true, null] }  ")
+    assert(r1.text() == "{ \"b\": 2, \"a\": [1, true, null] }")
+    assert((try json::encode(r1)) == "{ \"b\": 2, \"a\": [1, true, null] }")
+
+    let r_null = try json::decode[json::Raw]("  null ")
+    assert(r_null.text() == "null")
+    assert((try json::encode(r_null)) == "null")
+
+    let r_default = serialization::Raw()
+    assert(r_default.text() == "")
+    let mut saw_empty_raw = false
+    json::encode(r_default) catch e then
+        when e do
+            json::JsonError.InvalidValue: _ then saw_empty_raw = true end
+            else then assert(false) end
+        end
+    end
+    assert(saw_empty_raw)
+
+    let mut saw_bad_raw = false
+    json::encode(serialization::raw("{broken")) catch e then
+        when e do
+            json::JsonError.InvalidValue: _ then saw_bad_raw = true end
+            else then assert(false) end
+        end
+    end
+    assert(saw_bad_raw)
+
+    # 2. Nullable vs non-nullable Raw
+    let opt_null: ?json::Raw = try json::decode("null")
+    assert(opt_null == null)
+    let opt_val: ?json::Raw = try json::decode("42")
+    assert(opt_val != null)
+    if opt_val: present then
+        assert(present.text() == "42")
+    end
+
+    # 3. Struct fields + two-phase decode + verbatim round-trip
+    let body = "{\"kind\":\"order.created\",\"payload\":{\"id\":7,\"total\":19.5}}"
+    let hook: Webhook = try json::decode(body)
+    assert(hook.kind == "order.created")
+    assert(hook.payload.text() == "{\"id\":7,\"total\":19.5}")
+    assert(hook.extra == null)
+    assert(hook.fallback.text() == "null")
+
+    let order: Order = try json::decode(hook.payload.text())
+    assert(order.id == 7)
+    assert(order.total == 19.5)
+
+    let reencoded = try json::encode(hook)
+    assert(reencoded == "{\"kind\":\"order.created\",\"payload\":{\"id\":7,\"total\":19.5},\"extra\":null,\"fallback\":null}")
+
+    # 4. Containers: []json::Raw and map[string, json::Raw]
+    let arr: []json::Raw = try json::decode("[1, \"two\", {\"three\": 3}, null]")
+    assert(array::len(arr) == 4)
+    assert(arr[0].text() == "1")
+    assert(arr[1].text() == "\"two\"")
+    assert(arr[2].text() == "{\"three\": 3}")
+    assert(arr[3].text() == "null")
+    assert((try json::encode(arr)) == "[1,\"two\",{\"three\": 3},null]")
+
+    let m: map[string, json::Raw] = try json::decode("{\"a\":1,\"b\":[2,3]}")
+    if m["a"]: ma then
+        assert(ma.text() == "1")
+    else
+        assert(false)
+    end
+    if m["b"]: mb then
+        assert(mb.text() == "[2,3]")
+    else
+        assert(false)
+    end
+
+    # 5. Union payload
+    let dyn: Dynamic = try json::decode("{\"raw_event\":{\"x\":true}}")
+    when dyn do
+        raw_event: raw_val then
+            assert(raw_val.text() == "{\"x\":true}")
+        end
+        known: _ then
+            assert(false)
+        end
+    end
+    assert((try json::encode(dyn)) == "{\"raw_event\":{\"x\":true}}")
+
+    # 6. Validation errors in json::raw and json::decode
+    let mut saw_invalid = false
+    json::raw("{broken") catch e then
+        when e do
+            json::JsonError.InvalidJson: _ then saw_invalid = true end
+            else then assert(false) end
+        end
+    end
+    assert(saw_invalid)
+
+    let mut saw_trailing = false
+    json::raw("123 456") catch e then
+        when e do
+            json::JsonError.InvalidJson: _ then saw_trailing = true end
+            else then assert(false) end
+        end
+    end
+    assert(saw_trailing)
+
+    let mut saw_dup = false
+    json::raw("{\"a\":1,\"a\":2}") catch e then
+        when e do
+            json::JsonError.DuplicateKey: _ then saw_dup = true end
+            else then assert(false) end
+        end
+    end
+    assert(saw_dup)
+
+    let mut saw_depth = false
+    json::raw("[[[1]]]", json::DecodeOptions(max_depth = 2)) catch e then
+        when e do
+            json::JsonError.DepthExceeded: _ then saw_depth = true end
+            else then assert(false) end
+        end
+    end
+    assert(saw_depth)
+
+    # 7. json::Raw + via for kind-dispatched values ("api" or ["api", "web"])
+    let route1 = try json::decode[Route, Api]("{\"path\":\"/v1\",\"tags\":\"api\"}")
+    assert(array::len(route1.tags) == 1)
+    assert(route1.tags[0] == "api")
+    assert((try json::encode[Route, Api](route1)) == "{\"path\":\"/v1\",\"tags\":\"api\"}")
+
+    let route2 = try json::decode[Route, Api]("{\"path\":\"/v2\",\"tags\":[\"api\",\"web\"]}")
+    assert(array::len(route2.tags) == 2)
+    assert(route2.tags[0] == "api")
+    assert(route2.tags[1] == "web")
+    assert((try json::encode[Route, Api](route2)) == "{\"path\":\"/v2\",\"tags\":[\"api\",\"web\"]}")
+
+    # 8. Proxy decode error diagnostic points at the raw field
+    let mut saw_decode_invalid = false
+    json::decode[Route, Api]("{\"path\":\"/v3\",\"tags\":123}") catch e then
+        when e do
+            json::JsonError.InvalidValue: diag then
+                assert(diag.path == "tags")
+                saw_decode_invalid = true
+            end
+            else then assert(false) end
+        end
+    end
+    assert(saw_decode_invalid)
+
+    # 9. Fallible via 'to' function in JSON encode
+    let mut saw_encode_invalid = false
+    json::encode[Route, StrictApi](Route(path = "/empty", tags = [])) catch e then
+        when e do
+            json::JsonError.InvalidValue: _ then saw_encode_invalid = true end
+            else then assert(false) end
+        end
+    end
+    assert(saw_encode_invalid)
+
+    # 10. Fallible via 'to' function in derived format (std/toml)
+    let ok_toml = try toml::encode[PositiveConfig, Api](PositiveConfig(count = 5))
+    assert(ok_toml == "count = \"5\"\n")
+
+    let mut saw_toml_invalid = false
+    toml::encode[PositiveConfig, Api](PositiveConfig(count = -1)) catch e then
+        when e do
+            toml::TomlError.InvalidValue: _ then saw_toml_invalid = true end
+            else then assert(false) end
+        end
+    end
+    assert(saw_toml_invalid)
+
+    # 11. json::Raw proxied via 'via' works in std/toml
+    let tw = TomlWithRaw(name = "svc", blob = try json::raw("{\"k\":1}"))
+    let tw_toml = try toml::encode[TomlWithRaw, TomlSchema](tw)
+    let tw_back = try toml::decode[TomlWithRaw, TomlSchema](tw_toml)
+    assert(tw_back.name == "svc")
+    assert(tw_back.blob.text() == "{\"k\":1}")
+
+    # 12. Pure-Dusky format implementing RawReader / RawWriter
+    let mut reader = CustomRawReader(raw_value = "<custom:payload>")
+    let env: RawEnvelope = try serialization::decode(reader)
+    assert(env.body.text() == "<custom:payload>")
+    let mut writer = CustomRawWriter()
+    try serialization::encode(env, writer)
+    assert(str::join(writer.written) == "body=<custom:payload>")
+
+    # Root raw in pure-Dusky format
+    let mut root_reader = CustomRawReader(raw_value = "raw-root")
+    let raw_root: serialization::Raw = try serialization::decode(root_reader)
+    assert(raw_root.text() == "raw-root")
+    let mut root_writer = CustomRawWriter()
+    try serialization::encode(raw_root, root_writer)
+    assert(str::join(root_writer.written) == "raw-root")
+end

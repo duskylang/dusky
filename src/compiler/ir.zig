@@ -43,6 +43,7 @@ pub const ProxySiteFunction = struct {
 
 pub const PlanShape = union(enum) {
     scalar,
+    raw,
     nullable: usize,
     array: usize,
     map: usize,

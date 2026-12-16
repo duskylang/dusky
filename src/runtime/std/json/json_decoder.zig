@@ -301,6 +301,16 @@ const Decoder = struct {
                 const value = try self.vm.allocBytesValue(text, .string);
                 return self.vm.heap.protectValue(value, .string);
             },
+            .raw => |descriptor| {
+                _ = self.lexer.peekKind();
+                const start = self.lexer.token_start;
+                try self.skipValue(depth);
+                const end = self.lexer.pos;
+                const object = try self.allocRootedStruct(descriptor);
+                const text = try self.vm.allocBytesValue(self.source[start..end], .string);
+                self.rootedStruct(object).set(0, text);
+                return object;
+            },
             .enumeration => |variants| {
                 const text = try self.readStringText();
                 for (variants) |variant| {
@@ -397,7 +407,7 @@ const Decoder = struct {
 
     fn readStructBody(self: *Decoder, shape: serialization_plan.Structure, depth: usize, skip_key: ?[]const u8) anyerror!usize {
         if (serialization_plan.structureHasFlattenedFields(shape)) {
-            return self.readFlattenedStructBody(shape, depth, skip_key, false);
+            return self.readFlattenedStructBody(shape, depth, skip_key, false, null);
         }
         const object = try self.allocRootedStruct(shape.descriptor);
         var seen_fields = try SeenFields.init(self.allocator, shape.fields.len);
@@ -458,17 +468,28 @@ const Decoder = struct {
         return object;
     }
 
-    fn readFlattenedStructBody(self: *Decoder, shape: serialization_plan.Structure, depth: usize, skip_key: ?[]const u8, is_flat_subset: bool) anyerror!usize {
+    fn markConsumed(self: *Decoder, consumed_keys: ?*SeededKeySet, key: []const u8) !void {
+        const set = consumed_keys orelse return;
+        const entry = try set.getOrPutContext(self.allocator, key, self.keySeedContext());
+        if (!entry.found_existing) {
+            entry.key_ptr.* = try self.persistKey(key);
+        }
+    }
+
+    fn readFlattenedStructBody(self: *Decoder, shape: serialization_plan.Structure, depth: usize, skip_key: ?[]const u8, is_flat_subset: bool, consumed_keys: ?*SeededKeySet) anyerror!usize {
         const saved_lexer = self.lexer;
         const object = try self.allocRootedStruct(shape.descriptor);
         var seen_fields = try SeenFields.init(self.allocator, shape.fields.len);
         var seen_flat_keys: SeededKeySet = .empty;
+        var owned_consumed: SeededKeySet = .empty;
+        const active_consumed: ?*SeededKeySet = if (consumed_keys != null) consumed_keys else if (!is_flat_subset and self.should_reject_unknown_fields) &owned_consumed else null;
         var unknown_keys: SeededKeySet = .empty;
         var guess: usize = 0;
         var is_first = true;
         while (try self.lexer.nextKey(&is_first)) |key| {
             if (skip_key) |ignored| {
                 if (std.mem.eql(u8, key, ignored)) {
+                    try self.markConsumed(active_consumed, key);
                     try self.skipValue(depth + 1);
                     continue;
                 }
@@ -482,6 +503,7 @@ const Decoder = struct {
                 }
                 seen_fields.set(i);
                 guess = i + 1;
+                try self.markConsumed(active_consumed, key);
                 const field_base = self.vm.heap.temporary_roots.items.len;
                 if (shape.fields[i].proxy) |proxy_site| {
                     if (try self.decodeProxySite(proxy_site, depth + 1)) |proxy_site_value| {
@@ -519,11 +541,20 @@ const Decoder = struct {
             if (!field.is_flattened) continue;
             self.lexer = saved_lexer;
             const child_base = self.vm.heap.temporary_roots.items.len;
-            const child_root = try self.readFlattenedChild(field.plan, depth);
+            const child_root = try self.readFlattenedChild(field.plan, depth, active_consumed);
             self.rootedStruct(object).set(field.slot, self.vm.heap.protectedValue(child_root));
             self.vm.heap.restoreRootCount(child_base);
         }
         self.lexer = end_lexer;
+        if (!is_flat_subset and self.should_reject_unknown_fields) {
+            var it = seen_flat_keys.keyIterator();
+            while (it.next()) |flat_key| {
+                if (!owned_consumed.containsContext(flat_key.*, self.keySeedContext())) {
+                    try self.appendFieldPath(flat_key.*, false);
+                    return error.UnknownField;
+                }
+            }
+        }
         for (shape.skipped) |skip| {
             try self.applyDefault(object, skip.slot, skip.default);
         }
@@ -551,15 +582,15 @@ const Decoder = struct {
         return false;
     }
 
-    fn readFlattenedChild(self: *Decoder, plan_index: u32, depth: usize) anyerror!usize {
+    fn readFlattenedChild(self: *Decoder, plan_index: u32, depth: usize, consumed_keys: ?*SeededKeySet) anyerror!usize {
         return switch (self.vm.program.serialization_plans[plan_index].shape) {
-            .structure => |child_shape| self.readFlattenedStructBody(child_shape, depth, null, true),
-            .tagged_union => |child_tagged| self.readFlattenedUnion(child_tagged, depth),
+            .structure => |child_shape| self.readFlattenedStructBody(child_shape, depth, null, true, consumed_keys),
+            .tagged_union => |child_tagged| self.readFlattenedUnion(child_tagged, depth, consumed_keys),
             else => error.InvalidUnion,
         };
     }
 
-    fn readFlattenedUnion(self: *Decoder, shape: serialization_plan.TaggedUnion, depth: usize) anyerror!usize {
+    fn readFlattenedUnion(self: *Decoder, shape: serialization_plan.TaggedUnion, depth: usize, consumed_keys: ?*SeededKeySet) anyerror!usize {
         const saved_lexer = self.lexer;
         switch (shape.representation) {
             .external => {
@@ -586,6 +617,7 @@ const Decoder = struct {
                 is_first = true;
                 while (try self.lexer.nextKey(&is_first)) |key| {
                     if (variant.isNamed(key)) {
+                        try self.markConsumed(consumed_keys, key);
                         const path_base = self.path.items.len;
                         try self.appendFieldPath(key, false);
                         if (variant.plan) |payload_plan| {
@@ -614,6 +646,7 @@ const Decoder = struct {
             },
             .tagged => |style| {
                 const variant_index = try self.scanTagVariant(shape, style.tag_field, depth);
+                try self.markConsumed(consumed_keys, style.tag_field);
                 self.lexer = saved_lexer;
                 const variant = shape.variants[variant_index];
                 if (style.content_field) |content_field| {
@@ -621,6 +654,7 @@ const Decoder = struct {
                         const result = try self.allocUnionWithPayload(shape.descriptor, variant.tag, null);
                         return self.vm.heap.protectValue(result, .@"union");
                     };
+                    try self.markConsumed(consumed_keys, content_field);
                     const union_base = self.vm.heap.temporary_roots.items.len;
                     const result = try self.vm.heap.protectValue(v.NULL_VALUE, .@"union");
                     var has_content = false;
@@ -659,7 +693,7 @@ const Decoder = struct {
                 if (variant.plan) |payload_plan| {
                     const struct_shape = self.vm.program.serialization_plans[payload_plan].shape.structure;
                     const union_base = self.vm.heap.temporary_roots.items.len;
-                    const payload = try self.readFlattenedStructBody(struct_shape, depth, style.tag_field, true);
+                    const payload = try self.readFlattenedStructBody(struct_shape, depth, style.tag_field, true, consumed_keys);
                     const result = try self.allocUnionWithPayload(shape.descriptor, variant.tag, payload);
                     self.vm.heap.restoreRootCount(union_base);
                     return self.vm.heap.protectValue(result, .@"union");
@@ -687,7 +721,7 @@ const Decoder = struct {
                 const variant = shape.variants[variant_index];
                 const struct_shape = self.vm.program.serialization_plans[variant.plan.?].shape.structure;
                 const union_base = self.vm.heap.temporary_roots.items.len;
-                const payload = try self.readFlattenedStructBody(struct_shape, depth, null, true);
+                const payload = try self.readFlattenedStructBody(struct_shape, depth, null, true, consumed_keys);
                 const result = try self.allocUnionWithPayload(shape.descriptor, variant.tag, payload);
                 self.vm.heap.restoreRootCount(union_base);
                 return self.vm.heap.protectValue(result, .@"union");
@@ -1164,6 +1198,7 @@ const Decoder = struct {
             .int, .byte, .float => _ = try self.lexer.readNumber(),
             .boolean => try self.lexer.readLiteral(if (kind == .literal_true) "true" else "false"),
             .string, .enumeration => try self.lexer.skipString(),
+            .raw => try self.skipJsonTokens(),
             .array => |items| {
                 self.lexer.pos += 1;
                 var is_first = true;

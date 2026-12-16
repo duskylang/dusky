@@ -199,6 +199,7 @@ end
 
 struct TomlTable
     entries: map[string, TomlNode] = {}
+    consumed: map[string, bool] = {}
     origin: TableOrigin = TableOrigin.Root
     span: Span = Span()
 end
@@ -1646,11 +1647,13 @@ struct TomlReader
                     let key = frame.keys[frame.index]
                     frame.index = frame.index + 1
                     if frame.skip_key != "" and key == frame.skip_key then
+                        frame.table.consumed[key] = true
                         continue
                     end
                     let mut node = frame.table.entries[key] orelse continue
                     let field_index = serialization::find_field(fields, key)
                     if field_index >= 0 then
+                        frame.table.consumed[key] = true
                         array::append(self.path, PathSegment(key = key))
                         frame.has_pushed_path = true
                         self.current = node
@@ -1897,7 +1900,7 @@ struct TomlReader
             table_val: tbl then
                 let keys = map::keys(tbl.entries)
                 for keys: key do
-                    if !serialization::plan_has_key(plan, key) then
+                    if !map::has(tbl.consumed, key) then
                         let node = tbl.entries[key] orelse continue
                         array::append(self.path, PathSegment(key = key))
                         return self.fail_at(RawTomlError.UnknownField, serialization::SerializationError.UnknownField, node.key_span)
@@ -1909,10 +1912,16 @@ struct TomlReader
         end
     end
 
-    pub func begin_content_union(mut self: @, tag_field: string, content_field: string, has_payload: bool) -> serialization::SerializationError!void
+    pub func begin_content_union(mut self: @, tag_field: string, content_field: string, has_payload: bool, check_unknown: bool) -> serialization::SerializationError!void
         when self.current.value do
             table_val: mut tbl then
-                if self.should_reject_unknown_fields then
+                if tag_field != "" then
+                    tbl.consumed[tag_field] = true
+                end
+                if has_payload and content_field != "" then
+                    tbl.consumed[content_field] = true
+                end
+                if self.should_reject_unknown_fields and check_unknown then
                     let keys = map::keys(tbl.entries)
                     for keys: key do
                         let is_tag = key == tag_field
@@ -2025,6 +2034,7 @@ end
 struct TableWriterFrame
     table: TomlTable
     pending_key: ?string = null
+    pending_key_required: bool = false
 end
 
 struct ArrayWriterFrame
@@ -2077,6 +2087,10 @@ struct TomlWriter
         let top_idx = array::len(self.frames) - 1
         when self.frames[top_idx] do
             table_frame: mut frame then
+                if frame.pending_key_required then
+                    self.error_kind = RawTomlError.NullNotSupported
+                    return serialization::SerializationError.InvalidValue
+                end
                 frame.pending_key = null
             end
             else then
@@ -2094,7 +2108,7 @@ struct TomlWriter
 
     pub func field(mut self: @, fields: int, index: int) -> serialization::SerializationError!void
         let name = serialization::field_name(fields, index)
-        try self.set_pending_key(name)
+        try self.set_pending_key(name, false)
     end
 
     pub func end_struct(mut self: @) -> serialization::SerializationError!void
@@ -2112,7 +2126,15 @@ struct TomlWriter
             self.error_kind = RawTomlError.InvalidValue
             return serialization::SerializationError.InvalidValue
         end
-        try self.set_pending_key(name)
+        try self.set_pending_key(name, false)
+    end
+
+    pub func required_key(mut self: @, name: string) -> serialization::SerializationError!void
+        str::from_bytes(buffer::from_string(name)) catch then
+            self.error_kind = RawTomlError.InvalidValue
+            return serialization::SerializationError.InvalidValue
+        end
+        try self.set_pending_key(name, true)
     end
 
     pub func end_map(mut self: @) -> serialization::SerializationError!void
@@ -2183,11 +2205,12 @@ struct TomlWriter
         end
     end
 
-    func set_pending_key(mut self: @, name: string) -> serialization::SerializationError!void
+    func set_pending_key(mut self: @, name: string, is_required: bool) -> serialization::SerializationError!void
         let top_idx = array::len(self.frames) - 1
         when self.frames[top_idx] do
             table_frame: mut frame then
                 frame.pending_key = name
+                frame.pending_key_required = is_required
             end
             else then
             end

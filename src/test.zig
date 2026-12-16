@@ -134,6 +134,8 @@ test "json: typed values, containers, enums, unions, defaults and recursion" {
     try runCase("json-syntax.dsk");
     try runCase("json-encode-numbers.dsk");
     try runCase("json-generic.dsk");
+    try runCase("json-raw.dsk");
+    try runCase("serialization-edge-cases.dsk");
     try runCase("gc-json.dsk");
     try runCaseOutput("json-defaults.dsk", "name\nitems\nname\nitems\nname\nitems\nname\nitems\n");
 }
@@ -197,6 +199,11 @@ test "json: unsupported types and context-free calls are compile errors" {
     try runCaseError("sema/json-nested-private-field.dsk", error.InvalidType);
     try runCaseError("sema/json-generic-unserializable.dsk", error.InvalidType);
     try runCaseError("sema/json-untyped-decode.dsk", error.CantInferSlot);
+    try runCaseError("sema/json-raw-non-json-format.dsk", error.FormatLacksMethod);
+    try runCaseError("sema/schema-flatten-union-cycle.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-flatten-proxied-struct.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-match-keys-omit-null.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-flatten-recursive-clash.dsk", error.InvalidSchema);
 }
 
 test "serialization: plan natives read field and variant names" {
@@ -801,7 +808,6 @@ test "time: zone-aware ISO formatting, precision, round trips and GC" {
 
 test "time: unary UTC serialization adapter and full-range proxy round trips" {
     try runCase("time-iso-serialization.dsk");
-    try runCaseError("sema/time-iso-failing-encoder.dsk", error.InvalidSchema);
 }
 
 test "time: ISO API migration and error handling" {

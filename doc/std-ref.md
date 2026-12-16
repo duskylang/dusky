@@ -2168,7 +2168,7 @@ Names are worked out when compiling, never by changing incoming text. `case` app
 
 #### Proxies
 
-`via(to, from)` writes a value as another type through two functions: `to` takes the value and returns the other type, and `from` takes it back, returning the value or failing. The other type can be anything serializable, including a struct with its own schema sections. A `from` that fails makes reading fail with `InvalidValue`.
+`via(to, from)` writes a value as another type through two functions: `to` takes the value and returns the other type (or fails), and `from` takes it back, returning the value or failing. The other type can be anything serializable, including a struct with its own schema sections. A `to` or `from` that fails makes encoding or reading fail with `InvalidValue`.
 
 ```nim
 func ms_to_seconds(milliseconds: int) -> int
@@ -2198,6 +2198,7 @@ A format is a struct whose methods match traits in `std/serialization`. A type o
 | :----------- | :------ |
 | `ScalarWriter` | `write_int(value: int)`, `write_float(value: float)`, `write_bool(value: bool)`, `write_string(value: string)` |
 | `NullWriter` | `write_null()` |
+| `RawWriter` | `write_raw(text: string)` |
 | `StructWriter` | `begin_struct(fields: int, count: int)`, `field(fields: int, index: int)`, `end_struct()` |
 | `ArrayWriter` | `begin_array(length: int)`, `item(index: int)`, `end_array()` |
 | `MapWriter` | `begin_map(length: int)`, `key(name: string)`, `end_map()` |
@@ -2208,6 +2209,7 @@ A format is a struct whose methods match traits in `std/serialization`. A type o
 | :----------- | :------ |
 | `ScalarReader` | `read_int()`, `read_float()`, `read_bool()`, `read_string()` |
 | `NullReader` | `read_null() -> bool`: `true` when the next value is null, which it consumes |
+| `RawReader` | `read_raw() -> string`: captures the next value of any shape as raw text |
 | `StructReader` | `begin_struct(fields: int)`, `next_field(fields: int) -> int`, `missing_field(fields: int, index: int)` |
 | `ArrayReader` | `begin_array()`, `has_item() -> bool` |
 | `MapReader` | `begin_map()`, `next_key() -> ?string` |
@@ -2306,10 +2308,13 @@ Supported types, at the root and inside other values, are the ones `std/serializ
 | Struct | Object with the field names (or the schema's names) |
 | Enum | Variant name as a string |
 | Union | Object with one variant-named member and its payload, or the variant name as a string when payload-less (other shapes through the schema's `tag`, `content` or `match` options) |
+| `json::Raw` | Any valid JSON value, kept verbatim |
 
 Concrete generic and recursive types work. A union built as `Response(success = value)` uses `{"success": ...}`, and a payload-less variant like `Token(eof)` uses `"eof"`. Static fields and methods do not participate.
 
-**Polymorphic JSON.** By default a union is written with its variant name as the key. A schema can choose another shape (see [Schemas](#schemas)): a tag field inside the object with `tag = "type"` (`{"type": "circle", "radius": 2.5}`), a tag and a content field with `tag = "type", content = "data"` (`{"type": "circle", "data": {...}}`), or no tag at all with `match = "keys"`, where the variant is picked from the keys present (`{"radius": 2.5}`). The tag can appear anywhere in the object. A union whose variant depends on the kind of value (`"api"` or `["api", "web"]`) is not supported: read it into a type that fits and convert it with a `via` proxy.
+**Raw JSON (`json::Raw`).** `json::Raw` is re-exported from `std/serialization` (`serialization::Raw`) and holds an unparsed sub-value verbatim—useful for pass-through metadata, webhooks, plugin config, or two-phase decoding. Construct a validated JSON raw value with `json::raw(text: string, options: DecodeOptions = @()) -> JsonError!Raw` (or decode directly into `json::Raw`). Read the underlying text with `raw.text() -> string`, and decode it later with `json::decode[T](raw.text())`. On encode, `std/json` validates that `raw.text()` is a single complete JSON value (failing with `InvalidValue` otherwise) and writes it verbatim. A nullable `?json::Raw` decodes JSON `null` as Dusky `null`, whereas non-nullable `json::Raw` decodes it as `Raw("null")`. Custom formats built on `std/serialization` can support `Raw` by implementing `RawReader` (`read_raw`) and `RawWriter` (`write_raw`); formats that don't (such as `std/toml` or `std/sqlite`) reject `Raw` at compile time unless proxied with `via`.
+
+**Polymorphic JSON.** By default a union is written with its variant name as the key. A schema can choose another shape (see [Schemas](#schemas)): a tag field inside the object with `tag = "type"` (`{"type": "circle", "radius": 2.5}`), a tag and a content field with `tag = "type", content = "data"` (`{"type": "circle", "data": {...}}`), or no tag at all with `match = "keys"`, where the variant is picked from the keys present (`{"radius": 2.5}`). The tag can appear anywhere in the object. A union whose variant depends on the kind of value (`"api"` or `["api", "web"]`) is not supported directly: proxy it through `json::Raw` with `via(to, from)` and inspect the raw text.
 
 **Fields and numbers.** Missing fields and defaults follow `std/serialization`: an absent field uses its declared default or fails with `MissingField`, and defaults that call functions run only after the whole document passed. Explicit JSON null is accepted only for nullable fields, regardless of defaults.
 
@@ -2319,7 +2324,7 @@ Unknown fields are ignored by default, but their values must still be valid JSON
 
 Encoding includes null fields (unless the schema says `omit_null`, for the field or the whole schema) and fields equal to their defaults. Struct fields appear in declaration order, and map entries in insertion order. Shared objects are written independently wherever they occur; cycles fail with `CycleDetected`. Decoding does not restore sharing between separate JSON objects.
 
-**Schemas and proxies.** `json::encode[User, Api](user)` and `json::decode[User, Api](text)` use a schema's names. A fast built-in engine handles every type, proxies included: it reads or writes the other type, and only the `to` and `from` functions themselves run as Dusky code. A `from` that fails makes decoding fail with `InvalidValue`, and a `json::Diagnostic` then points at that value (its path and position). Encoding fails with `InvalidValue` if a `to` function mutates the value being encoded.
+**Schemas and proxies.** `json::encode[User, Api](user)` and `json::decode[User, Api](text)` use a schema's names. A fast built-in engine handles every type, proxies included: it reads or writes the other type, and only the `to` and `from` functions themselves run as Dusky code. A `from` that fails makes decoding fail with `InvalidValue`, and a `json::Diagnostic` then points at that value (its path and position). A `to` that fails, or mutates the value being encoded, makes encoding fail with `InvalidValue`.
 
 **Options.** `DecodeOptions` has `should_reject_unknown_fields: bool = false` and `max_depth: int = 128`. `EncodeOptions` has `max_depth: int = 128`. A depth limit must be between 1 and 512, otherwise the operation fails with `InvalidOptions`. Each array or object adds one level; nullable wrappers and scalar values do not. Ignored values use the same limit.
 

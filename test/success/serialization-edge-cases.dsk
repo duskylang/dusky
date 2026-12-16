@@ -1,0 +1,202 @@
+import "std/json"
+import "std/toml"
+import "std/array"
+
+schema Api end
+
+# #4a & #7: flattened external union with Empty and aliased Num
+union ExtUnion
+    Num: int
+    Empty
+
+    schema Api
+        Num: "num", "old_num"
+    end
+end
+
+struct ExtParent
+    id: int
+    body: ExtUnion
+
+    schema Api
+        body: flatten
+    end
+end
+
+# #4b: tagged-content union with nullable payload
+union NullableContent
+    Num: ?int
+    None
+
+    schema Api(tag = "kind", content = "data")
+    end
+end
+
+# #5: flattened tagged-content union
+union TaggedContent
+    Num: int
+    None
+
+    schema Api(tag = "kind", content = "data")
+    end
+end
+
+struct ContentParent
+    id: int
+    body: TaggedContent
+
+    schema Api
+        body: flatten
+    end
+end
+
+# #6a: tagged union whose payload contains flattened fields
+struct Inner
+    a: int
+end
+
+struct OuterPayload
+    inner: Inner
+
+    schema Api
+        inner: flatten
+    end
+end
+
+union TaggedWithFlat
+    Item: OuterPayload
+    Empty
+
+    schema Api(tag = "kind")
+    end
+end
+
+# #6b: flattened tagged union where x belongs to another variant
+struct WithX
+    x: int
+end
+
+union TaggedChoice
+    Some: WithX
+    None
+
+    schema Api(tag = "kind")
+    end
+end
+
+struct ChoiceParent
+    id: int
+    choice: TaggedChoice
+
+    schema Api
+        choice: flatten
+    end
+end
+
+# Recursive Group/Expr entering from Group for tag and match = "keys"
+schema TagRec end
+schema KeyRec end
+
+struct NumExpr
+    value: int
+end
+
+struct GroupExpr
+    items: []RecExpr
+end
+
+union RecExpr
+    num: NumExpr
+    group: GroupExpr
+
+    schema TagRec(tag = "type")
+    end
+
+    schema KeyRec(match = "keys")
+    end
+end
+
+func main() -> !void
+    # #4a: TOML returns NullNotSupported for flattened external Empty variant
+    let mut saw_empty_null = false
+    toml::encode[ExtParent, Api](ExtParent(id = 1, body = ExtUnion(Empty))) catch e then
+        when e do
+            toml::TomlError.NullNotSupported then saw_empty_null = true end
+            else then assert(false) end
+        end
+    end
+    assert(saw_empty_null)
+
+    # #4b: TOML returns NullNotSupported for tagged-content union with null payload
+    let mut saw_content_null = false
+    toml::encode[NullableContent, Api](NullableContent(Num = null)) catch e then
+        when e do
+            toml::TomlError.NullNotSupported then saw_content_null = true end
+            else then assert(false) end
+        end
+    end
+    assert(saw_content_null)
+
+    # #5: Strict TOML decoding accepts valid flattened tagged-content union
+    let cp_toml = try toml::encode[ContentParent, Api](ContentParent(id = 1, body = TaggedContent(Num = 5)))
+    let cp = try toml::decode[ContentParent, Api](cp_toml, toml::DecodeOptions(should_reject_unknown_fields = true))
+    assert(cp.id == 1)
+    when cp.body do
+        Num: n then assert(n == 5) end
+        None then assert(false) end
+    end
+
+    # #6a: Strict TOML decoding rejects extra field inside tagged union whose payload has flattened fields
+    let mut saw_toml_extra = false
+    toml::decode[TaggedWithFlat, Api]("kind = \"Item\"\na = 1\nextra = 2\n", toml::DecodeOptions(should_reject_unknown_fields = true)) catch e then
+        when e do
+            toml::TomlError.UnknownField: _ then saw_toml_extra = true end
+            else then assert(false) end
+        end
+    end
+    assert(saw_toml_extra)
+
+    # #6b: Strict JSON and TOML decoding reject field belonging to another variant
+    let mut saw_json_wrong_var = false
+    json::decode[ChoiceParent, Api]("{\"id\":1,\"kind\":\"None\",\"x\":3}", json::DecodeOptions(should_reject_unknown_fields = true)) catch e then
+        when e do
+            json::JsonError.UnknownField: _ then saw_json_wrong_var = true end
+            else then assert(false) end
+        end
+    end
+    assert(saw_json_wrong_var)
+
+    let mut saw_toml_wrong_var = false
+    toml::decode[ChoiceParent, Api]("id = 1\nkind = \"None\"\nx = 3\n", toml::DecodeOptions(should_reject_unknown_fields = true)) catch e then
+        when e do
+            toml::TomlError.UnknownField: _ then saw_toml_wrong_var = true end
+            else then assert(false) end
+        end
+    end
+    assert(saw_toml_wrong_var)
+
+    # #7: Flattened external union accepts variant alias in TOML and JSON
+    let ext_toml = try toml::decode[ExtParent, Api]("id = 1\nold_num = 5\n", toml::DecodeOptions(should_reject_unknown_fields = true))
+    assert(ext_toml.id == 1)
+    when ext_toml.body do
+        Num: n then assert(n == 5) end
+        Empty then assert(false) end
+    end
+
+    let ext_json = try json::decode[ExtParent, Api]("{\"id\":1,\"old_num\":5}", json::DecodeOptions(should_reject_unknown_fields = true))
+    assert(ext_json.id == 1)
+    when ext_json.body do
+        Num: n then assert(n == 5) end
+        Empty then assert(false) end
+    end
+
+    # Recursive Group/Expr entering from Group with tag = "type"
+    let tag_group: GroupExpr = try json::decode[GroupExpr, TagRec]("{\"items\":[{\"type\":\"num\",\"value\":1},{\"type\":\"group\",\"items\":[]}]}")
+    assert(array::len(tag_group.items) == 2)
+    assert((try json::encode[GroupExpr, TagRec](tag_group)) == "{\"items\":[{\"type\":\"num\",\"value\":1},{\"type\":\"group\",\"items\":[]}]}")
+
+    # Recursive Group/Expr entering from Group with match = "keys"
+    let key_group: GroupExpr = try json::decode[GroupExpr, KeyRec]("{\"items\":[{\"value\":1},{\"items\":[]}]}")
+    assert(array::len(key_group.items) == 2)
+    assert((try json::encode[GroupExpr, KeyRec](key_group)) == "{\"items\":[{\"value\":1},{\"items\":[]}]}")
+end

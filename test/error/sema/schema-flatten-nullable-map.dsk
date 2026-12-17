@@ -1,0 +1,9 @@
+schema Api end
+
+struct NullableMap
+    extra: ?map[string, int]
+
+    schema Api
+        extra: flatten
+    end
+end

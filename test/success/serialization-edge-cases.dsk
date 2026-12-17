@@ -1,10 +1,10 @@
 import "std/json"
 import "std/toml"
+import "std/serialization"
 import "std/array"
 
 schema Api end
 
-# #4a & #7: flattened external union with Empty and aliased Num
 union ExtUnion
     Num: int
     Empty
@@ -23,7 +23,6 @@ struct ExtParent
     end
 end
 
-# #4b: tagged-content union with nullable payload
 union NullableContent
     Num: ?int
     None
@@ -32,7 +31,6 @@ union NullableContent
     end
 end
 
-# #5: flattened tagged-content union
 union TaggedContent
     Num: int
     None
@@ -50,7 +48,6 @@ struct ContentParent
     end
 end
 
-# #6a: tagged union whose payload contains flattened fields
 struct Inner
     a: int
 end
@@ -71,7 +68,6 @@ union TaggedWithFlat
     end
 end
 
-# #6b: flattened tagged union where x belongs to another variant
 struct WithX
     x: int
 end
@@ -93,7 +89,6 @@ struct ChoiceParent
     end
 end
 
-# Recursive Group/Expr entering from Group for tag and match = "keys"
 schema TagRec end
 schema KeyRec end
 
@@ -116,28 +111,144 @@ union RecExpr
     end
 end
 
+schema DollarApi end
+
+union DollarEvent
+    Empty
+
+    schema DollarApi(tag = "\$value")
+    end
+end
+
+struct CountingWriter
+    announced: int = -1
+    received: int = 0
+
+    pub func write_int(mut self: @, value: int) -> serialization::SerializationError!void
+    end
+    pub func write_float(mut self: @, value: float) -> serialization::SerializationError!void
+    end
+    pub func write_bool(mut self: @, value: bool) -> serialization::SerializationError!void
+    end
+    pub func write_string(mut self: @, value: string) -> serialization::SerializationError!void
+    end
+    pub func write_null(mut self: @) -> serialization::SerializationError!void
+    end
+    pub func begin_struct(mut self: @, fields: int, count: int) -> serialization::SerializationError!void
+    end
+    pub func field(mut self: @, fields: int, index: int) -> serialization::SerializationError!void
+    end
+    pub func end_struct(mut self: @) -> serialization::SerializationError!void
+    end
+    pub func begin_map(mut self: @, length: int) -> serialization::SerializationError!void
+        self.announced = length
+        self.received = 0
+    end
+    pub func key(mut self: @, name: string) -> serialization::SerializationError!void
+        self.received = self.received + 1
+    end
+    pub func required_key(mut self: @, name: string) -> serialization::SerializationError!void
+        self.received = self.received + 1
+    end
+    pub func end_map(mut self: @) -> serialization::SerializationError!void
+    end
+end
+
+struct CycleA
+    body: CycleB
+
+    schema Api
+        body: flatten
+    end
+end
+
+struct CycleB
+    children: []CycleC
+end
+
+struct CycleC
+    nested: CycleA
+
+    schema Api
+        nested: flatten
+    end
+end
+
+let mut default_order: []string = []
+
+func child_default() -> int
+    array::append(default_order, "child")
+    return 1
+end
+
+func parent_default() -> int
+    array::append(default_order, "parent")
+    return 2
+end
+
+struct DefaultChild
+    c: int = child_default()
+end
+
+struct DefaultParent
+    p: int = parent_default()
+    child: DefaultChild
+
+    schema Api
+        child: flatten
+    end
+end
+
+error BadNum
+    Invalid
+end
+
+func int_to_int(n: int) -> int
+    return n
+end
+
+func fail_positive(n: int) -> BadNum!int
+    if n < 0 then
+        return BadNum.Invalid
+    end
+    return n
+end
+
+struct ProxiedChild
+    num: int
+
+    schema Api
+        num: via(int_to_int, fail_positive)
+    end
+end
+
+struct ProxiedParent
+    child: ProxiedChild
+
+    schema Api
+        child: flatten
+    end
+end
+
 func main() -> !void
-    # #4a: TOML returns NullNotSupported for flattened external Empty variant
-    let mut saw_empty_null = false
+    let mut has_empty_null_error = false
     toml::encode[ExtParent, Api](ExtParent(id = 1, body = ExtUnion(Empty))) catch e then
         when e do
-            toml::TomlError.NullNotSupported then saw_empty_null = true end
+            toml::TomlError.NullNotSupported then has_empty_null_error = true end
             else then assert(false) end
         end
     end
-    assert(saw_empty_null)
+    assert(has_empty_null_error)
 
-    # #4b: TOML returns NullNotSupported for tagged-content union with null payload
-    let mut saw_content_null = false
+    let mut has_content_null_error = false
     toml::encode[NullableContent, Api](NullableContent(Num = null)) catch e then
         when e do
-            toml::TomlError.NullNotSupported then saw_content_null = true end
+            toml::TomlError.NullNotSupported then has_content_null_error = true end
             else then assert(false) end
         end
     end
-    assert(saw_content_null)
+    assert(has_content_null_error)
 
-    # #5: Strict TOML decoding accepts valid flattened tagged-content union
     let cp_toml = try toml::encode[ContentParent, Api](ContentParent(id = 1, body = TaggedContent(Num = 5)))
     let cp = try toml::decode[ContentParent, Api](cp_toml, toml::DecodeOptions(should_reject_unknown_fields = true))
     assert(cp.id == 1)
@@ -146,36 +257,33 @@ func main() -> !void
         None then assert(false) end
     end
 
-    # #6a: Strict TOML decoding rejects extra field inside tagged union whose payload has flattened fields
-    let mut saw_toml_extra = false
+    let mut has_toml_extra_error = false
     toml::decode[TaggedWithFlat, Api]("kind = \"Item\"\na = 1\nextra = 2\n", toml::DecodeOptions(should_reject_unknown_fields = true)) catch e then
         when e do
-            toml::TomlError.UnknownField: _ then saw_toml_extra = true end
+            toml::TomlError.UnknownField: _ then has_toml_extra_error = true end
             else then assert(false) end
         end
     end
-    assert(saw_toml_extra)
+    assert(has_toml_extra_error)
 
-    # #6b: Strict JSON and TOML decoding reject field belonging to another variant
-    let mut saw_json_wrong_var = false
+    let mut has_json_wrong_var = false
     json::decode[ChoiceParent, Api]("{\"id\":1,\"kind\":\"None\",\"x\":3}", json::DecodeOptions(should_reject_unknown_fields = true)) catch e then
         when e do
-            json::JsonError.UnknownField: _ then saw_json_wrong_var = true end
+            json::JsonError.UnknownField: _ then has_json_wrong_var = true end
             else then assert(false) end
         end
     end
-    assert(saw_json_wrong_var)
+    assert(has_json_wrong_var)
 
-    let mut saw_toml_wrong_var = false
+    let mut has_toml_wrong_var = false
     toml::decode[ChoiceParent, Api]("id = 1\nkind = \"None\"\nx = 3\n", toml::DecodeOptions(should_reject_unknown_fields = true)) catch e then
         when e do
-            toml::TomlError.UnknownField: _ then saw_toml_wrong_var = true end
+            toml::TomlError.UnknownField: _ then has_toml_wrong_var = true end
             else then assert(false) end
         end
     end
-    assert(saw_toml_wrong_var)
+    assert(has_toml_wrong_var)
 
-    # #7: Flattened external union accepts variant alias in TOML and JSON
     let ext_toml = try toml::decode[ExtParent, Api]("id = 1\nold_num = 5\n", toml::DecodeOptions(should_reject_unknown_fields = true))
     assert(ext_toml.id == 1)
     when ext_toml.body do
@@ -190,13 +298,77 @@ func main() -> !void
         Empty then assert(false) end
     end
 
-    # Recursive Group/Expr entering from Group with tag = "type"
     let tag_group: GroupExpr = try json::decode[GroupExpr, TagRec]("{\"items\":[{\"type\":\"num\",\"value\":1},{\"type\":\"group\",\"items\":[]}]}")
     assert(array::len(tag_group.items) == 2)
     assert((try json::encode[GroupExpr, TagRec](tag_group)) == "{\"items\":[{\"type\":\"num\",\"value\":1},{\"type\":\"group\",\"items\":[]}]}")
 
-    # Recursive Group/Expr entering from Group with match = "keys"
     let key_group: GroupExpr = try json::decode[GroupExpr, KeyRec]("{\"items\":[{\"value\":1},{\"items\":[]}]}")
     assert(array::len(key_group.items) == 2)
     assert((try json::encode[GroupExpr, KeyRec](key_group)) == "{\"items\":[{\"value\":1},{\"items\":[]}]}")
+
+    let dollar_toml = try toml::encode[DollarEvent, DollarApi](DollarEvent(Empty))
+    assert(dollar_toml == "\"\$value\" = \"Empty\"\n")
+    let dollar_back = try toml::decode[DollarEvent, DollarApi](dollar_toml)
+    when dollar_back do
+        Empty then end
+    end
+
+    let mut has_json_empty_payload_error = false
+    json::decode[ExtParent, Api]("{\"id\":1,\"Empty\":42}") catch e then
+        when e do
+            json::JsonError.TypeMismatch: _ then has_json_empty_payload_error = true end
+            else then assert(false) end
+        end
+    end
+    assert(has_json_empty_payload_error)
+
+    let mut has_toml_empty_payload_error = false
+    toml::decode[ExtParent, Api]("id = 1\nEmpty = 42\n") catch e then
+        when e do
+            toml::TomlError.InvalidUnion: _ then has_toml_empty_payload_error = true end
+            else then assert(false) end
+        end
+    end
+    assert(has_toml_empty_payload_error)
+
+    let mut has_json_content_payload_error = false
+    json::decode[ContentParent, Api]("{\"id\":1,\"kind\":\"None\",\"data\":42}") catch e then
+        when e do
+            json::JsonError.InvalidUnion: _ then has_json_content_payload_error = true end
+            else then assert(false) end
+        end
+    end
+    assert(has_json_content_payload_error)
+
+    let mut flat_counter = CountingWriter()
+    try serialization::encode[ContentParent, CountingWriter, Api](ContentParent(id = 1, body = TaggedContent(Num = 5)), flat_counter)
+    assert(flat_counter.announced == 3)
+    assert(flat_counter.received == 3)
+
+    let mut union_counter = CountingWriter()
+    try serialization::encode[TaggedChoice, CountingWriter, Api](TaggedChoice(Some = WithX(x = 9)), union_counter)
+    assert(union_counter.announced == 2)
+    assert(union_counter.received == 2)
+
+    let cycle_val = try json::decode[CycleA, Api]("{\"children\":[{\"children\":[]}]}")
+    assert(array::len(cycle_val.body.children) == 1)
+
+    let def_toml = try toml::decode[DefaultParent, Api]("")
+    assert(def_toml.p == 2)
+    assert(def_toml.child.c == 1)
+    assert(array::len(default_order) == 2)
+    assert(default_order[0] == "child")
+    assert(default_order[1] == "parent")
+
+    let mut has_flat_proxy_path = false
+    json::decode[ProxiedParent, Api]("{\"num\":-5}") catch e then
+        when e do
+            json::JsonError.InvalidValue: diag then
+                assert(diag.path == "num")
+                has_flat_proxy_path = true
+            end
+            else then assert(false) end
+        end
+    end
+    assert(has_flat_proxy_path)
 end

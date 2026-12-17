@@ -157,6 +157,39 @@ pub fn structureHasFlattenedFields(structure: Structure) bool {
     return false;
 }
 
+pub fn structureContainsFlattenedMap(plans: []const Plan, structure: Structure) bool {
+    for (structure.fields) |field| {
+        if (!field.is_flattened) continue;
+        if (planContainsFlattenedMap(plans, field.plan)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+pub fn planContainsFlattenedMap(plans: []const Plan, plan_index: u32) bool {
+    return switch (plans[plan_index].shape) {
+        .map => true,
+        .structure => |structure| structureContainsFlattenedMap(plans, structure),
+        .tagged_union => |tagged| blk: {
+            const is_inline = switch (tagged.representation) {
+                .match_keys => true,
+                .tagged => |style| style.content_field == null,
+                .external => false,
+            };
+            if (!is_inline) break :blk false;
+            for (tagged.variants) |variant| {
+                const payload_plan = variant.plan orelse continue;
+                if (planContainsFlattenedMap(plans, payload_plan)) {
+                    break :blk true;
+                }
+            }
+            break :blk false;
+        },
+        else => false,
+    };
+}
+
 pub fn planHasKey(plans: []const Plan, plan_index: u32, key: []const u8) bool {
     return switch (plans[plan_index].shape) {
         .structure => |structure| structureHasKey(plans, structure, key),

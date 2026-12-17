@@ -950,7 +950,7 @@ Durations measure elapsed time, so there's no adding "a month": months and years
 
 `from_iso_string` reads the same form: a date, an uppercase `T`, a time, and then `Z` or an offset like `+05:30`, with nothing before or after. Seconds can have a fraction of one or more digits; past milliseconds, digits are checked and dropped. It rejects leap seconds, `24:00`, a date or time on its own, week and ordinal dates, and ranges. The offset only places the moment and isn't kept: `1970-01-01T05:30:00+05:30` is the same timestamp as `from_unix_ms(0)`.
 
-`to_utc_iso_string` with `from_iso_string`, and `to_unix_ms` with `from_unix_ms`, are pairs of one-argument functions, so a schema's `via` can store timestamps as text or as numbers: `via(time::to_utc_iso_string, time::from_iso_string)` (see [std/serialization](#stdserialization)). `to_iso_string` doesn't fit there, since it takes a zone and can fail.
+`to_utc_iso_string` with `from_iso_string`, and `to_unix_ms` with `from_unix_ms`, are pairs of one-argument functions, so a schema's `via` can store timestamps as text or as numbers: `via(time::to_utc_iso_string, time::from_iso_string)` (see [std/serialization](#stdserialization)). `to_iso_string` doesn't fit directly since it takes an optional zone argument.
 
 ```nim
 let epoch = time::from_unix_ms(0)
@@ -2095,6 +2095,9 @@ let user: User = try serialization::decode(reader)
 | `plan_of[T, S: schema]()` | `int` | The id of `T`'s plan, the description formats read field and variant names from. Known when compiling. |
 | `has_proxies[T, S: schema]()` | `bool` | Whether `T`'s plan uses `via` anywhere. Known when compiling: an `if` on it only compiles the branch taken. |
 | `is_proxied[T, S: schema]()` | `bool` | Whether `T` itself (or the type inside a nullable `T`) is written through a whole-type `via`. Known when compiling, like `has_proxies`. |
+| `raw(text: string)` | `Raw` | A `Raw` holding `text` as is, without checking it. A format checks it when writing (`json::raw` checks it right away). |
+
+`serialization::Raw` holds one value of any shape as unparsed text in the format's own syntax; `raw.text()` returns it. Reading a `Raw` field captures the next value whatever it is, and writing one puts the text back verbatim, so a format needs `RawReader` / `RawWriter` for it (see [Writing a format](#writing-a-format)). `std/json` re-exports it as `json::Raw`.
 
 For each type, the compiler writes one decode and one encode function that read and fill fields directly, and checks at compile time that the format has every method the type needs. Types must have public instance fields only; functions, tasks, buffers, error values and maps with keys other than `string` can't be written, anywhere inside the type (`InvalidType`, naming the path, such as `Hidden at 'inner[].value'`). Enums are written by variant name; aliases decode by their own names and encode as the first variant with that value.
 
@@ -2159,12 +2162,36 @@ let plain = try json::encode(user)
 | `userId: "user_id", "legacy_id"` | The first name is written; every name is accepted when reading. Getting two of them is a duplicate. |
 | `password: skip` | Never read or written; the field takes its default, so it must have one. |
 | `nickname: omit_null` | Not written when `null`. Only for nullable fields. |
-| `paging: flatten` | Reads and writes a non-nullable struct or union field's keys directly in the parent object instead of a nested one. Can't be combined with other rules, can't form a cycle, and its keys can't clash with sibling keys. |
+| `paging: flatten` | Reads and writes a non-nullable struct, union, or `map[string, V]` field's keys directly in the parent object instead of a nested one. Can't be combined with other rules, can't form a cycle, and its keys can't clash with sibling keys. At most one flattened map is allowed per flattened object hierarchy. |
 | `createdAt: "created", via(to, from)` | The field is written as another type (see Proxies). Rules combine with commas. |
 | `OnHold: "on-hold"` | A variant's outside name, in an enum or union. Variants only take names. |
 | `time::Timestamp: via(to, from)` | Directly inside a schema: every value of that type is written as another type. |
 
-Names are worked out when compiling, never by changing incoming text. `case` applies first, then explicit names. It splits a name at `_`, `-`, a capital after a lowercase letter or digit, and the last capital of a run of capitals before a lowercase letter: `userID` becomes `user_id`, `HTTPServer` becomes `http_server`, `line2` stays one word. Letters outside ASCII don't change case. Two members ending up with the same name, an unknown member, `skip` without a default and `omit_null` on a field that can't be null are compile errors (`InvalidSchema`).
+Names are worked out when compiling, never by changing incoming text. `case` applies first, then explicit names. It splits a name at `_`, `-`, a capital after a lowercase letter or digit, and the last capital of a run of capitals before a lowercase letter: `userID` becomes `user_id`, `HTTPServer` becomes `http_server`, `line2` stays one word. Letters outside ASCII don't change case. Two members ending up with the same name, an unknown member, `skip` without a default, `omit_null` on a field that can't be null, and flattening more than one map in the same object hierarchy are compile errors (`InvalidSchema`).
+
+#### Collecting unknown fields (`flatten` on a map)
+
+Flattening a `map[string, V]` captures every key in the parent object that isn't claimed by a declared field, a sibling flattened struct or union, or an enclosing union's tag field. Combined with `json::Raw`, it handles forward-compatible payloads and lossless round-tripping without modeling every field:
+
+```nim
+import "std/json"
+
+schema Api end
+
+struct Event
+    id: string
+    extra: map[string, json::Raw]
+
+    schema Api
+        extra: flatten
+    end
+end
+```
+
+- When no unknown keys appear in the input, the flattened map decodes to `{}` (no default value is required).
+- When `should_reject_unknown_fields = true` is set, unknown keys are still accepted because the flattened map consumes them.
+- Each flattened object hierarchy may contain at most one flattened map (`InvalidSchema` otherwise), and it always runs after declared fields and other flattened structs/unions have claimed their keys.
+- On encode, the map's entries are written into the parent object (respecting `sort_keys = true`). If a key in the map collides with a key already emitted for the object (a declared field, a flattened sibling field, or a union tag), encoding fails with `DuplicateField` (`DuplicateKey` in `std/json` and `std/toml`).
 
 #### Proxies
 
@@ -2204,6 +2231,7 @@ A format is a struct whose methods match traits in `std/serialization`. A type o
 | `MapWriter` | `begin_map(length: int)`, `key(name: string)`, `end_map()` |
 | `EnumWriter` | `write_variant(variants: int, index: int)` |
 | `UnionWriter` | `begin_union(variants: int, index: int)`, `end_union()` |
+| `ObjectWriter` | `required_key(name: string)` (for tagged/flattened union keys that must not be omitted when null). Tagged and key-matched unions and flattened fields are written through `MapWriter` too. |
 
 | Reader trait | Methods |
 | :----------- | :------ |
@@ -2215,11 +2243,12 @@ A format is a struct whose methods match traits in `std/serialization`. A type o
 | `MapReader` | `begin_map()`, `next_key() -> ?string` |
 | `EnumReader` | `read_variant(variants: int) -> int` |
 | `UnionReader` | `begin_union(variants: int) -> int`, `end_union()` |
+| `ObjectReader` | `peek_tag(field: string)`, `peek_keys()`, `begin_tagged_struct(fields: int, skip_key: string)`, `begin_flat_struct(fields: int)`, `begin_flat_map()`, `check_flat_unknown()`, `begin_content_union(tag_field: string, content_field: string, has_payload: bool, should_check_unknown: bool)`, `end_content_union()` |
 | `DocumentReader` | `end_document()`, for `decode_document` |
 
 Every method is `pub` (the derived code calling it lives in `std/serialization`), takes `mut self: @` and returns `SerializationError!` its result. `byte` values go through `read_int` / `write_int` and are checked against `0..255` (`OutOfRange`).
 
-`fields` and `variants` are plan ids. Read names with `field_count(fields: int) -> int`, `field_name(fields: int, index: int) -> string`, `variant_count(variants: int) -> int`, `variant_name(variants: int, index: int) -> string` and `variant_has_payload(variants: int, index: int) -> bool`, and match input with `find_field(fields: int, name: string) -> int` and `find_variant(variants: int, name: string) -> int`, which accept every outside name, aliases included, and return an index or `-1`. For a payload-less union variant, derived codecs call `begin_union` and `end_union` with no payload read or write in between. `find_field_in(fields: int, text: string, start: int, stop: int) -> int` and `find_variant_in` (same arguments) match a slice of the input without copying it. `next_field` returns the index of the next known field, or `-1` when the struct ends; unknown names are the format's choice to skip or reject. A format reading rows can match column names once per result and then answer `next_field` by position.
+`fields` and `variants` are plan ids. Read names with `field_count(fields: int) -> int`, `field_name(fields: int, index: int) -> string`, `variant_count(variants: int) -> int`, `variant_name(variants: int, index: int) -> string` and `variant_has_payload(variants: int, index: int) -> bool`, and match input with `find_field(fields: int, name: string) -> int`, `find_variant(variants: int, name: string) -> int`, and `match_variant_keys(variants: int, keys: []string) -> int`, which accept every outside name, aliases included, and return an index or `-1`. For a payload-less union variant, derived codecs call `begin_union` and `end_union` with no payload read or write in between. `find_field_in(fields: int, text: string, start: int, stop: int) -> int` and `find_variant_in` (same arguments) match a slice of the input without copying it. `next_field` returns the index of the next known field, or `-1` when the struct ends; unknown names are the format's choice to skip or reject. For flattened objects, `begin_flat_map` opens a map cursor (read with `next_key`) over the keys not yet consumed by declared fields, flattened structs/unions, or union tags, marking them consumed. A format reading rows can match column names once per result and then answer `next_field` by position.
 
 ```nim
 import "std/serialization"
@@ -2312,7 +2341,7 @@ Supported types, at the root and inside other values, are the ones `std/serializ
 
 Concrete generic and recursive types work. A union built as `Response(success = value)` uses `{"success": ...}`, and a payload-less variant like `Token(eof)` uses `"eof"`. Static fields and methods do not participate.
 
-**Raw JSON (`json::Raw`).** `json::Raw` is re-exported from `std/serialization` (`serialization::Raw`) and holds an unparsed sub-value verbatim—useful for pass-through metadata, webhooks, plugin config, or two-phase decoding. Construct a validated JSON raw value with `json::raw(text: string, options: DecodeOptions = @()) -> JsonError!Raw` (or decode directly into `json::Raw`). Read the underlying text with `raw.text() -> string`, and decode it later with `json::decode[T](raw.text())`. On encode, `std/json` validates that `raw.text()` is a single complete JSON value (failing with `InvalidValue` otherwise) and writes it verbatim. A nullable `?json::Raw` decodes JSON `null` as Dusky `null`, whereas non-nullable `json::Raw` decodes it as `Raw("null")`. Custom formats built on `std/serialization` can support `Raw` by implementing `RawReader` (`read_raw`) and `RawWriter` (`write_raw`); formats that don't (such as `std/toml` or `std/sqlite`) reject `Raw` at compile time unless proxied with `via`.
+**Raw JSON (`json::Raw`).** `json::Raw` is re-exported from `std/serialization` (`serialization::Raw`) and holds an unparsed sub-value verbatim—useful for pass-through metadata, webhooks, plugin config, or two-phase decoding (and can be combined with a flattened `map[string, json::Raw]` field to capture unknown keys alongside known fields). Construct a validated JSON raw value with `json::raw(text: string, options: DecodeOptions = @()) -> JsonError!Raw` (or decode directly into `json::Raw`). Read the underlying text with `raw.text() -> string`, and decode it later with `json::decode[T](raw.text())`. On encode, `std/json` validates that `raw.text()` is a single complete JSON value (failing with `InvalidValue` otherwise) and writes it verbatim. A nullable `?json::Raw` decodes JSON `null` as Dusky `null`, whereas non-nullable `json::Raw` decodes it as `Raw("null")`. Custom formats built on `std/serialization` can support `Raw` by implementing `RawReader` (`read_raw`) and `RawWriter` (`write_raw`); formats that don't (such as `std/toml` or `std/sqlite`) reject `Raw` at compile time unless proxied with `via`.
 
 **Polymorphic JSON.** By default a union is written with its variant name as the key. A schema can choose another shape (see [Schemas](#schemas)): a tag field inside the object with `tag = "type"` (`{"type": "circle", "radius": 2.5}`), a tag and a content field with `tag = "type", content = "data"` (`{"type": "circle", "data": {...}}`), or no tag at all with `match = "keys"`, where the variant is picked from the keys present (`{"radius": 2.5}`). The tag can appear anywhere in the object. A union whose variant depends on the kind of value (`"api"` or `["api", "web"]`) is not supported directly: proxy it through `json::Raw` with `via(to, from)` and inspect the raw text.
 

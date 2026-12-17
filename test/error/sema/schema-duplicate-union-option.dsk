@@ -1,0 +1,15 @@
+import "std/json"
+
+schema Api end
+
+union DupOption
+    A: int
+    B
+
+    schema Api(tag = "kind", tag = "type")
+    end
+end
+
+func main() -> !void
+    let _ = try json::encode[DupOption, Api](DupOption(B))
+end

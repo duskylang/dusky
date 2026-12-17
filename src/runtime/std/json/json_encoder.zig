@@ -153,10 +153,12 @@ const Encoder = struct {
                 try writeScalar(plan.shape, value);
             },
             .raw => {
-                if (mode == .collect) return;
+                if (mode == .collect) {
+                    return;
+                }
                 const object = v.HeapValue.getParentPtr(v.Struct, value.heap_obj);
                 const source = codec.bytes(object.get(0));
-                const valid = try validateRawJson(source, depth, self.max_depth);
+                const valid = try validateRawJson(self.allocator, source, depth, self.max_depth);
                 try writeAll(valid);
             },
             .structure => |structure| {
@@ -165,7 +167,9 @@ const Encoder = struct {
                     try writeByte('{');
                 }
                 var is_first = true;
-                try self.visitStructFields(mode, structure, object, depth, &is_first);
+                var owned_seen: std.StringHashMapUnmanaged(void) = .empty;
+                const seen_keys: ?*std.StringHashMapUnmanaged(void) = if (serialization_plan.structureContainsFlattenedMap(self.vm.program.serialization_plans, structure)) &owned_seen else null;
+                try self.visitStructFields(mode, structure, object, depth, &is_first, seen_keys);
                 if (mode == .write) {
                     try writeByte('}');
                 }
@@ -278,7 +282,12 @@ const Encoder = struct {
                             try self.ancestors.append(self.allocator, payload_obj);
                             defer _ = self.ancestors.pop();
                             var is_first = false;
-                            try self.visitStructFields(mode, payload_shape, v.HeapValue.getParentPtr(v.Struct, payload_value.heap_obj), depth, &is_first);
+                            var owned_seen: std.StringHashMapUnmanaged(void) = .empty;
+                            const seen_keys: ?*std.StringHashMapUnmanaged(void) = if (serialization_plan.structureContainsFlattenedMap(self.vm.program.serialization_plans, payload_shape)) &owned_seen else null;
+                            if (seen_keys) |seen| {
+                                try seen.put(self.allocator, style.tag_field, {});
+                            }
+                            try self.visitStructFields(mode, payload_shape, v.HeapValue.getParentPtr(v.Struct, payload_value.heap_obj), depth, &is_first, seen_keys);
                         }
                         if (mode == .write) {
                             try writeByte('}');
@@ -299,41 +308,85 @@ const Encoder = struct {
         return self.vm.program.functions[proxy_site.encode_function].kind.dusky.capture_kinds[0];
     }
 
-    fn visitStructFields(self: *Encoder, comptime mode: Mode, structure: serialization_plan.Structure, object: *v.Struct, depth: usize, is_first: *bool) anyerror!void {
-        for (structure.fields) |field| {
-            const item = object.get(field.slot);
-            if (field.is_flattened) {
-                const child_plan = self.vm.program.serialization_plans[field.plan];
-                const child_obj = item.heap_obj.followRelocated();
-                for (self.ancestors.items) |ancestor| {
-                    if (ancestor == child_obj) {
-                        return error.CycleDetected;
+    fn visitStructFields(self: *Encoder, comptime mode: Mode, structure: serialization_plan.Structure, object: *v.Struct, depth: usize, is_first: *bool, seen_keys: ?*std.StringHashMapUnmanaged(void)) anyerror!void {
+        const plans = self.vm.program.serialization_plans;
+        for ([_]bool{ false, true }) |want_map_branch| {
+            for (structure.fields) |field| {
+                const item = object.get(field.slot);
+                if (field.is_flattened) {
+                    const child_has_map = serialization_plan.planContainsFlattenedMap(plans, field.plan);
+                    if (child_has_map != want_map_branch) continue;
+                    const child_plan = plans[field.plan];
+                    const child_obj = item.heap_obj.followRelocated();
+                    for (self.ancestors.items) |ancestor| {
+                        if (ancestor == child_obj) {
+                            return error.CycleDetected;
+                        }
                     }
+                    try self.ancestors.append(self.allocator, child_obj);
+                    defer _ = self.ancestors.pop();
+                    switch (child_plan.shape) {
+                        .structure => |child_shape| try self.visitStructFields(mode, child_shape, v.HeapValue.getParentPtr(v.Struct, item.heap_obj), depth, is_first, seen_keys),
+                        .tagged_union => |child_tagged| try self.visitFlattenedUnion(mode, child_tagged, v.HeapValue.getParentPtr(v.Union, item.heap_obj), depth, is_first, seen_keys),
+                        .map => |items| try self.visitFlattenedMap(mode, items, v.HeapValue.getParentPtr(v.Map, item.heap_obj), depth, is_first, seen_keys),
+                        else => {},
+                    }
+                    continue;
                 }
-                try self.ancestors.append(self.allocator, child_obj);
-                defer _ = self.ancestors.pop();
-                switch (child_plan.shape) {
-                    .structure => |child_shape| try self.visitStructFields(mode, child_shape, v.HeapValue.getParentPtr(v.Struct, item.heap_obj), depth, is_first),
-                    .tagged_union => |child_tagged| try self.visitFlattenedUnion(mode, child_tagged, v.HeapValue.getParentPtr(v.Union, item.heap_obj), depth, is_first),
-                    else => {},
+                if (want_map_branch) continue;
+                const is_omitted = field.omits_null and @as(u64, @bitCast(item)) == 0;
+                if (is_omitted) continue;
+                if (seen_keys) |seen| {
+                    try seen.put(self.allocator, field.name, {});
                 }
-                continue;
+                if (mode == .write) {
+                    try writeKey(field.name, is_first.*);
+                }
+                is_first.* = false;
+                if (field.proxy) |proxy_site| {
+                    try self.visitProxySite(mode, proxy_site, item, depth + 1);
+                    continue;
+                }
+                try self.visit(mode, field.plan, item, depth + 1);
             }
-            const is_omitted = field.omits_null and @as(u64, @bitCast(item)) == 0;
-            if (is_omitted) continue;
-            if (mode == .write) {
-                try writeKey(field.name, is_first.*);
-            }
-            is_first.* = false;
-            if (field.proxy) |proxy_site| {
-                try self.visitProxySite(mode, proxy_site, item, depth + 1);
-                continue;
-            }
-            try self.visit(mode, field.plan, item, depth + 1);
         }
     }
 
-    fn visitFlattenedUnion(self: *Encoder, comptime mode: Mode, tagged: serialization_plan.TaggedUnion, object: *v.Union, depth: usize, is_first: *bool) anyerror!void {
+    fn visitFlattenedMap(self: *Encoder, comptime mode: Mode, items: serialization_plan.Items, map: *v.Map, depth: usize, is_first: *bool, seen_keys: ?*std.StringHashMapUnmanaged(void)) anyerror!void {
+        const storage = map.getStorage() orelse return;
+        if (items.should_sort_keys) {
+            var sorted_entries: std.ArrayList(v.MapEntry) = .empty;
+            for (storage.entries()[0..storage.len]) |entry| {
+                if (entry.isRemoved()) continue;
+                try sorted_entries.append(self.allocator, entry);
+            }
+            std.mem.sort(v.MapEntry, sorted_entries.items, {}, lessThanMapEntryKey);
+            for (sorted_entries.items) |entry| {
+                if (seen_keys) |seen| {
+                    const entry_key = codec.bytes(entry.key);
+                    if (seen.contains(entry_key)) {
+                        return error.DuplicateKey;
+                    }
+                    try seen.put(self.allocator, entry_key, {});
+                }
+                try self.visitMapEntry(mode, items, entry, depth, is_first);
+            }
+        } else {
+            for (storage.entries()[0..storage.len]) |entry| {
+                if (entry.isRemoved()) continue;
+                if (seen_keys) |seen| {
+                    const entry_key = codec.bytes(entry.key);
+                    if (seen.contains(entry_key)) {
+                        return error.DuplicateKey;
+                    }
+                    try seen.put(self.allocator, entry_key, {});
+                }
+                try self.visitMapEntry(mode, items, entry, depth, is_first);
+            }
+        }
+    }
+
+    fn visitFlattenedUnion(self: *Encoder, comptime mode: Mode, tagged: serialization_plan.TaggedUnion, object: *v.Union, depth: usize, is_first: *bool, seen_keys: ?*std.StringHashMapUnmanaged(void)) anyerror!void {
         const variant = for (tagged.variants) |candidate| {
             if (candidate.tag == object.active_tag) {
                 break candidate;
@@ -341,6 +394,9 @@ const Encoder = struct {
         } else return error.InvalidUnion;
         switch (tagged.representation) {
             .external => {
+                if (seen_keys) |seen| {
+                    try seen.put(self.allocator, variant.name, {});
+                }
                 if (mode == .write) {
                     try writeKey(variant.name, is_first.*);
                 }
@@ -361,9 +417,12 @@ const Encoder = struct {
                 const payload_plan = variant.plan orelse return error.InvalidUnion;
                 const payload_shape = self.vm.program.serialization_plans[payload_plan].shape.structure;
                 const payload_value = object.get(variant.tag);
-                try self.visitStructFields(mode, payload_shape, v.HeapValue.getParentPtr(v.Struct, payload_value.heap_obj), depth, is_first);
+                try self.visitStructFields(mode, payload_shape, v.HeapValue.getParentPtr(v.Struct, payload_value.heap_obj), depth, is_first, seen_keys);
             },
             .tagged => |style| {
+                if (seen_keys) |seen| {
+                    try seen.put(self.allocator, style.tag_field, {});
+                }
                 if (mode == .write) {
                     try writeKey(style.tag_field, is_first.*);
                     try writeString(variant.name);
@@ -371,6 +430,9 @@ const Encoder = struct {
                 is_first.* = false;
                 if (style.content_field) |content_field| {
                     if (variant.plan) |payload_plan| {
+                        if (seen_keys) |seen| {
+                            try seen.put(self.allocator, content_field, {});
+                        }
                         if (mode == .write) {
                             try writeKey(content_field, false);
                         }
@@ -383,7 +445,7 @@ const Encoder = struct {
                 } else if (variant.plan) |payload_plan| {
                     const payload_shape = self.vm.program.serialization_plans[payload_plan].shape.structure;
                     const payload_value = object.get(variant.tag);
-                    try self.visitStructFields(mode, payload_shape, v.HeapValue.getParentPtr(v.Struct, payload_value.heap_obj), depth, is_first);
+                    try self.visitStructFields(mode, payload_shape, v.HeapValue.getParentPtr(v.Struct, payload_value.heap_obj), depth, is_first, seen_keys);
                 }
             },
         }
@@ -627,40 +689,55 @@ fn lessThanMapEntryKey(_: void, a: v.MapEntry, b: v.MapEntry) bool {
     return std.mem.order(u8, codec.bytes(a.key), codec.bytes(b.key)) == .lt;
 }
 
-fn validateRawJson(source: []const u8, depth: usize, max_depth: usize) anyerror![]const u8 {
+fn validateRawJson(allocator: std.mem.Allocator, source: []const u8, depth: usize, max_depth: usize) anyerror![]const u8 {
     if (!std.unicode.utf8ValidateSlice(source)) {
         return error.InvalidValue;
     }
+
     var lexer = json_lexer.Lexer{ .source = source };
     _ = lexer.peekKind();
     const start = lexer.token_start;
-    skipRawJsonValue(&lexer, depth, max_depth) catch |failure| {
-        if (failure == error.DepthExceeded) return error.DepthExceeded;
+    skipRawJsonValue(allocator, &lexer, depth, max_depth) catch |failure| {
+        if (failure == error.DepthExceeded) {
+            return error.DepthExceeded;
+        }
         return error.InvalidValue;
     };
+
     const end = lexer.pos;
     if (lexer.peekKind() != .end) {
         return error.InvalidValue;
     }
+
     return source[start..end];
 }
 
-fn skipRawJsonValue(lexer: *json_lexer.Lexer, depth: usize, max_depth: usize) anyerror!void {
+fn skipRawJsonValue(allocator: std.mem.Allocator, lexer: *json_lexer.Lexer, depth: usize, max_depth: usize) anyerror!void {
     switch (lexer.peekKind()) {
         .object => {
-            if (depth >= max_depth) return error.DepthExceeded;
+            if (depth >= max_depth) {
+                return error.DepthExceeded;
+            }
             lexer.pos += 1;
+            var seen_keys: std.StringHashMapUnmanaged(void) = .empty;
             var is_first = true;
-            while (try lexer.nextKey(&is_first)) |_| {
-                try skipRawJsonValue(lexer, depth + 1, max_depth);
+            while (try lexer.nextKey(&is_first)) |key| {
+                const entry = try seen_keys.getOrPut(allocator, key);
+                if (entry.found_existing) {
+                    return error.InvalidValue;
+                }
+                entry.key_ptr.* = try allocator.dupe(u8, key);
+                try skipRawJsonValue(allocator, lexer, depth + 1, max_depth);
             }
         },
         .array => {
-            if (depth >= max_depth) return error.DepthExceeded;
+            if (depth >= max_depth) {
+                return error.DepthExceeded;
+            }
             lexer.pos += 1;
             var is_first = true;
             while (try lexer.hasItem(&is_first)) {
-                try skipRawJsonValue(lexer, depth + 1, max_depth);
+                try skipRawJsonValue(allocator, lexer, depth + 1, max_depth);
             }
         },
         .string => try lexer.skipString(),

@@ -1742,6 +1742,7 @@ struct TomlReader
                     frame.has_pushed_path = false
                 end
                 if frame.index >= array::len(frame.keys) then
+                    self.current = frame.owner
                     let popped = array::pop(self.frames) catch then
                         return null
                     end
@@ -1892,7 +1893,26 @@ struct TomlReader
         end
     end
 
-    pub func check_flat_unknown(mut self: @, plan: int) -> serialization::SerializationError!void
+    pub func begin_flat_map(mut self: @) -> serialization::SerializationError!void
+        when self.current.value do
+            table_val: mut tbl then
+                let mut remaining: []string = []
+                for map::keys(tbl.entries): key do
+                    if !map::has(tbl.consumed, key) then
+                        tbl.consumed[key] = true
+                        array::append(remaining, key)
+                    end
+                end
+                let mut frame = TableReaderFrame(owner = self.current, table = tbl, keys = remaining)
+                array::append(self.frames, ReaderFrame(table_frame = frame))
+            end
+            else then
+                return self.fail_current(RawTomlError.TypeMismatch, serialization::SerializationError.TypeMismatch)
+            end
+        end
+    end
+
+    pub func check_flat_unknown(mut self: @) -> serialization::SerializationError!void
         if !self.should_reject_unknown_fields then
             return
         end
@@ -1912,7 +1932,7 @@ struct TomlReader
         end
     end
 
-    pub func begin_content_union(mut self: @, tag_field: string, content_field: string, has_payload: bool, check_unknown: bool) -> serialization::SerializationError!void
+    pub func begin_content_union(mut self: @, tag_field: string, content_field: string, has_payload: bool, should_check_unknown: bool) -> serialization::SerializationError!void
         when self.current.value do
             table_val: mut tbl then
                 if tag_field != "" then
@@ -1921,7 +1941,7 @@ struct TomlReader
                 if has_payload and content_field != "" then
                     tbl.consumed[content_field] = true
                 end
-                if self.should_reject_unknown_fields and check_unknown then
+                if self.should_reject_unknown_fields and should_check_unknown then
                     let keys = map::keys(tbl.entries)
                     for keys: key do
                         let is_tag = key == tag_field
@@ -2034,7 +2054,7 @@ end
 struct TableWriterFrame
     table: TomlTable
     pending_key: ?string = null
-    pending_key_required: bool = false
+    is_pending_key_required: bool = false
 end
 
 struct ArrayWriterFrame
@@ -2087,7 +2107,7 @@ struct TomlWriter
         let top_idx = array::len(self.frames) - 1
         when self.frames[top_idx] do
             table_frame: mut frame then
-                if frame.pending_key_required then
+                if frame.is_pending_key_required then
                     self.error_kind = RawTomlError.NullNotSupported
                     return serialization::SerializationError.InvalidValue
                 end
@@ -2210,7 +2230,7 @@ struct TomlWriter
         when self.frames[top_idx] do
             table_frame: mut frame then
                 frame.pending_key = name
-                frame.pending_key_required = is_required
+                frame.is_pending_key_required = is_required
             end
             else then
             end

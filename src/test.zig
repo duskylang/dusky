@@ -204,6 +204,7 @@ test "json: unsupported types and context-free calls are compile errors" {
     try runCaseError("sema/schema-flatten-proxied-struct.dsk", error.InvalidSchema);
     try runCaseError("sema/schema-match-keys-omit-null.dsk", error.InvalidSchema);
     try runCaseError("sema/schema-flatten-recursive-clash.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-duplicate-union-option.dsk", error.InvalidSchema);
 }
 
 test "serialization: plan natives read field and variant names" {
@@ -240,10 +241,15 @@ test "serialization: schemas rename, alias, skip and omit fields for each consum
     try runCaseError("sema/schema-union-match-not-unique.dsk", error.InvalidSchema);
     try runCaseError("sema/schema-struct-options.dsk", error.InvalidSchema);
     try runCase("schema-flatten.dsk");
+    try runCase("schema-flatten-map.dsk");
     try runCaseError("sema/schema-flatten-non-struct.dsk", error.InvalidSchema);
     try runCaseError("sema/schema-flatten-combined.dsk", error.InvalidSchema);
     try runCaseError("sema/schema-flatten-clash.dsk", error.InvalidSchema);
     try runCaseError("sema/schema-flatten-cycle.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-flatten-two-maps.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-flatten-nested-two-maps.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-flatten-nullable-map.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-flatten-int-map.dsk", error.InvalidSchema);
 }
 
 test "serialization: proxies convert values through two functions" {

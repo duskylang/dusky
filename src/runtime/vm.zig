@@ -581,7 +581,7 @@ pub const VM = struct {
                 },
 
                 .F_MOD => {
-                    stack[stack_base + inst.a] = .{ .float64 = @mod(
+                    stack[stack_base + inst.a] = .{ .float64 = floorModulo(
                         stack[stack_base + inst.b].float64,
                         stack[stack_base + inst.c].float64,
                     ) };
@@ -1325,3 +1325,12 @@ const MapCursor = struct {
         return @intCast(low);
     }
 };
+
+fn floorModulo(dividend: f64, divisor: f64) f64 {
+    const remainder = @rem(dividend, divisor);
+    const has_other_sign = remainder != 0 and (remainder < 0) != (divisor < 0);
+    if (has_other_sign) {
+        return remainder + divisor;
+    }
+    return remainder;
+}

@@ -380,7 +380,7 @@ func main() -> !void
     let mut has_json_empty_payload_error = false
     json::decode[ExtParent, Api]("{\"id\":1,\"Empty\":42}") catch e then
         when e do
-            json::JsonError.TypeMismatch: _ then has_json_empty_payload_error = true end
+            json::JsonError.InvalidUnion: _ then has_json_empty_payload_error = true end
             else then assert(false) end
         end
     end

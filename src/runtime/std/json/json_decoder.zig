@@ -683,7 +683,7 @@ const Decoder = struct {
                             }
                         } else {
                             if (self.lexer.peekKind() != .literal_null) {
-                                return error.TypeMismatch;
+                                return error.InvalidUnion;
                             }
                             try self.lexer.readLiteral("null");
                         }

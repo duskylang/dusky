@@ -555,17 +555,7 @@ pub const Parser = struct {
         _ = try self.expect(.schema_kw);
         try self.refuseFileOnlyMarker(.declaration);
         const identifier = (try self.expect(.identifier)).value(self.src);
-        var options: std.ArrayList(ast.SchemaOption) = .empty;
-        if (self.match(.l_paren)) {
-            while (!self.match(.r_paren)) {
-                const name_tk = try self.expect(.identifier);
-                _ = try self.expect(.eq);
-                const value = try self.parseExp(0);
-                try options.append(self.allocator, .{ .name = name_tk.value(self.src), .value = value, .loc = .{ .start = name_tk.loc.start, .end = value.loc.end } });
-                if (self.match(.r_paren)) break;
-                _ = try self.expect(.comma);
-            }
-        }
+        const options = try self.parseSchemaOptions();
         var type_rules: std.ArrayList(ast.SchemaTypeRule) = .empty;
         var blocks: std.ArrayList(ast.SchemaBlock) = .empty;
         while (true) {
@@ -583,11 +573,15 @@ pub const Parser = struct {
                         else => .@"union",
                     };
                     const type_name = try self.parseSchemaTypeName();
+                    const block_options = try self.parseSchemaOptions();
                     const members = try self.parseSchemaMembers();
-                    try blocks.append(self.allocator, .{ .kind = kind, .type_name = type_name, .members = members, .loc = .{ .start = tk.loc.start, .end = self.tokens[self.cur_index - 1].loc.end } });
+                    try blocks.append(self.allocator, .{ .kind = kind, .type_name = type_name, .options = block_options, .members = members, .loc = .{ .start = tk.loc.start, .end = self.tokens[self.cur_index - 1].loc.end } });
                 },
-                .identifier => {
-                    const type_name = try self.parseSchemaTypeName();
+                .identifier, .buffer_kw => {
+                    const type_name = if (tk.tag == .buffer_kw) blk: {
+                        self.walk();
+                        break :blk tk.value(self.src);
+                    } else try self.parseSchemaTypeName();
                     _ = try self.expect(.colon);
                     const rules = try self.parseSchemaRules();
                     try type_rules.append(self.allocator, .{ .type_name = type_name, .rules = rules, .loc = .{ .start = tk.loc.start, .end = self.tokens[self.cur_index - 1].loc.end } });
@@ -599,7 +593,7 @@ pub const Parser = struct {
         return .{
             .identifier = identifier,
             .is_file_only = is_file_only,
-            .options = try options.toOwnedSlice(self.allocator),
+            .options = options,
             .type_rules = try type_rules.toOwnedSlice(self.allocator),
             .blocks = try blocks.toOwnedSlice(self.allocator),
         };
@@ -614,11 +608,28 @@ pub const Parser = struct {
         return self.qualifiedName(first, member);
     }
 
+    fn parseSchemaOptions(self: *Self) CompileError![]const ast.SchemaOption {
+        var options: std.ArrayList(ast.SchemaOption) = .empty;
+        if (!self.match(.l_paren)) {
+            return &.{};
+        }
+        while (!self.match(.r_paren)) {
+            const name_tk = try self.expect(.identifier);
+            _ = try self.expect(.eq);
+            const value = try self.parseExp(0);
+            try options.append(self.allocator, .{ .name = name_tk.value(self.src), .value = value, .loc = .{ .start = name_tk.loc.start, .end = value.loc.end } });
+            if (self.match(.r_paren)) break;
+            _ = try self.expect(.comma);
+        }
+        return options.toOwnedSlice(self.allocator);
+    }
+
     fn parseSchemaSection(self: *Self) CompileError!ast.SchemaSection {
         const start = try self.expect(.schema_kw);
         const schema_name = try self.parseSchemaTypeName();
+        const options = try self.parseSchemaOptions();
         const members = try self.parseSchemaMembers();
-        return .{ .schema_name = schema_name, .members = members, .loc = .{ .start = start.loc.start, .end = self.tokens[self.cur_index - 1].loc.end } };
+        return .{ .schema_name = schema_name, .options = options, .members = members, .loc = .{ .start = start.loc.start, .end = self.tokens[self.cur_index - 1].loc.end } };
     }
 
     fn parseSchemaMembers(self: *Self) CompileError![]const ast.SchemaMember {
@@ -655,8 +666,11 @@ pub const Parser = struct {
         if (std.mem.eql(u8, text, "omit_null")) {
             return .{ .kind = .omit_null, .loc = word.loc };
         }
+        if (std.mem.eql(u8, text, "flatten")) {
+            return .{ .kind = .flatten, .loc = word.loc };
+        }
         if (!std.mem.eql(u8, text, "via")) {
-            return self.err_reporter.invalidSyntax("a name in quotes, skip, omit_null or via(to, from)", word);
+            return self.err_reporter.invalidSyntax("a name in quotes, skip, omit_null, flatten or via(to, from)", word);
         }
         _ = try self.expect(.l_paren);
         const to = try self.parseExp(0);
@@ -998,10 +1012,14 @@ pub const Parser = struct {
 
     fn parseAnonymousStructDef(self: *Self) CompileError!ast.Struct {
         var fields: std.ArrayList(ast.Field) = .empty;
+        var schema_sections: std.ArrayList(ast.SchemaSection) = .empty;
+        var order: MemberOrder = .{ .instance_members = "instance fields" };
 
         while (true) {
             const tk = self.peekCurrent();
+            try self.checkMemberOrder(&order, tk);
             switch (tk.tag) {
+                .schema_kw => try schema_sections.append(self.allocator, try self.parseSchemaSection()),
                 .identifier => {
                     self.walk();
                     const identifier = tk;
@@ -1025,6 +1043,7 @@ pub const Parser = struct {
             .fields = try fields.toOwnedSlice(self.allocator),
             .static_fields = &.{},
             .funcs = &.{},
+            .schema_sections = try schema_sections.toOwnedSlice(self.allocator),
         };
     }
 

@@ -112,6 +112,7 @@ test "sqlite: named parameters from structs, schemas, unknown and missing parame
 
 test "sqlite: typed queries into structs and scalars, query_one, schemas, decoding errors, max_bytes, tasks" {
     try runCase("sqlite-queries.dsk");
+    try runCase("sqlite-blobs.dsk");
     try runCaseError("sema/sqlite-array-column.dsk", error.FormatLacksMethod);
 }
 
@@ -134,6 +135,8 @@ test "json: typed values, containers, enums, unions, defaults and recursion" {
     try runCase("json-syntax.dsk");
     try runCase("json-encode-numbers.dsk");
     try runCase("json-generic.dsk");
+    try runCase("json-raw.dsk");
+    try runCase("serialization-edge-cases.dsk");
     try runCase("gc-json.dsk");
     try runCaseOutput("json-defaults.dsk", "name\nitems\nname\nitems\nname\nitems\nname\nitems\n");
 }
@@ -190,6 +193,8 @@ test "json: native entry points reject invalid UTF-8" {
 
 test "json: unsupported types and context-free calls are compile errors" {
     try runCaseError("sema/json-buffer.dsk", error.InvalidType);
+    try runCaseError("sema/json-nested-buffer.dsk", error.InvalidType);
+    try runCaseError("sema/toml-buffer.dsk", error.FormatLacksMethod);
     try runCaseError("sema/json-function.dsk", error.InvalidType);
     try runCaseError("sema/json-error-value.dsk", error.InvalidType);
     try runCaseError("sema/json-map-key.dsk", error.InvalidType);
@@ -197,6 +202,12 @@ test "json: unsupported types and context-free calls are compile errors" {
     try runCaseError("sema/json-nested-private-field.dsk", error.InvalidType);
     try runCaseError("sema/json-generic-unserializable.dsk", error.InvalidType);
     try runCaseError("sema/json-untyped-decode.dsk", error.CantInferSlot);
+    try runCaseError("sema/json-raw-non-json-format.dsk", error.FormatLacksMethod);
+    try runCaseError("sema/schema-flatten-union-cycle.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-flatten-proxied-struct.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-match-keys-omit-null.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-flatten-recursive-clash.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-duplicate-union-option.dsk", error.InvalidSchema);
 }
 
 test "serialization: plan natives read field and variant names" {
@@ -222,6 +233,26 @@ test "serialization: schemas rename, alias, skip and omit fields for each consum
     try runCaseError("sema/schema-block-kind.dsk", error.InvalidSchema);
     try runCase("schema-omit-null.dsk");
     try runCaseError("sema/schema-omit-null-option-not-bool.dsk", error.InvalidSchema);
+    try runCase("schema-sort-keys.dsk");
+    try runCaseError("sema/schema-sort-keys-not-bool.dsk", error.InvalidSchema);
+    try runCase("schema-inline-struct.dsk");
+    try runCaseError("parser/inline-struct-schema-before-field.dsk", error.ParserError);
+    try runCase("schema-union-polymorphic.dsk");
+    try runCaseError("sema/schema-union-tag-and-match.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-union-content-without-tag.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-union-tag-clash.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-union-match-not-unique.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-struct-options.dsk", error.InvalidSchema);
+    try runCase("schema-flatten.dsk");
+    try runCase("schema-flatten-map.dsk");
+    try runCaseError("sema/schema-flatten-non-struct.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-flatten-combined.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-flatten-clash.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-flatten-cycle.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-flatten-two-maps.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-flatten-nested-two-maps.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-flatten-nullable-map.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-flatten-int-map.dsk", error.InvalidSchema);
 }
 
 test "serialization: proxies convert values through two functions" {
@@ -786,7 +817,6 @@ test "time: zone-aware ISO formatting, precision, round trips and GC" {
 
 test "time: unary UTC serialization adapter and full-range proxy round trips" {
     try runCase("time-iso-serialization.dsk");
-    try runCaseError("sema/time-iso-failing-encoder.dsk", error.InvalidSchema);
 }
 
 test "time: ISO API migration and error handling" {

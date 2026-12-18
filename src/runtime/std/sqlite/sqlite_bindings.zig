@@ -26,6 +26,7 @@ pub const bindings = native.BindingMap.initComptime(.{
     .{ "cell_int", Binding{ .native = &cellInt } },
     .{ "cell_float", Binding{ .native = &cellFloat } },
     .{ "cell_text", Binding{ .native = &cellText } },
+    .{ "cell_blob", Binding{ .native = &cellBlob } },
     .{ "db_close", Binding{ .native = &dbClose } },
     .{ "has_failure", Binding{ .native = &hasFailure } },
     .{ "error_offset", Binding{ .native = &errorOffset } },
@@ -83,8 +84,8 @@ fn dbExecuteWith(vm: *VM, args: []v.Value) anyerror!NativeResult {
         return native.fail(failure);
     }
     const allocator = vm.event_loop.allocator;
-    const params = try copyParams(allocator, args[2..7], null);
-    const is_queued = vm.event_loop.sqlite.executeWith(&vm.event_loop, &vm.scheduler, task, args[0].int64, sql, params, args[7].bool, args[8].int64) catch |failure| {
+    const params = try copyParams(allocator, args[2..8], null);
+    const is_queued = vm.event_loop.sqlite.executeWith(&vm.event_loop, &vm.scheduler, task, args[0].int64, sql, params, args[8].bool, args[9].int64) catch |failure| {
         params.deinit(allocator);
         return failure;
     };
@@ -104,8 +105,8 @@ fn dbExecuteMany(vm: *VM, args: []v.Value) anyerror!NativeResult {
         return native.fail(failure);
     }
     const allocator = vm.event_loop.allocator;
-    const params = try copyParams(allocator, args[2..7], args[7]);
-    const is_queued = vm.event_loop.sqlite.executeMany(&vm.event_loop, &vm.scheduler, task, args[0].int64, sql, params, args[8].bool, args[9].int64) catch |failure| {
+    const params = try copyParams(allocator, args[2..8], args[8]);
+    const is_queued = vm.event_loop.sqlite.executeMany(&vm.event_loop, &vm.scheduler, task, args[0].int64, sql, params, args[9].bool, args[10].int64) catch |failure| {
         params.deinit(allocator);
         return failure;
     };
@@ -125,8 +126,8 @@ fn dbQuery(vm: *VM, args: []v.Value) anyerror!NativeResult {
         return native.fail(failure);
     }
     const allocator = vm.event_loop.allocator;
-    const params = try copyParams(allocator, args[2..7], null);
-    const is_queued = vm.event_loop.sqlite.query(&vm.event_loop, &vm.scheduler, task, args[0].int64, sql, params, args[7].int64, args[8].bool, args[9].int64) catch |failure| {
+    const params = try copyParams(allocator, args[2..8], null);
+    const is_queued = vm.event_loop.sqlite.query(&vm.event_loop, &vm.scheduler, task, args[0].int64, sql, params, args[8].int64, args[9].bool, args[10].int64) catch |failure| {
         params.deinit(allocator);
         return failure;
     };
@@ -226,19 +227,34 @@ fn cellText(vm: *VM, args: []v.Value) anyerror!NativeResult {
     return native.ok(try vm.allocBytesValue(text, .string));
 }
 
+fn cellBlob(vm: *VM, args: []v.Value) anyerror!NativeResult {
+    const cell = cellOf(vm, args) orelse return native.ok(try vm.allocBytesValue(&.{}, .buffer));
+    const result = vm.event_loop.sqlite.resultAt(args[0].int64).?;
+    return native.ok(try vm.allocBytesValue(result.bytesOf(cell), .buffer));
+}
+
 fn copyParams(allocator: std.mem.Allocator, arrays: []v.Value, row_counts_value: ?v.Value) !sqlite.ParamBatch {
     const names = itemsOf(arrays[0]);
     const kinds = itemsOf(arrays[1]);
     const ints = itemsOf(arrays[2]);
     const floats = itemsOf(arrays[3]);
     const texts = itemsOf(arrays[4]);
+    const blobs = itemsOf(arrays[5]);
     var total_bytes: usize = 0;
     var text_count: usize = 0;
+    var blob_count: usize = 0;
     for (kinds, names) |kind_value, name_value| {
         total_bytes += textOf(name_value).len + 2;
-        if (@as(sqlite.Param.Kind, @enumFromInt(kind_value.int64)) == .text) {
-            total_bytes += textOf(texts[text_count]).len;
-            text_count += 1;
+        switch (@as(sqlite.Param.Kind, @enumFromInt(kind_value.int64))) {
+            .text => {
+                total_bytes += textOf(texts[text_count]).len;
+                text_count += 1;
+            },
+            .blob => {
+                total_bytes += textOf(blobs[blob_count]).len;
+                blob_count += 1;
+            },
+            else => {},
         }
     }
     const items = try allocator.alloc(sqlite.Param, kinds.len);
@@ -258,6 +274,7 @@ fn copyParams(allocator: std.mem.Allocator, arrays: []v.Value, row_counts_value:
     var next_int: usize = 0;
     var next_float: usize = 0;
     var next_text: usize = 0;
+    var next_blob: usize = 0;
     for (kinds, names, items) |kind_value, name_value, *param| {
         const raw_name = textOf(name_value);
         const name_start = cursor;
@@ -286,6 +303,14 @@ fn copyParams(allocator: std.mem.Allocator, arrays: []v.Value, row_counts_value:
                 cursor += raw_text.len;
                 param.text = bytes[text_start..cursor];
                 next_text += 1;
+            },
+            .blob => {
+                const raw_blob = textOf(blobs[next_blob]);
+                const blob_start = cursor;
+                @memcpy(bytes[cursor..][0..raw_blob.len], raw_blob);
+                cursor += raw_blob.len;
+                param.blob = bytes[blob_start..cursor];
+                next_blob += 1;
             },
         }
     }

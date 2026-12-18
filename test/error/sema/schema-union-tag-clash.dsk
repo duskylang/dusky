@@ -1,0 +1,17 @@
+import "std/json"
+
+schema Api end
+
+struct A
+    kind: string
+end
+
+union U
+    One: A
+
+    schema Api(tag = "kind") end
+end
+
+func main() -> void
+    let _ = json::encode[U, Api](U(One = A(kind = "x"))) catch ""
+end

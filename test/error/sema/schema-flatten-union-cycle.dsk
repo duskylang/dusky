@@ -1,0 +1,23 @@
+import "std/json"
+
+schema Api end
+
+union Node
+    Next: Link
+    Stop
+
+    schema Api(tag = "kind")
+    end
+end
+
+struct Link
+    child: Node
+
+    schema Api
+        child: flatten
+    end
+end
+
+func main() -> !void
+    let _ = try json::decode[Link, Api]("{\"kind\":\"Next\"}")
+end

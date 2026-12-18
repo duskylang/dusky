@@ -1,0 +1,9 @@
+schema Api end
+
+struct IntKeyMap
+    extra: map[int, string]
+
+    schema Api
+        extra: flatten
+    end
+end

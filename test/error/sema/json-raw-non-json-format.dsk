@@ -1,0 +1,10 @@
+import "std/json"
+import "std/toml"
+
+struct Wrapper
+    payload: json::Raw
+end
+
+func main() -> !void
+    let _ = try toml::decode[Wrapper]("payload = \"1\"")
+end

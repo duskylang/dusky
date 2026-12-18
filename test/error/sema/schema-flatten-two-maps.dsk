@@ -1,0 +1,17 @@
+import "std/json"
+
+schema Api end
+
+struct TwoMaps
+    a: map[string, int]
+    b: map[string, int]
+
+    schema Api
+        a: flatten
+        b: flatten
+    end
+end
+
+func main() -> !void
+    let _ = try json::encode[TwoMaps, Api](TwoMaps(a = {}, b = {}))
+end

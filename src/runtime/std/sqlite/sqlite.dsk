@@ -7,6 +7,7 @@ let CELL_NULL = 0
 let CELL_INT = 1
 let CELL_FLOAT = 2
 let CELL_TEXT = 3
+let CELL_BLOB = 4
 
 pub error SqliteError
     CantOpen: Diagnostic
@@ -181,6 +182,7 @@ struct ParamWriter
     ints: []int = []
     floats: []float = []
     texts: []string = []
+    blobs: []buffer = []
     depth: int = 0
     name: string = ""
 
@@ -221,6 +223,11 @@ struct ParamWriter
     pub func write_string(mut self: @, value: string) -> serialization::SerializationError!void
         try self.add(3)
         append(self.texts, value)
+    end
+
+    pub func write_bytes(mut self: @, value: buffer) -> serialization::SerializationError!void
+        try self.add(4)
+        append(self.blobs, copy(value))
     end
 
     pub func write_variant(mut self: @, variants: int, index: int) -> serialization::SerializationError!void
@@ -360,6 +367,13 @@ struct Rows
         return ""
     end
 
+    pub func read_bytes(mut self: @) -> serialization::SerializationError!buffer
+        if self.kind() != CELL_BLOB then
+            try self.mismatch("a blob")
+        end
+        return cell_blob(self.result_id, self.row, self.current())
+    end
+
     pub func read_variant(mut self: @, variants: int) -> serialization::SerializationError!int
         let name = try self.read_string()
         let index = serialization::find_variant(variants, name)
@@ -411,7 +425,18 @@ end
 
 func run_execute_with[P, S: schema](database_id: int, sql: string, params: P, is_in_transaction: bool, timeout_ms: int) -> SqliteError!Changes
     let writer = try params_of[P, S](params)
-    let numbers = db_execute_with(database_id, sql, writer.names, writer.kinds, writer.ints, writer.floats, writer.texts, is_in_transaction, timeout_ms) catch e then
+    let numbers = db_execute_with(
+        database_id = database_id,
+        sql = sql,
+        names = writer.names,
+        kinds = writer.kinds,
+        ints = writer.ints,
+        floats = writer.floats,
+        texts = writer.texts,
+        blobs = writer.blobs,
+        is_in_transaction = is_in_transaction,
+        timeout_ms = timeout_ms,
+    ) catch e then
         return wrap_sqlite_error(e, take_diagnostic())
     end
     return Changes(rows = numbers[0], last_id = numbers[1])
@@ -423,11 +448,23 @@ func run_execute_many[P, S: schema](database_id: int, sql: string, rows: []P, is
     for rows: row do
         let before = len(writer.kinds)
         serialization::encode[P, ParamWriter, S](row, writer) catch then
-            return SqliteError.TypeMismatch(Diagnostic(message = "parameters must be a struct whose fields are ints, floats, bools, strings, enums or nullables of them"))
+            return SqliteError.TypeMismatch(Diagnostic(message = "parameters must be a struct whose fields are ints, floats, bools, strings, buffers, enums or nullables of them"))
         end
         append(counts, len(writer.kinds) - before)
     end
-    let numbers = db_execute_many(database_id, sql, writer.names, writer.kinds, writer.ints, writer.floats, writer.texts, counts, is_in_transaction, timeout_ms) catch e then
+    let numbers = db_execute_many(
+        database_id = database_id,
+        sql = sql,
+        names = writer.names,
+        kinds = writer.kinds,
+        ints = writer.ints,
+        floats = writer.floats,
+        texts = writer.texts,
+        blobs = writer.blobs,
+        row_counts = counts,
+        is_in_transaction = is_in_transaction,
+        timeout_ms = timeout_ms,
+    ) catch e then
         return wrap_sqlite_error(e, take_diagnostic())
     end
     return Changes(rows = numbers[0], last_id = numbers[1])
@@ -436,13 +473,25 @@ end
 func params_of[P, S: schema](params: P) -> SqliteError!ParamWriter
     let mut writer = ParamWriter()
     serialization::encode[P, ParamWriter, S](params, writer) catch then
-        return SqliteError.TypeMismatch(Diagnostic(message = "parameters must be a struct whose fields are ints, floats, bools, strings, enums or nullables of them"))
+        return SqliteError.TypeMismatch(Diagnostic(message = "parameters must be a struct whose fields are ints, floats, bools, strings, buffers, enums or nullables of them"))
     end
     return writer
 end
 
 func run_query(database_id: int, sql: string, writer: ParamWriter, max_bytes: int, is_in_transaction: bool, timeout_ms: int) -> SqliteError!int
-    let result_id = db_query(database_id, sql, writer.names, writer.kinds, writer.ints, writer.floats, writer.texts, max_bytes, is_in_transaction, timeout_ms) catch e then
+    let result_id = db_query(
+        database_id = database_id,
+        sql = sql,
+        names = writer.names,
+        kinds = writer.kinds,
+        ints = writer.ints,
+        floats = writer.floats,
+        texts = writer.texts,
+        blobs = writer.blobs,
+        max_bytes = max_bytes,
+        is_in_transaction = is_in_transaction,
+        timeout_ms = timeout_ms,
+    ) catch e then
         return wrap_sqlite_error(e, take_diagnostic())
     end
     return result_id
@@ -515,9 +564,9 @@ end
 pub extern func version() -> string
 extern func db_open(path: string, journal: Journal, foreign_keys: bool, busy_timeout_ms: int, read_only: bool, create: bool) -> RawSqliteError!int
 extern func db_execute(database_id: int, sql: string, is_in_transaction: bool, timeout_ms: int) -> RawSqliteError![]int
-extern func db_execute_with(database_id: int, sql: string, names: []string, kinds: []int, ints: []int, floats: []float, texts: []string, is_in_transaction: bool, timeout_ms: int) -> RawSqliteError![]int
-extern func db_execute_many(database_id: int, sql: string, names: []string, kinds: []int, ints: []int, floats: []float, texts: []string, row_counts: []int, is_in_transaction: bool, timeout_ms: int) -> RawSqliteError![]int
-extern func db_query(database_id: int, sql: string, names: []string, kinds: []int, ints: []int, floats: []float, texts: []string, max_bytes: int, is_in_transaction: bool, timeout_ms: int) -> RawSqliteError!int
+extern func db_execute_with(database_id: int, sql: string, names: []string, kinds: []int, ints: []int, floats: []float, texts: []string, blobs: []buffer, is_in_transaction: bool, timeout_ms: int) -> RawSqliteError![]int
+extern func db_execute_many(database_id: int, sql: string, names: []string, kinds: []int, ints: []int, floats: []float, texts: []string, blobs: []buffer, row_counts: []int, is_in_transaction: bool, timeout_ms: int) -> RawSqliteError![]int
+extern func db_query(database_id: int, sql: string, names: []string, kinds: []int, ints: []int, floats: []float, texts: []string, blobs: []buffer, max_bytes: int, is_in_transaction: bool, timeout_ms: int) -> RawSqliteError!int
 extern func db_begin(database_id: int) -> RawSqliteError!void
 extern func db_commit(database_id: int) -> RawSqliteError!void
 extern func db_rollback(database_id: int) -> void
@@ -528,6 +577,7 @@ extern func cell_kind(result_id: int, row: int, column: int) -> int
 extern func cell_int(result_id: int, row: int, column: int) -> int
 extern func cell_float(result_id: int, row: int, column: int) -> float
 extern func cell_text(result_id: int, row: int, column: int) -> ?string
+extern func cell_blob(result_id: int, row: int, column: int) -> buffer
 extern func db_close(database_id: int) -> void
 extern func has_failure() -> bool
 extern func error_offset() -> int

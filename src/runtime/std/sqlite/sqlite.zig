@@ -14,13 +14,14 @@ pub const OpenSettings = struct {
 };
 
 pub const Param = struct {
-    pub const Kind = enum { null, int, float, text };
+    pub const Kind = enum { null, int, float, text, blob };
 
     name: [:0]const u8,
     kind: Kind,
     int: i64 = 0,
     float: f64 = 0,
     text: []const u8 = &.{},
+    blob: []const u8 = &.{},
 };
 
 pub const ParamBatch = struct {
@@ -243,6 +244,7 @@ pub fn errorOf(code: c_int) SqliteError {
         .sql_error => .InvalidSql,
         .interrupted => .TimedOut,
         .full => .Full,
+        .too_big => .TooLarge,
         .corrupt, .not_a_database => .Corrupt,
         else => .Other,
     };

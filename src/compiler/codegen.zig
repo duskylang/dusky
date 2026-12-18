@@ -2056,8 +2056,10 @@ pub const BytecodeGen = struct {
         return switch (plan.shape) {
             .nullable => |child| .{ .nullable = @intCast(child) },
             .array => |child| .{ .array = .{ .item = @intCast(child), .proxy = try self.runtimeProxySite(plan.item_proxy_site, funcs) } },
-            .map => |child| .{ .map = .{ .item = @intCast(child), .proxy = try self.runtimeProxySite(plan.item_proxy_site, funcs) } },
+            .map => |child| .{ .map = .{ .item = @intCast(child), .proxy = try self.runtimeProxySite(plan.item_proxy_site, funcs), .should_sort_keys = plan.should_sort_keys } },
             .proxy => .{ .proxy = (try self.runtimeProxySite(plan.root_proxy_site, funcs)).? },
+            .bytes => .bytes,
+            .raw => .{ .raw = try self.structDescriptorOf(plan.type_id) },
             .scalar => switch (type_ptr.kind) {
                 .int => .int,
                 .byte => .byte,
@@ -2083,9 +2085,9 @@ pub const BytecodeGen = struct {
                 }
                 break :blk .{ .enumeration = runtime_variants };
             },
-            .tagged_union => |variants| blk: {
-                const runtime_variants = try self.allocator.alloc(serialization_plan.Variant, variants.len);
-                for (variants, runtime_variants) |variant, *runtime_variant| {
+            .tagged_union => |tagged| blk: {
+                const runtime_variants = try self.allocator.alloc(serialization_plan.Variant, tagged.variants.len);
+                for (tagged.variants, runtime_variants) |variant, *runtime_variant| {
                     runtime_variant.* = .{
                         .name = try self.allocator.dupe(u8, variant.name),
                         .aliases = try self.copyNames(variant.aliases),
@@ -2094,7 +2096,19 @@ pub const BytecodeGen = struct {
                         .proxy = try self.runtimeProxySite(variant.proxy_site, funcs),
                     };
                 }
-                break :blk .{ .tagged_union = .{ .descriptor = try self.getOrCreateUnionDescriptor(plan.type_id), .variants = runtime_variants } };
+                const representation: serialization_plan.UnionRepresentation = switch (tagged.representation) {
+                    .external => .external,
+                    .match_keys => .match_keys,
+                    .tagged => |style| .{ .tagged = .{
+                        .tag_field = try self.allocator.dupe(u8, style.tag_field),
+                        .content_field = if (style.content_field) |field| try self.allocator.dupe(u8, field) else null,
+                    } },
+                };
+                break :blk .{ .tagged_union = .{
+                    .descriptor = try self.getOrCreateUnionDescriptor(plan.type_id),
+                    .variants = runtime_variants,
+                    .representation = representation,
+                } };
             },
         };
     }
@@ -2108,6 +2122,7 @@ pub const BytecodeGen = struct {
                 .name = try self.allocator.dupe(u8, field.name),
                 .aliases = try self.copyNames(field.aliases),
                 .omits_null = field.omits_null,
+                .is_flattened = field.is_flattened,
                 .slot = field.field_index,
                 .plan = @intCast(field.plan),
                 .default = if (field.default_value) |value| try self.planDefault(owner_type, struct_field, value, funcs) else null,
@@ -2120,6 +2135,7 @@ pub const BytecodeGen = struct {
     fn buildFieldLookup(self: *Self, fields: []const serialization_plan.Field) ![]const serialization_plan.NameEntry {
         var total_names: usize = 0;
         for (fields) |field| {
+            if (field.is_flattened) continue;
             total_names += 1 + field.aliases.len;
         }
         if (total_names <= 8) {
@@ -2128,6 +2144,7 @@ pub const BytecodeGen = struct {
         const entries = try self.allocator.alloc(serialization_plan.NameEntry, total_names);
         var cursor: usize = 0;
         for (fields, 0..) |field, i| {
+            if (field.is_flattened) continue;
             entries[cursor] = .{ .name = field.name, .index = i };
             cursor += 1;
             for (field.aliases) |alias| {

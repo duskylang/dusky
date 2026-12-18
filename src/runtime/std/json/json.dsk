@@ -1,4 +1,5 @@
 import "std/serialization"
+pub import "std/serialization": Raw
 import "std/array"
 
 pub error JsonError
@@ -69,10 +70,14 @@ pub struct EncodeOptions
     max_depth: int = 128
 end
 
+pub func raw(text: string, options: DecodeOptions = @()) -> JsonError!Raw
+    return try decode[Raw](text, options)
+end
+
 extern func encode_value[T](value: T, options: EncodeOptions, plan: int) -> RawJsonError!string
-extern func encode_with_proxy_sites[T](value: T, options: EncodeOptions, plan: int, roots: []func() -> void) -> RawJsonError!string
-extern func collect_proxy_sites[T](value: T, options: EncodeOptions, plan: int, mut roots: []func() -> void, mut queue: []func() -> void) -> RawJsonError!void
-extern func collect_nested(mut queue: []func() -> void, start: int, stop: int, options: EncodeOptions) -> RawJsonError!void
+extern func encode_with_proxy_sites[T](value: T, options: EncodeOptions, plan: int, roots: []func() -> bool) -> RawJsonError!string
+extern func collect_proxy_sites[T](value: T, options: EncodeOptions, plan: int, mut roots: []func() -> bool, mut queue: []func() -> bool) -> RawJsonError!void
+extern func collect_nested(mut queue: []func() -> bool, start: int, stop: int, options: EncodeOptions) -> RawJsonError!void
 extern func decode_value[T](text: string, options: DecodeOptions, plan: int, mut steps: []func() -> bool) -> RawJsonError!T
 extern func decode_proxied[T](text: string, options: DecodeOptions, plan: int, mut steps: []func() -> bool, mut result: []T) -> RawJsonError!void
 extern func describe_step(step: func() -> bool, text: string, mut diagnostic: Diagnostic, plan: int) -> void
@@ -80,8 +85,8 @@ extern func fill_diagnostic(mut diagnostic: Diagnostic) -> void
 
 pub func encode[T, S: schema](value: T, options: EncodeOptions = @()) -> JsonError!string
     if serialization::has_proxies[T, S]() then
-        let mut roots: []func() -> void = []
-        let mut queue: []func() -> void = []
+        let mut roots: []func() -> bool = []
+        let mut queue: []func() -> bool = []
         collect_proxy_sites[T](value, options, serialization::plan_of[T, S](), roots, queue) catch e then
             return wrap_json_error(e, Diagnostic())
         end
@@ -90,7 +95,9 @@ pub func encode[T, S: schema](value: T, options: EncodeOptions = @()) -> JsonErr
             let stop = array::len(queue)
             let mut i = start
             for i < stop do
-                queue[i]()
+                if !queue[i]() then
+                    return wrap_json_error(RawJsonError.InvalidValue, Diagnostic())
+                end
                 i = i + 1
             end
             collect_nested(queue, start, stop, options) catch e then

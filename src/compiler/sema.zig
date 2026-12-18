@@ -108,6 +108,8 @@ pub const SemaAnalyzer = struct {
     proxy_converter_count: usize = 0,
     proxy_encoders: std.AutoHashMapUnmanaged(ProxyEncoderKey, ir.ProxySiteFunction) = .empty,
     active_proxy_plans: std.ArrayList(usize) = .empty,
+    plan_build_depth: usize = 0,
+    pending_plan_validations: std.ArrayList(PendingPlanValidation) = .empty,
     var_init_states: std.AutoHashMapUnmanaged(usize, InitState) = .empty,
     var_decl_loop_depth: std.AutoHashMapUnmanaged(usize, usize) = .empty,
 
@@ -7420,6 +7422,16 @@ pub const SemaAnalyzer = struct {
                 const schema = if (fn_call.type_arguments.len > 1) try self.resolveSchemaArgument(fn_call.type_arguments[1]) else try self.defaultSchemaType();
                 const is_opaque = self.typeContainsSlot(type_id) or self.typeContainsSlot(schema);
                 const index: i64 = if (is_opaque) 0 else @intCast(try self.planIndex(type_id, schema, "", loc));
+                if (!is_opaque and std.mem.eql(u8, self.module.path, "std/json")) {
+                    var capabilities = Capabilities{};
+                    var visited: std.AutoHashMapUnmanaged(usize, void) = .empty;
+                    const root_name = try self.type_table.syntaxName(type_id, self.allocator);
+                    try self.collectCapabilities(@intCast(index), root_name, &capabilities, &visited, true, false, loc);
+                    if (capabilities.bytes_path) |bytes_path| {
+                        const report_path = if (std.mem.eql(u8, bytes_path, root_name)) "" else bytes_path;
+                        return self.unserializableType(self.type_table.getPrimitive(.buffer), report_path, loc);
+                    }
+                }
                 return ir.Value.init(self.allocator, .{ .data = .{ .i_int = index }, .type_id = self.type_table.getPrimitive(.int) });
             },
             .is_proxied => {
@@ -7619,11 +7631,14 @@ pub const SemaAnalyzer = struct {
         const is_decode = key.operation == .derive_decode;
         const needs = [_]FormatNeed{
             .{ .path = capabilities.null_path, .reason = "is nullable", .methods = if (is_decode) &.{"read_null"} else &.{"write_null"} },
+            .{ .path = capabilities.bytes_path, .reason = "is a buffer", .methods = if (is_decode) &.{"read_bytes"} else &.{"write_bytes"} },
+            .{ .path = capabilities.raw_path, .reason = "is raw", .methods = if (is_decode) &.{"read_raw"} else &.{"write_raw"} },
             .{ .path = capabilities.struct_path, .reason = "is a struct", .methods = if (is_decode) &.{ "begin_struct", "next_field", "missing_field" } else &.{ "begin_struct", "field", "end_struct" } },
             .{ .path = capabilities.array_path, .reason = "is an array", .methods = if (is_decode) &.{ "begin_array", "has_item" } else &.{ "begin_array", "item", "end_array" } },
             .{ .path = capabilities.map_path, .reason = "is a map", .methods = if (is_decode) &.{ "begin_map", "next_key" } else &.{ "begin_map", "key", "end_map" } },
             .{ .path = capabilities.enum_path, .reason = "is an enum", .methods = if (is_decode) &.{"read_variant"} else &.{"write_variant"} },
             .{ .path = capabilities.union_path, .reason = "is a union", .methods = if (is_decode) &.{ "begin_union", "end_union" } else &.{ "begin_union", "end_union" } },
+            .{ .path = capabilities.object_path, .reason = "is a tagged, key-matched, or flattened object", .methods = if (is_decode) &.{ "peek_tag", "peek_keys", "begin_tagged_struct", "begin_flat_struct", "begin_flat_map", "check_flat_unknown", "begin_content_union", "end_content_union" } else &.{ "begin_map", "key", "end_map", "required_key" } },
         };
         for (needs) |need| {
             const path = need.path orelse continue;
@@ -7694,7 +7709,7 @@ pub const SemaAnalyzer = struct {
         const type_text = try self.derivedTypeText(key.type_id, loc);
         const bound = try self.derivedBound(key, loc);
         const type_ptr = self.type_table.getTypePtrById(key.type_id);
-        const is_container = !type_ptr.is_nullable and switch (type_ptr.kind) {
+        const is_container = !type_ptr.is_nullable and !self.isSerializationRaw(key.type_id) and switch (type_ptr.kind) {
             .@"struct", .array, .map, .@"union" => true,
             else => false,
         };
@@ -7732,6 +7747,10 @@ pub const SemaAnalyzer = struct {
             try self.emit(out, "if (try reader.read_null()) then\nreturn null\nend\nreturn {s}\n", .{try self.decodeExpression(base, loc)});
             return;
         }
+        if (self.isSerializationRaw(type_id)) {
+            try out.appendSlice(self.allocator, "return raw(try reader.read_raw())\n");
+            return;
+        }
         switch (type_ptr.kind) {
             .@"struct" => try self.emitStructDecode(out, type_id, type_text, loc),
             .array => |item_type| try self.emitArrayDecode(out, item_type, type_text, loc),
@@ -7744,28 +7763,46 @@ pub const SemaAnalyzer = struct {
 
     fn emitStructDecode(self: *Self, out: *std.ArrayList(u8), type_id: tt.TypeId, type_text: []const u8, loc: err.Loc) CompileError!void {
         const plan = try self.planIndex(type_id, self.derive_schema, "", loc);
+        try self.emitStructDecodeBody(out, type_id, type_text, plan, null, false, "value", loc);
+        try out.appendSlice(self.allocator, "return value\n");
+    }
+
+    fn emitStructDecodeBody(self: *Self, out: *std.ArrayList(u8), type_id: tt.TypeId, type_text: []const u8, plan: usize, skip_key: ?[]const u8, is_flat_subset: bool, target_var: []const u8, loc: err.Loc) CompileError!void {
         const structure = self.serialization_plans.items[plan].shape.structure;
         const struct_fields = self.type_table.getTypePtrById(type_id).kind.@"struct".fields_in_order;
-        try self.emit(out, "try reader.begin_struct({d})\nlet mut value = blank[{s}]()\n", .{ plan, type_text });
+        const has_flattened = structureHasFlattenedIr(structure);
+        if (is_flat_subset or has_flattened) {
+            try self.emit(out, "try reader.begin_flat_struct({d})\nlet mut {s} = blank[{s}]()\n", .{ plan, target_var, type_text });
+        } else if (skip_key) |key| {
+            try self.emit(out, "try reader.begin_tagged_struct({d}, ", .{plan});
+            try self.emitDuskyString(out, key);
+            try self.emit(out, ")\nlet mut {s} = blank[{s}]()\n", .{ target_var, type_text });
+        } else {
+            try self.emit(out, "try reader.begin_struct({d})\nlet mut {s} = blank[{s}]()\n", .{ plan, target_var, type_text });
+        }
+        var non_flat_count: usize = 0;
         for (structure.fields, 0..) |plan_field, i| {
+            if (plan_field.is_flattened) continue;
+            non_flat_count += 1;
             const field = struct_fields[plan_field.field_index];
-            try self.emit(out, "let mut has_{d} = false\n", .{i});
+            try self.emit(out, "let mut has_{d}_{d} = false\n", .{ plan, i });
             if (!self.isConstantDefault(field)) continue;
-            try self.emitDefaultAssignment(out, "value", type_text, field, plan_field.field_index, loc);
+            try self.emitDefaultAssignment(out, target_var, type_text, field, plan_field.field_index, loc);
         }
         for (structure.skipped) |skip| {
             const field = struct_fields[skip.field_index];
             if (!self.isConstantDefault(field)) continue;
-            try self.emitDefaultAssignment(out, "value", type_text, field, skip.field_index, loc);
+            try self.emitDefaultAssignment(out, target_var, type_text, field, skip.field_index, loc);
         }
-        try self.emit(out, "for true do\nlet index = try reader.next_field({d})\nif index < 0 then\nbreak\nend\n", .{plan});
-        if (structure.fields.len > 0) {
-            try out.appendSlice(self.allocator, "when index do\n");
+        try self.emit(out, "for true do\nlet index_{d} = try reader.next_field({d})\nif index_{d} < 0 then\nbreak\nend\n", .{ plan, plan, plan });
+        if (non_flat_count > 0) {
+            try self.emit(out, "when index_{d} do\n", .{plan});
             for (structure.fields, 0..) |plan_field, i| {
+                if (plan_field.is_flattened) continue;
                 const field = struct_fields[plan_field.field_index];
-                try self.emit(out, "{d} then\nif has_{d} then\nreturn SerializationError.DuplicateField\nend\n", .{ i, i });
-                try self.emitFieldDecode(out, try allocPrint(self.allocator, "value.{s}", .{field.identifier}), field.type_id, plan_field.proxy, loc);
-                try self.emit(out, "has_{d} = true\nend\n", .{i});
+                try self.emit(out, "{d} then\nif has_{d}_{d} then\nreturn SerializationError.DuplicateField\nend\n", .{ i, plan, i });
+                try self.emitFieldDecode(out, try allocPrint(self.allocator, "{s}.{s}", .{ target_var, field.identifier }), field.type_id, plan_field.proxy, loc);
+                try self.emit(out, "has_{d}_{d} = true\nend\n", .{ plan, i });
             }
             try out.appendSlice(self.allocator, "else then\nreturn SerializationError.UnknownField\nend\nend\n");
         } else {
@@ -7773,34 +7810,165 @@ pub const SemaAnalyzer = struct {
         }
         try out.appendSlice(self.allocator, "end\n");
         for (structure.fields, 0..) |plan_field, i| {
+            if (plan_field.is_flattened) continue;
             if (plan_field.default_value != null) continue;
-            try self.emit(out, "if !has_{d} then\ntry reader.missing_field({d}, {d})\nreturn SerializationError.MissingField\nend\n", .{ i, plan, i });
+            try self.emit(out, "if !has_{d}_{d} then\ntry reader.missing_field({d}, {d})\nreturn SerializationError.MissingField\nend\n", .{ plan, i, plan, i });
         }
-        try out.appendSlice(self.allocator, "let mut defaults_target = value\n");
+        if (has_flattened) {
+            if (!is_flat_subset) {
+                if (skip_key) |key| {
+                    try out.appendSlice(self.allocator, "try reader.begin_content_union(tag_field = ");
+                    try self.emitDuskyString(out, key);
+                    try out.appendSlice(self.allocator, ", content_field = \"\", has_payload = false, should_check_unknown = false)\ntry reader.end_content_union()\n");
+                }
+            }
+            for ([_]bool{ false, true }) |is_map_branch| {
+                for (structure.fields, 0..) |plan_field, i| {
+                    if (!plan_field.is_flattened) continue;
+                    const has_map = self.countFlattenedMapsIr(plan_field.plan) > 0;
+                    if (has_map != is_map_branch) continue;
+                    const field = struct_fields[plan_field.field_index];
+                    const child_var = try allocPrint(self.allocator, "flat_{d}_{d}", .{ plan, i });
+                    const child_type_text = try self.derivedTypeText(field.type_id, loc);
+                    switch (self.serialization_plans.items[plan_field.plan].shape) {
+                        .structure => {
+                            try self.emitStructDecodeBody(out, field.type_id, child_type_text, plan_field.plan, null, true, child_var, loc);
+                            try self.emit(out, "{s}.{s} = {s}\n", .{ target_var, field.identifier, child_var });
+                        },
+                        .tagged_union => {
+                            const field_target = try allocPrint(self.allocator, "{s}.{s}", .{ target_var, field.identifier });
+                            try self.emitFlatUnionDecode(out, field.type_id, child_type_text, plan_field.plan, field_target, loc);
+                        },
+                        .map => {
+                            const value_type = self.type_table.getTypePtrById(field.type_id).kind.map.value;
+                            try self.emit(out, "let mut {s}: {s} = {{}}\ntry reader.begin_flat_map()\nfor true do\nlet flat_next_{d}_{d} = try reader.next_key()\nif flat_next_{d}_{d}: flat_key_{d}_{d} then\n", .{ child_var, child_type_text, plan, i, plan, i, plan, i });
+                            if (self.type_table.getTypePtrById(value_type).is_nullable) {
+                                try self.emit(out, "let mut flat_item_{d}_{d}: {s} = null\n", .{ plan, i, try self.derivedTypeText(value_type, loc) });
+                                try self.emitDecodeInto(out, try allocPrint(self.allocator, "flat_item_{d}_{d}", .{ plan, i }), value_type, loc);
+                                try self.emit(out, "{s}[flat_key_{d}_{d}] = flat_item_{d}_{d}\n", .{ child_var, plan, i, plan, i });
+                            } else {
+                                try self.emit(out, "{s}[flat_key_{d}_{d}] = {s}\n", .{ child_var, plan, i, try self.decodeExpression(value_type, loc) });
+                            }
+                            try self.emit(out, "else\nbreak\nend\nend\n{s}.{s} = {s}\n", .{ target_var, field.identifier, child_var });
+                        },
+                        else => {},
+                    }
+                }
+            }
+            if (!is_flat_subset) {
+                try out.appendSlice(self.allocator, "try reader.check_flat_unknown()\n");
+            }
+        }
+        try self.emit(out, "let mut defaults_target_{d} = {s}\n", .{ plan, target_var });
         for (structure.fields, 0..) |plan_field, i| {
+            if (plan_field.is_flattened) continue;
             const field = struct_fields[plan_field.field_index];
             const is_deferred = field.default_value != null and !self.isConstantDefault(field);
             if (!is_deferred) continue;
-            try self.emit(out, "if !has_{d} then\n", .{i});
-            try self.emitDeferredDefault(out, type_text, field, plan_field.field_index, loc);
+            try self.emit(out, "if !has_{d}_{d} then\n", .{ plan, i });
+            try self.emitDeferredDefaultInto(out, try allocPrint(self.allocator, "defaults_target_{d}", .{plan}), type_text, field, plan_field.field_index, loc);
             try out.appendSlice(self.allocator, "end\n");
         }
         for (structure.skipped) |skip| {
             const field = struct_fields[skip.field_index];
             if (self.isConstantDefault(field)) continue;
-            try self.emitDeferredDefault(out, type_text, field, skip.field_index, loc);
+            try self.emitDeferredDefaultInto(out, try allocPrint(self.allocator, "defaults_target_{d}", .{plan}), type_text, field, skip.field_index, loc);
         }
-        try out.appendSlice(self.allocator, "return value\n");
+    }
+
+    fn emitDeferredDefaultInto(self: *Self, out: *std.ArrayList(u8), target: []const u8, type_text: []const u8, field: tt.TypedIdentifier, field_index: u8, loc: err.Loc) CompileError!void {
+        try out.appendSlice(self.allocator, "array::append(pending, func() -> void\n");
+        try self.emitDefaultAssignment(out, target, type_text, field, field_index, loc);
+        try out.appendSlice(self.allocator, "end)\n");
+    }
+
+    fn emitFlatUnionDecode(self: *Self, out: *std.ArrayList(u8), type_id: tt.TypeId, type_text: []const u8, plan: usize, target_var: []const u8, loc: err.Loc) CompileError!void {
+        const tagged = self.type_table.getTypePtrById(type_id).kind.@"union";
+        const union_plan = self.serialization_plans.items[plan].shape.tagged_union;
+        const variants = union_plan.variants;
+        switch (union_plan.representation) {
+            .external => {
+                try self.emit(out, "let flat_keys_{d} = try reader.peek_keys()\nlet mut flat_idx_{d} = -1\nlet mut flat_key_{d} = \"\"\nfor flat_keys_{d}: fk do\nlet cand = find_variant({d}, fk)\nif cand >= 0 then\nif flat_idx_{d} >= 0 then\nreturn SerializationError.InvalidUnion\nend\nflat_idx_{d} = cand\nflat_key_{d} = fk\nend\nend\nif flat_idx_{d} < 0 then\nreturn SerializationError.InvalidUnion\nend\nwhen flat_idx_{d} do\n", .{ plan, plan, plan, plan, plan, plan, plan, plan, plan, plan });
+                for (variants, 0..) |variant, i| {
+                    try self.emit(out, "{d} then\n", .{i});
+                    if (tagged.variants.get(variant.declared_name).?) |payload_type| {
+                        try self.emit(out, "try reader.begin_content_union(tag_field = \"\", content_field = flat_key_{d}, has_payload = true, should_check_unknown = false)\n", .{plan});
+                        if (self.type_table.getTypePtrById(payload_type).is_nullable) {
+                            try self.emit(out, "let mut payload_{d}_{d}: {s} = null\n", .{ plan, i, try self.derivedTypeText(payload_type, loc) });
+                            try self.emitDecodeInto(out, try allocPrint(self.allocator, "payload_{d}_{d}", .{ plan, i }), payload_type, loc);
+                            try self.emit(out, "{s} = {s}({s} = payload_{d}_{d})\n", .{ target_var, type_text, variant.declared_name, plan, i });
+                        } else {
+                            try self.emit(out, "{s} = {s}({s} = {s})\n", .{ target_var, type_text, variant.declared_name, try self.decodeExpression(payload_type, loc) });
+                        }
+                        try out.appendSlice(self.allocator, "try reader.end_content_union()\nend\n");
+                    } else {
+                        try self.emit(out, "try reader.begin_content_union(tag_field = \"\", content_field = flat_key_{d}, has_payload = true, should_check_unknown = false)\nif !(try reader.read_null()) then\nreturn SerializationError.InvalidUnion\nend\ntry reader.end_content_union()\n", .{plan});
+                        try self.emit(out, "{s} = {s}({s})\nend\n", .{ target_var, type_text, variant.declared_name });
+                    }
+                }
+                try out.appendSlice(self.allocator, "else then\nreturn SerializationError.InvalidUnion\nend\nend\n");
+            },
+            .tagged => |style| {
+                try self.emit(out, "let maybe_tag_{d} = try reader.peek_tag(", .{plan});
+                try self.emitDuskyString(out, style.tag_field);
+                try self.emit(out, ")\nlet tag_val_{d} = maybe_tag_{d} orelse return SerializationError.InvalidUnion\nlet flat_idx_{d} = find_variant({d}, tag_val_{d})\nif flat_idx_{d} < 0 then\nreturn SerializationError.UnknownVariant\nend\nwhen flat_idx_{d} do\n", .{ plan, plan, plan, plan, plan, plan, plan });
+                for (variants, 0..) |variant, i| {
+                    try self.emit(out, "{d} then\n", .{i});
+                    if (style.content_field) |content_field| {
+                        if (tagged.variants.get(variant.declared_name).?) |payload_type| {
+                            try out.appendSlice(self.allocator, "try reader.begin_content_union(tag_field = ");
+                            try self.emitDuskyString(out, style.tag_field);
+                            try out.appendSlice(self.allocator, ", content_field = ");
+                            try self.emitDuskyString(out, content_field);
+                            try out.appendSlice(self.allocator, ", has_payload = true, should_check_unknown = false)\n");
+                            if (self.type_table.getTypePtrById(payload_type).is_nullable) {
+                                try self.emit(out, "let mut payload_{d}_{d}: {s} = null\n", .{ plan, i, try self.derivedTypeText(payload_type, loc) });
+                                try self.emitDecodeInto(out, try allocPrint(self.allocator, "payload_{d}_{d}", .{ plan, i }), payload_type, loc);
+                                try self.emit(out, "{s} = {s}({s} = payload_{d}_{d})\n", .{ target_var, type_text, variant.declared_name, plan, i });
+                            } else {
+                                try self.emit(out, "{s} = {s}({s} = {s})\n", .{ target_var, type_text, variant.declared_name, try self.decodeExpression(payload_type, loc) });
+                            }
+                            try out.appendSlice(self.allocator, "try reader.end_content_union()\nend\n");
+                        } else {
+                            try out.appendSlice(self.allocator, "try reader.begin_content_union(tag_field = ");
+                            try self.emitDuskyString(out, style.tag_field);
+                            try out.appendSlice(self.allocator, ", content_field = ");
+                            try self.emitDuskyString(out, content_field);
+                            try out.appendSlice(self.allocator, ", has_payload = false, should_check_unknown = false)\ntry reader.end_content_union()\n");
+                            try self.emit(out, "{s} = {s}({s})\nend\n", .{ target_var, type_text, variant.declared_name });
+                        }
+                    } else if (tagged.variants.get(variant.declared_name).?) |payload_type| {
+                        const payload_var = try allocPrint(self.allocator, "payload_{d}_{d}", .{ plan, i });
+                        try out.appendSlice(self.allocator, "try reader.begin_content_union(tag_field = ");
+                        try self.emitDuskyString(out, style.tag_field);
+                        try out.appendSlice(self.allocator, ", content_field = \"\", has_payload = false, should_check_unknown = false)\ntry reader.end_content_union()\n");
+                        try self.emitStructDecodeBody(out, payload_type, try self.derivedTypeText(payload_type, loc), variant.plan.?, style.tag_field, true, payload_var, loc);
+                        try self.emit(out, "{s} = {s}({s} = {s})\nend\n", .{ target_var, type_text, variant.declared_name, payload_var });
+                    } else {
+                        try out.appendSlice(self.allocator, "try reader.begin_content_union(tag_field = ");
+                        try self.emitDuskyString(out, style.tag_field);
+                        try out.appendSlice(self.allocator, ", content_field = \"\", has_payload = false, should_check_unknown = false)\ntry reader.end_content_union()\n");
+                        try self.emit(out, "{s} = {s}({s})\nend\n", .{ target_var, type_text, variant.declared_name });
+                    }
+                }
+                try out.appendSlice(self.allocator, "else then\nreturn SerializationError.UnknownVariant\nend\nend\n");
+            },
+            .match_keys => {
+                try self.emit(out, "let flat_keys_{d} = try reader.peek_keys()\nlet flat_idx_{d} = match_variant_keys({d}, flat_keys_{d})\nif flat_idx_{d} < 0 then\nreturn SerializationError.InvalidUnion\nend\nwhen flat_idx_{d} do\n", .{ plan, plan, plan, plan, plan, plan });
+                for (variants, 0..) |variant, i| {
+                    const payload_type = tagged.variants.get(variant.declared_name).?.?;
+                    const payload_var = try allocPrint(self.allocator, "payload_{d}_{d}", .{ plan, i });
+                    try self.emit(out, "{d} then\n", .{i});
+                    try self.emitStructDecodeBody(out, payload_type, try self.derivedTypeText(payload_type, loc), variant.plan.?, null, true, payload_var, loc);
+                    try self.emit(out, "{s} = {s}({s} = {s})\nend\n", .{ target_var, type_text, variant.declared_name, payload_var });
+                }
+                try out.appendSlice(self.allocator, "else then\nreturn SerializationError.InvalidUnion\nend\nend\n");
+            },
+        }
     }
 
     fn emitDefaultAssignment(self: *Self, out: *std.ArrayList(u8), target: []const u8, type_text: []const u8, field: tt.TypedIdentifier, field_index: u8, loc: err.Loc) CompileError!void {
         try self.emit(out, "{s}.{s} = field_default[{s}, {s}]({d})\n", .{ target, field.identifier, type_text, try self.derivedTypeText(field.type_id, loc), field_index });
-    }
-
-    fn emitDeferredDefault(self: *Self, out: *std.ArrayList(u8), type_text: []const u8, field: tt.TypedIdentifier, field_index: u8, loc: err.Loc) CompileError!void {
-        try out.appendSlice(self.allocator, "array::append(pending, func() -> void\n");
-        try self.emitDefaultAssignment(out, "defaults_target", type_text, field, field_index, loc);
-        try out.appendSlice(self.allocator, "end)\n");
     }
     fn emitArrayDecode(self: *Self, out: *std.ArrayList(u8), item_type: tt.TypeId, type_text: []const u8, loc: err.Loc) CompileError!void {
         try self.emit(out, "let mut items: {s} = []\ntry reader.begin_array()\nfor true do\nif !(try reader.has_item()) then\nbreak\nend\n", .{type_text});
@@ -7843,29 +8011,96 @@ pub const SemaAnalyzer = struct {
     fn emitUnionDecode(self: *Self, out: *std.ArrayList(u8), type_id: tt.TypeId, type_text: []const u8, loc: err.Loc) CompileError!void {
         const tagged = self.type_table.getTypePtrById(type_id).kind.@"union";
         const plan = try self.planIndex(type_id, self.derive_schema, "", loc);
-        const variants = self.serialization_plans.items[plan].shape.tagged_union;
-        try self.emit(out, "let index = try reader.begin_union({d})\n", .{plan});
-        if (variants.len == 0) {
-            try out.appendSlice(self.allocator, "return SerializationError.UnknownVariant\n");
-            return;
-        }
-        try out.appendSlice(self.allocator, "when index do\n");
-        for (variants, 0..) |variant, i| {
-            try self.emit(out, "{d} then\n", .{i});
-            if (tagged.variants.get(variant.declared_name).?) |payload_type| {
-                if (self.type_table.getTypePtrById(payload_type).is_nullable) {
-                    try self.emit(out, "let mut payload: {s} = null\n", .{try self.derivedTypeText(payload_type, loc)});
-                    try self.emitDecodeInto(out, "payload", payload_type, loc);
-                    try self.emit(out, "let result = {s}({s} = payload)\n", .{ type_text, variant.declared_name });
-                } else {
-                    try self.emit(out, "let result = {s}({s} = {s})\n", .{ type_text, variant.declared_name, try self.decodeExpression(payload_type, loc) });
+        const union_plan = self.serialization_plans.items[plan].shape.tagged_union;
+        const variants = union_plan.variants;
+        switch (union_plan.representation) {
+            .external => {
+                try self.emit(out, "let index = try reader.begin_union({d})\n", .{plan});
+                if (variants.len == 0) {
+                    try out.appendSlice(self.allocator, "return SerializationError.UnknownVariant\n");
+                    return;
                 }
-            } else {
-                try self.emit(out, "let result = {s}({s})\n", .{ type_text, variant.declared_name });
-            }
-            try out.appendSlice(self.allocator, "try reader.end_union()\nreturn result\nend\n");
+                try out.appendSlice(self.allocator, "when index do\n");
+                for (variants, 0..) |variant, i| {
+                    try self.emit(out, "{d} then\n", .{i});
+                    if (tagged.variants.get(variant.declared_name).?) |payload_type| {
+                        if (self.type_table.getTypePtrById(payload_type).is_nullable) {
+                            try self.emit(out, "let mut payload: {s} = null\n", .{try self.derivedTypeText(payload_type, loc)});
+                            try self.emitDecodeInto(out, "payload", payload_type, loc);
+                            try self.emit(out, "let result = {s}({s} = payload)\n", .{ type_text, variant.declared_name });
+                        } else {
+                            try self.emit(out, "let result = {s}({s} = {s})\n", .{ type_text, variant.declared_name, try self.decodeExpression(payload_type, loc) });
+                        }
+                    } else {
+                        try self.emit(out, "let result = {s}({s})\n", .{ type_text, variant.declared_name });
+                    }
+                    try out.appendSlice(self.allocator, "try reader.end_union()\nreturn result\nend\n");
+                }
+                try out.appendSlice(self.allocator, "else then\nreturn SerializationError.UnknownVariant\nend\nend\n");
+            },
+            .tagged => |style| {
+                try out.appendSlice(self.allocator, "let maybe_tag = try reader.peek_tag(");
+                try self.emitDuskyString(out, style.tag_field);
+                try out.appendSlice(self.allocator, ")\nlet tag_value = maybe_tag orelse return SerializationError.InvalidUnion\n");
+                try self.emit(out, "let index = find_variant({d}, tag_value)\nif index < 0 then\nreturn SerializationError.UnknownVariant\nend\n", .{plan});
+                if (variants.len == 0) {
+                    try out.appendSlice(self.allocator, "return SerializationError.UnknownVariant\n");
+                    return;
+                }
+                try out.appendSlice(self.allocator, "when index do\n");
+                for (variants, 0..) |variant, i| {
+                    try self.emit(out, "{d} then\n", .{i});
+                    if (style.content_field) |content_field| {
+                        if (tagged.variants.get(variant.declared_name).?) |payload_type| {
+                            try out.appendSlice(self.allocator, "try reader.begin_content_union(tag_field = ");
+                            try self.emitDuskyString(out, style.tag_field);
+                            try out.appendSlice(self.allocator, ", content_field = ");
+                            try self.emitDuskyString(out, content_field);
+                            try out.appendSlice(self.allocator, ", has_payload = true, should_check_unknown = true)\n");
+                            if (self.type_table.getTypePtrById(payload_type).is_nullable) {
+                                try self.emit(out, "let mut payload: {s} = null\n", .{try self.derivedTypeText(payload_type, loc)});
+                                try self.emitDecodeInto(out, "payload", payload_type, loc);
+                                try self.emit(out, "let result = {s}({s} = payload)\n", .{ type_text, variant.declared_name });
+                            } else {
+                                try self.emit(out, "let result = {s}({s} = {s})\n", .{ type_text, variant.declared_name, try self.decodeExpression(payload_type, loc) });
+                            }
+                            try out.appendSlice(self.allocator, "try reader.end_content_union()\nreturn result\nend\n");
+                        } else {
+                            try out.appendSlice(self.allocator, "try reader.begin_content_union(tag_field = ");
+                            try self.emitDuskyString(out, style.tag_field);
+                            try out.appendSlice(self.allocator, ", content_field = ");
+                            try self.emitDuskyString(out, content_field);
+                            try out.appendSlice(self.allocator, ", has_payload = false, should_check_unknown = true)\ntry reader.end_content_union()\n");
+                            try self.emit(out, "return {s}({s})\nend\n", .{ type_text, variant.declared_name });
+                        }
+                    } else if (tagged.variants.get(variant.declared_name).?) |payload_type| {
+                        const payload_text = try self.derivedTypeText(payload_type, loc);
+                        const payload_plan = variant.plan.?;
+                        try self.emitStructDecodeBody(out, payload_type, payload_text, payload_plan, style.tag_field, false, "payload", loc);
+                        try self.emit(out, "return {s}({s} = payload)\nend\n", .{ type_text, variant.declared_name });
+                    } else {
+                        try out.appendSlice(self.allocator, "try reader.begin_content_union(tag_field = ");
+                        try self.emitDuskyString(out, style.tag_field);
+                        try out.appendSlice(self.allocator, ", content_field = \"\", has_payload = false, should_check_unknown = true)\ntry reader.end_content_union()\n");
+                        try self.emit(out, "return {s}({s})\nend\n", .{ type_text, variant.declared_name });
+                    }
+                }
+                try out.appendSlice(self.allocator, "else then\nreturn SerializationError.UnknownVariant\nend\nend\n");
+            },
+            .match_keys => {
+                try self.emit(out, "let keys = try reader.peek_keys()\nlet index = match_variant_keys({d}, keys)\nif index < 0 then\nreturn SerializationError.InvalidUnion\nend\n", .{plan});
+                if (variants.len == 0) {
+                    try out.appendSlice(self.allocator, "return SerializationError.InvalidUnion\n");
+                    return;
+                }
+                try out.appendSlice(self.allocator, "when index do\n");
+                for (variants, 0..) |variant, i| {
+                    const payload_type = tagged.variants.get(variant.declared_name).?.?;
+                    try self.emit(out, "{d} then\nreturn {s}({s} = {s})\nend\n", .{ i, type_text, variant.declared_name, try self.decodeExpression(payload_type, loc) });
+                }
+                try out.appendSlice(self.allocator, "else then\nreturn SerializationError.InvalidUnion\nend\nend\n");
+            },
         }
-        try out.appendSlice(self.allocator, "else then\nreturn SerializationError.UnknownVariant\nend\nend\n");
     }
     fn emitFieldDecode(self: *Self, out: *std.ArrayList(u8), target: []const u8, type_id: tt.TypeId, proxy: ?usize, loc: err.Loc) CompileError!void {
         const index = proxy orelse return self.emitDecodeInto(out, target, type_id, loc);
@@ -7903,11 +8138,15 @@ pub const SemaAnalyzer = struct {
         if (try self.typeProxy(type_id, self.derive_schema)) |proxy| {
             return allocPrint(self.allocator, "try {s}(reader, pending, depth + 1)", .{try self.derivedFunctionName(self.proxyKey(.derive_decode, type_id, proxy), loc)});
         }
+        if (self.isSerializationRaw(type_id)) {
+            return "raw(try reader.read_raw())";
+        }
         return switch (self.type_table.getTypePtrById(type_id).kind) {
             .int => "try reader.read_int()",
             .float => "try reader.read_float()",
             .boolean => "try reader.read_bool()",
             .string => "try reader.read_string()",
+            .buffer => "try reader.read_bytes()",
             .byte => "try read_byte(reader)",
             .@"struct", .array, .map, .@"enum", .@"union" => try allocPrint(self.allocator, "try {s}(reader, pending, depth + 1)", .{try self.derivedFunctionName(.{ .operation = .derive_decode, .type_id = type_id, .schema = self.derive_schema }, loc)}),
             else => self.unserializableType(type_id, "", loc),
@@ -7918,6 +8157,10 @@ pub const SemaAnalyzer = struct {
         const type_ptr = self.type_table.getTypePtrById(type_id);
         if (type_ptr.is_nullable) {
             try self.emitEncode(out, "value", type_id, 0, loc);
+            return;
+        }
+        if (self.isSerializationRaw(type_id)) {
+            try out.appendSlice(self.allocator, "try writer.write_raw(value.text())\n");
             return;
         }
         switch (type_ptr.kind) {
@@ -7933,6 +8176,18 @@ pub const SemaAnalyzer = struct {
     fn emitStructEncode(self: *Self, out: *std.ArrayList(u8), type_id: tt.TypeId, loc: err.Loc) CompileError!void {
         const plan = try self.planIndex(type_id, self.derive_schema, "", loc);
         const structure = self.serialization_plans.items[plan].shape.structure;
+        if (structureHasFlattenedIr(structure)) {
+            const should_track_keys = self.countFlattenedMapsIr(plan) > 0;
+            try out.appendSlice(self.allocator, "let mut map_count = 0\n");
+            try self.emitFlatStructCount(out, type_id, "value", plan, loc);
+            if (should_track_keys) {
+                try out.appendSlice(self.allocator, "let mut flat_seen: map[string, bool] = {}\n");
+            }
+            try out.appendSlice(self.allocator, "try writer.begin_map(map_count)\n");
+            try self.emitFlatStructFieldsEncode(out, type_id, "value", plan, should_track_keys, loc);
+            try out.appendSlice(self.allocator, "try writer.end_map()\n");
+            return;
+        }
         const struct_fields = self.type_table.getTypePtrById(type_id).kind.@"struct".fields_in_order;
         var has_omit_null = false;
         var fixed_count: usize = 0;
@@ -7968,6 +8223,284 @@ pub const SemaAnalyzer = struct {
         }
         try out.appendSlice(self.allocator, "try writer.end_struct()\n");
     }
+
+    fn emitFlatStructCount(self: *Self, out: *std.ArrayList(u8), type_id: tt.TypeId, source_expr: []const u8, plan: usize, loc: err.Loc) CompileError!void {
+        const structure = self.serialization_plans.items[plan].shape.structure;
+        const struct_fields = self.type_table.getTypePtrById(type_id).kind.@"struct".fields_in_order;
+        for (structure.fields) |plan_field| {
+            const field = struct_fields[plan_field.field_index];
+            const source = try allocPrint(self.allocator, "{s}.{s}", .{ source_expr, field.identifier });
+            if (plan_field.is_flattened) {
+                switch (self.serialization_plans.items[plan_field.plan].shape) {
+                    .structure => try self.emitFlatStructCount(out, field.type_id, source, plan_field.plan, loc),
+                    .tagged_union => try self.emitFlatUnionCount(out, field.type_id, source, plan_field.plan, loc),
+                    .map => try self.emit(out, "map_count = map_count + map::len({s})\n", .{source}),
+                    else => {},
+                }
+                continue;
+            }
+            if (plan_field.omits_null) {
+                try self.emit(out, "if {s} != null then\nmap_count = map_count + 1\nend\n", .{source});
+            } else {
+                try out.appendSlice(self.allocator, "map_count = map_count + 1\n");
+            }
+        }
+    }
+
+    fn emitFlatUnionCount(self: *Self, out: *std.ArrayList(u8), type_id: tt.TypeId, source_expr: []const u8, plan: usize, loc: err.Loc) CompileError!void {
+        const tagged = self.type_table.getTypePtrById(type_id).kind.@"union";
+        const union_plan = self.serialization_plans.items[plan].shape.tagged_union;
+        const variants = union_plan.variants;
+        if (variants.len == 0) return;
+        switch (union_plan.representation) {
+            .external => {
+                try out.appendSlice(self.allocator, "map_count = map_count + 1\n");
+            },
+            .match_keys => {
+                try self.emit(out, "when {s} do\n", .{source_expr});
+                for (variants, 0..) |variant, i| {
+                    const payload_type = tagged.variants.get(variant.declared_name).?.?;
+                    const payload_var = try allocPrint(self.allocator, "cnt_u_{d}_{d}", .{ plan, i });
+                    try self.emit(out, "{s}: {s} then\n", .{ variant.declared_name, payload_var });
+                    try self.emitFlatStructCount(out, payload_type, payload_var, variant.plan.?, loc);
+                    try out.appendSlice(self.allocator, "end\n");
+                }
+                try out.appendSlice(self.allocator, "end\n");
+            },
+            .tagged => |style| {
+                try out.appendSlice(self.allocator, "map_count = map_count + 1\n");
+                if (style.content_field != null) {
+                    try self.emit(out, "when {s} do\n", .{source_expr});
+                    for (variants) |variant| {
+                        if (tagged.variants.get(variant.declared_name).? != null) {
+                            try self.emit(out, "{s}: _ then\nmap_count = map_count + 1\nend\n", .{variant.declared_name});
+                        } else {
+                            try self.emit(out, "{s} then\nend\n", .{variant.declared_name});
+                        }
+                    }
+                    try out.appendSlice(self.allocator, "end\n");
+                } else {
+                    try self.emit(out, "when {s} do\n", .{source_expr});
+                    for (variants, 0..) |variant, i| {
+                        if (tagged.variants.get(variant.declared_name).?) |payload_type| {
+                            const payload_var = try allocPrint(self.allocator, "cnt_u_{d}_{d}", .{ plan, i });
+                            try self.emit(out, "{s}: {s} then\n", .{ variant.declared_name, payload_var });
+                            try self.emitFlatStructCount(out, payload_type, payload_var, variant.plan.?, loc);
+                            try out.appendSlice(self.allocator, "end\n");
+                        } else {
+                            try self.emit(out, "{s} then\nend\n", .{variant.declared_name});
+                        }
+                    }
+                    try out.appendSlice(self.allocator, "end\n");
+                }
+            },
+        }
+    }
+
+    fn emitFlatStructFieldsEncode(self: *Self, out: *std.ArrayList(u8), type_id: tt.TypeId, source_expr: []const u8, plan: usize, should_track_keys: bool, loc: err.Loc) CompileError!void {
+        const structure = self.serialization_plans.items[plan].shape.structure;
+        const struct_fields = self.type_table.getTypePtrById(type_id).kind.@"struct".fields_in_order;
+        for ([_]bool{ false, true }) |is_map_branch| {
+            for (structure.fields, 0..) |plan_field, i| {
+                const field = struct_fields[plan_field.field_index];
+                const source = try allocPrint(self.allocator, "{s}.{s}", .{ source_expr, field.identifier });
+                if (plan_field.is_flattened) {
+                    const has_map = self.countFlattenedMapsIr(plan_field.plan) > 0;
+                    if (has_map != is_map_branch) continue;
+                    switch (self.serialization_plans.items[plan_field.plan].shape) {
+                        .structure => try self.emitFlatStructFieldsEncode(out, field.type_id, source, plan_field.plan, should_track_keys, loc),
+                        .tagged_union => try self.emitFlatUnionFieldsEncode(out, field.type_id, source, plan_field.plan, should_track_keys, loc),
+                        .map => {
+                            const value_type = self.type_table.getTypePtrById(field.type_id).kind.map.value;
+                            const should_sort_keys = if (self.schemaEntryOf(self.derive_schema)) |entry| entry.should_sort_keys else false;
+                            try self.emit(out, "if !push_active(active, {s}) then\nreturn SerializationError.CycleDetected\nend\n", .{source});
+                            if (should_sort_keys) {
+                                try self.emit(out, "let mut flat_keys_{d}_{d} = map::keys({s})\narray::sort(flat_keys_{d}_{d})\nfor flat_keys_{d}_{d}: flat_key_{d}_{d} do\n", .{ plan, i, source, plan, i, plan, i, plan, i });
+                                if (should_track_keys) {
+                                    try self.emit(out, "if map::has(flat_seen, flat_key_{d}_{d}) then\npop_active(active)\nreturn SerializationError.DuplicateField\nend\nflat_seen[flat_key_{d}_{d}] = true\n", .{ plan, i, plan, i });
+                                }
+                                if (self.type_table.getTypePtrById(value_type).is_nullable) {
+                                    try self.emit(out, "try writer.key(flat_key_{d}_{d})\nlet flat_item_{d}_{d} = {s}[flat_key_{d}_{d}]\n", .{ plan, i, plan, i, source, plan, i });
+                                    try self.emitEncode(out, try allocPrint(self.allocator, "flat_item_{d}_{d}", .{ plan, i }), value_type, plan * 1024 + i, loc);
+                                } else {
+                                    try self.emit(out, "if {s}[flat_key_{d}_{d}]: flat_item_{d}_{d} then\ntry writer.key(flat_key_{d}_{d})\n", .{ source, plan, i, plan, i, plan, i });
+                                    try self.emitEncode(out, try allocPrint(self.allocator, "flat_item_{d}_{d}", .{ plan, i }), value_type, plan * 1024 + i, loc);
+                                    try out.appendSlice(self.allocator, "end\n");
+                                }
+                                try out.appendSlice(self.allocator, "end\npop_active(active)\n");
+                            } else {
+                                try self.emit(out, "for {s}: flat_item_{d}_{d}, flat_key_{d}_{d} do\n", .{ source, plan, i, plan, i });
+                                if (should_track_keys) {
+                                    try self.emit(out, "if map::has(flat_seen, flat_key_{d}_{d}) then\npop_active(active)\nreturn SerializationError.DuplicateField\nend\nflat_seen[flat_key_{d}_{d}] = true\n", .{ plan, i, plan, i });
+                                }
+                                try self.emit(out, "try writer.key(flat_key_{d}_{d})\n", .{ plan, i });
+                                try self.emitEncode(out, try allocPrint(self.allocator, "flat_item_{d}_{d}", .{ plan, i }), value_type, plan * 1024 + i, loc);
+                                try out.appendSlice(self.allocator, "end\npop_active(active)\n");
+                            }
+                        },
+                        else => {},
+                    }
+                    continue;
+                }
+                if (is_map_branch) continue;
+                if (should_track_keys) {
+                    try out.appendSlice(self.allocator, "flat_seen[");
+                    try self.emitDuskyString(out, plan_field.name);
+                    try out.appendSlice(self.allocator, "] = true\n");
+                    for (plan_field.aliases) |alias| {
+                        try out.appendSlice(self.allocator, "flat_seen[");
+                        try self.emitDuskyString(out, alias);
+                        try out.appendSlice(self.allocator, "] = true\n");
+                    }
+                }
+                if (plan_field.omits_null) {
+                    try self.emit(out, "if {s} != null then\n", .{source});
+                }
+                try out.appendSlice(self.allocator, "try writer.key(");
+                try self.emitDuskyString(out, plan_field.name);
+                try out.appendSlice(self.allocator, ")\n");
+                try self.emitFieldEncode(out, source, field.type_id, plan_field.proxy, plan * 1024 + i, loc);
+                if (plan_field.omits_null) {
+                    try out.appendSlice(self.allocator, "end\n");
+                }
+            }
+        }
+    }
+
+    fn emitFlatUnionFieldsEncode(self: *Self, out: *std.ArrayList(u8), type_id: tt.TypeId, source_expr: []const u8, plan: usize, should_track_keys: bool, loc: err.Loc) CompileError!void {
+        const tagged = self.type_table.getTypePtrById(type_id).kind.@"union";
+        const union_plan = self.serialization_plans.items[plan].shape.tagged_union;
+        const variants = union_plan.variants;
+        if (variants.len == 0) return;
+        try self.emit(out, "when {s} do\n", .{source_expr});
+        for (variants, 0..) |variant, i| {
+            const payload_var = try allocPrint(self.allocator, "flat_u_{d}_{d}", .{ plan, i });
+            switch (union_plan.representation) {
+                .external => {
+                    if (tagged.variants.get(variant.declared_name).?) |payload_type| {
+                        try self.emit(out, "{s}: {s} then\n", .{ variant.declared_name, payload_var });
+                        if (should_track_keys) {
+                            for (variants) |candidate| {
+                                try out.appendSlice(self.allocator, "flat_seen[");
+                                try self.emitDuskyString(out, candidate.name);
+                                try out.appendSlice(self.allocator, "] = true\n");
+                                for (candidate.aliases) |alias| {
+                                    try out.appendSlice(self.allocator, "flat_seen[");
+                                    try self.emitDuskyString(out, alias);
+                                    try out.appendSlice(self.allocator, "] = true\n");
+                                }
+                            }
+                        }
+                        try out.appendSlice(self.allocator, "try writer.required_key(");
+                        try self.emitDuskyString(out, variant.name);
+                        try out.appendSlice(self.allocator, ")\n");
+                        try self.emitEncode(out, payload_var, payload_type, plan * 1024 + i, loc);
+                        try out.appendSlice(self.allocator, "end\n");
+                    } else {
+                        try self.emit(out, "{s} then\n", .{variant.declared_name});
+                        if (should_track_keys) {
+                            for (variants) |candidate| {
+                                try out.appendSlice(self.allocator, "flat_seen[");
+                                try self.emitDuskyString(out, candidate.name);
+                                try out.appendSlice(self.allocator, "] = true\n");
+                                for (candidate.aliases) |alias| {
+                                    try out.appendSlice(self.allocator, "flat_seen[");
+                                    try self.emitDuskyString(out, alias);
+                                    try out.appendSlice(self.allocator, "] = true\n");
+                                }
+                            }
+                        }
+                        try out.appendSlice(self.allocator, "try writer.required_key(");
+                        try self.emitDuskyString(out, variant.name);
+                        try out.appendSlice(self.allocator, ")\ntry writer.write_null()\nend\n");
+                    }
+                },
+                .match_keys => {
+                    const payload_type = tagged.variants.get(variant.declared_name).?.?;
+                    try self.emit(out, "{s}: {s} then\n", .{ variant.declared_name, payload_var });
+                    if (should_track_keys) {
+                        try self.emitOtherVariantKeysReserved(out, variants, i);
+                    }
+
+                    try self.emitFlatStructFieldsEncode(out, payload_type, payload_var, variant.plan.?, should_track_keys, loc);
+                    try out.appendSlice(self.allocator, "end\n");
+                },
+                .tagged => |style| {
+                    if (style.content_field) |content_field| {
+                        if (tagged.variants.get(variant.declared_name).?) |payload_type| {
+                            try self.emit(out, "{s}: {s} then\n", .{ variant.declared_name, payload_var });
+                            if (should_track_keys) {
+                                try out.appendSlice(self.allocator, "flat_seen[");
+                                try self.emitDuskyString(out, style.tag_field);
+                                try out.appendSlice(self.allocator, "] = true\nflat_seen[");
+                                try self.emitDuskyString(out, content_field);
+                                try out.appendSlice(self.allocator, "] = true\n");
+                            }
+                            try out.appendSlice(self.allocator, "try writer.key(");
+                            try self.emitDuskyString(out, style.tag_field);
+                            try out.appendSlice(self.allocator, ")\ntry writer.write_string(");
+                            try self.emitDuskyString(out, variant.name);
+                            try out.appendSlice(self.allocator, ")\ntry writer.required_key(");
+                            try self.emitDuskyString(out, content_field);
+                            try out.appendSlice(self.allocator, ")\n");
+                            try self.emitEncode(out, payload_var, payload_type, plan * 1024 + i, loc);
+                            try out.appendSlice(self.allocator, "end\n");
+                        } else {
+                            try self.emit(out, "{s} then\n", .{variant.declared_name});
+                            if (should_track_keys) {
+                                try out.appendSlice(self.allocator, "flat_seen[");
+                                try self.emitDuskyString(out, style.tag_field);
+                                try out.appendSlice(self.allocator, "] = true\nflat_seen[");
+                                try self.emitDuskyString(out, content_field);
+                                try out.appendSlice(self.allocator, "] = true\n");
+                            }
+                            try out.appendSlice(self.allocator, "try writer.key(");
+                            try self.emitDuskyString(out, style.tag_field);
+                            try out.appendSlice(self.allocator, ")\ntry writer.write_string(");
+                            try self.emitDuskyString(out, variant.name);
+                            try out.appendSlice(self.allocator, ")\nend\n");
+                        }
+                    } else if (tagged.variants.get(variant.declared_name).?) |payload_type| {
+                        try self.emit(out, "{s}: {s} then\n", .{ variant.declared_name, payload_var });
+                        if (should_track_keys) {
+                            try out.appendSlice(self.allocator, "flat_seen[");
+                            try self.emitDuskyString(out, style.tag_field);
+                            try out.appendSlice(self.allocator, "] = true\n");
+                        }
+                        try out.appendSlice(self.allocator, "try writer.key(");
+                        try self.emitDuskyString(out, style.tag_field);
+                        try out.appendSlice(self.allocator, ")\ntry writer.write_string(");
+                        try self.emitDuskyString(out, variant.name);
+                        try out.appendSlice(self.allocator, ")\n");
+                        try self.emitFlatStructFieldsEncode(out, payload_type, payload_var, variant.plan.?, should_track_keys, loc);
+                        try out.appendSlice(self.allocator, "end\n");
+                    } else {
+                        try self.emit(out, "{s} then\n", .{variant.declared_name});
+                        if (should_track_keys) {
+                            try out.appendSlice(self.allocator, "flat_seen[");
+                            try self.emitDuskyString(out, style.tag_field);
+                            try out.appendSlice(self.allocator, "] = true\n");
+                        }
+                        try out.appendSlice(self.allocator, "try writer.key(");
+                        try self.emitDuskyString(out, style.tag_field);
+                        try out.appendSlice(self.allocator, ")\ntry writer.write_string(");
+                        try self.emitDuskyString(out, variant.name);
+                        try out.appendSlice(self.allocator, ")\nend\n");
+                    }
+                },
+            }
+        }
+        try out.appendSlice(self.allocator, "end\n");
+    }
+
+    fn structureHasFlattenedIr(structure: ir.PlanStructure) bool {
+        for (structure.fields) |field| {
+            if (field.is_flattened) {
+                return true;
+            }
+        }
+        return false;
+    }
     fn emitArrayEncode(self: *Self, out: *std.ArrayList(u8), item_type: tt.TypeId, loc: err.Loc) CompileError!void {
         try out.appendSlice(self.allocator, "try writer.begin_array(array::len(value))\nlet mut index = 0\nfor value: item do\ntry writer.item(index)\n");
         try self.emitEncode(out, "item", item_type, 0, loc);
@@ -7975,7 +8508,22 @@ pub const SemaAnalyzer = struct {
     }
 
     fn emitMapEncode(self: *Self, out: *std.ArrayList(u8), value_type: tt.TypeId, loc: err.Loc) CompileError!void {
-        try out.appendSlice(self.allocator, "try writer.begin_map(map::len(value))\nfor value: item, entry_key do\ntry writer.key(entry_key)\n");
+        const should_sort_keys = if (self.schemaEntryOf(self.derive_schema)) |entry| entry.should_sort_keys else false;
+        try out.appendSlice(self.allocator, "try writer.begin_map(map::len(value))\n");
+        if (should_sort_keys) {
+            try out.appendSlice(self.allocator, "let mut sorted_keys = map::keys(value)\narray::sort(sorted_keys)\nfor sorted_keys: entry_key do\n");
+            if (self.type_table.getTypePtrById(value_type).is_nullable) {
+                try out.appendSlice(self.allocator, "try writer.key(entry_key)\nlet item = value[entry_key]\n");
+                try self.emitEncode(out, "item", value_type, 0, loc);
+            } else {
+                try out.appendSlice(self.allocator, "if value[entry_key]: item then\ntry writer.key(entry_key)\n");
+                try self.emitEncode(out, "item", value_type, 0, loc);
+                try out.appendSlice(self.allocator, "end\n");
+            }
+            try out.appendSlice(self.allocator, "end\ntry writer.end_map()\n");
+            return;
+        }
+        try out.appendSlice(self.allocator, "for value: item, entry_key do\ntry writer.key(entry_key)\n");
         try self.emitEncode(out, "item", value_type, 0, loc);
         try out.appendSlice(self.allocator, "end\ntry writer.end_map()\n");
     }
@@ -7996,16 +8544,83 @@ pub const SemaAnalyzer = struct {
     fn emitUnionEncode(self: *Self, out: *std.ArrayList(u8), type_id: tt.TypeId, loc: err.Loc) CompileError!void {
         const tagged = self.type_table.getTypePtrById(type_id).kind.@"union";
         const plan = try self.planIndex(type_id, self.derive_schema, "", loc);
-        const variants = self.serialization_plans.items[plan].shape.tagged_union;
+        const union_plan = self.serialization_plans.items[plan].shape.tagged_union;
+        const variants = union_plan.variants;
         if (variants.len == 0) return;
         try out.appendSlice(self.allocator, "when value do\n");
         for (variants, 0..) |variant, i| {
-            if (tagged.variants.get(variant.declared_name).?) |payload_type| {
-                try self.emit(out, "{s}: payload then\ntry writer.begin_union({d}, {d})\n", .{ variant.declared_name, plan, i });
-                try self.emitEncode(out, "payload", payload_type, 0, loc);
-                try out.appendSlice(self.allocator, "try writer.end_union()\nend\n");
-            } else {
-                try self.emit(out, "{s} then\ntry writer.begin_union({d}, {d})\ntry writer.end_union()\nend\n", .{ variant.declared_name, plan, i });
+            switch (union_plan.representation) {
+                .external => {
+                    if (tagged.variants.get(variant.declared_name).?) |payload_type| {
+                        try self.emit(out, "{s}: payload then\ntry writer.begin_union({d}, {d})\n", .{ variant.declared_name, plan, i });
+                        try self.emitEncode(out, "payload", payload_type, 0, loc);
+                        try out.appendSlice(self.allocator, "try writer.end_union()\nend\n");
+                    } else {
+                        try self.emit(out, "{s} then\ntry writer.begin_union({d}, {d})\ntry writer.end_union()\nend\n", .{ variant.declared_name, plan, i });
+                    }
+                },
+                .match_keys => {
+                    const payload_type = tagged.variants.get(variant.declared_name).?.?;
+                    const payload_plan = variant.plan.?;
+                    try self.emit(out, "{s}: payload then\n", .{variant.declared_name});
+                    if (self.countFlattenedMapsIr(payload_plan) == 0) {
+                        try self.emitEncode(out, "payload", payload_type, 0, loc);
+                        try out.appendSlice(self.allocator, "end\n");
+                        continue;
+                    }
+
+                    try out.appendSlice(self.allocator, "let mut map_count = 0\n");
+                    try self.emitFlatStructCount(out, payload_type, "payload", payload_plan, loc);
+                    try out.appendSlice(self.allocator, "let mut flat_seen: map[string, bool] = {}\n");
+                    try self.emitOtherVariantKeysReserved(out, variants, i);
+                    try out.appendSlice(self.allocator, "try writer.begin_map(map_count)\n");
+                    try self.emitFlatStructFieldsEncode(out, payload_type, "payload", payload_plan, true, loc);
+                    try out.appendSlice(self.allocator, "try writer.end_map()\nend\n");
+                },
+                .tagged => |style| {
+                    if (style.content_field) |content_field| {
+                        if (tagged.variants.get(variant.declared_name).?) |payload_type| {
+                            try self.emit(out, "{s}: payload then\ntry writer.begin_map(2)\ntry writer.key(", .{variant.declared_name});
+                            try self.emitDuskyString(out, style.tag_field);
+                            try out.appendSlice(self.allocator, ")\ntry writer.write_string(");
+                            try self.emitDuskyString(out, variant.name);
+                            try out.appendSlice(self.allocator, ")\ntry writer.required_key(");
+                            try self.emitDuskyString(out, content_field);
+                            try out.appendSlice(self.allocator, ")\n");
+                            try self.emitEncode(out, "payload", payload_type, 0, loc);
+                            try out.appendSlice(self.allocator, "try writer.end_map()\nend\n");
+                        } else {
+                            try self.emit(out, "{s} then\ntry writer.begin_map(1)\ntry writer.key(", .{variant.declared_name});
+                            try self.emitDuskyString(out, style.tag_field);
+                            try out.appendSlice(self.allocator, ")\ntry writer.write_string(");
+                            try self.emitDuskyString(out, variant.name);
+                            try out.appendSlice(self.allocator, ")\ntry writer.end_map()\nend\n");
+                        }
+                    } else if (tagged.variants.get(variant.declared_name).?) |payload_type| {
+                        const payload_plan = variant.plan.?;
+                        const should_track_keys = self.countFlattenedMapsIr(payload_plan) > 0;
+                        try self.emit(out, "{s}: payload then\nlet mut map_count = 1\n", .{variant.declared_name});
+                        try self.emitFlatStructCount(out, payload_type, "payload", payload_plan, loc);
+                        if (should_track_keys) {
+                            try out.appendSlice(self.allocator, "let mut flat_seen: map[string, bool] = {}\nflat_seen[");
+                            try self.emitDuskyString(out, style.tag_field);
+                            try out.appendSlice(self.allocator, "] = true\n");
+                        }
+                        try out.appendSlice(self.allocator, "try writer.begin_map(map_count)\ntry writer.key(");
+                        try self.emitDuskyString(out, style.tag_field);
+                        try out.appendSlice(self.allocator, ")\ntry writer.write_string(");
+                        try self.emitDuskyString(out, variant.name);
+                        try out.appendSlice(self.allocator, ")\n");
+                        try self.emitFlatStructFieldsEncode(out, payload_type, "payload", payload_plan, should_track_keys, loc);
+                        try out.appendSlice(self.allocator, "try writer.end_map()\nend\n");
+                    } else {
+                        try self.emit(out, "{s} then\ntry writer.begin_map(1)\ntry writer.key(", .{variant.declared_name});
+                        try self.emitDuskyString(out, style.tag_field);
+                        try out.appendSlice(self.allocator, ")\ntry writer.write_string(");
+                        try self.emitDuskyString(out, variant.name);
+                        try out.appendSlice(self.allocator, ")\ntry writer.end_map()\nend\n");
+                    }
+                },
             }
         }
         try out.appendSlice(self.allocator, "end\n");
@@ -8025,11 +8640,15 @@ pub const SemaAnalyzer = struct {
         if (try self.typeProxy(type_id, self.derive_schema)) |proxy| {
             return allocPrint(self.allocator, "try {s}({s}, writer, active, depth + 1)", .{ try self.derivedFunctionName(self.proxyKey(.derive_encode, type_id, proxy), loc), source });
         }
+        if (self.isSerializationRaw(type_id)) {
+            return allocPrint(self.allocator, "try writer.write_raw({s}.text())", .{source});
+        }
         const method = switch (self.type_table.getTypePtrById(type_id).kind) {
             .int, .byte => "write_int",
             .float => "write_float",
             .boolean => "write_bool",
             .string => "write_string",
+            .buffer => "write_bytes",
             .@"struct", .array, .map, .@"enum", .@"union" => {
                 const name = try self.derivedFunctionName(.{ .operation = .derive_encode, .type_id = type_id, .schema = self.derive_schema }, loc);
                 return allocPrint(self.allocator, "try {s}({s}, writer, active, depth + 1)", .{ name, source });
@@ -8055,12 +8674,131 @@ pub const SemaAnalyzer = struct {
             return index;
         }
         const index = self.serialization_plans.items.len;
-        try self.serialization_plans.append(self.allocator, .{ .type_id = type_id, .shape = .scalar });
+        const should_sort_keys = if (self.schemaEntryOf(schema)) |entry| entry.should_sort_keys else false;
+        try self.serialization_plans.append(self.allocator, .{ .type_id = type_id, .shape = .scalar, .should_sort_keys = should_sort_keys });
         try self.plan_by_key.put(self.allocator, key, index);
+        self.plan_build_depth += 1;
+        defer self.plan_build_depth -= 1;
         const shape = try self.planShape(index, type_id, schema, path, loc);
         self.serialization_plans.items[index].shape = shape;
+        if (shape == .structure or shape == .tagged_union) {
+            try self.pending_plan_validations.append(self.allocator, .{ .plan_index = index, .schema = schema, .loc = loc });
+        }
         try self.attachProxySites(index, schema, loc);
+        if (self.plan_build_depth == 1 and self.pending_plan_validations.items.len > 0) {
+            try self.runPendingPlanValidations();
+        }
         return index;
+    }
+
+    fn runPendingPlanValidations(self: *Self) CompileError!void {
+        const pending = try self.allocator.dupe(PendingPlanValidation, self.pending_plan_validations.items);
+        self.pending_plan_validations.clearRetainingCapacity();
+        for (pending) |entry| {
+            try self.checkFlattenCycles(entry.plan_index, entry.loc);
+        }
+        for (pending) |entry| {
+            const plan = self.serialization_plans.items[entry.plan_index];
+            switch (plan.shape) {
+                .structure => |structure| {
+                    try self.checkDistinctStructureKeys(plan.type_id, entry.schema, structure.fields, entry.loc);
+                    try self.checkSingleFlattenedMap(plan.type_id, entry.schema, entry.plan_index, entry.loc);
+                },
+                .tagged_union => |tagged_plan| try self.validateUnionRepresentation(
+                    plan.type_id,
+                    entry.schema,
+                    self.type_table.getTypePtrById(plan.type_id).kind.@"union",
+                    tagged_plan.variants,
+                    tagged_plan.representation,
+                    entry.loc,
+                ),
+                else => {},
+            }
+        }
+    }
+
+    fn checkSingleFlattenedMap(self: *Self, type_id: tt.TypeId, schema: tt.TypeId, plan_index: usize, loc: err.Loc) CompileError!void {
+        if (self.countFlattenedMapsIr(plan_index) <= 1) return;
+        const type_name = try self.type_table.syntaxName(type_id, self.allocator);
+        const schema_name = try self.type_table.syntaxName(schema, self.allocator);
+        return self.err_reporter.invalidSchema(
+            try allocPrint(self.allocator, "'{s}' can flatten at most one map in schema '{s}'", .{ type_name, schema_name }),
+            self.reportAtUserCall(loc),
+        );
+    }
+
+    fn countFlattenedMapsIr(self: *Self, plan_index: usize) usize {
+        const plan = self.serialization_plans.items[plan_index];
+        return switch (plan.shape) {
+            .map => 1,
+            .structure => |structure| blk: {
+                var total: usize = 0;
+                for (structure.fields) |field| {
+                    if (!field.is_flattened) continue;
+                    total += self.countFlattenedMapsIr(field.plan);
+                }
+                break :blk total;
+            },
+            .tagged_union => |tagged| blk: {
+                const is_inline = switch (tagged.representation) {
+                    .match_keys => true,
+                    .tagged => |style| style.content_field == null,
+                    .external => false,
+                };
+                if (!is_inline) {
+                    break :blk 0;
+                }
+                var max_count: usize = 0;
+                for (tagged.variants) |variant| {
+                    const payload_plan = variant.plan orelse continue;
+                    const count = self.countFlattenedMapsIr(payload_plan);
+                    if (count > max_count) {
+                        max_count = count;
+                    }
+                }
+                break :blk max_count;
+            },
+            else => 0,
+        };
+    }
+
+    fn checkFlattenCycles(self: *Self, start: usize, loc: err.Loc) CompileError!void {
+        var visiting: std.AutoHashMapUnmanaged(usize, void) = .empty;
+        var visited: std.AutoHashMapUnmanaged(usize, void) = .empty;
+        try self.walkFlattenGraph(start, &visiting, &visited, loc);
+    }
+
+    fn walkFlattenGraph(self: *Self, plan_index: usize, visiting: *std.AutoHashMapUnmanaged(usize, void), visited: *std.AutoHashMapUnmanaged(usize, void), loc: err.Loc) CompileError!void {
+        if (visiting.contains(plan_index)) {
+            return self.err_reporter.invalidSchema("a 'flatten' chain can't loop back to the same type", self.reportAtUserCall(loc));
+        }
+        if (visited.contains(plan_index)) return;
+        try visiting.put(self.allocator, plan_index, {});
+        const plan = self.serialization_plans.items[plan_index];
+        switch (plan.shape) {
+            .structure => |structure| {
+                for (structure.fields) |field| {
+                    if (!field.is_flattened) continue;
+                    try self.walkFlattenGraph(field.plan, visiting, visited, loc);
+                }
+            },
+            .tagged_union => |tagged| {
+                const is_inline = switch (tagged.representation) {
+                    .match_keys => true,
+                    .tagged => |style| style.content_field == null,
+                    .external => false,
+                };
+                if (is_inline) {
+                    for (tagged.variants) |variant| {
+                        const payload_plan = variant.plan orelse continue;
+                        try self.walkFlattenGraph(payload_plan, visiting, visited, loc);
+                    }
+                }
+            },
+            else => {},
+        }
+        _ = visiting.remove(plan_index);
+        try visited.put(self.allocator, plan_index, {});
     }
 
     fn attachProxySites(self: *Self, plan_index: usize, schema: tt.TypeId, loc: err.Loc) CompileError!void {
@@ -8086,9 +8824,9 @@ pub const SemaAnalyzer = struct {
                 const proxy_site = try self.proxySiteFor(null, child, target, schema, loc);
                 self.serialization_plans.items[plan_index].item_proxy_site = proxy_site;
             },
-            .tagged_union => |variants| {
+            .tagged_union => |tagged_plan| {
                 const tagged = type_ptr.kind.@"union";
-                for (@constCast(variants)) |*variant| {
+                for (@constCast(tagged_plan.variants)) |*variant| {
                     const payload_plan = variant.plan orelse continue;
                     const payload_type = tagged.variants.get(variant.declared_name).? orelse continue;
                     const target = ProxyTarget{ .container = plan.type_id, .place = .payload, .item_type = payload_type };
@@ -8207,23 +8945,30 @@ pub const SemaAnalyzer = struct {
         const name = try allocPrint(self.allocator, "proxy_out_{d}", .{self.proxy_converter_count});
         self.proxy_converter_count += 1;
         const out_type = try self.type_table.getOrAddArray(raw_type);
-        const children_type = try self.type_table.getOrAddArray(try self.type_table.getOrAddFuncType(.{ .params = &.{}, .return_type_id = self.type_table.getPrimitive(.void) }));
+        const children_type = try self.type_table.getOrAddArray(try self.type_table.getOrAddFuncType(.{ .params = &.{}, .return_type_id = self.type_table.getPrimitive(.boolean) }));
         var text: std.ArrayList(u8) = .empty;
-        try self.emit(&text, "func {s}(value: {s}, mut out: {s}) -> void\n", .{ name, try self.derivedTypeText(value_type, loc), try self.derivedTypeText(out_type, loc) });
-        var call: []const u8 = "value";
+        try self.emit(&text, "func {s}(value: {s}, mut out: {s}) -> bool\n", .{ name, try self.derivedTypeText(value_type, loc), try self.derivedTypeText(out_type, loc) });
+        var previous: []const u8 = "value";
         if (self.type_table.getTypePtrById(value_type).is_nullable) {
             try text.appendSlice(self.allocator, "if value: present then\n");
-            call = "present";
+            previous = "present";
         }
-        for (chain) |index| {
-            const to = try self.derivedFunctionAlias(self.proxies.items[index].to);
-            call = try allocPrint(self.allocator, "{s}({s})", .{ to, call });
+        for (chain, 0..) |index, step| {
+            const proxy = self.proxies.items[index];
+            const to = try self.derivedFunctionAlias(proxy.to);
+            const converted = try allocPrint(self.allocator, "converted_{d}", .{step});
+            if (proxy.to_can_fail) {
+                try self.emit(&text, "let mut {s} = {s}({s}) catch e then\nreturn false\nend\n", .{ converted, to, previous });
+            } else {
+                try self.emit(&text, "let mut {s} = {s}({s})\n", .{ converted, to, previous });
+            }
+            previous = converted;
         }
-        try self.emit(&text, "array::append(out, {s})\n", .{call});
+        try self.emit(&text, "array::append(out, {s})\n", .{previous});
         if (self.type_table.getTypePtrById(value_type).is_nullable) {
             try text.appendSlice(self.allocator, "end\n");
         }
-        try text.appendSlice(self.allocator, "end\n");
+        try text.appendSlice(self.allocator, "return true\nend\n");
         const int = self.type_table.getPrimitive(.int);
         const captures = try self.allocator.alloc(tt.TypeId, 6);
         captures[0] = value_type;
@@ -8236,7 +8981,7 @@ pub const SemaAnalyzer = struct {
             .uid = try self.registerProxySiteFunction(text.items, loc),
             .captures = captures,
             .arg_count = 2,
-            .return_type = self.type_table.getPrimitive(.void),
+            .return_type = self.type_table.getPrimitive(.boolean),
         };
         try self.proxy_encoders.put(self.allocator, key, function);
         return function;
@@ -8255,7 +9000,7 @@ pub const SemaAnalyzer = struct {
         try visited.put(self.allocator, plan_index, {});
         const plan = self.serialization_plans.items[plan_index];
         return switch (plan.shape) {
-            .scalar, .enumeration => false,
+            .scalar, .bytes, .raw, .enumeration => false,
             .proxy => true,
             .nullable => |child| try self.hasProxySites(child, visited),
             .array, .map => |child| plan.item_proxy_site != null or try self.hasProxySites(child, visited),
@@ -8268,8 +9013,8 @@ pub const SemaAnalyzer = struct {
                 }
                 break :blk false;
             },
-            .tagged_union => |variants| blk: {
-                for (variants) |variant| {
+            .tagged_union => |tagged| blk: {
+                for (tagged.variants) |variant| {
                     const payload_plan = variant.plan orelse continue;
                     const has_proxy_site = variant.proxy_site != null or try self.hasProxySites(payload_plan, visited);
                     if (has_proxy_site) {
@@ -8279,6 +9024,12 @@ pub const SemaAnalyzer = struct {
                 break :blk false;
             },
         };
+    }
+
+    fn isSerializationRaw(self: *Self, type_id: tt.TypeId) bool {
+        const serialization_module = self.serialization_module orelse return false;
+        const symbol = serialization_module.root.get("Raw") orelse return false;
+        return symbol.kind == .defined_type and symbol.kind.defined_type.blueprint_type_id == type_id;
     }
 
     fn planShape(self: *Self, plan_index: usize, type_id: tt.TypeId, schema: tt.TypeId, path: []const u8, loc: err.Loc) CompileError!ir.PlanShape {
@@ -8298,8 +9049,12 @@ pub const SemaAnalyzer = struct {
             }
             return .{ .proxy = .{ .proxy = proxy, .plan = target_plan } };
         }
+        if (self.isSerializationRaw(type_id)) {
+            return .raw;
+        }
         switch (type_ptr.kind) {
             .int, .byte, .float, .boolean, .string => return .scalar,
+            .buffer => return .bytes,
             .array => |item_type| return .{ .array = try self.planIndex(item_type, schema, try allocPrint(self.allocator, "{s}[]", .{path}), loc) },
             .map => |map| {
                 const key = self.type_table.getTypePtrById(map.key);
@@ -8310,7 +9065,7 @@ pub const SemaAnalyzer = struct {
                 return .{ .map = try self.planIndex(map.value, schema, try allocPrint(self.allocator, "{s}[]", .{path}), loc) };
             },
             .@"enum" => |enumeration| return .{ .enumeration = try self.planVariants(type_id, schema, enumeration.variants_in_order, null, path, loc) },
-            .@"union" => |tagged| return .{ .tagged_union = try self.planVariants(type_id, schema, tagged.variants_in_order, tagged.variants, path, loc) },
+            .@"union" => |tagged| return .{ .tagged_union = try self.planTaggedUnion(type_id, schema, tagged, path, loc) },
             .@"struct" => |struct_def| return .{ .structure = try self.planStructure(type_id, schema, struct_def, path, loc) },
             else => return self.unserializableType(type_id, path, loc),
         }
@@ -8336,17 +9091,24 @@ pub const SemaAnalyzer = struct {
             const proxy: ?usize = if (naming.via) |rule| try self.resolveProxy(rule, rules.get(field.identifier).?.module, self.nonNullType(field.type_id), false) else null;
             const field_plan_type = if (proxy) |index| try self.proxiedFieldType(field.type_id, self.proxies.items[index].proxy_type) else field.type_id;
             const is_nullable = self.type_table.getTypePtrById(field.type_id).is_nullable;
+            const field_plan = try self.planIndex(field_plan_type, schema, field_path, loc);
+            if (naming.is_flattened) {
+                const flattened_shape = self.serialization_plans.items[field_plan].shape;
+                if (flattened_shape == .proxy or flattened_shape == .raw) {
+                    return self.err_reporter.invalidSchema("only a non-nullable struct, union, or string-keyed map without a 'via' proxy can be flattened", self.reportAtUserCall(loc));
+                }
+            }
             try fields.append(self.allocator, .{
                 .name = naming.name,
                 .aliases = naming.aliases,
                 .omits_null = naming.omits_null or (schema_omits_null and is_nullable),
+                .is_flattened = naming.is_flattened,
                 .field_index = @intCast(i),
-                .plan = try self.planIndex(field_plan_type, schema, field_path, loc),
+                .plan = field_plan,
                 .default_value = default_value,
                 .proxy = proxy,
             });
         }
-        try self.checkDistinctNames(type_id, schema, fields.items, loc);
         return .{ .fields = fields.items, .skipped = skipped.items };
     }
 
@@ -8370,6 +9132,321 @@ pub const SemaAnalyzer = struct {
         return variants;
     }
 
+    fn planTaggedUnion(self: *Self, type_id: tt.TypeId, schema: tt.TypeId, tagged: tt.Union, path: []const u8, loc: err.Loc) CompileError!ir.PlanTaggedUnion {
+        const variants = try self.planVariants(type_id, schema, tagged.variants_in_order, tagged.variants, path, loc);
+        const representation = try self.resolveUnionRepresentation(type_id, schema);
+        return .{ .variants = variants, .representation = representation };
+    }
+
+    fn resolveUnionRepresentation(self: *Self, type_id: tt.TypeId, schema: tt.TypeId) CompileError!ir.UnionRepresentation {
+        const entry = self.schemaEntryOf(schema) orelse return .external;
+        const type_ptr = self.type_table.getTypePtrById(type_id);
+        var found_options: ?[]const ast.SchemaOption = null;
+        var found_module: *ModuleScope = entry.module;
+        var found_loc: err.Loc = .{ .start = 0, .end = 0 };
+        if (self.type_sections.get(type_id)) |sections| {
+            for (sections.sections) |section| {
+                if ((try self.sectionSchema(section, sections.module)) != schema) continue;
+                if (section.options.len == 0) continue;
+                if (type_ptr.kind != .@"union") {
+                    return self.schemaError(sections.module, "only union schema blocks take options", section.options[0].loc);
+                }
+                if (found_options != null) {
+                    return self.schemaError(sections.module, "union schema options can only be declared in one place for a given schema", section.options[0].loc);
+                }
+                found_options = section.options;
+                found_module = sections.module;
+                found_loc = section.loc;
+            }
+        }
+        for (entry.stmt.blocks) |block| {
+            if (!try self.isBlockFor(block, entry.module, type_id)) continue;
+            if (block.options.len == 0) continue;
+            if (type_ptr.kind != .@"union") {
+                return self.schemaError(entry.module, "only union schema blocks take options", block.options[0].loc);
+            }
+            if (found_options != null) {
+                return self.schemaError(entry.module, "union schema options can only be declared in one place for a given schema", block.options[0].loc);
+            }
+            found_options = block.options;
+            found_module = entry.module;
+            found_loc = block.loc;
+        }
+        const options = found_options orelse return .external;
+        var tag_field: ?[]const u8 = null;
+        var content_field: ?[]const u8 = null;
+        var match_by_keys: ?bool = null;
+        var content_loc: err.Loc = found_loc;
+        var match_loc: err.Loc = found_loc;
+        for (options) |option| {
+            if (std.mem.eql(u8, option.name, "tag")) {
+                if (tag_field != null) {
+                    return self.schemaError(found_module, "duplicate 'tag' option on union schema", option.loc);
+                }
+                const text = switch (option.value.data) {
+                    .string_literal => |value| value,
+                    else => return self.schemaError(found_module, "'tag' takes a non-empty string", option.value.loc),
+                };
+                if (text.len == 0) {
+                    return self.schemaError(found_module, "'tag' takes a non-empty string", option.value.loc);
+                }
+                tag_field = text;
+                continue;
+            }
+            if (std.mem.eql(u8, option.name, "content")) {
+                if (content_field != null) {
+                    return self.schemaError(found_module, "duplicate 'content' option on union schema", option.loc);
+                }
+                const text = switch (option.value.data) {
+                    .string_literal => |value| value,
+                    else => return self.schemaError(found_module, "'content' takes a non-empty string", option.value.loc),
+                };
+                if (text.len == 0) {
+                    return self.schemaError(found_module, "'content' takes a non-empty string", option.value.loc);
+                }
+                content_field = text;
+                content_loc = option.loc;
+                continue;
+            }
+            if (std.mem.eql(u8, option.name, "match_by_keys")) {
+                if (match_by_keys != null) {
+                    return self.schemaError(found_module, "duplicate 'match_by_keys' option on union schema", option.loc);
+                }
+                const value = switch (option.value.data) {
+                    .bool_literal => |b| b,
+                    else => return self.schemaError(found_module, "'match_by_keys' takes true or false", option.value.loc),
+                };
+                match_by_keys = value;
+                match_loc = option.loc;
+                continue;
+            }
+            return self.schemaError(found_module, try allocPrint(self.allocator, "'{s}' isn't a union schema option: use 'tag', 'content' or 'match_by_keys'", .{option.name}), option.loc);
+        }
+        if (tag_field != null and (match_by_keys orelse false)) {
+            return self.schemaError(found_module, "'tag' and 'match_by_keys' can't be combined on the same union", match_loc);
+        }
+        if (content_field != null and tag_field == null) {
+            return self.schemaError(found_module, "'content' requires 'tag'", content_loc);
+        }
+        if (tag_field) |tag| {
+            if (content_field) |content| {
+                if (std.mem.eql(u8, tag, content)) {
+                    return self.schemaError(found_module, "'tag' and 'content' can't use the same field name", content_loc);
+                }
+            }
+            return .{ .tagged = .{ .tag_field = tag, .content_field = content_field } };
+        }
+        if (match_by_keys orelse false) {
+            return .match_keys;
+        }
+        return .external;
+    }
+
+    fn validateUnionRepresentation(self: *Self, type_id: tt.TypeId, schema: tt.TypeId, tagged: tt.Union, variants: []const ir.PlanVariant, representation: ir.UnionRepresentation, loc: err.Loc) CompileError!void {
+        _ = type_id;
+        _ = schema;
+        switch (representation) {
+            .external => return,
+            .tagged => |style| {
+                if (style.content_field != null) return;
+                for (variants) |variant| {
+                    const payload_plan_index = variant.plan orelse continue;
+                    const payload_plan = self.serialization_plans.items[payload_plan_index];
+                    if (payload_plan.shape != .structure) {
+                        return self.err_reporter.invalidSchema(
+                            try allocPrint(self.allocator, "variant '{s}.{s}' must have a struct payload or no payload when using 'tag' without 'content'", .{ tagged.identifier, variant.declared_name }),
+                            self.reportAtUserCall(loc),
+                        );
+                    }
+                    var payload_keys: std.StringHashMapUnmanaged(void) = .empty;
+                    try self.collectIrPlanKeys(payload_plan_index, &payload_keys);
+                    if (payload_keys.contains(style.tag_field)) {
+                        return self.err_reporter.invalidSchema(
+                            try allocPrint(self.allocator, "tag field '{s}' clashes with a field of '{s}.{s}'", .{ style.tag_field, tagged.identifier, variant.declared_name }),
+                            self.reportAtUserCall(loc),
+                        );
+                    }
+                }
+            },
+            .match_keys => {
+                for (variants) |variant| {
+                    const payload_plan_index = variant.plan orelse {
+                        return self.err_reporter.invalidSchema(
+                            try allocPrint(self.allocator, "variant '{s}.{s}' must have a struct payload when using 'match_by_keys = true'", .{ tagged.identifier, variant.declared_name }),
+                            self.reportAtUserCall(loc),
+                        );
+                    };
+                    if (self.serialization_plans.items[payload_plan_index].shape != .structure) {
+                        return self.err_reporter.invalidSchema(
+                            try allocPrint(self.allocator, "variant '{s}.{s}' must have a struct payload when using 'match_by_keys = true'", .{ tagged.identifier, variant.declared_name }),
+                            self.reportAtUserCall(loc),
+                        );
+                    }
+                }
+                for (variants, 0..) |variant, i| {
+                    var required_fields: std.ArrayList(ir.PlanField) = .empty;
+                    try self.collectRequiredStructFields(variant.plan.?, &required_fields);
+                    var has_unique_required = false;
+                    for (required_fields.items) |field| {
+                        if (try self.isFieldUniqueAcrossVariants(variants, i, field)) {
+                            has_unique_required = true;
+                            break;
+                        }
+                    }
+                    if (!has_unique_required) {
+                        return self.err_reporter.invalidSchema(
+                            try allocPrint(self.allocator, "variant '{s}.{s}' has no required key unique to it for 'match_by_keys = true'", .{ tagged.identifier, variant.declared_name }),
+                            self.reportAtUserCall(loc),
+                        );
+                    }
+                }
+            },
+        }
+    }
+
+    fn collectRequiredStructFields(self: *Self, plan_index: usize, out: *std.ArrayList(ir.PlanField)) CompileError!void {
+        const plan = self.serialization_plans.items[plan_index];
+        if (plan.shape != .structure) return;
+        for (plan.shape.structure.fields) |field| {
+            if (field.is_flattened) {
+                try self.collectRequiredStructFields(field.plan, out);
+                continue;
+            }
+            if (field.default_value == null and !field.omits_null) {
+                try out.append(self.allocator, field);
+            }
+        }
+    }
+
+    fn collectIrPlanKeys(self: *Self, plan_index: usize, out: *std.StringHashMapUnmanaged(void)) CompileError!void {
+        const plan = self.serialization_plans.items[plan_index];
+        switch (plan.shape) {
+            .structure => |structure| {
+                for (structure.fields) |field| {
+                    if (field.is_flattened) {
+                        try self.collectIrPlanKeys(field.plan, out);
+                        continue;
+                    }
+                    try out.put(self.allocator, field.name, {});
+                    for (field.aliases) |alias| {
+                        try out.put(self.allocator, alias, {});
+                    }
+                }
+            },
+            .tagged_union => |tagged| {
+                switch (tagged.representation) {
+                    .external => {
+                        for (tagged.variants) |variant| {
+                            try out.put(self.allocator, variant.name, {});
+                            for (variant.aliases) |alias| {
+                                try out.put(self.allocator, alias, {});
+                            }
+                        }
+                    },
+                    .tagged => |style| {
+                        try out.put(self.allocator, style.tag_field, {});
+                        if (style.content_field) |content| {
+                            try out.put(self.allocator, content, {});
+                        } else {
+                            for (tagged.variants) |variant| {
+                                const payload_plan = variant.plan orelse continue;
+                                try self.collectIrPlanKeys(payload_plan, out);
+                            }
+                        }
+                    },
+                    .match_keys => {
+                        for (tagged.variants) |variant| {
+                            const payload_plan = variant.plan orelse continue;
+                            try self.collectIrPlanKeys(payload_plan, out);
+                        }
+                    },
+                }
+            },
+            else => {},
+        }
+    }
+
+    fn emitOtherVariantKeysReserved(self: *Self, out: *std.ArrayList(u8), variants: []const ir.PlanVariant, active_index: usize) CompileError!void {
+        for (variants, 0..) |candidate, j| {
+            if (j == active_index) continue;
+            const candidate_plan = candidate.plan orelse continue;
+            var candidate_keys: std.StringHashMapUnmanaged(void) = .empty;
+            try self.collectIrPlanKeys(candidate_plan, &candidate_keys);
+            var it = candidate_keys.keyIterator();
+            while (it.next()) |key| {
+                if (!try self.isKeyOnlyInVariant(variants, j, key.*)) continue;
+                try out.appendSlice(self.allocator, "flat_seen[");
+                try self.emitDuskyString(out, key.*);
+                try out.appendSlice(self.allocator, "] = true\n");
+            }
+        }
+    }
+
+    fn isKeyOnlyInVariant(self: *Self, variants: []const ir.PlanVariant, owner_index: usize, key: []const u8) CompileError!bool {
+        for (variants, 0..) |other, k| {
+            if (k == owner_index) continue;
+            const other_plan = other.plan orelse continue;
+            var other_keys: std.StringHashMapUnmanaged(void) = .empty;
+            try self.collectIrPlanKeys(other_plan, &other_keys);
+            if (other_keys.contains(key)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    fn isFieldUniqueAcrossVariants(self: *Self, variants: []const ir.PlanVariant, owner_index: usize, field: ir.PlanField) CompileError!bool {
+        for (variants, 0..) |other, j| {
+            if (j == owner_index) continue;
+            var other_keys: std.StringHashMapUnmanaged(void) = .empty;
+            try self.collectIrPlanKeys(other.plan.?, &other_keys);
+            if (other_keys.contains(field.name)) {
+                return false;
+            }
+            for (field.aliases) |alias| {
+                if (other_keys.contains(alias)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    fn checkDistinctStructureKeys(self: *Self, type_id: tt.TypeId, schema: tt.TypeId, fields: []const ir.PlanField, loc: err.Loc) CompileError!void {
+        var owners: std.StringHashMapUnmanaged(void) = .empty;
+        for (fields) |field| {
+            var field_keys: std.StringHashMapUnmanaged(void) = .empty;
+            if (field.is_flattened) {
+                try self.collectIrPlanKeys(field.plan, &field_keys);
+            } else {
+                try field_keys.put(self.allocator, field.name, {});
+                for (field.aliases) |alias| {
+                    if (field_keys.contains(alias)) {
+                        const saved_reporter = self.err_reporter;
+                        defer self.err_reporter = saved_reporter;
+                        const type_name = try self.type_table.syntaxName(type_id, self.allocator);
+                        const schema_name = try self.type_table.syntaxName(schema, self.allocator);
+                        return self.err_reporter.invalidSchema(try allocPrint(self.allocator, "two members of '{s}' are named '{s}' in schema '{s}'", .{ type_name, alias, schema_name }), self.reportAtUserCall(loc));
+                    }
+                    try field_keys.put(self.allocator, alias, {});
+                }
+            }
+            var key_it = field_keys.keyIterator();
+            while (key_it.next()) |key_ptr| {
+                const name = key_ptr.*;
+                if (!owners.contains(name)) {
+                    try owners.put(self.allocator, name, {});
+                    continue;
+                }
+                const saved_reporter = self.err_reporter;
+                defer self.err_reporter = saved_reporter;
+                const type_name = try self.type_table.syntaxName(type_id, self.allocator);
+                const schema_name = try self.type_table.syntaxName(schema, self.allocator);
+                return self.err_reporter.invalidSchema(try allocPrint(self.allocator, "two members of '{s}' are named '{s}' in schema '{s}'", .{ type_name, name, schema_name }), self.reportAtUserCall(loc));
+            }
+        }
+    }
+
     fn memberNaming(self: *Self, identifier: []const u8, case: NameCase, member: ?MemberRules) CompileError!MemberNaming {
         var naming = MemberNaming{ .name = try self.externalName(identifier, case) };
         const rules = member orelse return naming;
@@ -8387,6 +9464,7 @@ pub const SemaAnalyzer = struct {
                 },
                 .skip => naming.is_skipped = true,
                 .omit_null => naming.omits_null = true,
+                .flatten => naming.is_flattened = true,
                 .via => naming.via = rule,
             }
         }
@@ -8473,6 +9551,7 @@ pub const SemaAnalyzer = struct {
     fn declareSchema(self: *Self, stmt: *const ast.SchemaStmt, loc: err.Loc) CompileError!void {
         var case: NameCase = .exact;
         var omits_null = false;
+        var should_sort_keys = false;
         for (stmt.options) |option| {
             if (std.mem.eql(u8, option.name, "omit_null")) {
                 omits_null = switch (option.value.data) {
@@ -8481,8 +9560,15 @@ pub const SemaAnalyzer = struct {
                 };
                 continue;
             }
+            if (std.mem.eql(u8, option.name, "sort_keys")) {
+                should_sort_keys = switch (option.value.data) {
+                    .bool_literal => |value| value,
+                    else => return self.err_reporter.invalidSchema("'sort_keys' takes true or false", option.value.loc),
+                };
+                continue;
+            }
             if (!std.mem.eql(u8, option.name, "case")) {
-                return self.err_reporter.invalidSchema(try allocPrint(self.allocator, "'{s}' isn't a schema option: use 'case' or 'omit_null'", .{option.name}), option.loc);
+                return self.err_reporter.invalidSchema(try allocPrint(self.allocator, "'{s}' isn't a schema option: use 'case', 'omit_null' or 'sort_keys'", .{option.name}), option.loc);
             }
             const text = switch (option.value.data) {
                 .string_literal => |value| value,
@@ -8494,7 +9580,7 @@ pub const SemaAnalyzer = struct {
         }
         const index = self.schemas.items.len;
         const type_id = try self.type_table.addType(.{ .kind = .{ .schema = .{ .identifier = stmt.identifier, .index = index } }, .is_nullable = false });
-        try self.schemas.append(self.allocator, .{ .stmt = stmt, .module = self.module, .type_id = type_id, .case = case, .omits_null = omits_null });
+        try self.schemas.append(self.allocator, .{ .stmt = stmt, .module = self.module, .type_id = type_id, .case = case, .omits_null = omits_null, .should_sort_keys = should_sort_keys });
         self.scope.symbol_table.put(.{
             .identifier = stmt.identifier,
             .uid = self.scope.genUid(),
@@ -8524,6 +9610,7 @@ pub const SemaAnalyzer = struct {
             for (entry.value_ptr.sections) |section| {
                 const schema = try self.sectionSchema(section, entry.value_ptr.module);
                 _ = try self.validatedRules(entry.key_ptr.*, schema);
+                _ = try self.resolveUnionRepresentation(entry.key_ptr.*, schema);
             }
         }
         for (self.schemas.items) |schema| {
@@ -8531,6 +9618,7 @@ pub const SemaAnalyzer = struct {
             for (schema.stmt.blocks) |block| {
                 const type_id = try self.blockType(block, schema.module);
                 _ = try self.validatedRules(type_id, schema.type_id);
+                _ = try self.resolveUnionRepresentation(type_id, schema.type_id);
             }
         }
     }
@@ -8578,6 +9666,20 @@ pub const SemaAnalyzer = struct {
                 .omit_null => {
                     if (!self.type_table.getTypePtrById(field.type_id).is_nullable) {
                         return self.schemaError(member.module, try allocPrint(self.allocator, "'{s}.{s}' can't use omit_null: it isn't nullable", .{ struct_name, field.identifier }), rule.loc);
+                    }
+                },
+                .flatten => {
+                    const field_type = self.type_table.getTypePtrById(field.type_id);
+                    const is_string_map = field_type.kind == .map and blk: {
+                        const key_type = self.type_table.getTypePtrById(field_type.kind.map.key);
+                        break :blk key_type.kind == .string and !key_type.is_nullable;
+                    };
+                    const is_flattenable = !field_type.is_nullable and (field_type.kind == .@"struct" or field_type.kind == .@"union" or is_string_map);
+                    if (!is_flattenable) {
+                        return self.schemaError(member.module, try allocPrint(self.allocator, "'{s}.{s}' can't use flatten: only non-nullable struct, union, or string-keyed map fields can be flattened", .{ struct_name, field.identifier }), rule.loc);
+                    }
+                    if (member.rules.len > 1) {
+                        return self.schemaError(member.module, try allocPrint(self.allocator, "'{s}.{s}' can't combine flatten with other rules", .{ struct_name, field.identifier }), rule.loc);
                     }
                 },
                 .via => _ = try self.resolveProxy(rule, member.module, self.nonNullType(field.type_id), false),
@@ -8693,12 +9795,14 @@ pub const SemaAnalyzer = struct {
         if (!is_to_valid) {
             return self.schemaError(module, try allocPrint(self.allocator, "'{s}' must take one '{s}'", .{ to.identifier, value_name }), via.to.loc);
         }
-        const proxy_type = to_type.return_type_id;
+        const to_result = self.type_table.getTypePtrById(to_type.return_type_id);
+        const to_can_fail = to_result.kind == .error_union;
+        const proxy_type = if (to_can_fail) to_result.kind.error_union.payload else to_type.return_type_id;
         const proxy_kind = self.type_table.getTypePtrById(proxy_type).kind;
         const would_loop = is_type_level and proxy_type == value_type;
         const is_proxy_valid = proxy_kind != .error_union and proxy_kind != .void and !would_loop;
         if (!is_proxy_valid) {
-            return self.schemaError(module, try allocPrint(self.allocator, "'{s}' must return another type, not '{s}'", .{ to.identifier, try self.type_table.syntaxName(proxy_type, self.allocator) }), via.to.loc);
+            return self.schemaError(module, try allocPrint(self.allocator, "'{s}' must return another type, not '{s}'", .{ to.identifier, try self.type_table.syntaxName(to_type.return_type_id, self.allocator) }), via.to.loc);
         }
         const from = try self.proxyFunction(via.from, module, "from", proxy_type, value_type);
         const from_type = self.type_table.getTypePtrById(from.type_id).kind.function;
@@ -8711,7 +9815,7 @@ pub const SemaAnalyzer = struct {
             return self.schemaError(module, try allocPrint(self.allocator, "'{s}' must take one '{s}' and return '{s}'", .{ from.identifier, proxy_name, value_name }), via.from.loc);
         }
         const index = self.proxies.items.len;
-        try self.proxies.append(self.allocator, .{ .to = to, .from = from, .value_type = value_type, .proxy_type = proxy_type, .can_fail = can_fail });
+        try self.proxies.append(self.allocator, .{ .to = to, .from = from, .value_type = value_type, .proxy_type = proxy_type, .to_can_fail = to_can_fail, .can_fail = can_fail });
         try self.proxy_by_rule.put(self.allocator, key, index);
         return index;
     }
@@ -8770,11 +9874,15 @@ pub const SemaAnalyzer = struct {
     fn typeProxy(self: *Self, type_id: tt.TypeId, schema: tt.TypeId) CompileError!?usize {
         const entry = self.schemaEntryOf(schema) orelse return null;
         for (entry.stmt.type_rules) |*type_rule| {
-            const symbol = entry.module.root.get(type_rule.type_name) orelse continue;
-            const is_match = switch (symbol.kind) {
-                .defined_type => |defined| defined.blueprint_type_id == type_id,
-                .generic_type => |index| if (self.copied_types.get(type_id)) |copy| copy.generic == index else false,
-                else => false,
+            const is_match = if (std.mem.eql(u8, type_rule.type_name, "buffer"))
+                type_id == self.type_table.getPrimitive(.buffer)
+            else blk: {
+                const symbol = entry.module.root.get(type_rule.type_name) orelse continue;
+                break :blk switch (symbol.kind) {
+                    .defined_type => |defined| defined.blueprint_type_id == type_id,
+                    .generic_type => |index| if (self.copied_types.get(type_id)) |copy| copy.generic == index else false,
+                    else => false,
+                };
             };
             if (!is_match) continue;
             const rule = try self.typeRuleVia(type_rule, entry.module);
@@ -8793,15 +9901,19 @@ pub const SemaAnalyzer = struct {
 
     fn validateTypeRules(self: *Self, schema: SchemaEntry) CompileError!void {
         for (schema.stmt.type_rules) |*type_rule| {
-            const symbol = schema.module.root.get(type_rule.type_name) orelse {
-                return self.schemaError(schema.module, try allocPrint(self.allocator, "Type '{s}' isn't defined", .{type_rule.type_name}), type_rule.loc);
-            };
-            const type_id = switch (symbol.kind) {
-                .defined_type => |defined| defined.blueprint_type_id,
-                else => {
-                    _ = try self.typeRuleVia(type_rule, schema.module);
-                    continue;
-                },
+            const type_id = if (std.mem.eql(u8, type_rule.type_name, "buffer"))
+                self.type_table.getPrimitive(.buffer)
+            else blk: {
+                const symbol = schema.module.root.get(type_rule.type_name) orelse {
+                    return self.schemaError(schema.module, try allocPrint(self.allocator, "Type '{s}' isn't defined", .{type_rule.type_name}), type_rule.loc);
+                };
+                break :blk switch (symbol.kind) {
+                    .defined_type => |defined| defined.blueprint_type_id,
+                    else => {
+                        _ = try self.typeRuleVia(type_rule, schema.module);
+                        continue;
+                    },
+                };
             };
             const rule = try self.typeRuleVia(type_rule, schema.module);
             _ = try self.resolveProxy(rule, schema.module, type_id, true);
@@ -8868,7 +9980,11 @@ pub const SemaAnalyzer = struct {
     }
 
     fn emitProxyEncode(self: *Self, out: *std.ArrayList(u8), proxy: Proxy, loc: err.Loc) CompileError!void {
-        try self.emit(out, "let proxy = {s}(value)\n", .{try self.derivedFunctionAlias(proxy.to)});
+        if (proxy.to_can_fail) {
+            try self.emit(out, "let proxy = {s}(value) catch e then\nreturn SerializationError.InvalidValue\nend\n", .{try self.derivedFunctionAlias(proxy.to)});
+        } else {
+            try self.emit(out, "let proxy = {s}(value)\n", .{try self.derivedFunctionAlias(proxy.to)});
+        }
         try self.emitEncode(out, "proxy", proxy.proxy_type, 0, loc);
     }
 
@@ -8887,11 +10003,15 @@ pub const SemaAnalyzer = struct {
         try bound.appendSlice(self.allocator, if (is_decode) "ScalarReader" else "ScalarWriter");
         const traits = [_]struct { path: ?[]const u8, reader: []const u8, writer: []const u8 }{
             .{ .path = capabilities.null_path, .reader = "NullReader", .writer = "NullWriter" },
+            .{ .path = capabilities.bytes_path, .reader = "BytesReader", .writer = "BytesWriter" },
+            .{ .path = capabilities.raw_path, .reader = "RawReader", .writer = "RawWriter" },
             .{ .path = capabilities.struct_path, .reader = "StructReader", .writer = "StructWriter" },
             .{ .path = capabilities.array_path, .reader = "ArrayReader", .writer = "ArrayWriter" },
             .{ .path = capabilities.map_path, .reader = "MapReader", .writer = "MapWriter" },
             .{ .path = capabilities.enum_path, .reader = "EnumReader", .writer = "EnumWriter" },
             .{ .path = capabilities.union_path, .reader = "UnionReader", .writer = "UnionWriter" },
+            .{ .path = if (!is_decode and capabilities.map_path != null) null else capabilities.object_path, .reader = "ObjectReader", .writer = "MapWriter" },
+            .{ .path = if (is_decode) null else capabilities.object_path, .reader = "ObjectReader", .writer = "ObjectWriter" },
         };
         for (traits) |trait| {
             if (trait.path == null) continue;
@@ -8904,42 +10024,75 @@ pub const SemaAnalyzer = struct {
         var visited: std.AutoHashMapUnmanaged(usize, void) = .empty;
         const plan_type = if (key.proxy > 0) self.proxies.items[key.proxy - 1].proxy_type else key.type_id;
         const plan = try self.planIndex(plan_type, key.schema, "", loc);
-        try self.collectCapabilities(plan, try self.type_table.syntaxName(key.type_id, self.allocator), &capabilities, &visited);
+        try self.collectCapabilities(plan, try self.type_table.syntaxName(key.type_id, self.allocator), &capabilities, &visited, key.operation == .derive_decode, false, loc);
         return capabilities;
     }
-    fn collectCapabilities(self: *Self, plan_index: usize, path: []const u8, capabilities: *Capabilities, visited: *std.AutoHashMapUnmanaged(usize, void)) CompileError!void {
-        if (visited.contains(plan_index)) return;
-        try visited.put(self.allocator, plan_index, {});
+    fn collectCapabilities(self: *Self, plan_index: usize, path: []const u8, capabilities: *Capabilities, visited: *std.AutoHashMapUnmanaged(usize, void), is_decode: bool, is_inline: bool, loc: err.Loc) CompileError!void {
+        const visit_key = plan_index * 2 + @intFromBool(is_inline);
+        if (visited.contains(visit_key)) return;
+        try visited.put(self.allocator, visit_key, {});
         const plan = self.serialization_plans.items[plan_index];
         switch (plan.shape) {
             .scalar => {},
-            .proxy => |proxy| try self.collectCapabilities(proxy.plan, path, capabilities, visited),
+            .bytes => {
+                if (capabilities.bytes_path == null) {
+                    capabilities.bytes_path = path;
+                }
+            },
+            .raw => {
+                if (capabilities.raw_path == null) {
+                    capabilities.raw_path = path;
+                }
+            },
+            .proxy => |proxy| try self.collectCapabilities(proxy.plan, path, capabilities, visited, is_decode, false, loc),
             .nullable => |child| {
                 if (capabilities.null_path == null) {
                     capabilities.null_path = path;
                 }
-                try self.collectCapabilities(child, path, capabilities, visited);
+
+                try self.collectCapabilities(child, path, capabilities, visited, is_decode, false, loc);
             },
             .array => |child| {
                 if (capabilities.array_path == null) {
                     capabilities.array_path = path;
                 }
-                try self.collectCapabilities(child, try allocPrint(self.allocator, "{s}[]", .{path}), capabilities, visited);
+
+                try self.collectCapabilities(child, try allocPrint(self.allocator, "{s}[]", .{path}), capabilities, visited, is_decode, false, loc);
             },
             .map => |child| {
                 if (capabilities.map_path == null) {
                     capabilities.map_path = path;
                 }
-                try self.collectCapabilities(child, try allocPrint(self.allocator, "{s}[]", .{path}), capabilities, visited);
+
+                try self.collectCapabilities(child, try allocPrint(self.allocator, "{s}[]", .{path}), capabilities, visited, is_decode, false, loc);
             },
             .structure => |structure| {
-                if (capabilities.struct_path == null) {
+                const has_flattened = structureHasFlattenedIr(structure);
+                const needs_struct_methods = is_decode or (!is_inline and !has_flattened);
+                if (needs_struct_methods and capabilities.struct_path == null) {
                     capabilities.struct_path = path;
                 }
+
+                if (has_flattened and capabilities.object_path == null) {
+                    capabilities.object_path = path;
+                }
+
                 const struct_fields = self.type_table.getTypePtrById(plan.type_id).kind.@"struct".fields_in_order;
                 for (structure.fields) |field| {
                     const field_path = try allocPrint(self.allocator, "{s}.{s}", .{ path, struct_fields[field.field_index].identifier });
-                    try self.collectCapabilities(field.plan, field_path, capabilities, visited);
+                    if (field.is_flattened and capabilities.null_path == null) {
+                        const child_shape = self.serialization_plans.items[field.plan].shape;
+                        if (child_shape == .tagged_union and child_shape.tagged_union.representation == .external) {
+                            for (child_shape.tagged_union.variants) |variant| {
+                                if (variant.plan == null) {
+                                    capabilities.null_path = field_path;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    try self.collectCapabilities(field.plan, field_path, capabilities, visited, is_decode, field.is_flattened, loc);
                 }
             },
             .enumeration => {
@@ -8947,17 +10100,28 @@ pub const SemaAnalyzer = struct {
                     capabilities.enum_path = path;
                 }
             },
-            .tagged_union => |variants| {
-                if (capabilities.union_path == null) {
-                    capabilities.union_path = path;
+            .tagged_union => |tagged| {
+                const are_payloads_inline = switch (tagged.representation) {
+                    .external => false,
+                    .tagged => |style| style.content_field == null,
+                    .match_keys => is_inline,
+                };
+                if (tagged.representation == .external) {
+                    if (capabilities.union_path == null) {
+                        capabilities.union_path = path;
+                    }
+                } else if (capabilities.object_path == null) {
+                    capabilities.object_path = path;
                 }
-                for (variants) |variant| {
+
+                for (tagged.variants) |variant| {
                     const payload_plan = variant.plan orelse continue;
-                    try self.collectCapabilities(payload_plan, try allocPrint(self.allocator, "{s}.{s}", .{ path, variant.declared_name }), capabilities, visited);
+                    try self.collectCapabilities(payload_plan, try allocPrint(self.allocator, "{s}.{s}", .{ path, variant.declared_name }), capabilities, visited, is_decode, are_payloads_inline, loc);
                 }
             },
         }
     }
+
     fn derivedTypeText(self: *Self, type_id: tt.TypeId, loc: err.Loc) CompileError![]const u8 {
         const type_ptr = self.type_table.getTypePtrById(type_id);
         if (type_ptr.is_nullable) {
@@ -8969,6 +10133,7 @@ pub const SemaAnalyzer = struct {
             .float => "float",
             .boolean => "bool",
             .string => "string",
+            .buffer => "buffer",
             .byte => "byte",
             .array => |item_type| allocPrint(self.allocator, "[]{s}", .{try self.derivedTypeText(item_type, loc)}),
             .map => |map| allocPrint(self.allocator, "map[{s}, {s}]", .{ try self.derivedTypeText(map.key, loc), try self.derivedTypeText(map.value, loc) }),
@@ -8996,6 +10161,22 @@ pub const SemaAnalyzer = struct {
 
     fn emit(self: *Self, out: *std.ArrayList(u8), comptime format: []const u8, args: anytype) CompileError!void {
         try out.appendSlice(self.allocator, try allocPrint(self.allocator, format, args));
+    }
+
+    fn emitDuskyString(self: *Self, out: *std.ArrayList(u8), text: []const u8) CompileError!void {
+        try out.append(self.allocator, '"');
+        for (text) |byte| {
+            switch (byte) {
+                '\\' => try out.appendSlice(self.allocator, "\\\\"),
+                '"' => try out.appendSlice(self.allocator, "\\\""),
+                '$' => try out.appendSlice(self.allocator, "\\$"),
+                '\n' => try out.appendSlice(self.allocator, "\\n"),
+                '\r' => try out.appendSlice(self.allocator, "\\r"),
+                '\t' => try out.appendSlice(self.allocator, "\\t"),
+                else => try out.append(self.allocator, byte),
+            }
+        }
+        try out.append(self.allocator, '"');
     }
 
     fn methodOrError(self: *Self, type_id: tt.TypeId, name: []const u8, loc: err.Loc) CompileError!tt.TypeId {
@@ -10961,7 +12142,11 @@ pub const SemaAnalyzer = struct {
             },
             .anonymous_struct => |struct_metadata| {
                 const anon_struct = try self.visitAnonymousStructDef(&struct_metadata);
-                const type_id = try self.type_table.getOrAddAnonymousStruct(anon_struct);
+                const type_id = if (struct_metadata.schema_sections.len > 0)
+                    try self.type_table.addType(.{ .kind = .{ .@"struct" = anon_struct }, .is_nullable = false })
+                else
+                    try self.type_table.getOrAddAnonymousStruct(anon_struct);
+                try self.recordSchemaSections(type_id, struct_metadata.schema_sections);
                 return if (type_annotation.is_nullable) try self.type_table.getOrAddNullable(type_id) else type_id;
             },
             .array => {
@@ -11523,12 +12708,19 @@ const Proxy = struct {
     from: Symbol,
     value_type: tt.TypeId,
     proxy_type: tt.TypeId,
+    to_can_fail: bool,
     can_fail: bool,
 };
 
 const PlanKey = struct {
     type_id: tt.TypeId,
     schema: tt.TypeId,
+};
+
+const PendingPlanValidation = struct {
+    plan_index: usize,
+    schema: tt.TypeId,
+    loc: err.Loc,
 };
 
 const NameCase = enum { exact, snake, camel, kebab, pascal };
@@ -11539,6 +12731,7 @@ const SchemaEntry = struct {
     type_id: tt.TypeId,
     case: NameCase,
     omits_null: bool,
+    should_sort_keys: bool = false,
 };
 
 const TypeSections = struct {
@@ -11559,16 +12752,20 @@ const MemberNaming = struct {
     aliases: []const []const u8 = &.{},
     omits_null: bool = false,
     is_skipped: bool = false,
+    is_flattened: bool = false,
     via: ?*const ast.SchemaRule = null,
 };
 
 const Capabilities = struct {
     null_path: ?[]const u8 = null,
+    bytes_path: ?[]const u8 = null,
+    raw_path: ?[]const u8 = null,
     struct_path: ?[]const u8 = null,
     array_path: ?[]const u8 = null,
     map_path: ?[]const u8 = null,
     enum_path: ?[]const u8 = null,
     union_path: ?[]const u8 = null,
+    object_path: ?[]const u8 = null,
 };
 
 const FormatNeed = struct {

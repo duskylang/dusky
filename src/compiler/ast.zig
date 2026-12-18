@@ -119,6 +119,7 @@ pub const SchemaTypeRule = struct {
 pub const SchemaBlock = struct {
     kind: SchemaBlockKind,
     type_name: []const u8,
+    options: []const SchemaOption = &.{},
     members: []const SchemaMember,
     loc: err.Loc,
 };
@@ -127,6 +128,7 @@ pub const SchemaBlockKind = enum { @"struct", @"enum", @"union" };
 
 pub const SchemaSection = struct {
     schema_name: []const u8,
+    options: []const SchemaOption = &.{},
     members: []const SchemaMember,
     loc: err.Loc,
 };
@@ -142,6 +144,7 @@ pub const SchemaRule = struct {
         name: []const u8,
         skip,
         omit_null,
+        flatten,
         via: SchemaVia,
     },
     loc: err.Loc,

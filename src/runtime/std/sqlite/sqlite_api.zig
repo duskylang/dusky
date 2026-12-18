@@ -12,6 +12,7 @@ pub const ResultCode = enum(c_int) {
     corrupt = 11,
     full = 13,
     cant_open = 14,
+    too_big = 18,
     constraint = 19,
     row = 100,
     done = 101,
@@ -51,6 +52,7 @@ pub extern fn sqlite3_bind_null(statement: *Statement, index: c_int) c_int;
 pub extern fn sqlite3_bind_int64(statement: *Statement, index: c_int, value: i64) c_int;
 pub extern fn sqlite3_bind_double(statement: *Statement, index: c_int, value: f64) c_int;
 pub extern fn sqlite3_bind_text64(statement: *Statement, index: c_int, text: [*]const u8, byte_count: u64, destructor: isize, encoding: u8) c_int;
+pub extern fn sqlite3_bind_blob64(statement: *Statement, index: c_int, data: ?*const anyopaque, byte_count: u64, destructor: isize) c_int;
 pub extern fn sqlite3_changes64(database: *Database) i64;
 pub extern fn sqlite3_column_count(statement: *Statement) c_int;
 pub extern fn sqlite3_column_name(statement: *Statement, column: c_int) ?[*:0]const u8;

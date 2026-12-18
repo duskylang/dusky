@@ -24,6 +24,7 @@ pub const Plan = struct {
     shape: PlanShape,
     item_proxy_site: ?PlanProxySite = null,
     root_proxy_site: ?PlanProxySite = null,
+    should_sort_keys: bool = false,
 };
 
 pub const PlanProxySite = struct {
@@ -42,13 +43,31 @@ pub const ProxySiteFunction = struct {
 
 pub const PlanShape = union(enum) {
     scalar,
+    bytes,
+    raw,
     nullable: usize,
     array: usize,
     map: usize,
     structure: PlanStructure,
     enumeration: []const PlanVariant,
-    tagged_union: []const PlanVariant,
+    tagged_union: PlanTaggedUnion,
     proxy: PlanProxy,
+};
+
+pub const UnionRepresentation = union(enum) {
+    external,
+    tagged: TaggedUnionStyle,
+    match_keys,
+};
+
+pub const TaggedUnionStyle = struct {
+    tag_field: []const u8,
+    content_field: ?[]const u8 = null,
+};
+
+pub const PlanTaggedUnion = struct {
+    variants: []const PlanVariant,
+    representation: UnionRepresentation = .external,
 };
 
 pub const PlanProxy = struct {
@@ -65,6 +84,7 @@ pub const PlanField = struct {
     name: []const u8,
     aliases: []const []const u8,
     omits_null: bool,
+    is_flattened: bool = false,
     field_index: u8,
     plan: usize,
     default_value: ?*Value,

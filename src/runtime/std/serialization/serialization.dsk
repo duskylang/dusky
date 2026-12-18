@@ -12,8 +12,21 @@ pub error SerializationError
     OutOfRange
     InvalidValue
     UnknownVariant
+    InvalidUnion
     DepthExceeded
     CycleDetected
+end
+
+pub struct Raw
+    ~source: string = ""
+
+    pub func text(self: @) -> string
+        return self.source
+    end
+end
+
+pub func raw(text: string) -> Raw
+    return Raw(source = text)
 end
 
 pub trait ScalarReader
@@ -25,6 +38,14 @@ end
 
 pub trait NullReader
     func read_null(mut self: @) -> SerializationError!bool
+end
+
+pub trait BytesReader
+    func read_bytes(mut self: @) -> SerializationError!buffer
+end
+
+pub trait RawReader
+    func read_raw(mut self: @) -> SerializationError!string
 end
 
 pub trait StructReader
@@ -52,6 +73,17 @@ pub trait UnionReader
     func end_union(mut self: @) -> SerializationError!void
 end
 
+pub trait ObjectReader
+    func peek_tag(mut self: @, field: string) -> SerializationError!?string
+    func peek_keys(mut self: @) -> SerializationError![]string
+    func begin_tagged_struct(mut self: @, fields: int, skip_key: string) -> SerializationError!void
+    func begin_flat_struct(mut self: @, fields: int) -> SerializationError!void
+    func begin_flat_map(mut self: @) -> SerializationError!void
+    func check_flat_unknown(mut self: @) -> SerializationError!void
+    func begin_content_union(mut self: @, tag_field: string, content_field: string, has_payload: bool, should_check_unknown: bool) -> SerializationError!void
+    func end_content_union(mut self: @) -> SerializationError!void
+end
+
 pub trait DocumentReader
     func end_document(mut self: @) -> SerializationError!void
 end
@@ -65,6 +97,14 @@ end
 
 pub trait NullWriter
     func write_null(mut self: @) -> SerializationError!void
+end
+
+pub trait BytesWriter
+    func write_bytes(mut self: @, value: buffer) -> SerializationError!void
+end
+
+pub trait RawWriter
+    func write_raw(mut self: @, text: string) -> SerializationError!void
 end
 
 pub trait StructWriter
@@ -94,6 +134,10 @@ pub trait UnionWriter
     func end_union(mut self: @) -> SerializationError!void
 end
 
+pub trait ObjectWriter
+    func required_key(mut self: @, name: string) -> SerializationError!void
+end
+
 pub extern func field_count(fields: int) -> int
 pub extern func field_name(fields: int, index: int) -> string
 pub extern func find_field(fields: int, name: string) -> int
@@ -103,6 +147,7 @@ pub extern func variant_name(variants: int, index: int) -> string
 pub extern func variant_has_payload(variants: int, index: int) -> bool
 pub extern func find_variant(variants: int, name: string) -> int
 pub extern func find_variant_in(variants: int, text: string, start: int, stop: int) -> int
+pub extern func match_variant_keys(variants: int, keys: []string) -> int
 
 pub extern func plan_of[T, S: schema]() -> int
 pub extern func is_proxied[T, S: schema]() -> bool

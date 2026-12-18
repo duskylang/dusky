@@ -212,6 +212,7 @@ const SeededKeyContext = struct {
 };
 
 const SeededKeySet = std.HashMapUnmanaged([]const u8, void, SeededKeyContext, 80);
+const SeededKeyOffsets = std.HashMapUnmanaged([]const u8, usize, SeededKeyContext, 80);
 
 const Decoder = struct {
     vm: *VM,
@@ -483,13 +484,14 @@ const Decoder = struct {
         const saved_lexer = self.lexer;
         const object = try self.allocRootedStruct(shape.descriptor);
         var seen_fields = try SeenFields.init(self.allocator, shape.fields.len);
-        var seen_flat_keys: SeededKeySet = .empty;
+        var seen_flat_keys: SeededKeyOffsets = .empty;
         var owned_consumed: SeededKeySet = .empty;
         const active_consumed: ?*SeededKeySet = if (consumed_keys != null) consumed_keys else if (!is_flat_subset and (self.should_reject_unknown_fields or has_flat_map)) &owned_consumed else null;
-        var unknown_keys: SeededKeySet = .empty;
+        var unknown_keys: SeededKeyOffsets = .empty;
         var guess: usize = 0;
         var is_first = true;
         while (try self.lexer.nextKey(&is_first)) |key| {
+            const key_offset = self.lexer.token_start;
             if (skip_key) |ignored| {
                 if (std.mem.eql(u8, key, ignored)) {
                     try self.markConsumed(active_consumed, key);
@@ -522,7 +524,9 @@ const Decoder = struct {
                 if (entry.found_existing) {
                     return error.DuplicateKey;
                 }
+
                 entry.key_ptr.* = try self.persistKey(key);
+                entry.value_ptr.* = key_offset;
                 try self.skipValue(depth + 1);
             } else if (is_flat_subset) {
                 try self.skipValue(depth + 1);
@@ -534,17 +538,19 @@ const Decoder = struct {
                 if (entry.found_existing) {
                     return error.DuplicateKey;
                 }
+
                 entry.key_ptr.* = try self.persistKey(key);
+                entry.value_ptr.* = key_offset;
                 try self.skipValue(depth + 1);
             }
             self.path.shrinkRetainingCapacity(path_base);
         }
         const end_lexer = self.lexer;
-        for ([_]bool{ false, true }) |want_map_branch| {
+        for ([_]bool{ false, true }) |is_map_branch| {
             for (shape.fields) |field| {
                 if (!field.is_flattened) continue;
                 const child_has_map = serialization_plan.planContainsFlattenedMap(plans, field.plan);
-                if (child_has_map != want_map_branch) continue;
+                if (child_has_map != is_map_branch) continue;
                 self.lexer = saved_lexer;
                 const child_base = self.vm.heap.temporary_roots.items.len;
                 const child_root = try self.readFlattenedChild(field.plan, depth, active_consumed);
@@ -554,19 +560,12 @@ const Decoder = struct {
         }
         self.lexer = end_lexer;
         if (!is_flat_subset and self.should_reject_unknown_fields) {
-            var it = seen_flat_keys.keyIterator();
-            while (it.next()) |flat_key| {
-                if (!owned_consumed.containsContext(flat_key.*, self.keySeedContext())) {
-                    try self.appendFieldPath(flat_key.*, false);
-                    return error.UnknownField;
-                }
-            }
-            var unknown_it = unknown_keys.keyIterator();
-            while (unknown_it.next()) |unknown_key| {
-                if (!owned_consumed.containsContext(unknown_key.*, self.keySeedContext())) {
-                    try self.appendFieldPath(unknown_key.*, false);
-                    return error.UnknownField;
-                }
+            const flat_unconsumed = self.findEarliestUnconsumedKey(&seen_flat_keys, &owned_consumed, null);
+            const unconsumed = self.findEarliestUnconsumedKey(&unknown_keys, &owned_consumed, flat_unconsumed);
+            if (unconsumed) |entry| {
+                self.lexer.token_start = entry.value_ptr.*;
+                try self.appendFieldPath(entry.key_ptr.*, false);
+                return error.UnknownField;
             }
         }
         for (shape.skipped) |skip| {
@@ -583,6 +582,19 @@ const Decoder = struct {
             return error.MissingField;
         }
         return object;
+    }
+
+    fn findEarliestUnconsumedKey(self: *Decoder, keys: *SeededKeyOffsets, consumed: *SeededKeySet, earlier: ?SeededKeyOffsets.Entry) ?SeededKeyOffsets.Entry {
+        var earliest = earlier;
+        var it = keys.iterator();
+        while (it.next()) |entry| {
+            if (consumed.containsContext(entry.key_ptr.*, self.keySeedContext())) continue;
+            const is_earlier = if (earliest) |current| entry.value_ptr.* < current.value_ptr.* else true;
+            if (is_earlier) {
+                earliest = entry;
+            }
+        }
+        return earliest;
     }
 
     fn isOwnedByFlattenedField(self: *Decoder, shape: serialization_plan.Structure, key: []const u8) bool {
@@ -617,17 +629,15 @@ const Decoder = struct {
                     continue;
                 }
             }
+
             const entry_base = self.vm.heap.temporary_roots.items.len;
             defer self.vm.heap.restoreRootCount(entry_base);
             const path_base = self.path.items.len;
             try self.appendFieldPath(key_text, false);
             const key_value = try self.vm.allocBytesValue(key_text, .string);
-            const map_object = v.HeapValue.getParentPtr(v.Map, self.vm.heap.protectedValue(map).heap_obj);
-            if (map_object.find(key_value, map_object.hashKey(key_value)) != null) {
-                return error.DuplicateKey;
-            }
             try self.markConsumed(consumed_keys, key_text);
             const key_root = try self.vm.heap.protectValue(key_value, .string);
+
             if (items.proxy) |proxy_site| {
                 const placeholder = try self.vm.heap.protectValue(v.NULL_VALUE, value_kind);
                 const proxy_site_value = try self.decodeProxySite(proxy_site, depth + 1);
@@ -639,8 +649,10 @@ const Decoder = struct {
                 const item = try self.decodeValue(items.item, depth + 1);
                 try self.vm.setMapEntry(&self.vm.heap.temporary_roots.items[map].value, &self.vm.heap.temporary_roots.items[key_root].value, &self.vm.heap.temporary_roots.items[item].value);
             }
+
             self.path.shrinkRetainingCapacity(path_base);
         }
+
         return map;
     }
 
@@ -822,6 +834,7 @@ const Decoder = struct {
                 const item = try self.decodeValue(items.item, depth + 1);
                 try self.vm.setMapEntry(&self.vm.heap.temporary_roots.items[map].value, &self.vm.heap.temporary_roots.items[key_root].value, &self.vm.heap.temporary_roots.items[item].value);
             }
+
             self.path.shrinkRetainingCapacity(path_base);
         }
         return map;
@@ -1305,13 +1318,13 @@ const Decoder = struct {
                 }
                 const end_lexer = self.lexer;
                 if (serialization_plan.structureHasFlattenedFields(shape)) {
-                    for ([_]bool{ false, true }) |want_map_branch| {
+                    for ([_]bool{ false, true }) |is_map_branch| {
                         for (shape.fields) |field| {
                             if (!field.is_flattened) {
                                 continue;
                             }
                             const child_has_map = serialization_plan.planContainsFlattenedMap(plans, field.plan);
-                            if (child_has_map != want_map_branch) {
+                            if (child_has_map != is_map_branch) {
                                 continue;
                             }
                             self.lexer = saved_lexer;
@@ -1414,11 +1427,11 @@ const Decoder = struct {
                             }
                             const end_lexer = self.lexer;
                             if (serialization_plan.structureHasFlattenedFields(struct_shape)) {
-                                for ([_]bool{ false, true }) |want_map_branch| {
+                                for ([_]bool{ false, true }) |is_map_branch| {
                                     for (struct_shape.fields) |field| {
                                         if (!field.is_flattened) continue;
                                         const child_has_map = serialization_plan.planContainsFlattenedMap(plans, field.plan);
-                                        if (child_has_map != want_map_branch) continue;
+                                        if (child_has_map != is_map_branch) continue;
                                         self.lexer = saved_lexer;
                                         try self.findPathInFlattenedChild(field.plan, target_offset, &owned_consumed);
                                     }
@@ -1468,11 +1481,11 @@ const Decoder = struct {
                         }
                         const end_lexer = self.lexer;
                         if (serialization_plan.structureHasFlattenedFields(struct_shape)) {
-                            for ([_]bool{ false, true }) |want_map_branch| {
+                            for ([_]bool{ false, true }) |is_map_branch| {
                                 for (struct_shape.fields) |field| {
                                     if (!field.is_flattened) continue;
                                     const child_has_map = serialization_plan.planContainsFlattenedMap(plans, field.plan);
-                                    if (child_has_map != want_map_branch) continue;
+                                    if (child_has_map != is_map_branch) continue;
                                     self.lexer = saved_lexer;
                                     try self.findPathInFlattenedChild(field.plan, target_offset, &owned_consumed);
                                 }
@@ -1511,13 +1524,13 @@ const Decoder = struct {
                     self.path.shrinkRetainingCapacity(path_base);
                 }
                 if (serialization_plan.structureHasFlattenedFields(shape)) {
-                    for ([_]bool{ false, true }) |want_map_branch| {
+                    for ([_]bool{ false, true }) |is_map_branch| {
                         for (shape.fields) |field| {
                             if (!field.is_flattened) {
                                 continue;
                             }
                             const child_has_map = serialization_plan.planContainsFlattenedMap(plans, field.plan);
-                            if (child_has_map != want_map_branch) {
+                            if (child_has_map != is_map_branch) {
                                 continue;
                             }
                             self.lexer = saved_lexer;
@@ -1551,10 +1564,10 @@ const Decoder = struct {
                         while (try self.lexer.nextKey(&is_first)) |key| {
                             const path_base = self.path.items.len;
                             try self.appendFieldPath(key, false);
-                            var matched = false;
+                            var has_match = false;
                             for (shape.variants) |variant| {
                                 if (!variant.isNamed(key)) continue;
-                                matched = true;
+                                has_match = true;
                                 try self.markConsumed(consumed_keys, key);
                                 if (variant.proxy) |proxy_site| {
                                     try self.findPathInProxySite(proxy_site, target_offset);
@@ -1565,7 +1578,7 @@ const Decoder = struct {
                                 }
                                 break;
                             }
-                            if (!matched) {
+                            if (!has_match) {
                                 try self.skipJsonTokens();
                             }
                             self.path.shrinkRetainingCapacity(path_base);

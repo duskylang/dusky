@@ -430,7 +430,7 @@ Members are written in this order: static fields, then instance fields, then `sc
 
 ### Nested structs
 
-A field can define a struct inline. Nested structs can only have fields, no methods or static fields.
+A field can define a struct inline. Nested structs have fields and, after them, optional `schema` sections (see [std/serialization](std-ref.md#stdserialization)); they can't have methods or static fields.
 
 ```nim
 struct Customer

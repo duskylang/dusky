@@ -2191,7 +2191,7 @@ end
 - When no unknown keys appear in the input, the flattened map decodes to `{}` (no default value is required).
 - When `should_reject_unknown_fields = true` is set, unknown keys are still accepted because the flattened map consumes them.
 - Each flattened object hierarchy may contain at most one flattened map (`InvalidSchema` otherwise), and it always runs after declared fields and other flattened structs/unions have claimed their keys.
-- On encode, the map's entries are written into the parent object (respecting `sort_keys = true`). If a key in the map collides with a key already emitted for the object (a declared field, a flattened sibling field, or a union tag), encoding fails with `DuplicateField` (`DuplicateKey` in `std/json` and `std/toml`).
+- On encode, the map's entries are written into the parent object (respecting `sort_keys = true`). If a key in the map is one the object reserves, encoding fails with `DuplicateField` (`DuplicateKey` in `std/json` and `std/toml`). Reserved keys are every name and alias of a declared field (written or omitted as `null`), the keys of flattened sibling structs and unions, union tag and content fields, and, for a `match = "keys"` union, every key that would identify one of its other variants when read back.
 
 #### Proxies
 
@@ -2586,4 +2586,4 @@ These are known gaps in v0.19. Most are planned in the [roadmap](https://github.
 - **Network**: TCP and TLS only: no UDP, no half-closing a connection and no socket options other than `reuse_port` on listeners. Only one task at a time can wait in `accept` on a listener. TLS has no client certificates, no choosing a server certificate by host name, and no revocation checks.
 - **HTTP**: HTTP/1.1 only: no HTTP/2 and no WebSocket. The client uses only `http://` and `https://` proxies (no SOCKS, and `HTTP_PROXY` and similar variables aren't read on their own), doesn't store cookies between requests, has no client certificates, and decompresses only gzip and deflate (not `br` or `zstd`). The server has no router (handlers match `req.path` themselves) and compresses only with gzip.
 - **Serialization**: map keys must be strings, and unions can't pick their variant from the kind of value (a string or an array) rather than from a tag or keys. Values written through `std/serialization` are read field by field into the type, never into a general tree of values.
-- **SQLite**: `buffer` parameters and `BLOB` columns are not supported yet, and queries load their rows (up to `max_bytes`) rather than streaming a cursor.
+- **SQLite**: queries load their rows (up to `max_bytes`) rather than streaming a cursor.

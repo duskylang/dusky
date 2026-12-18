@@ -164,7 +164,6 @@ struct CountingWriter
 end
 
 func main() -> !void
-    # 1. JSON Event with map[string, json::Raw] (known + unknown fields, lossless round-trip)
     let raw_in = "{\"id\":\"evt_1\",\"z\":[1,2],\"a\":{\"nested\":true},\"n\":null}"
     let ev = try json::decode[Event, Sorted](raw_in, json::DecodeOptions(should_reject_unknown_fields = true))
     assert(ev.id == "evt_1")
@@ -187,13 +186,11 @@ func main() -> !void
     let ev_out = try json::encode[Event, Sorted](ev)
     assert(ev_out == "{\"id\":\"evt_1\",\"a\":{\"nested\":true},\"n\":null,\"z\":[1,2]}")
 
-    # 2. No unknown fields -> empty extra map (no default needed)
     let ev_empty = try json::decode[Event, Api]("{\"id\":\"evt_2\"}")
     assert(ev_empty.id == "evt_2")
     assert(map::len(ev_empty.extra) == 0)
     assert((try json::encode[Event, Api](ev_empty)) == "{\"id\":\"evt_2\"}")
 
-    # 3. JSON + TOML with typed map[string, int], sort_keys, and should_reject_unknown_fields
     let cfg_json = try json::decode[Config, Sorted]("{\"name\":\"app\",\"b\":2,\"a\":1}", json::DecodeOptions(should_reject_unknown_fields = true))
     assert(cfg_json.name == "app" and map::len(cfg_json.extra) == 2)
     assert((try json::encode[Config, Sorted](cfg_json)) == "{\"name\":\"app\",\"a\":1,\"b\":2}")
@@ -205,21 +202,17 @@ func main() -> !void
     let cfg_toml_out = try toml::encode[Config, Sorted](cfg_toml)
     assert(cfg_toml_out == "name = \"app\"\na = 1\nb = 2\n")
 
-    # 4. Nullable values in flattened map (JSON)
     let null_extra = try json::decode[NullableExtra, Api]("{\"id\":1,\"x\":null,\"y\":5}")
     assert(null_extra.id == 1 and map::len(null_extra.extra) == 2)
     assert(map::has(null_extra.extra, "x"))
     assert(null_extra.extra["x"] == null)
     if null_extra.extra["y"]: vy then assert(vy == 5) else assert(false) end
 
-    # 5. Combined flattened struct + flattened map (JSON + TOML)
     let wme_json = try json::decode[WithMetaAndExtra, Api]("{\"id\":10,\"version\":3,\"k1\":7,\"k2\":8}", json::DecodeOptions(should_reject_unknown_fields = true))
     assert(wme_json.id == 10 and wme_json.meta.version == 3 and map::len(wme_json.extra) == 2)
     let wme_toml = try toml::decode[WithMetaAndExtra, Api]("id = 10\nversion = 3\nk1 = 7\nk2 = 8\n", toml::DecodeOptions(should_reject_unknown_fields = true))
     assert(wme_toml.id == 10 and wme_toml.meta.version == 3 and map::len(wme_toml.extra) == 2)
 
-    # 6. Nested flattened struct containing a map declared BEFORE a sibling flattened struct
-    #    Sibling's field 'b' must NOT be swallowed by inner.extra!
     let nested_json = try json::decode[NestedOrder, Api]("{\"id\":1,\"a\":2,\"b\":3,\"rest\":9}", json::DecodeOptions(should_reject_unknown_fields = true))
     assert(nested_json.id == 1 and nested_json.inner.a == 2 and nested_json.sibling.b == 3)
     assert(map::len(nested_json.inner.extra) == 1)
@@ -230,8 +223,6 @@ func main() -> !void
     assert(map::len(nested_toml.inner.extra) == 1)
     if nested_toml.inner.extra["rest"]: vr then assert(vr == 9) else assert(false) end
 
-    # 7. Internally tagged union whose payload struct has a flattened map
-    #    Tag key "type" must NOT be captured in extra
     let te_json = try json::decode[TaggedEvent, Tagged]("{\"type\":\"created\",\"id\":42,\"foo\":99}", json::DecodeOptions(should_reject_unknown_fields = true))
     when te_json do
         created: p then
@@ -255,7 +246,6 @@ func main() -> !void
     let te_toml_out = try toml::encode[TaggedEvent, Tagged](te_toml)
     assert(te_toml_out == "type = \"created\"\nid = 42\nfoo = 99\n")
 
-    # 8. Proxied values inside a flattened map (JSON + TOML)
     let px_json = try json::decode[ProxiedExtra, ProxyApi]("{\"name\":\"ok\",\"p1\":5,\"p2\":8}")
     assert(px_json.name == "ok" and map::len(px_json.extra) == 2)
     if px_json.extra["p1"]: vp1 then assert(vp1.n == 5) else assert(false) end
@@ -268,13 +258,11 @@ func main() -> !void
     if px_toml.extra["p1"]: vp1 then assert(vp1.n == 5) else assert(false) end
     assert((try toml::encode[ProxiedExtra, ProxyApi](px_toml)) == "name = \"ok\"\np1 = 5\n")
 
-    # 9. CountingWriter announces exact count for flattened map
     let mut counter = CountingWriter()
     try serialization::encode[Config, CountingWriter, Api](Config(name = "c", extra = {"x": 1, "y": 2}), counter)
     assert(counter.announced == 3)
     assert(counter.received == 3)
 
-    # 10. Error: type mismatch in unknown field reports field path
     let mut has_json_mismatch = false
     json::decode[Config, Api]("{\"name\":\"app\",\"bad\":\"oops\"}") catch e then
         when e do
@@ -299,7 +287,6 @@ func main() -> !void
     end
     assert(has_toml_mismatch)
 
-    # 11. Error: encode key collision returns DuplicateKey / DuplicateField
     let colliding = Config(name = "app", extra = {"name": 1})
     let mut has_json_dup = false
     json::encode[Config, Api](colliding) catch e then
@@ -327,7 +314,6 @@ func main() -> !void
     end
     assert(has_derived_dup)
 
-    # 12. Error: encode key collision with internally tagged union tag_field
     let colliding_tag = TaggedEvent(created = TaggedPayload(id = 1, extra = {"type": 9}))
     let mut has_json_tag_dup = false
     json::encode[TaggedEvent, Tagged](colliding_tag) catch e then
@@ -347,7 +333,6 @@ func main() -> !void
     end
     assert(has_toml_tag_dup)
 
-    # 13. Error: encode key collision with sibling flattened struct field
     let colliding_nested = NestedOrder(id = 1, inner = InnerWithExtra(a = 2, extra = {"b": 99}), sibling = SiblingB(b = 3))
     let mut has_nested_json_dup = false
     json::encode[NestedOrder, Api](colliding_nested) catch e then

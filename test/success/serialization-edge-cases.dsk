@@ -2,6 +2,7 @@ import "std/json"
 import "std/toml"
 import "std/serialization"
 import "std/array"
+import "std/map"
 
 schema Api end
 
@@ -294,6 +295,66 @@ struct ProxiedExtra
     end
 end
 
+struct KeyWithMap
+    x: int
+    extra: map[string, int]
+
+    schema Api
+        extra: flatten
+    end
+end
+
+struct KeyPlain
+    y: int
+end
+
+union KeyChoice
+    a: KeyWithMap
+    b: KeyPlain
+
+    schema Api(match = "keys") end
+end
+
+struct KeyChoiceParent
+    choice: KeyChoice
+
+    schema Api
+        choice: flatten
+    end
+end
+
+union PlainStatus
+    ready
+    off
+
+    schema Api(tag = "kind") end
+end
+
+struct MapOnlyWriter
+    keys: int = 0
+
+    pub func write_int(mut self: @, value: int) -> serialization::SerializationError!void
+    end
+    pub func write_float(mut self: @, value: float) -> serialization::SerializationError!void
+    end
+    pub func write_bool(mut self: @, value: bool) -> serialization::SerializationError!void
+    end
+    pub func write_string(mut self: @, value: string) -> serialization::SerializationError!void
+    end
+    pub func write_null(mut self: @) -> serialization::SerializationError!void
+    end
+    pub func begin_map(mut self: @, length: int) -> serialization::SerializationError!void
+    end
+    pub func key(mut self: @, name: string) -> serialization::SerializationError!void
+        self.keys = self.keys + 1
+    end
+    pub func required_key(mut self: @, name: string) -> serialization::SerializationError!void
+        self.keys = self.keys + 1
+    end
+    pub func end_map(mut self: @) -> serialization::SerializationError!void
+    end
+end
+
 func main() -> !void
     let mut has_empty_null_error = false
     toml::encode[ExtParent, Api](ExtParent(id = 1, body = ExtUnion(Empty))) catch e then
@@ -436,7 +497,6 @@ func main() -> !void
     end
     assert(has_flat_proxy_path)
 
-    # 1. Strict JSON decoding must reject unknown fields when inactive union variant has a flattened map
     let mut has_inactive_map_unknown = false
     json::decode[FlatMapUnionParent, Api]("{\"type\":\"ping\",\"junk\":1}", json::DecodeOptions(should_reject_unknown_fields = true)) catch e then
         when e do
@@ -455,7 +515,6 @@ func main() -> !void
         ping then assert(false) end
     end
 
-    # 2. Flattened map must collide with field aliases and omitted nullable fields in both JSON and TOML
     let mut has_json_alias_dup = false
     json::encode[AliasAndOmit, Api](AliasAndOmit(id = 1, extra = {"legacy_id": 2})) catch e then
         when e do
@@ -492,7 +551,6 @@ func main() -> !void
     end
     assert(has_toml_omit_dup)
 
-    # 3. Failed proxy conversion in a flattened map must report the key's diagnostic path
     let mut has_flat_map_proxy_path = false
     json::decode[ProxiedExtra, PosMapApi]("{\"name\":\"ok\",\"bad\":-1}") catch e then
         when e do
@@ -504,4 +562,72 @@ func main() -> !void
         end
     end
     assert(has_flat_map_proxy_path)
+
+    let mut has_json_key_match_dup = false
+    json::encode[KeyChoice, Api](KeyChoice(a = KeyWithMap(x = 1, extra = {"y": 2}))) catch e then
+        when e do
+            json::JsonError.DuplicateKey: _ then has_json_key_match_dup = true end
+            else then assert(false) end
+        end
+    end
+    assert(has_json_key_match_dup)
+
+    let mut has_json_flat_key_match_dup = false
+    json::encode[KeyChoiceParent, Api](KeyChoiceParent(choice = KeyChoice(a = KeyWithMap(x = 1, extra = {"y": 2})))) catch e then
+        when e do
+            json::JsonError.DuplicateKey: _ then has_json_flat_key_match_dup = true end
+            else then assert(false) end
+        end
+    end
+    assert(has_json_flat_key_match_dup)
+
+    let mut has_toml_key_match_dup = false
+    toml::encode[KeyChoice, Api](KeyChoice(a = KeyWithMap(x = 1, extra = {"y": 2}))) catch e then
+        when e do
+            toml::TomlError.DuplicateKey: _ then has_toml_key_match_dup = true end
+            else then assert(false) end
+        end
+    end
+    assert(has_toml_key_match_dup)
+
+    let mut has_toml_flat_key_match_dup = false
+    toml::encode[KeyChoiceParent, Api](KeyChoiceParent(choice = KeyChoice(a = KeyWithMap(x = 1, extra = {"y": 2})))) catch e then
+        when e do
+            toml::TomlError.DuplicateKey: _ then has_toml_flat_key_match_dup = true end
+            else then assert(false) end
+        end
+    end
+    assert(has_toml_flat_key_match_dup)
+
+    let key_match_json = try json::encode[KeyChoice, Api](KeyChoice(a = KeyWithMap(x = 1, extra = {"z": 3})))
+    assert(key_match_json == "{\"x\":1,\"z\":3}")
+    when try json::decode[KeyChoice, Api](key_match_json) do
+        a: payload then assert(payload.x == 1 and map::len(payload.extra) == 1) end
+        else then assert(false) end
+    end
+
+    let key_match_toml = try toml::encode[KeyChoiceParent, Api](KeyChoiceParent(choice = KeyChoice(a = KeyWithMap(x = 1, extra = {"z": 3}))))
+    when (try toml::decode[KeyChoiceParent, Api](key_match_toml)).choice do
+        a: payload then assert(payload.x == 1 and map::len(payload.extra) == 1) end
+        else then assert(false) end
+    end
+
+    let mut map_only = MapOnlyWriter()
+    try serialization::encode[PlainStatus, MapOnlyWriter, Api](PlainStatus(ready), map_only)
+    try serialization::encode[TaggedChoice, MapOnlyWriter, Api](TaggedChoice(Some = WithX(x = 9)), map_only)
+    try serialization::encode[ChoiceParent, MapOnlyWriter, Api](ChoiceParent(id = 1, choice = TaggedChoice(None)), map_only)
+    assert(map_only.keys == 5)
+
+    let mut has_strict_unknown_position = false
+    json::decode[FlatMapUnionParent, Api]("{\n  \"junk\": 1,\n  \"type\": \"ping\"\n}", json::DecodeOptions(should_reject_unknown_fields = true)) catch e then
+        when e do
+            json::JsonError.UnknownField: diag then
+                assert(diag.path == "junk")
+                assert(diag.byte_offset == 10 and diag.line == 2 and diag.column == 9)
+                has_strict_unknown_position = true
+            end
+            else then assert(false) end
+        end
+    end
+    assert(has_strict_unknown_position)
 end

@@ -425,7 +425,18 @@ end
 
 func run_execute_with[P, S: schema](database_id: int, sql: string, params: P, is_in_transaction: bool, timeout_ms: int) -> SqliteError!Changes
     let writer = try params_of[P, S](params)
-    let numbers = db_execute_with(database_id, sql, writer.names, writer.kinds, writer.ints, writer.floats, writer.texts, writer.blobs, is_in_transaction, timeout_ms) catch e then
+    let numbers = db_execute_with(
+        database_id = database_id,
+        sql = sql,
+        names = writer.names,
+        kinds = writer.kinds,
+        ints = writer.ints,
+        floats = writer.floats,
+        texts = writer.texts,
+        blobs = writer.blobs,
+        is_in_transaction = is_in_transaction,
+        timeout_ms = timeout_ms,
+    ) catch e then
         return wrap_sqlite_error(e, take_diagnostic())
     end
     return Changes(rows = numbers[0], last_id = numbers[1])
@@ -441,7 +452,19 @@ func run_execute_many[P, S: schema](database_id: int, sql: string, rows: []P, is
         end
         append(counts, len(writer.kinds) - before)
     end
-    let numbers = db_execute_many(database_id, sql, writer.names, writer.kinds, writer.ints, writer.floats, writer.texts, writer.blobs, counts, is_in_transaction, timeout_ms) catch e then
+    let numbers = db_execute_many(
+        database_id = database_id,
+        sql = sql,
+        names = writer.names,
+        kinds = writer.kinds,
+        ints = writer.ints,
+        floats = writer.floats,
+        texts = writer.texts,
+        blobs = writer.blobs,
+        row_counts = counts,
+        is_in_transaction = is_in_transaction,
+        timeout_ms = timeout_ms,
+    ) catch e then
         return wrap_sqlite_error(e, take_diagnostic())
     end
     return Changes(rows = numbers[0], last_id = numbers[1])
@@ -456,7 +479,19 @@ func params_of[P, S: schema](params: P) -> SqliteError!ParamWriter
 end
 
 func run_query(database_id: int, sql: string, writer: ParamWriter, max_bytes: int, is_in_transaction: bool, timeout_ms: int) -> SqliteError!int
-    let result_id = db_query(database_id, sql, writer.names, writer.kinds, writer.ints, writer.floats, writer.texts, writer.blobs, max_bytes, is_in_transaction, timeout_ms) catch e then
+    let result_id = db_query(
+        database_id = database_id,
+        sql = sql,
+        names = writer.names,
+        kinds = writer.kinds,
+        ints = writer.ints,
+        floats = writer.floats,
+        texts = writer.texts,
+        blobs = writer.blobs,
+        max_bytes = max_bytes,
+        is_in_transaction = is_in_transaction,
+        timeout_ms = timeout_ms,
+    ) catch e then
         return wrap_sqlite_error(e, take_diagnostic())
     end
     return result_id

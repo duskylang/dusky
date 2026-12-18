@@ -110,7 +110,6 @@ func make_binary() -> !buffer
 end
 
 func main() -> !void
-    # 1. SQLite BLOB round-trip: binary bytes, empty blob, nullable blob, execute_many, scalar query_one
     let db = try sqlite::open(":memory:")
     let _setup = try db.execute("create table blobs (id integer primary key, data blob not null, extra blob);")
 
@@ -152,13 +151,11 @@ func main() -> !void
         assert(false)
     end
 
-    # Verify empty buffer was bound as an empty BLOB (not NULL)
     let empty_type = try db.query_one[string]("select typeof(data) from blobs where id = 2")
     assert(empty_type == "blob")
     let null_type = try db.query_one[string]("select typeof(extra) from blobs where id = 2")
     assert(null_type == "null")
 
-    # Scalar query_one[buffer]
     let scalar_blob = try db.query_one[buffer]("select data from blobs where id = 1")
     if scalar_blob: b then
         assert(buffer::equal(b, bin))
@@ -166,7 +163,6 @@ func main() -> !void
         assert(false)
     end
 
-    # TypeMismatch when reading text into buffer
     let mut mismatch_failed = false
     db.query[BlobRow]("select 1 as id, 'not-a-blob' as data, null as extra") catch e then
         assert(e == sqlite::SqliteError.TypeMismatch)
@@ -175,7 +171,6 @@ func main() -> !void
     end
     assert(mismatch_failed)
 
-    # 2. Proxied buffer in std/json and std/toml via schema
     let box = BytesBox(payload = bin, maybe = tail)
     let encoded_json = try json::encode[BytesBox, B64Api](box)
     let decoded_json = try json::decode[BytesBox, B64Api](encoded_json)
@@ -195,7 +190,6 @@ func main() -> !void
         assert(false)
     end
 
-    # 3. Custom format implementing BytesReader / BytesWriter
     let mut encoder = BytesEncoder()
     try serialization::encode(BytesBox(payload = bin, maybe = null), encoder)
     let mut decoder = BytesDecoder(items = encoder.items)

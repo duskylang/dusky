@@ -252,7 +252,34 @@ const Encoder = struct {
                     },
                     .match_keys => {
                         const payload_plan = variant.plan orelse return error.InvalidUnion;
-                        try self.visit(mode, payload_plan, object.get(variant.tag), depth);
+                        const plans = self.vm.program.serialization_plans;
+                        const payload_shape = plans[payload_plan].shape.structure;
+                        const payload_value = object.get(variant.tag);
+                        if (!serialization_plan.structureContainsFlattenedMap(plans, payload_shape)) {
+                            try self.visit(mode, payload_plan, payload_value, depth);
+                            return;
+                        }
+
+                        const payload_obj = payload_value.heap_obj.followRelocated();
+                        for (self.ancestors.items) |ancestor| {
+                            if (ancestor == payload_obj) {
+                                return error.CycleDetected;
+                            }
+                        }
+
+                        try self.ancestors.append(self.allocator, payload_obj);
+                        defer _ = self.ancestors.pop();
+                        var seen: std.StringHashMapUnmanaged(void) = .empty;
+                        try self.reserveOtherVariantKeys(tagged, object.active_tag, &seen);
+                        if (mode == .write) {
+                            try writeByte('{');
+                        }
+
+                        var is_first = true;
+                        try self.visitStructFields(mode, payload_shape, v.HeapValue.getParentPtr(v.Struct, payload_value.heap_obj), depth, &is_first, &seen);
+                        if (mode == .write) {
+                            try writeByte('}');
+                        }
                     },
                     .tagged => |style| {
                         if (mode == .write) {
@@ -311,12 +338,12 @@ const Encoder = struct {
 
     fn visitStructFields(self: *Encoder, comptime mode: Mode, structure: serialization_plan.Structure, object: *v.Struct, depth: usize, is_first: *bool, seen_keys: ?*std.StringHashMapUnmanaged(void)) anyerror!void {
         const plans = self.vm.program.serialization_plans;
-        for ([_]bool{ false, true }) |want_map_branch| {
+        for ([_]bool{ false, true }) |is_map_branch| {
             for (structure.fields) |field| {
                 const item = object.get(field.slot);
                 if (field.is_flattened) {
                     const child_has_map = serialization_plan.planContainsFlattenedMap(plans, field.plan);
-                    if (child_has_map != want_map_branch) continue;
+                    if (child_has_map != is_map_branch) continue;
                     const child_plan = plans[field.plan];
                     const child_obj = item.heap_obj.followRelocated();
                     for (self.ancestors.items) |ancestor| {
@@ -334,7 +361,7 @@ const Encoder = struct {
                     }
                     continue;
                 }
-                if (want_map_branch) continue;
+                if (is_map_branch) continue;
                 if (seen_keys) |seen| {
                     try seen.put(self.allocator, field.name, {});
                     for (field.aliases) |alias| {
@@ -390,6 +417,21 @@ const Encoder = struct {
         }
     }
 
+    fn reserveOtherVariantKeys(self: *Encoder, tagged: serialization_plan.TaggedUnion, active_tag: u16, seen: *std.StringHashMapUnmanaged(void)) anyerror!void {
+        const plans = self.vm.program.serialization_plans;
+        for (tagged.variants, 0..) |candidate, i| {
+            if (candidate.tag == active_tag) continue;
+            const payload_plan = candidate.plan orelse continue;
+            var keys: std.ArrayList([]const u8) = .empty;
+            try serialization_plan.appendPlanKeys(plans, payload_plan, self.allocator, &keys);
+            for (keys.items) |key| {
+                const owner = serialization_plan.uniqueVariantForKey(plans, tagged, key) orelse continue;
+                if (owner != i) continue;
+                try seen.put(self.allocator, key, {});
+            }
+        }
+    }
+
     fn visitFlattenedUnion(self: *Encoder, comptime mode: Mode, tagged: serialization_plan.TaggedUnion, object: *v.Union, depth: usize, is_first: *bool, seen_keys: ?*std.StringHashMapUnmanaged(void)) anyerror!void {
         const variant = for (tagged.variants) |candidate| {
             if (candidate.tag == object.active_tag) {
@@ -426,6 +468,10 @@ const Encoder = struct {
                 const payload_plan = variant.plan orelse return error.InvalidUnion;
                 const payload_shape = self.vm.program.serialization_plans[payload_plan].shape.structure;
                 const payload_value = object.get(variant.tag);
+                if (seen_keys) |seen| {
+                    try self.reserveOtherVariantKeys(tagged, object.active_tag, seen);
+                }
+
                 try self.visitStructFields(mode, payload_shape, v.HeapValue.getParentPtr(v.Struct, payload_value.heap_obj), depth, is_first, seen_keys);
             },
             .tagged => |style| {

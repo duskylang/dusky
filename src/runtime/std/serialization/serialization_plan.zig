@@ -178,7 +178,9 @@ pub fn planContainsFlattenedMap(plans: []const Plan, plan_index: u32) bool {
                 .tagged => |style| style.content_field == null,
                 .external => false,
             };
-            if (!is_inline) break :blk false;
+            if (!is_inline) {
+                break :blk false;
+            }
             for (tagged.variants) |variant| {
                 const payload_plan = variant.plan orelse continue;
                 if (planContainsFlattenedMap(plans, payload_plan)) {
@@ -248,6 +250,47 @@ pub fn unionHasKey(plans: []const Plan, tagged: TaggedUnion, key: []const u8) bo
             }
             return false;
         },
+    }
+}
+
+pub fn appendPlanKeys(plans: []const Plan, plan_index: u32, allocator: std.mem.Allocator, out: *std.ArrayList([]const u8)) !void {
+    switch (plans[plan_index].shape) {
+        .structure => |structure| {
+            for (structure.fields) |field| {
+                if (field.is_flattened) {
+                    try appendPlanKeys(plans, field.plan, allocator, out);
+                    continue;
+                }
+                try out.append(allocator, field.name);
+                try out.appendSlice(allocator, field.aliases);
+            }
+        },
+        .tagged_union => |tagged| switch (tagged.representation) {
+            .external => {
+                for (tagged.variants) |variant| {
+                    try out.append(allocator, variant.name);
+                    try out.appendSlice(allocator, variant.aliases);
+                }
+            },
+            .tagged => |style| {
+                try out.append(allocator, style.tag_field);
+                if (style.content_field) |content| {
+                    try out.append(allocator, content);
+                    return;
+                }
+                for (tagged.variants) |variant| {
+                    const payload_plan = variant.plan orelse continue;
+                    try appendPlanKeys(plans, payload_plan, allocator, out);
+                }
+            },
+            .match_keys => {
+                for (tagged.variants) |variant| {
+                    const payload_plan = variant.plan orelse continue;
+                    try appendPlanKeys(plans, payload_plan, allocator, out);
+                }
+            },
+        },
+        else => {},
     }
 }
 

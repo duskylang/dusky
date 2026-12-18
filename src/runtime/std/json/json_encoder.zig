@@ -152,6 +152,7 @@ const Encoder = struct {
                 if (mode == .collect) return;
                 try writeScalar(plan.shape, value);
             },
+            .bytes => return error.TypeMismatch,
             .raw => {
                 if (mode == .collect) {
                     return;
@@ -334,11 +335,14 @@ const Encoder = struct {
                     continue;
                 }
                 if (want_map_branch) continue;
-                const is_omitted = field.omits_null and @as(u64, @bitCast(item)) == 0;
-                if (is_omitted) continue;
                 if (seen_keys) |seen| {
                     try seen.put(self.allocator, field.name, {});
+                    for (field.aliases) |alias| {
+                        try seen.put(self.allocator, alias, {});
+                    }
                 }
+                const is_omitted = field.omits_null and @as(u64, @bitCast(item)) == 0;
+                if (is_omitted) continue;
                 if (mode == .write) {
                     try writeKey(field.name, is_first.*);
                 }
@@ -395,7 +399,12 @@ const Encoder = struct {
         switch (tagged.representation) {
             .external => {
                 if (seen_keys) |seen| {
-                    try seen.put(self.allocator, variant.name, {});
+                    for (tagged.variants) |candidate| {
+                        try seen.put(self.allocator, candidate.name, {});
+                        for (candidate.aliases) |alias| {
+                            try seen.put(self.allocator, alias, {});
+                        }
+                    }
                 }
                 if (mode == .write) {
                     try writeKey(variant.name, is_first.*);
@@ -429,10 +438,10 @@ const Encoder = struct {
                 }
                 is_first.* = false;
                 if (style.content_field) |content_field| {
+                    if (seen_keys) |seen| {
+                        try seen.put(self.allocator, content_field, {});
+                    }
                     if (variant.plan) |payload_plan| {
-                        if (seen_keys) |seen| {
-                            try seen.put(self.allocator, content_field, {});
-                        }
                         if (mode == .write) {
                             try writeKey(content_field, false);
                         }

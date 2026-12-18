@@ -2058,6 +2058,7 @@ pub const BytecodeGen = struct {
             .array => |child| .{ .array = .{ .item = @intCast(child), .proxy = try self.runtimeProxySite(plan.item_proxy_site, funcs) } },
             .map => |child| .{ .map = .{ .item = @intCast(child), .proxy = try self.runtimeProxySite(plan.item_proxy_site, funcs), .should_sort_keys = plan.should_sort_keys } },
             .proxy => .{ .proxy = (try self.runtimeProxySite(plan.root_proxy_site, funcs)).? },
+            .bytes => .bytes,
             .raw => .{ .raw = try self.structDescriptorOf(plan.type_id) },
             .scalar => switch (type_ptr.kind) {
                 .int => .int,

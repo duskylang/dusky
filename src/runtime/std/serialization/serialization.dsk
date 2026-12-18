@@ -40,6 +40,10 @@ pub trait NullReader
     func read_null(mut self: @) -> SerializationError!bool
 end
 
+pub trait BytesReader
+    func read_bytes(mut self: @) -> SerializationError!buffer
+end
+
 pub trait RawReader
     func read_raw(mut self: @) -> SerializationError!string
 end
@@ -93,6 +97,10 @@ end
 
 pub trait NullWriter
     func write_null(mut self: @) -> SerializationError!void
+end
+
+pub trait BytesWriter
+    func write_bytes(mut self: @, value: buffer) -> SerializationError!void
 end
 
 pub trait RawWriter

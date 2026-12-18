@@ -1,0 +1,10 @@
+import "std/toml"
+import "std/buffer"
+
+struct Packet
+    data: buffer
+end
+
+func main() -> !void
+    let _ = try toml::encode(Packet(data = buffer::from_string("abc")))
+end

@@ -2099,7 +2099,7 @@ let user: User = try serialization::decode(reader)
 
 `serialization::Raw` holds one value of any shape as unparsed text in the format's own syntax; `raw.text()` returns it. Reading a `Raw` field captures the next value whatever it is, and writing one puts the text back verbatim, so a format needs `RawReader` / `RawWriter` for it (see [Writing a format](#writing-a-format)). `std/json` re-exports it as `json::Raw`.
 
-For each type, the compiler writes one decode and one encode function that read and fill fields directly, and checks at compile time that the format has every method the type needs. Types must have public instance fields only; functions, tasks, buffers, error values and maps with keys other than `string` can't be written, anywhere inside the type (`InvalidType`, naming the path, such as `Hidden at 'inner[].value'`). Enums are written by variant name; aliases decode by their own names and encode as the first variant with that value.
+For each type, the compiler writes one decode and one encode function that read and fill fields directly, and checks at compile time that the format has every method the type needs. Types must have public instance fields only; functions, tasks, error values and maps with keys other than `string` can't be written, anywhere inside the type (`InvalidType`, naming the path, such as `Hidden at 'inner[].value'`). `buffer` values require a format with `BytesReader` / `BytesWriter` (such as `std/sqlite`), or a `via` proxy (for example `encoding::to_base64` / `encoding::from_base64` in JSON or TOML). Enums are written by variant name; aliases decode by their own names and encode as the first variant with that value.
 
 **Defaults.** A field missing from the input takes its declared default. Defaults made of literals (`0`, `""`, `[]`, `null`) are set right away; defaults that call functions run after the whole input has been read, children before their parents, so they never run for input that turns out to be invalid. Inside a value read through a proxy, they run before its `from` sees it. They can allocate and make the task wait. A field without a default is required, even when it's nullable (`MissingField`). A field given twice is `DuplicateField`.
 
@@ -2225,6 +2225,7 @@ A format is a struct whose methods match traits in `std/serialization`. A type o
 | :----------- | :------ |
 | `ScalarWriter` | `write_int(value: int)`, `write_float(value: float)`, `write_bool(value: bool)`, `write_string(value: string)` |
 | `NullWriter` | `write_null()` |
+| `BytesWriter` | `write_bytes(value: buffer)` |
 | `RawWriter` | `write_raw(text: string)` |
 | `StructWriter` | `begin_struct(fields: int, count: int)`, `field(fields: int, index: int)`, `end_struct()` |
 | `ArrayWriter` | `begin_array(length: int)`, `item(index: int)`, `end_array()` |
@@ -2237,6 +2238,7 @@ A format is a struct whose methods match traits in `std/serialization`. A type o
 | :----------- | :------ |
 | `ScalarReader` | `read_int()`, `read_float()`, `read_bool()`, `read_string()` |
 | `NullReader` | `read_null() -> bool`: `true` when the next value is null, which it consumes |
+| `BytesReader` | `read_bytes() -> buffer` |
 | `RawReader` | `read_raw() -> string`: captures the next value of any shape as raw text |
 | `StructReader` | `begin_struct(fields: int)`, `next_field(fields: int) -> int`, `missing_field(fields: int, index: int)` |
 | `ArrayReader` | `begin_array()`, `has_item() -> bool` |
@@ -2506,6 +2508,7 @@ Rows decode through `std/serialization`: column names match struct field names (
 | `float` | `REAL` | `REAL` or `INTEGER` |
 | `bool` | `INTEGER` (`0` or `1`) | `INTEGER` (`0` or `1`) |
 | `string` | `TEXT` | Valid UTF-8 `TEXT` |
+| `buffer` | `BLOB` | `BLOB` |
 | `?T` | `NULL` or `T` | `NULL` or `T` |
 | Enum | `TEXT` (variant name) | `TEXT` (variant name or schema alias) |
 | Proxied type (`via`) | The proxy's target type | The proxy's target type |

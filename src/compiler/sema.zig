@@ -7422,6 +7422,16 @@ pub const SemaAnalyzer = struct {
                 const schema = if (fn_call.type_arguments.len > 1) try self.resolveSchemaArgument(fn_call.type_arguments[1]) else try self.defaultSchemaType();
                 const is_opaque = self.typeContainsSlot(type_id) or self.typeContainsSlot(schema);
                 const index: i64 = if (is_opaque) 0 else @intCast(try self.planIndex(type_id, schema, "", loc));
+                if (!is_opaque and std.mem.eql(u8, self.module.path, "std/json")) {
+                    var capabilities = Capabilities{};
+                    var visited: std.AutoHashMapUnmanaged(usize, void) = .empty;
+                    const root_name = try self.type_table.syntaxName(type_id, self.allocator);
+                    try self.collectCapabilities(@intCast(index), root_name, &capabilities, &visited, loc);
+                    if (capabilities.bytes_path) |bytes_path| {
+                        const report_path = if (std.mem.eql(u8, bytes_path, root_name)) "" else bytes_path;
+                        return self.unserializableType(self.type_table.getPrimitive(.buffer), report_path, loc);
+                    }
+                }
                 return ir.Value.init(self.allocator, .{ .data = .{ .i_int = index }, .type_id = self.type_table.getPrimitive(.int) });
             },
             .is_proxied => {
@@ -7621,6 +7631,7 @@ pub const SemaAnalyzer = struct {
         const is_decode = key.operation == .derive_decode;
         const needs = [_]FormatNeed{
             .{ .path = capabilities.null_path, .reason = "is nullable", .methods = if (is_decode) &.{"read_null"} else &.{"write_null"} },
+            .{ .path = capabilities.bytes_path, .reason = "is a buffer", .methods = if (is_decode) &.{"read_bytes"} else &.{"write_bytes"} },
             .{ .path = capabilities.raw_path, .reason = "is raw", .methods = if (is_decode) &.{"read_raw"} else &.{"write_raw"} },
             .{ .path = capabilities.struct_path, .reason = "is a struct", .methods = if (is_decode) &.{ "begin_struct", "next_field", "missing_field" } else &.{ "begin_struct", "field", "end_struct" } },
             .{ .path = capabilities.array_path, .reason = "is an array", .methods = if (is_decode) &.{ "begin_array", "has_item" } else &.{ "begin_array", "item", "end_array" } },
@@ -8135,6 +8146,7 @@ pub const SemaAnalyzer = struct {
             .float => "try reader.read_float()",
             .boolean => "try reader.read_bool()",
             .string => "try reader.read_string()",
+            .buffer => "try reader.read_bytes()",
             .byte => "try read_byte(reader)",
             .@"struct", .array, .map, .@"enum", .@"union" => try allocPrint(self.allocator, "try {s}(reader, pending, depth + 1)", .{try self.derivedFunctionName(.{ .operation = .derive_decode, .type_id = type_id, .schema = self.derive_schema }, loc)}),
             else => self.unserializableType(type_id, "", loc),
@@ -8331,13 +8343,18 @@ pub const SemaAnalyzer = struct {
                     continue;
                 }
                 if (want_map_branch) continue;
-                if (plan_field.omits_null) {
-                    try self.emit(out, "if {s} != null then\n", .{source});
-                }
                 if (track_keys) {
                     try out.appendSlice(self.allocator, "flat_seen[");
                     try self.emitDuskyString(out, plan_field.name);
                     try out.appendSlice(self.allocator, "] = true\n");
+                    for (plan_field.aliases) |alias| {
+                        try out.appendSlice(self.allocator, "flat_seen[");
+                        try self.emitDuskyString(out, alias);
+                        try out.appendSlice(self.allocator, "] = true\n");
+                    }
+                }
+                if (plan_field.omits_null) {
+                    try self.emit(out, "if {s} != null then\n", .{source});
                 }
                 try out.appendSlice(self.allocator, "try writer.key(");
                 try self.emitDuskyString(out, plan_field.name);
@@ -8363,9 +8380,16 @@ pub const SemaAnalyzer = struct {
                     if (tagged.variants.get(variant.declared_name).?) |payload_type| {
                         try self.emit(out, "{s}: {s} then\n", .{ variant.declared_name, payload_var });
                         if (track_keys) {
-                            try out.appendSlice(self.allocator, "flat_seen[");
-                            try self.emitDuskyString(out, variant.name);
-                            try out.appendSlice(self.allocator, "] = true\n");
+                            for (variants) |candidate| {
+                                try out.appendSlice(self.allocator, "flat_seen[");
+                                try self.emitDuskyString(out, candidate.name);
+                                try out.appendSlice(self.allocator, "] = true\n");
+                                for (candidate.aliases) |alias| {
+                                    try out.appendSlice(self.allocator, "flat_seen[");
+                                    try self.emitDuskyString(out, alias);
+                                    try out.appendSlice(self.allocator, "] = true\n");
+                                }
+                            }
                         }
                         try out.appendSlice(self.allocator, "try writer.required_key(");
                         try self.emitDuskyString(out, variant.name);
@@ -8375,9 +8399,16 @@ pub const SemaAnalyzer = struct {
                     } else {
                         try self.emit(out, "{s} then\n", .{variant.declared_name});
                         if (track_keys) {
-                            try out.appendSlice(self.allocator, "flat_seen[");
-                            try self.emitDuskyString(out, variant.name);
-                            try out.appendSlice(self.allocator, "] = true\n");
+                            for (variants) |candidate| {
+                                try out.appendSlice(self.allocator, "flat_seen[");
+                                try self.emitDuskyString(out, candidate.name);
+                                try out.appendSlice(self.allocator, "] = true\n");
+                                for (candidate.aliases) |alias| {
+                                    try out.appendSlice(self.allocator, "flat_seen[");
+                                    try self.emitDuskyString(out, alias);
+                                    try out.appendSlice(self.allocator, "] = true\n");
+                                }
+                            }
                         }
                         try out.appendSlice(self.allocator, "try writer.required_key(");
                         try self.emitDuskyString(out, variant.name);
@@ -8415,6 +8446,8 @@ pub const SemaAnalyzer = struct {
                             if (track_keys) {
                                 try out.appendSlice(self.allocator, "flat_seen[");
                                 try self.emitDuskyString(out, style.tag_field);
+                                try out.appendSlice(self.allocator, "] = true\nflat_seen[");
+                                try self.emitDuskyString(out, content_field);
                                 try out.appendSlice(self.allocator, "] = true\n");
                             }
                             try out.appendSlice(self.allocator, "try writer.key(");
@@ -8599,6 +8632,7 @@ pub const SemaAnalyzer = struct {
             .float => "write_float",
             .boolean => "write_bool",
             .string => "write_string",
+            .buffer => "write_bytes",
             .@"struct", .array, .map, .@"enum", .@"union" => {
                 const name = try self.derivedFunctionName(.{ .operation = .derive_encode, .type_id = type_id, .schema = self.derive_schema }, loc);
                 return allocPrint(self.allocator, "try {s}({s}, writer, active, depth + 1)", .{ name, source });
@@ -8948,7 +8982,7 @@ pub const SemaAnalyzer = struct {
         try visited.put(self.allocator, plan_index, {});
         const plan = self.serialization_plans.items[plan_index];
         return switch (plan.shape) {
-            .scalar, .raw, .enumeration => false,
+            .scalar, .bytes, .raw, .enumeration => false,
             .proxy => true,
             .nullable => |child| try self.hasProxySites(child, visited),
             .array, .map => |child| plan.item_proxy_site != null or try self.hasProxySites(child, visited),
@@ -9002,6 +9036,7 @@ pub const SemaAnalyzer = struct {
         }
         switch (type_ptr.kind) {
             .int, .byte, .float, .boolean, .string => return .scalar,
+            .buffer => return .bytes,
             .array => |item_type| return .{ .array = try self.planIndex(item_type, schema, try allocPrint(self.allocator, "{s}[]", .{path}), loc) },
             .map => |map| {
                 const key = self.type_table.getTypePtrById(map.key);
@@ -9795,11 +9830,15 @@ pub const SemaAnalyzer = struct {
     fn typeProxy(self: *Self, type_id: tt.TypeId, schema: tt.TypeId) CompileError!?usize {
         const entry = self.schemaEntryOf(schema) orelse return null;
         for (entry.stmt.type_rules) |*type_rule| {
-            const symbol = entry.module.root.get(type_rule.type_name) orelse continue;
-            const is_match = switch (symbol.kind) {
-                .defined_type => |defined| defined.blueprint_type_id == type_id,
-                .generic_type => |index| if (self.copied_types.get(type_id)) |copy| copy.generic == index else false,
-                else => false,
+            const is_match = if (std.mem.eql(u8, type_rule.type_name, "buffer"))
+                type_id == self.type_table.getPrimitive(.buffer)
+            else blk: {
+                const symbol = entry.module.root.get(type_rule.type_name) orelse continue;
+                break :blk switch (symbol.kind) {
+                    .defined_type => |defined| defined.blueprint_type_id == type_id,
+                    .generic_type => |index| if (self.copied_types.get(type_id)) |copy| copy.generic == index else false,
+                    else => false,
+                };
             };
             if (!is_match) continue;
             const rule = try self.typeRuleVia(type_rule, entry.module);
@@ -9818,15 +9857,19 @@ pub const SemaAnalyzer = struct {
 
     fn validateTypeRules(self: *Self, schema: SchemaEntry) CompileError!void {
         for (schema.stmt.type_rules) |*type_rule| {
-            const symbol = schema.module.root.get(type_rule.type_name) orelse {
-                return self.schemaError(schema.module, try allocPrint(self.allocator, "Type '{s}' isn't defined", .{type_rule.type_name}), type_rule.loc);
-            };
-            const type_id = switch (symbol.kind) {
-                .defined_type => |defined| defined.blueprint_type_id,
-                else => {
-                    _ = try self.typeRuleVia(type_rule, schema.module);
-                    continue;
-                },
+            const type_id = if (std.mem.eql(u8, type_rule.type_name, "buffer"))
+                self.type_table.getPrimitive(.buffer)
+            else blk: {
+                const symbol = schema.module.root.get(type_rule.type_name) orelse {
+                    return self.schemaError(schema.module, try allocPrint(self.allocator, "Type '{s}' isn't defined", .{type_rule.type_name}), type_rule.loc);
+                };
+                break :blk switch (symbol.kind) {
+                    .defined_type => |defined| defined.blueprint_type_id,
+                    else => {
+                        _ = try self.typeRuleVia(type_rule, schema.module);
+                        continue;
+                    },
+                };
             };
             const rule = try self.typeRuleVia(type_rule, schema.module);
             _ = try self.resolveProxy(rule, schema.module, type_id, true);
@@ -9916,6 +9959,7 @@ pub const SemaAnalyzer = struct {
         try bound.appendSlice(self.allocator, if (is_decode) "ScalarReader" else "ScalarWriter");
         const traits = [_]struct { path: ?[]const u8, reader: []const u8, writer: []const u8 }{
             .{ .path = capabilities.null_path, .reader = "NullReader", .writer = "NullWriter" },
+            .{ .path = capabilities.bytes_path, .reader = "BytesReader", .writer = "BytesWriter" },
             .{ .path = capabilities.raw_path, .reader = "RawReader", .writer = "RawWriter" },
             .{ .path = capabilities.struct_path, .reader = "StructReader", .writer = "StructWriter" },
             .{ .path = capabilities.array_path, .reader = "ArrayReader", .writer = "ArrayWriter" },
@@ -9945,6 +9989,11 @@ pub const SemaAnalyzer = struct {
         const plan = self.serialization_plans.items[plan_index];
         switch (plan.shape) {
             .scalar => {},
+            .bytes => {
+                if (capabilities.bytes_path == null) {
+                    capabilities.bytes_path = path;
+                }
+            },
             .raw => {
                 if (capabilities.raw_path == null) {
                     capabilities.raw_path = path;
@@ -10040,6 +10089,7 @@ pub const SemaAnalyzer = struct {
             .float => "float",
             .boolean => "bool",
             .string => "string",
+            .buffer => "buffer",
             .byte => "byte",
             .array => |item_type| allocPrint(self.allocator, "[]{s}", .{try self.derivedTypeText(item_type, loc)}),
             .map => |map| allocPrint(self.allocator, "map[{s}, {s}]", .{ try self.derivedTypeText(map.key, loc), try self.derivedTypeText(map.value, loc) }),
@@ -12664,6 +12714,7 @@ const MemberNaming = struct {
 
 const Capabilities = struct {
     null_path: ?[]const u8 = null,
+    bytes_path: ?[]const u8 = null,
     raw_path: ?[]const u8 = null,
     struct_path: ?[]const u8 = null,
     array_path: ?[]const u8 = null,

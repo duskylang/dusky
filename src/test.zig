@@ -112,6 +112,7 @@ test "sqlite: named parameters from structs, schemas, unknown and missing parame
 
 test "sqlite: typed queries into structs and scalars, query_one, schemas, decoding errors, max_bytes, tasks" {
     try runCase("sqlite-queries.dsk");
+    try runCase("sqlite-blobs.dsk");
     try runCaseError("sema/sqlite-array-column.dsk", error.FormatLacksMethod);
 }
 
@@ -192,6 +193,8 @@ test "json: native entry points reject invalid UTF-8" {
 
 test "json: unsupported types and context-free calls are compile errors" {
     try runCaseError("sema/json-buffer.dsk", error.InvalidType);
+    try runCaseError("sema/json-nested-buffer.dsk", error.InvalidType);
+    try runCaseError("sema/toml-buffer.dsk", error.FormatLacksMethod);
     try runCaseError("sema/json-function.dsk", error.InvalidType);
     try runCaseError("sema/json-error-value.dsk", error.InvalidType);
     try runCaseError("sema/json-map-key.dsk", error.InvalidType);

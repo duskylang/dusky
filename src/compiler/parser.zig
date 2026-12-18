@@ -577,8 +577,11 @@ pub const Parser = struct {
                     const members = try self.parseSchemaMembers();
                     try blocks.append(self.allocator, .{ .kind = kind, .type_name = type_name, .options = block_options, .members = members, .loc = .{ .start = tk.loc.start, .end = self.tokens[self.cur_index - 1].loc.end } });
                 },
-                .identifier => {
-                    const type_name = try self.parseSchemaTypeName();
+                .identifier, .buffer_kw => {
+                    const type_name = if (tk.tag == .buffer_kw) blk: {
+                        self.walk();
+                        break :blk tk.value(self.src);
+                    } else try self.parseSchemaTypeName();
                     _ = try self.expect(.colon);
                     const rules = try self.parseSchemaRules();
                     try type_rules.append(self.allocator, .{ .type_name = type_name, .rules = rules, .loc = .{ .start = tk.loc.start, .end = self.tokens[self.cur_index - 1].loc.end } });

@@ -230,6 +230,70 @@ struct ProxiedParent
     end
 end
 
+struct CreatedPayload
+    extra: map[string, int]
+
+    schema Api
+        extra: flatten
+    end
+end
+
+union FlatMapUnion
+    created: CreatedPayload
+    ping
+
+    schema Api(tag = "type")
+    end
+end
+
+struct FlatMapUnionParent
+    event: FlatMapUnion
+
+    schema Api
+        event: flatten
+    end
+end
+
+struct AliasAndOmit
+    id: int
+    opt: ?int = null
+    extra: map[string, int]
+
+    schema Api
+        id: "id", "legacy_id"
+        opt: omit_null
+        extra: flatten
+    end
+end
+
+struct PosNum
+    value: int
+end
+
+func pos_to_int(p: PosNum) -> int
+    return p.value
+end
+
+func int_to_pos(n: int) -> BadNum!PosNum
+    if n < 0 then
+        return BadNum.Invalid
+    end
+    return PosNum(value = n)
+end
+
+schema PosMapApi
+    PosNum: via(pos_to_int, int_to_pos)
+end
+
+struct ProxiedExtra
+    name: string
+    extra: map[string, PosNum]
+
+    schema PosMapApi
+        extra: flatten
+    end
+end
+
 func main() -> !void
     let mut has_empty_null_error = false
     toml::encode[ExtParent, Api](ExtParent(id = 1, body = ExtUnion(Empty))) catch e then
@@ -371,4 +435,73 @@ func main() -> !void
         end
     end
     assert(has_flat_proxy_path)
+
+    # 1. Strict JSON decoding must reject unknown fields when inactive union variant has a flattened map
+    let mut has_inactive_map_unknown = false
+    json::decode[FlatMapUnionParent, Api]("{\"type\":\"ping\",\"junk\":1}", json::DecodeOptions(should_reject_unknown_fields = true)) catch e then
+        when e do
+            json::JsonError.UnknownField: diag then
+                assert(diag.path == "junk")
+                has_inactive_map_unknown = true
+            end
+            else then assert(false) end
+        end
+    end
+    assert(has_inactive_map_unknown)
+
+    let active_map = try json::decode[FlatMapUnionParent, Api]("{\"type\":\"created\",\"junk\":1}", json::DecodeOptions(should_reject_unknown_fields = true))
+    when active_map.event do
+        created: payload then assert(payload.extra["junk"] == 1) end
+        ping then assert(false) end
+    end
+
+    # 2. Flattened map must collide with field aliases and omitted nullable fields in both JSON and TOML
+    let mut has_json_alias_dup = false
+    json::encode[AliasAndOmit, Api](AliasAndOmit(id = 1, extra = {"legacy_id": 2})) catch e then
+        when e do
+            json::JsonError.DuplicateKey: _ then has_json_alias_dup = true end
+            else then assert(false) end
+        end
+    end
+    assert(has_json_alias_dup)
+
+    let mut has_toml_alias_dup = false
+    toml::encode[AliasAndOmit, Api](AliasAndOmit(id = 1, extra = {"legacy_id": 2})) catch e then
+        when e do
+            toml::TomlError.DuplicateKey: _ then has_toml_alias_dup = true end
+            else then assert(false) end
+        end
+    end
+    assert(has_toml_alias_dup)
+
+    let mut has_json_omit_dup = false
+    json::encode[AliasAndOmit, Api](AliasAndOmit(id = 1, opt = null, extra = {"opt": 7})) catch e then
+        when e do
+            json::JsonError.DuplicateKey: _ then has_json_omit_dup = true end
+            else then assert(false) end
+        end
+    end
+    assert(has_json_omit_dup)
+
+    let mut has_toml_omit_dup = false
+    toml::encode[AliasAndOmit, Api](AliasAndOmit(id = 1, opt = null, extra = {"opt": 7})) catch e then
+        when e do
+            toml::TomlError.DuplicateKey: _ then has_toml_omit_dup = true end
+            else then assert(false) end
+        end
+    end
+    assert(has_toml_omit_dup)
+
+    # 3. Failed proxy conversion in a flattened map must report the key's diagnostic path
+    let mut has_flat_map_proxy_path = false
+    json::decode[ProxiedExtra, PosMapApi]("{\"name\":\"ok\",\"bad\":-1}") catch e then
+        when e do
+            json::JsonError.InvalidValue: diag then
+                assert(diag.path == "bad")
+                has_flat_map_proxy_path = true
+            end
+            else then assert(false) end
+        end
+    end
+    assert(has_flat_map_proxy_path)
 end

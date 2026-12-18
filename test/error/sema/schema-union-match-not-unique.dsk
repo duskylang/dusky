@@ -15,7 +15,7 @@ union U
     One: A
     Two: B
 
-    schema Api(match = "keys") end
+    schema Api(match_by_keys = true) end
 end
 
 func main() -> void

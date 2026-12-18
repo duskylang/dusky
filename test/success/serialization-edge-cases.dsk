@@ -108,7 +108,7 @@ union RecExpr
     schema TagRec(tag = "type")
     end
 
-    schema KeyRec(match = "keys")
+    schema KeyRec(match_by_keys = true)
     end
 end
 
@@ -312,7 +312,7 @@ union KeyChoice
     a: KeyWithMap
     b: KeyPlain
 
-    schema Api(match = "keys") end
+    schema Api(match_by_keys = true) end
 end
 
 struct KeyChoiceParent

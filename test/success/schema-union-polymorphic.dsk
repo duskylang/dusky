@@ -40,7 +40,7 @@ union KeyShape
     Circle: CircleShape
     Rect: RectShape
 
-    schema Api(match = "keys") end
+    schema Api(match_by_keys = true) end
 end
 
 struct WrapTagged

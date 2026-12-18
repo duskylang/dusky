@@ -14,7 +14,7 @@ union Choice
     first: OnlyNullable
     second: Other
 
-    schema Api(match = "keys")
+    schema Api(match_by_keys = true)
     end
 end
 

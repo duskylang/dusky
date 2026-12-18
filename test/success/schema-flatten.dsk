@@ -30,7 +30,7 @@ union GitPin
     Version: VersionPin
     Rev: RevPin
 
-    schema Manifest(match = "keys") end
+    schema Manifest(match_by_keys = true) end
 end
 
 struct GitDep
@@ -56,7 +56,7 @@ union DepSpec
     Url: UrlDep
     Path: PathDep
 
-    schema Manifest(match = "keys") end
+    schema Manifest(match_by_keys = true) end
 end
 
 struct ManifestFile

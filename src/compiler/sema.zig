@@ -9175,7 +9175,7 @@ pub const SemaAnalyzer = struct {
         const options = found_options orelse return .external;
         var tag_field: ?[]const u8 = null;
         var content_field: ?[]const u8 = null;
-        var match_mode: ?[]const u8 = null;
+        var match_by_keys: ?bool = null;
         var content_loc: err.Loc = found_loc;
         var match_loc: err.Loc = found_loc;
         for (options) |option| {
@@ -9208,25 +9208,22 @@ pub const SemaAnalyzer = struct {
                 content_loc = option.loc;
                 continue;
             }
-            if (std.mem.eql(u8, option.name, "match")) {
-                if (match_mode != null) {
-                    return self.schemaError(found_module, "duplicate 'match' option on union schema", option.loc);
+            if (std.mem.eql(u8, option.name, "match_by_keys")) {
+                if (match_by_keys != null) {
+                    return self.schemaError(found_module, "duplicate 'match_by_keys' option on union schema", option.loc);
                 }
-                const text = switch (option.value.data) {
-                    .string_literal => |value| value,
-                    else => return self.schemaError(found_module, "'match' takes \"keys\"", option.value.loc),
+                const value = switch (option.value.data) {
+                    .bool_literal => |b| b,
+                    else => return self.schemaError(found_module, "'match_by_keys' takes true or false", option.value.loc),
                 };
-                if (!std.mem.eql(u8, text, "keys")) {
-                    return self.schemaError(found_module, try allocPrint(self.allocator, "'{s}' isn't a match mode: use \"keys\"", .{text}), option.value.loc);
-                }
-                match_mode = text;
+                match_by_keys = value;
                 match_loc = option.loc;
                 continue;
             }
-            return self.schemaError(found_module, try allocPrint(self.allocator, "'{s}' isn't a union schema option: use 'tag', 'content' or 'match'", .{option.name}), option.loc);
+            return self.schemaError(found_module, try allocPrint(self.allocator, "'{s}' isn't a union schema option: use 'tag', 'content' or 'match_by_keys'", .{option.name}), option.loc);
         }
-        if (tag_field != null and match_mode != null) {
-            return self.schemaError(found_module, "'tag' and 'match' can't be combined on the same union", match_loc);
+        if (tag_field != null and (match_by_keys orelse false)) {
+            return self.schemaError(found_module, "'tag' and 'match_by_keys' can't be combined on the same union", match_loc);
         }
         if (content_field != null and tag_field == null) {
             return self.schemaError(found_module, "'content' requires 'tag'", content_loc);
@@ -9239,7 +9236,7 @@ pub const SemaAnalyzer = struct {
             }
             return .{ .tagged = .{ .tag_field = tag, .content_field = content_field } };
         }
-        if (match_mode != null) {
+        if (match_by_keys orelse false) {
             return .match_keys;
         }
         return .external;
@@ -9275,13 +9272,13 @@ pub const SemaAnalyzer = struct {
                 for (variants) |variant| {
                     const payload_plan_index = variant.plan orelse {
                         return self.err_reporter.invalidSchema(
-                            try allocPrint(self.allocator, "variant '{s}.{s}' must have a struct payload when using 'match = \"keys\"'", .{ tagged.identifier, variant.declared_name }),
+                            try allocPrint(self.allocator, "variant '{s}.{s}' must have a struct payload when using 'match_by_keys = true'", .{ tagged.identifier, variant.declared_name }),
                             self.reportAtUserCall(loc),
                         );
                     };
                     if (self.serialization_plans.items[payload_plan_index].shape != .structure) {
                         return self.err_reporter.invalidSchema(
-                            try allocPrint(self.allocator, "variant '{s}.{s}' must have a struct payload when using 'match = \"keys\"'", .{ tagged.identifier, variant.declared_name }),
+                            try allocPrint(self.allocator, "variant '{s}.{s}' must have a struct payload when using 'match_by_keys = true'", .{ tagged.identifier, variant.declared_name }),
                             self.reportAtUserCall(loc),
                         );
                     }
@@ -9298,7 +9295,7 @@ pub const SemaAnalyzer = struct {
                     }
                     if (!has_unique_required) {
                         return self.err_reporter.invalidSchema(
-                            try allocPrint(self.allocator, "variant '{s}.{s}' has no required key unique to it for 'match = \"keys\"'", .{ tagged.identifier, variant.declared_name }),
+                            try allocPrint(self.allocator, "variant '{s}.{s}' has no required key unique to it for 'match_by_keys = true'", .{ tagged.identifier, variant.declared_name }),
                             self.reportAtUserCall(loc),
                         );
                     }

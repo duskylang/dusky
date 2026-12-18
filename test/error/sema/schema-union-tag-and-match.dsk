@@ -7,5 +7,5 @@ end
 union U
     One: A
 
-    schema Api(tag = "type", match = "keys") end
+    schema Api(tag = "type", match_by_keys = true) end
 end

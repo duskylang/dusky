@@ -2151,8 +2151,8 @@ let plain = try json::encode(user)
 - A union's `schema Name(...)` section or top-level `union Type(...)` block can choose how variants are represented:
   - `tag = "type"`: writes the variant's outside name in a `"type"` field alongside a struct payload's fields (or alone for a payload-less variant). Every variant with a payload must be a struct, and the tag name can't clash with a payload field.
   - `tag = "type", content = "data"`: puts the payload of any serializable type in a separate `"data"` field (omitted for payload-less variants).
-  - `match = "keys"`: writes a struct payload directly with no tag field and picks the variant from the keys present. Every variant must be a struct with at least one required key (a field with no default) that no other variant has.
-  - `tag` and `match` can't be combined, `content` requires `tag`, and union options may be declared in only one place for a given `(union, schema)`.
+  - `match_by_keys = true`: writes a struct payload directly with no tag field and picks the variant from the keys present. Every variant must be a struct with at least one required key (a field with no default) that no other variant has.
+  - `tag` and `match_by_keys = true` can't be combined, `content` requires `tag`, and union options may be declared in only one place for a given `(union, schema)`.
 - A member can have rules in only one place for a given schema. Schemas reach public fields only.
 - Nested values follow the same schema: encoding a `User` with `Api` uses `Api`'s names for the `Address` inside it.
 
@@ -2191,7 +2191,7 @@ end
 - When no unknown keys appear in the input, the flattened map decodes to `{}` (no default value is required).
 - When `should_reject_unknown_fields = true` is set, unknown keys are still accepted because the flattened map consumes them.
 - Each flattened object hierarchy may contain at most one flattened map (`InvalidSchema` otherwise), and it always runs after declared fields and other flattened structs/unions have claimed their keys.
-- On encode, the map's entries are written into the parent object (respecting `sort_keys = true`). If a key in the map is one the object reserves, encoding fails with `DuplicateField` (`DuplicateKey` in `std/json` and `std/toml`). Reserved keys are every name and alias of a declared field (written or omitted as `null`), the keys of flattened sibling structs and unions, union tag and content fields, and, for a `match = "keys"` union, every key that would identify one of its other variants when read back.
+- On encode, the map's entries are written into the parent object (respecting `sort_keys = true`). If a key in the map is one the object reserves, encoding fails with `DuplicateField` (`DuplicateKey` in `std/json` and `std/toml`). Reserved keys are every name and alias of a declared field (written or omitted as `null`), the keys of flattened sibling structs and unions, union tag and content fields, and, for a `match_by_keys = true` union, every key that would identify one of its other variants when read back.
 
 #### Proxies
 
@@ -2345,7 +2345,7 @@ Concrete generic and recursive types work. A union built as `Response(success = 
 
 **Raw JSON (`json::Raw`).** `json::Raw` is re-exported from `std/serialization` (`serialization::Raw`) and holds an unparsed sub-value verbatim—useful for pass-through metadata, webhooks, plugin config, or two-phase decoding (and can be combined with a flattened `map[string, json::Raw]` field to capture unknown keys alongside known fields). Construct a validated JSON raw value with `json::raw(text: string, options: DecodeOptions = @()) -> JsonError!Raw` (or decode directly into `json::Raw`). Read the underlying text with `raw.text() -> string`, and decode it later with `json::decode[T](raw.text())`. On encode, `std/json` validates that `raw.text()` is a single complete JSON value (failing with `InvalidValue` otherwise) and writes it verbatim. A nullable `?json::Raw` decodes JSON `null` as Dusky `null`, whereas non-nullable `json::Raw` decodes it as `Raw("null")`. Custom formats built on `std/serialization` can support `Raw` by implementing `RawReader` (`read_raw`) and `RawWriter` (`write_raw`); formats that don't (such as `std/toml` or `std/sqlite`) reject `Raw` at compile time unless proxied with `via`.
 
-**Polymorphic JSON.** By default a union is written with its variant name as the key. A schema can choose another shape (see [Schemas](#schemas)): a tag field inside the object with `tag = "type"` (`{"type": "circle", "radius": 2.5}`), a tag and a content field with `tag = "type", content = "data"` (`{"type": "circle", "data": {...}}`), or no tag at all with `match = "keys"`, where the variant is picked from the keys present (`{"radius": 2.5}`). The tag can appear anywhere in the object. A union whose variant depends on the kind of value (`"api"` or `["api", "web"]`) is not supported directly: proxy it through `json::Raw` with `via(to, from)` and inspect the raw text.
+**Polymorphic JSON.** By default a union is written with its variant name as the key. A schema can choose another shape (see [Schemas](#schemas)): a tag field inside the object with `tag = "type"` (`{"type": "circle", "radius": 2.5}`), a tag and a content field with `tag = "type", content = "data"` (`{"type": "circle", "data": {...}}`), or no tag at all with `match_by_keys = true`, where the variant is picked from the keys present (`{"radius": 2.5}`). The tag can appear anywhere in the object. A union whose variant depends on the kind of value (`"api"` or `["api", "web"]`) is not supported directly: proxy it through `json::Raw` with `via(to, from)` and inspect the raw text.
 
 **Fields and numbers.** Missing fields and defaults follow `std/serialization`: an absent field uses its declared default or fails with `MissingField`, and defaults that call functions run only after the whole document passed. Explicit JSON null is accepted only for nullable fields, regardless of defaults.
 
@@ -2421,7 +2421,7 @@ Supported types are the ones `std/serialization` supports, with the TOML require
 | `map[string, T]` | Table (`[section]` or inline `{ ... }`) |
 | Struct | Table with the field names (or the schema's names) |
 | Enum | Variant name as a string |
-| Union | Single-key table `{ variant = payload }` (or section), or variant name as a string when payload-less (other shapes through the schema's `tag`, `content` or `match` options) |
+| Union | Single-key table `{ variant = payload }` (or section), or variant name as a string when payload-less (other shapes through the schema's `tag`, `content` or `match_by_keys` options) |
 
 **Nulls and root values.** TOML has no null value. When encoding, `null` struct fields and map entries are omitted automatically, while `null` inside an array, as a union payload, as a flattened externally-tagged payload-less union variant (use `tag = "..."` instead), or at the root fails with `NullNotSupported`. Encoding a non-table value (a scalar, array, enum, or payload-less union variant) at the root fails with `InvalidRoot`. When decoding, absent nullable fields use their declared default (or fail with `MissingField` if they have none).
 

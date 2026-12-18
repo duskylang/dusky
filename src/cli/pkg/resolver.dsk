@@ -218,7 +218,8 @@ func enqueue_local_deps(
     for deps: dep, alias do
         try validate_dep_fields(alias, dep)
 
-        if dep.path: rel_path then
+        if dep.path: path_dep then
+            let rel_path = path_dep.path
             let dep_dir = path::resolve(base_dir, rel_path) catch e then
                 return ResolveError.IoFailed("failed to resolve path '${rel_path}' (${e})")
             end
@@ -258,40 +259,34 @@ struct ResolvedPkg
     child_is_from_network: bool = true
 end
 
-struct DepHandler
-    matches: func(manifest::DepSpec) -> bool
-    resolve: func(WorkItem, ResolveContext, map[string, SelectedPkg]) -> (ResolveError | GitError)!?ResolvedPkg
-end
-
 func resolve_dep(
     item: WorkItem,
     ctx: ResolveContext,
     mut selected: map[string, SelectedPkg],
     mut queue: []WorkItem
 ) -> (ResolveError | GitError)!void
-    let handlers = [
-        DepHandler(matches = is_git_dep, resolve = resolve_git_dep),
-        DepHandler(matches = is_url_dep, resolve = resolve_url_dep)
-    ]
+    let mut resolved: ?ResolvedPkg = null
 
-    for handlers: handler do
-        if handler.matches(item.dep) then
-            let resolved = try handler.resolve(item, ctx, selected)
-
-            if resolved: pkg then
-                try record_resolved_pkg(
-                    pkg = pkg,
-                    alias = item.alias,
-                    selected = selected,
-                    queue = queue,
-                )
-            end
-
-            return
+    when item.dep do
+        git: git_dep then
+            resolved = try resolve_git_dep(item, git_dep, ctx, selected)
+        end
+        url: url_dep then
+            resolved = try resolve_url_dep(item, url_dep, ctx, selected)
+        end
+        path: _ then
+            return ResolveError.InvalidDependency("dependency '${item.alias}' must specify 'git' or 'url'")
         end
     end
 
-    return ResolveError.InvalidDependency("dependency '${item.alias}' must specify 'path', 'git', or 'url'")
+    if resolved: pkg then
+        try record_resolved_pkg(
+            pkg = pkg,
+            alias = item.alias,
+            selected = selected,
+            queue = queue,
+        )
+    end
 end
 
 func record_resolved_pkg(
@@ -315,7 +310,7 @@ func record_resolved_pkg(
     )
 
     for pkg_manifest.dependencies: child_dep, child_alias do
-        if child_dep.path != null then
+        if child_dep.path: _ then
             return ResolveError.InvalidDependency("remote dependency '${alias}' cannot declare local path dependency '${child_alias}'")
         end
 
@@ -325,63 +320,22 @@ func record_resolved_pkg(
 end
 
 func validate_dep_fields(alias: string, dep: manifest::DepSpec) -> ResolveError!void
-    let mut source_count = 0
-
-    if dep.path != null then
-        source_count = source_count + 1
-    end
-
-    if dep.git != null then
-        source_count = source_count + 1
-    end
-
-    if dep.url != null then
-        source_count = source_count + 1
-    end
-
-    if source_count != 1 then
-        return ResolveError.InvalidDependency("dependency '${alias}' must specify exactly one of 'git', 'url', or 'path'")
-    end
-
-    if dep.path != null then
-        if dep.version != null or dep.rev != null or dep.hash != null then
-            return ResolveError.InvalidDependency("path dependency '${alias}' cannot specify 'version', 'rev', or 'hash'")
-        end
-
-        return
-    end
-
-    if dep.git != null then
-        if dep.hash != null then
-            return ResolveError.InvalidDependency("git dependency '${alias}' cannot specify 'hash'")
-        end
-
-        if dep.version != null and dep.rev != null then
-            return ResolveError.InvalidDependency("git dependency '${alias}' must specify exactly one of 'version' or 'rev'")
-        end
-
-        return
-    end
-
-    if dep.version != null or dep.rev != null then
-        return ResolveError.InvalidDependency("url dependency '${alias}' cannot specify 'version' or 'rev'")
-    end
-
-    let declared_hash = dep.hash orelse return ResolveError.InvalidDependency("url dependency '${alias}' must specify 'hash' (use 'dusky add <url>' to compute it)")
+    let url_dep = dep.url orelse return
+    let declared_hash = url_dep.hash orelse return ResolveError.InvalidDependency("url dependency '${alias}' must specify 'hash' (use 'dusky add <url>' to compute it)")
 
     if !dirhash::is_valid_hash(declared_hash) then
         return ResolveError.InvalidDependency("url dependency '${alias}' has invalid hash '${declared_hash}'")
     end
 end
 
-func is_git_dep(dep: manifest::DepSpec) -> bool
-    return dep.git != null
-end
-
-func resolve_git_dep(item: WorkItem, ctx: ResolveContext, selected: map[string, SelectedPkg]) -> (ResolveError | GitError)!?ResolvedPkg
-    let dep = item.dep
+func resolve_git_dep(
+    item: WorkItem,
+    git_dep: manifest::GitDep,
+    ctx: ResolveContext,
+    selected: map[string, SelectedPkg]
+) -> (ResolveError | GitError)!?ResolvedPkg
     let alias = item.alias
-    let raw_git = dep.git orelse return null
+    let raw_git = git_dep.git
 
     if !git::is_valid_url(raw_git) then
         return ResolveError.InvalidDependency("dependency '${alias}' has invalid git URL '${raw_git}'")
@@ -395,29 +349,28 @@ func resolve_git_dep(item: WorkItem, ctx: ResolveContext, selected: map[string, 
 
     let child_is_from_network = item.is_from_network or !str::starts_with(url, "file://")
 
-    if dep.version: ver_str then
-        return try resolve_git_version(
-            alias = alias,
-            url = url,
-            ver_str = ver_str,
-            child_is_from_network = child_is_from_network,
-            ctx = ctx,
-            selected = selected,
-        )
+    when git_dep.pin do
+        version: pin then
+            return try resolve_git_version(
+                alias = alias,
+                url = url,
+                ver_str = pin.version,
+                child_is_from_network = child_is_from_network,
+                ctx = ctx,
+                selected = selected,
+            )
+        end
+        rev: pin then
+            return try resolve_git_rev(
+                alias = alias,
+                url = url,
+                rev_str = pin.rev,
+                child_is_from_network = child_is_from_network,
+                ctx = ctx,
+                selected = selected,
+            )
+        end
     end
-
-    if dep.rev: rev_str then
-        return try resolve_git_rev(
-            alias = alias,
-            url = url,
-            rev_str = rev_str,
-            child_is_from_network = child_is_from_network,
-            ctx = ctx,
-            selected = selected,
-        )
-    end
-
-    return ResolveError.InvalidDependency("git dependency '${alias}' must specify 'version' or 'rev'")
 end
 
 func resolve_git_version(
@@ -563,15 +516,15 @@ func resolve_git_rev(
     )
 end
 
-func is_url_dep(dep: manifest::DepSpec) -> bool
-    return dep.url != null
-end
-
-func resolve_url_dep(item: WorkItem, ctx: ResolveContext, selected: map[string, SelectedPkg]) -> (ResolveError | GitError)!?ResolvedPkg
-    let dep = item.dep
-    let archive_url = dep.url orelse return null
+func resolve_url_dep(
+    item: WorkItem,
+    url_dep: manifest::UrlDep,
+    ctx: ResolveContext,
+    selected: map[string, SelectedPkg]
+) -> (ResolveError | GitError)!?ResolvedPkg
+    let archive_url = url_dep.url
     let id = url_dep_id(archive_url)
-    let expected_hash = dep.hash orelse return ResolveError.InvalidDependency("url dependency '${item.alias}' must specify 'hash' (use 'dusky add <url>' to compute it)")
+    let expected_hash = url_dep.hash orelse return ResolveError.InvalidDependency("url dependency '${item.alias}' must specify 'hash' (use 'dusky add <url>' to compute it)")
 
     if !dirhash::is_valid_hash(expected_hash) then
         return ResolveError.InvalidDependency("url dependency '${item.alias}' has invalid hash '${expected_hash}'")
@@ -612,27 +565,27 @@ func resolve_url_dep(item: WorkItem, ctx: ResolveContext, selected: map[string, 
 end
 
 func derive_dep_id(dep: manifest::DepSpec) -> ?string
-    if dep.git: raw_git then
-        let url = git::normalize_url(raw_git)
-
-        if dep.version: ver_str then
-            let parsed_ver: ?semver::Version = semver::parse(ver_str) catch null
-
-            if parsed_ver: ver then
-                return git_version_id(url, ver)
+    when dep do
+        git: git_dep then
+            let url = git::normalize_url(git_dep.git)
+            when git_dep.pin do
+                version: pin then
+                    let parsed_ver: ?semver::Version = semver::parse(pin.version) catch null
+                    let ver = parsed_ver orelse return null
+                    return git_version_id(url, ver)
+                end
+                rev: pin then
+                    return git_rev_id(url, pin.rev)
+                end
             end
         end
-
-        if dep.rev: rev_str then
-            return git_rev_id(url, rev_str)
+        url: url_dep then
+            return url_dep_id(url_dep.url)
+        end
+        path: _ then
+            return null
         end
     end
-
-    if dep.url: archive_url then
-        return url_dep_id(archive_url)
-    end
-
-    return null
 end
 
 func git_version_id(url: string, ver: semver::Version) -> string

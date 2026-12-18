@@ -102,7 +102,7 @@ func resolve_local_path(req: AddRequest) -> (SourceError | GitError | ResolveErr
     let alias = req.alias_override orelse target_manifest.package.name
     return ResolvedSource(
         alias = alias,
-        dep = manifest::DepSpec(path = req.source),
+        dep = manifest::DepSpec(path = manifest::PathDep(path = req.source)),
         summary = "path ${req.source}",
     )
 end
@@ -132,7 +132,7 @@ func resolve_tarball(req: AddRequest) -> (SourceError | GitError | ResolveError)
     let alias = req.alias_override orelse meta.name
     return ResolvedSource(
         alias = alias,
-        dep = manifest::DepSpec(url = req.source, hash = meta.hash),
+        dep = manifest::DepSpec(url = manifest::UrlDep(url = req.source, hash = meta.hash)),
         summary = "url ${req.source} (${meta.hash})",
     )
 end
@@ -146,14 +146,12 @@ func resolve_git(req: AddRequest) -> (SourceError | GitError | ResolveError)!Res
     let split = split_source_and_version(req.source)
     let url = git::normalize_url(split.url)
 
-    let mut dep = manifest::DepSpec()
     let mut summary = ""
     let mut resolved_rev = ""
     let mut resolved_ver: ?string = null
     let mut pkg_id = ""
 
     if req.rev_override: rev then
-        dep = manifest::DepSpec(git = url, rev = rev)
         summary = "${url} @ ${rev}"
         resolved_rev = rev
         pkg_id = "${url}@${rev}"
@@ -165,7 +163,6 @@ func resolve_git(req: AddRequest) -> (SourceError | GitError | ResolveError)!Res
         end
 
         let formatted = semver::format(tag.version)
-        dep = manifest::DepSpec(git = url, version = formatted)
         summary = "${url} v${formatted}"
         resolved_rev = tag.rev
         resolved_ver = formatted
@@ -186,6 +183,12 @@ func resolve_git(req: AddRequest) -> (SourceError | GitError | ResolveError)!Res
             rev = resolved_rev,
             hash = meta.hash,
         )
+    end
+
+    let dep = if resolved_ver: version then
+        manifest::DepSpec.git_version(url, version)
+    else
+        manifest::DepSpec.git_rev(url, resolved_rev)
     end
 
     return ResolvedSource(

@@ -1,7 +1,6 @@
 const std = @import("std");
 const v = @import("../../value.zig");
 const VM = @import("../../vm.zig").VM;
-const hash_seed = @import("../../hash_seed.zig");
 const serialization_plan = @import("../serialization/serialization_plan.zig");
 const native = @import("../../native.zig");
 const codec = @import("json_codec.zig");
@@ -199,19 +198,8 @@ const ProxySiteValue = struct {
     offset: usize,
 };
 
-const SeededKeyContext = struct {
-    seed: u64,
-
-    pub fn hash(self: @This(), key: []const u8) u64 {
-        return std.hash.Wyhash.hash(self.seed, key);
-    }
-
-    pub fn eql(_: @This(), a: []const u8, b: []const u8) bool {
-        return std.mem.eql(u8, a, b);
-    }
-};
-
-const SeededKeySet = std.HashMapUnmanaged([]const u8, void, SeededKeyContext, 80);
+const SeededKeyContext = codec.SeededKeyContext;
+const SeededKeySet = codec.SeededKeySet;
 const SeededKeyOffsets = std.HashMapUnmanaged([]const u8, usize, SeededKeyContext, 80);
 
 const Decoder = struct {
@@ -1190,10 +1178,7 @@ const Decoder = struct {
     }
 
     fn keySeedContext(self: *Decoder) SeededKeyContext {
-        if (self.key_seed == null) {
-            self.key_seed = hash_seed.next();
-        }
-        return .{ .seed = self.key_seed.? };
+        return codec.seededKeyContext(&self.key_seed);
     }
 
     fn appendFieldPath(self: *Decoder, name: []const u8, is_map_key: bool) !void {

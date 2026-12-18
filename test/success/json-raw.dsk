@@ -358,4 +358,19 @@ func main() -> !void
     let mut root_writer = CustomRawWriter()
     try serialization::encode(raw_root, root_writer)
     assert(str::join(root_writer.written) == "raw-root")
+
+    let mut has_escaped_dup = false
+    json::encode(serialization::raw("{\"a\":1,\"\\u0061\":2}")) catch e then
+        when e do
+            json::JsonError.InvalidValue: _ then has_escaped_dup = true end
+            else then assert(false) end
+        end
+    end
+    assert(has_escaped_dup)
+
+    let long_key = try str::repeat("\\n", 1200000)
+    let long_raw = serialization::raw("{\"${long_key}\":1}")
+    let long_text = try json::encode(long_raw)
+    assert(str::len(long_text) == str::len(long_raw.text()))
+    assert((try json::encode(serialization::raw("[1]"))) == "[1]")
 end

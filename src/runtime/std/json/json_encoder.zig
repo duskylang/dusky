@@ -9,6 +9,7 @@ const json_lexer = @import("json_lexer.zig");
 var encoded: std.ArrayList(u8) = .empty;
 
 pub fn encode(vm: *VM, args: []v.Value) anyerror!native.NativeResult {
+    defer json_lexer.releaseUnescaped();
     defer codec.releaseScratch();
     const allocator = codec.scratchAllocator();
     const max_depth = encodeDepth(args[1]) orelse return native.fail(codec.JsonError.InvalidOptions);
@@ -112,6 +113,7 @@ const Encoder = struct {
     allocator: std.mem.Allocator,
     max_depth: usize,
     ancestors: std.ArrayList(*v.HeapValue) = .empty,
+    key_seed: ?u64 = null,
     levels: std.ArrayList(Level) = .empty,
     found: std.ArrayList(FoundProxySite) = .empty,
 
@@ -159,7 +161,7 @@ const Encoder = struct {
                 }
                 const object = v.HeapValue.getParentPtr(v.Struct, value.heap_obj);
                 const source = codec.bytes(object.get(0));
-                const valid = try validateRawJson(self.allocator, source, depth, self.max_depth);
+                const valid = try validateRawJson(self.allocator, self.keySeedContext(), source, depth, self.max_depth);
                 try writeAll(valid);
             },
             .structure => |structure| {
@@ -168,8 +170,8 @@ const Encoder = struct {
                     try writeByte('{');
                 }
                 var is_first = true;
-                var owned_seen: std.StringHashMapUnmanaged(void) = .empty;
-                const seen_keys: ?*std.StringHashMapUnmanaged(void) = if (serialization_plan.structureContainsFlattenedMap(self.vm.program.serialization_plans, structure)) &owned_seen else null;
+                var owned_seen: codec.SeededKeySet = .empty;
+                const seen_keys: ?*codec.SeededKeySet = if (serialization_plan.structureContainsFlattenedMap(self.vm.program.serialization_plans, structure)) &owned_seen else null;
                 try self.visitStructFields(mode, structure, object, depth, &is_first, seen_keys);
                 if (mode == .write) {
                     try writeByte('}');
@@ -269,7 +271,7 @@ const Encoder = struct {
 
                         try self.ancestors.append(self.allocator, payload_obj);
                         defer _ = self.ancestors.pop();
-                        var seen: std.StringHashMapUnmanaged(void) = .empty;
+                        var seen: codec.SeededKeySet = .empty;
                         try self.reserveOtherVariantKeys(tagged, object.active_tag, &seen);
                         if (mode == .write) {
                             try writeByte('{');
@@ -310,10 +312,10 @@ const Encoder = struct {
                             try self.ancestors.append(self.allocator, payload_obj);
                             defer _ = self.ancestors.pop();
                             var is_first = false;
-                            var owned_seen: std.StringHashMapUnmanaged(void) = .empty;
-                            const seen_keys: ?*std.StringHashMapUnmanaged(void) = if (serialization_plan.structureContainsFlattenedMap(self.vm.program.serialization_plans, payload_shape)) &owned_seen else null;
+                            var owned_seen: codec.SeededKeySet = .empty;
+                            const seen_keys: ?*codec.SeededKeySet = if (serialization_plan.structureContainsFlattenedMap(self.vm.program.serialization_plans, payload_shape)) &owned_seen else null;
                             if (seen_keys) |seen| {
-                                try seen.put(self.allocator, style.tag_field, {});
+                                try seen.putContext(self.allocator, style.tag_field, {}, self.keySeedContext());
                             }
                             try self.visitStructFields(mode, payload_shape, v.HeapValue.getParentPtr(v.Struct, payload_value.heap_obj), depth, &is_first, seen_keys);
                         }
@@ -336,7 +338,7 @@ const Encoder = struct {
         return self.vm.program.functions[proxy_site.encode_function].kind.dusky.capture_kinds[0];
     }
 
-    fn visitStructFields(self: *Encoder, comptime mode: Mode, structure: serialization_plan.Structure, object: *v.Struct, depth: usize, is_first: *bool, seen_keys: ?*std.StringHashMapUnmanaged(void)) anyerror!void {
+    fn visitStructFields(self: *Encoder, comptime mode: Mode, structure: serialization_plan.Structure, object: *v.Struct, depth: usize, is_first: *bool, seen_keys: ?*codec.SeededKeySet) anyerror!void {
         const plans = self.vm.program.serialization_plans;
         for ([_]bool{ false, true }) |is_map_branch| {
             for (structure.fields) |field| {
@@ -363,9 +365,9 @@ const Encoder = struct {
                 }
                 if (is_map_branch) continue;
                 if (seen_keys) |seen| {
-                    try seen.put(self.allocator, field.name, {});
+                    try seen.putContext(self.allocator, field.name, {}, self.keySeedContext());
                     for (field.aliases) |alias| {
-                        try seen.put(self.allocator, alias, {});
+                        try seen.putContext(self.allocator, alias, {}, self.keySeedContext());
                     }
                 }
                 const is_omitted = field.omits_null and @as(u64, @bitCast(item)) == 0;
@@ -383,7 +385,7 @@ const Encoder = struct {
         }
     }
 
-    fn visitFlattenedMap(self: *Encoder, comptime mode: Mode, items: serialization_plan.Items, map: *v.Map, depth: usize, is_first: *bool, seen_keys: ?*std.StringHashMapUnmanaged(void)) anyerror!void {
+    fn visitFlattenedMap(self: *Encoder, comptime mode: Mode, items: serialization_plan.Items, map: *v.Map, depth: usize, is_first: *bool, seen_keys: ?*codec.SeededKeySet) anyerror!void {
         const storage = map.getStorage() orelse return;
         if (items.should_sort_keys) {
             var sorted_entries: std.ArrayList(v.MapEntry) = .empty;
@@ -395,10 +397,10 @@ const Encoder = struct {
             for (sorted_entries.items) |entry| {
                 if (seen_keys) |seen| {
                     const entry_key = codec.bytes(entry.key);
-                    if (seen.contains(entry_key)) {
+                    if (seen.containsContext(entry_key, self.keySeedContext())) {
                         return error.DuplicateKey;
                     }
-                    try seen.put(self.allocator, entry_key, {});
+                    try seen.putContext(self.allocator, entry_key, {}, self.keySeedContext());
                 }
                 try self.visitMapEntry(mode, items, entry, depth, is_first);
             }
@@ -407,17 +409,21 @@ const Encoder = struct {
                 if (entry.isRemoved()) continue;
                 if (seen_keys) |seen| {
                     const entry_key = codec.bytes(entry.key);
-                    if (seen.contains(entry_key)) {
+                    if (seen.containsContext(entry_key, self.keySeedContext())) {
                         return error.DuplicateKey;
                     }
-                    try seen.put(self.allocator, entry_key, {});
+                    try seen.putContext(self.allocator, entry_key, {}, self.keySeedContext());
                 }
                 try self.visitMapEntry(mode, items, entry, depth, is_first);
             }
         }
     }
 
-    fn reserveOtherVariantKeys(self: *Encoder, tagged: serialization_plan.TaggedUnion, active_tag: u16, seen: *std.StringHashMapUnmanaged(void)) anyerror!void {
+    fn keySeedContext(self: *Encoder) codec.SeededKeyContext {
+        return codec.seededKeyContext(&self.key_seed);
+    }
+
+    fn reserveOtherVariantKeys(self: *Encoder, tagged: serialization_plan.TaggedUnion, active_tag: u16, seen: *codec.SeededKeySet) anyerror!void {
         const plans = self.vm.program.serialization_plans;
         for (tagged.variants, 0..) |candidate, i| {
             if (candidate.tag == active_tag) continue;
@@ -427,12 +433,12 @@ const Encoder = struct {
             for (keys.items) |key| {
                 const owner = serialization_plan.uniqueVariantForKey(plans, tagged, key) orelse continue;
                 if (owner != i) continue;
-                try seen.put(self.allocator, key, {});
+                try seen.putContext(self.allocator, key, {}, self.keySeedContext());
             }
         }
     }
 
-    fn visitFlattenedUnion(self: *Encoder, comptime mode: Mode, tagged: serialization_plan.TaggedUnion, object: *v.Union, depth: usize, is_first: *bool, seen_keys: ?*std.StringHashMapUnmanaged(void)) anyerror!void {
+    fn visitFlattenedUnion(self: *Encoder, comptime mode: Mode, tagged: serialization_plan.TaggedUnion, object: *v.Union, depth: usize, is_first: *bool, seen_keys: ?*codec.SeededKeySet) anyerror!void {
         const variant = for (tagged.variants) |candidate| {
             if (candidate.tag == object.active_tag) {
                 break candidate;
@@ -442,9 +448,9 @@ const Encoder = struct {
             .external => {
                 if (seen_keys) |seen| {
                     for (tagged.variants) |candidate| {
-                        try seen.put(self.allocator, candidate.name, {});
+                        try seen.putContext(self.allocator, candidate.name, {}, self.keySeedContext());
                         for (candidate.aliases) |alias| {
-                            try seen.put(self.allocator, alias, {});
+                            try seen.putContext(self.allocator, alias, {}, self.keySeedContext());
                         }
                     }
                 }
@@ -476,7 +482,7 @@ const Encoder = struct {
             },
             .tagged => |style| {
                 if (seen_keys) |seen| {
-                    try seen.put(self.allocator, style.tag_field, {});
+                    try seen.putContext(self.allocator, style.tag_field, {}, self.keySeedContext());
                 }
                 if (mode == .write) {
                     try writeKey(style.tag_field, is_first.*);
@@ -485,7 +491,7 @@ const Encoder = struct {
                 is_first.* = false;
                 if (style.content_field) |content_field| {
                     if (seen_keys) |seen| {
-                        try seen.put(self.allocator, content_field, {});
+                        try seen.putContext(self.allocator, content_field, {}, self.keySeedContext());
                     }
                     if (variant.plan) |payload_plan| {
                         if (mode == .write) {
@@ -744,7 +750,7 @@ fn lessThanMapEntryKey(_: void, a: v.MapEntry, b: v.MapEntry) bool {
     return std.mem.order(u8, codec.bytes(a.key), codec.bytes(b.key)) == .lt;
 }
 
-fn validateRawJson(allocator: std.mem.Allocator, source: []const u8, depth: usize, max_depth: usize) anyerror![]const u8 {
+fn validateRawJson(allocator: std.mem.Allocator, key_context: codec.SeededKeyContext, source: []const u8, depth: usize, max_depth: usize) anyerror![]const u8 {
     if (!std.unicode.utf8ValidateSlice(source)) {
         return error.InvalidValue;
     }
@@ -752,11 +758,12 @@ fn validateRawJson(allocator: std.mem.Allocator, source: []const u8, depth: usiz
     var lexer = json_lexer.Lexer{ .source = source };
     _ = lexer.peekKind();
     const start = lexer.token_start;
-    skipRawJsonValue(allocator, &lexer, depth, max_depth) catch |failure| {
-        if (failure == error.DepthExceeded) {
-            return error.DepthExceeded;
-        }
-        return error.InvalidValue;
+    skipRawJsonValue(allocator, key_context, &lexer, depth, max_depth) catch |failure| {
+        return switch (failure) {
+            error.DepthExceeded => error.DepthExceeded,
+            error.OutOfMemory => error.OutOfMemory,
+            else => error.InvalidValue,
+        };
     };
 
     const end = lexer.pos;
@@ -767,22 +774,22 @@ fn validateRawJson(allocator: std.mem.Allocator, source: []const u8, depth: usiz
     return source[start..end];
 }
 
-fn skipRawJsonValue(allocator: std.mem.Allocator, lexer: *json_lexer.Lexer, depth: usize, max_depth: usize) anyerror!void {
+fn skipRawJsonValue(allocator: std.mem.Allocator, key_context: codec.SeededKeyContext, lexer: *json_lexer.Lexer, depth: usize, max_depth: usize) anyerror!void {
     switch (lexer.peekKind()) {
         .object => {
             if (depth >= max_depth) {
                 return error.DepthExceeded;
             }
             lexer.pos += 1;
-            var seen_keys: std.StringHashMapUnmanaged(void) = .empty;
+            var seen_keys: codec.SeededKeySet = .empty;
             var is_first = true;
             while (try lexer.nextKey(&is_first)) |key| {
-                const entry = try seen_keys.getOrPut(allocator, key);
+                const entry = try seen_keys.getOrPutContext(allocator, key, key_context);
                 if (entry.found_existing) {
                     return error.InvalidValue;
                 }
                 entry.key_ptr.* = try allocator.dupe(u8, key);
-                try skipRawJsonValue(allocator, lexer, depth + 1, max_depth);
+                try skipRawJsonValue(allocator, key_context, lexer, depth + 1, max_depth);
             }
         },
         .array => {
@@ -792,7 +799,7 @@ fn skipRawJsonValue(allocator: std.mem.Allocator, lexer: *json_lexer.Lexer, dept
             lexer.pos += 1;
             var is_first = true;
             while (try lexer.hasItem(&is_first)) {
-                try skipRawJsonValue(allocator, lexer, depth + 1, max_depth);
+                try skipRawJsonValue(allocator, key_context, lexer, depth + 1, max_depth);
             }
         },
         .string => try lexer.skipString(),

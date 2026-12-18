@@ -12,6 +12,7 @@ pub const ResultCode = enum(c_int) {
     corrupt = 11,
     full = 13,
     cant_open = 14,
+    too_big = 18,
     constraint = 19,
     row = 100,
     done = 101,

@@ -197,5 +197,12 @@ func main() -> !void
     assert(buffer::equal(roundtrip.payload, bin))
     assert(roundtrip.maybe == null)
 
+    let mut has_too_big = false
+    db.query_one[buffer]("select zeroblob(2000000000)") catch e then
+        assert(e == sqlite::SqliteError.TooLarge)
+        has_too_big = true
+    end
+    assert(has_too_big)
+
     db.close()
 end

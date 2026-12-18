@@ -244,6 +244,7 @@ pub fn errorOf(code: c_int) SqliteError {
         .sql_error => .InvalidSql,
         .interrupted => .TimedOut,
         .full => .Full,
+        .too_big => .TooLarge,
         .corrupt, .not_a_database => .Corrupt,
         else => .Other,
     };

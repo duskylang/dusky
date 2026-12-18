@@ -2555,7 +2555,7 @@ end
 | `UnknownParameter` | `params` contained a field not present in the SQL statement. |
 | `TypeMismatch` | A column's value did not match the target Dusky type, or `params` had an unsupported shape. |
 | `MissingColumn` | A required struct field had no matching column in the query result. |
-| `TooLarge` | A query result exceeded `max_bytes`. |
+| `TooLarge` | A query result exceeded `max_bytes`, or a string or blob is longer than SQLite allows (1,000,000,000 bytes by default). |
 | `TimedOut` | The call exceeded `timeout`. |
 | `Full` | The disk or database is full. |
 | `Corrupt` | The database file is corrupt or not a SQLite database. |

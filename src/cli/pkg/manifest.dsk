@@ -6,6 +6,8 @@ import "std/array"
 import "std/map"
 import "std/ascii"
 
+schema Manifest(sort_keys = true) end
+
 pub struct TomlFailure
     path: string
     cause: TomlError
@@ -29,21 +31,15 @@ pub error ManifestError
                 return "missing '${file_path}'"
             end
             @.InvalidToml: info then
-                if info.cause.diagnostic(): diag then
-                    if diag.line: line then
-                        if diag.column: col then
-                            if str::len(diag.path) > 0 then
-                                return "invalid TOML in '${info.path}' at line ${line}, col ${col} (${diag.path})"
-                            end
-                            return "invalid TOML in '${info.path}' at line ${line}, col ${col}"
-                        end
-                        return "invalid TOML in '${info.path}' at line ${line}"
-                    end
-                    if str::len(diag.path) > 0 then
-                        return "invalid TOML in '${info.path}' at '${diag.path}'"
-                    end
+                let diag = info.cause.diagnostic() orelse return "invalid TOML in '${info.path}' (${info.cause})"
+                if is_invalid_union(info.cause) then
+                    return "dependency '${dependency_alias(diag.path)}' in '${info.path}'${line_text(diag)}: use exactly one of 'path', 'git' (with 'version' or 'rev'), or 'url' (with 'hash')"
                 end
-                return "invalid TOML in '${info.path}' (${info.cause})"
+                let location = location_text(diag)
+                if str::len(location) == 0 then
+                    return "invalid TOML in '${info.path}' (${info.cause})"
+                end
+                return "invalid TOML in '${info.path}'${location}"
             end
             @.IoFailed: info then
                 return "I/O error on '${info.path}' (${info.cause})"
@@ -58,6 +54,45 @@ pub error ManifestError
     end
 end
 
+func location_text(diag: toml::Diagnostic) -> string
+    let has_path = str::len(diag.path) > 0
+    if diag.line == null then
+        if has_path then
+            return " at '${diag.path}'"
+        end
+        return ""
+    end
+    if diag.column != null and has_path then
+        return "${line_text(diag)} (${diag.path})"
+    end
+    return line_text(diag)
+end
+
+func line_text(diag: toml::Diagnostic) -> string
+    let line = diag.line orelse return ""
+    let col = diag.column orelse return " at line ${line}"
+    return " at line ${line}, col ${col}"
+end
+
+func dependency_alias(diag_path: string) -> string
+    let prefix = "dependencies."
+    if !str::starts_with(diag_path, prefix) then
+        return diag_path
+    end
+    return str::slice(diag_path, str::len(prefix), str::len(diag_path)) catch diag_path
+end
+
+func is_invalid_union(cause: TomlError) -> bool
+    when cause do
+        TomlError.InvalidUnion: _ then
+            return true
+        end
+        else then
+            return false
+        end
+    end
+end
+
 pub struct PackageMeta
     name: string
     version: string = "0.1.0"
@@ -66,13 +101,53 @@ pub struct PackageMeta
     root: ?string = null
 end
 
-pub struct DepSpec
-    git: ?string = null
-    version: ?string = null
-    rev: ?string = null
-    url: ?string = null
+pub struct VersionPin
+    version: string
+end
+
+pub struct RevPin
+    rev: string
+end
+
+pub union GitPin
+    version: VersionPin
+    rev: RevPin
+
+    schema Manifest(match_by_keys = true) end
+end
+
+pub struct GitDep
+    git: string
+    pin: GitPin
+
+    schema Manifest
+        pin: flatten
+    end
+end
+
+pub struct UrlDep
+    url: string
     hash: ?string = null
-    path: ?string = null
+end
+
+pub struct PathDep
+    path: string
+end
+
+pub union DepSpec
+    git: GitDep
+    url: UrlDep
+    path: PathDep
+
+    schema Manifest(match_by_keys = true) end
+
+    pub func git_version(url: string, version: string) -> DepSpec
+        return DepSpec(git = GitDep(git = url, pin = GitPin(version = VersionPin(version = version))))
+    end
+
+    pub func git_rev(url: string, rev: string) -> DepSpec
+        return DepSpec(git = GitDep(git = url, pin = GitPin(rev = RevPin(rev = rev))))
+    end
 end
 
 pub struct Doc
@@ -145,17 +220,14 @@ pub func read(dir: string) -> ManifestError!Doc
     let text = fs::read(file_path) catch e then
         return ManifestError.IoFailed(IoFailure(path = file_path, cause = e))
     end
-    return toml::decode[Doc](text) catch e then
+    return toml::decode[Doc, Manifest](text) catch e then
         return ManifestError.InvalidToml(TomlFailure(path = file_path, cause = e))
     end
 end
 
 pub func write(dir: string, doc: Doc) -> ManifestError!void
     let file_path = path::join([dir, "dusky.toml"])
-    let mut sorted_doc = copy(doc)
-    sorted_doc.exports = sort_by_key(doc.exports)
-    sorted_doc.dependencies = sort_by_key(doc.dependencies)
-    try write_toml(file_path, sorted_doc)
+    try write_toml(file_path, doc)
 end
 
 pub func read_lockfile(dir: string) -> ManifestError!?LockfileDoc
@@ -166,7 +238,7 @@ pub func read_lockfile(dir: string) -> ManifestError!?LockfileDoc
     let text = fs::read(file_path) catch e then
         return ManifestError.IoFailed(IoFailure(path = file_path, cause = e))
     end
-    let lock_doc = toml::decode[LockfileDoc](text) catch e then
+    let lock_doc = toml::decode[LockfileDoc, Manifest](text) catch e then
         return ManifestError.InvalidToml(TomlFailure(path = file_path, cause = e))
     end
     if lock_doc.lock_version != 1 then
@@ -178,42 +250,31 @@ end
 pub func write_lockfile(dir: string, doc: LockfileDoc) -> ManifestError!void
     let file_path = path::join([dir, "dusky.lock"])
     let mut sorted_doc = copy(doc)
-    sorted_doc.root = sort_by_key(doc.root)
     sorted_doc.package = []
     let mut packages_by_id: map[string, LockedPackage] = {}
     for doc.package: pkg do
         packages_by_id[pkg.id] = copy(pkg)
     end
-    for sort_by_key(packages_by_id): pkg do
-        let mut sorted_pkg = copy(pkg)
-        sorted_pkg.deps = sort_non_empty_by_key(pkg.deps)
+    let mut ids = map::keys(packages_by_id)
+    array::sort(ids)
+    for ids: id do
+        let mut sorted_pkg = packages_by_id[id] orelse continue
+        sorted_pkg.deps = non_empty(sorted_pkg.deps)
         array::append(sorted_doc.package, sorted_pkg)
     end
     try write_toml(file_path, sorted_doc)
 end
 
-func sort_by_key[V](entries: map[string, V]) -> map[string, V]
-    let mut sorted_keys = map::keys(entries)
-    array::sort(sorted_keys)
-    let mut sorted_entries: map[string, V] = {}
-    for sorted_keys: key do
-        if entries[key]: value then
-            sorted_entries[key] = value
-        end
-    end
-    return sorted_entries
-end
-
-func sort_non_empty_by_key(entries: ?map[string, string]) -> ?map[string, string]
+func non_empty(entries: ?map[string, string]) -> ?map[string, string]
     let present_entries = entries orelse return null
     if map::len(present_entries) == 0 then
         return null
     end
-    return sort_by_key(present_entries)
+    return present_entries
 end
 
 func write_toml[T](file_path: string, doc: T) -> ManifestError!void
-    let content = toml::encode(doc, @(max_section_depth = 1)) catch e then
+    let content = toml::encode[T, Manifest](doc, @(max_section_depth = 1)) catch e then
         return ManifestError.InvalidToml(TomlFailure(path = file_path, cause = e))
     end
     fs::write_atomic(file_path, content) catch e then

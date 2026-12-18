@@ -186,8 +186,7 @@ func cmd_update(args: []string) -> PkgError!void
     let mut manifest_doc = try manifest::read(project_dir)
     if target_name: only_name then
         let target_dep = manifest_doc.dependencies[only_name] orelse return CliError.Message("dependency '${only_name}' is not in dusky.toml")
-        let is_versioned_git = target_dep.git != null and target_dep.version != null
-        if !is_versioned_git then
+        if version_pin_of(target_dep) == null then
             return CliError.Message("dependency '${only_name}' is not a git dependency with a version, so it can't be updated (edit it in dusky.toml)")
         end
     end
@@ -207,7 +206,7 @@ func cmd_update(args: []string) -> PkgError!void
         if is_dry_run then
             continue
         end
-        manifest_doc.dependencies[alias] = manifest::DepSpec(git = update.url, version = update.next_version)
+        manifest_doc.dependencies[alias] = manifest::DepSpec.git_version(update.url, update.next_version)
     end
 
     if updated_count == 0 then
@@ -370,10 +369,16 @@ struct DepUpdate
     next_version: string
 end
 
+func version_pin_of(dep: manifest::DepSpec) -> ?string
+    let git_dep = dep.git orelse return null
+    let pin = git_dep.pin.version orelse return null
+    return pin.version
+end
+
 func find_dep_update(alias: string, dep: manifest::DepSpec) -> CliError!?DepUpdate
-    let raw_git = dep.git orelse return null
-    let current_version = dep.version orelse return null
-    let url = git::normalize_url(raw_git)
+    let git_dep = dep.git orelse return null
+    let current_version = version_pin_of(dep) orelse return null
+    let url = git::normalize_url(git_dep.git)
     let newer = git::find_compatible_update(url, current_version) catch e then
         return CliError.Message("failed to check updates for '${alias}' (${url}): ${e.message()}")
     end

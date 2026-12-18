@@ -229,6 +229,20 @@ func main() -> void
     assert(is_invalid_union_toml(decode_manifest_toml_err("[dependencies.a]\ngit = \"https://example.com/a.git\"\nversion = \"1.0\"\nrev = \"abc\"\n")))
     assert(is_unknown_field_toml(decode_manifest_toml_err("[dependencies.a]\ngit = \"https://example.com/a.git\"\nversion = \"1.0\"\nbogus = 1\n", toml::DecodeOptions(should_reject_unknown_fields = true))))
 
+    let mixed_err = decode_manifest_toml_err("[dependencies]\nweb = { git = \"https://x\", url = \"https://y\" }\n")
+    let mut has_mixed_location = false
+    if mixed_err: e then
+        when e do
+            toml::TomlError.InvalidUnion: d then
+                has_mixed_location = d.path == "dependencies.web" and d.line == 2 and d.column == 7
+            end
+            else then
+                has_mixed_location = false
+            end
+        end
+    end
+    assert(has_mixed_location)
+
     let env = TaggedEnvelope(id = 7, body = TaggedKind(Circle = CirclePayload(radius = 3.0)))
     let env_json = json::encode[TaggedEnvelope, Api](env) catch ""
     assert(env_json == "{\"id\":7,\"kind\":\"circle\",\"radius\":3}")

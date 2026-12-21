@@ -426,6 +426,7 @@ pub struct Request
     query: ?string
     headers: Headers
     remote_address: net::Address
+    version: string = "1.1"
     ~stream_id: int
     ~keeps_alive: bool
     ~max_body: int
@@ -1637,26 +1638,29 @@ func request_of(head: buffer, conn: net::TcpConn, stream_id: int, server: Server
         return HttpError.InvalidRequest
     end
     let expects_continue = is_http_11 and expect_value == "100-continue"
-    return Request(method = parts[0], target = target, path = path, query = query, headers = headers, remote_address = conn.remote_address(), stream_id = stream_id, keeps_alive = parts[3] == "1", max_body = server.max_body, expects_continue = expects_continue)
+    let version = if is_http_11 then "1.1" else "1.0" end
+    return Request(method = parts[0], target = target, path = path, query = query, headers = headers, remote_address = conn.remote_address(), version = version, stream_id = stream_id, keeps_alive = parts[3] == "1", max_body = server.max_body, expects_continue = expects_continue)
 end
 
 func finish[E: error](server: Server, conn: net::TcpConn, request: Request, response: Response, report: func(Request, Failure[E]) -> void) -> bool
-    if response.upgrade: on_upgrade then
-        if has_request_body(request.headers) then
-            return write_response(server, request, status(400), report, false) and false
-        end
-        let checked = checked_response(request, response, report)
-        if checked.upgrade == null then
-            return write_response(server, request, checked, report, false) and false
-        end
-        if !write_upgrade_response(request, checked) then
+    if response.status == 101 then
+        if response.upgrade: on_upgrade then
+            if request.version != "1.1" or has_request_body(request.headers) then
+                return write_response(server, request, status(400), report, false) and false
+            end
+            let checked = checked_response(request, response, report)
+            if checked.status != 101 or checked.upgrade == null then
+                return write_response(server, request, checked, report, false) and false
+            end
+            if !write_upgrade_response(request, checked) then
+                return false
+            end
+            stream_detach_http(request.stream_id)
+            stream_set_read_timeout(request.stream_id, -1)
+            stream_set_write_timeout(request.stream_id, server.write_timeout_ms)
+            on_upgrade(conn)
             return false
         end
-        stream_detach_http(request.stream_id)
-        stream_set_read_timeout(request.stream_id, -1)
-        stream_set_write_timeout(request.stream_id, -1)
-        on_upgrade(conn)
-        return false
     end
     let body_state = request_body_state(request.stream_id, request.expects_continue)
     let is_body_done = body_state == BODY_COMPLETE or (body_state == BODY_UNREAD and drain_request(server, request))
@@ -1684,6 +1688,10 @@ func write_upgrade_response(request: Request, response: Response) -> bool
     let reason = if response.reason == "" then "Switching Protocols" else response.reason end
     let mut lines: []string = ["HTTP/1.1 101 $reason"]
     for response.headers.items: header do
+        let lowered = str::lower(header.name)
+        if lowered == "content-length" or lowered == "transfer-encoding" then
+            continue
+        end
         append(lines, "${header.name}: ${header.value}")
     end
     let head = "${str::join(lines, "\r\n")}\r\n\r\n"
@@ -1727,6 +1735,13 @@ func checked_response[E: error](request: Request, response: Response, report: fu
         if !is_valid then
             report(request, @(invalid_response = "invalid response header '${header.name}'"))
             return status(500)
+        end
+        if is_valid_upgrade then
+            let lowered = str::lower(header.name)
+            if lowered == "content-length" or lowered == "transfer-encoding" then
+                report(request, @(invalid_response = "invalid upgrade response header '${header.name}'"))
+                return status(500)
+            end
         end
     end
     return response

@@ -188,7 +188,7 @@ extern func ws_is_valid_close_code(code: int) -> bool
 let WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 let MAX_CONTROL_PAYLOAD = 125
 
-pub func connect(target: string, headers: ?map[string, string] = null, protocols: ?[]string = null, timeout: ?time::Duration = time::seconds(30), ca: ?string = null, verify: bool = true, max_message_size: int = 1048576, compression: Compression = Compression.NoContextTakeover) -> WsError!Conn
+pub func connect(target: string, headers: ?map[string, string] = null, protocols: ?[]string = null, timeout: ?time::Duration = time::seconds(30), ca: ?string = null, verify: bool = true, max_message_size: int = 1048576, compression: Compression = Compression.NoContextTakeover, read_timeout: ?time::Duration = null, write_timeout: ?time::Duration = time::seconds(30)) -> WsError!Conn
     let parsed = url::parse(target) catch return WsError.InvalidUrl
     let scheme = str::lower(parsed.scheme)
     if scheme != "ws" and scheme != "wss" then
@@ -271,14 +271,21 @@ pub func connect(target: string, headers: ?map[string, string] = null, protocols
         conn.close()
         return e
     end
+    stream_set_read_timeout(stream_id, timeout_ms(read_timeout))
+    stream_set_write_timeout(stream_id, timeout_ms(write_timeout))
 
     return Conn(conn = conn, stream_id = stream_id, negotiated_protocol = chosen_protocol, handshake_headers = resp_headers, peer_address = conn.remote_address(), compressed = deflate.is_enabled)
 end
 
-pub func upgrade(request: http::Request, on_open: func(Conn) -> void, protocols: ?[]string = null, origins: ?[]string = null, headers: ?map[string, string] = null, max_message_size: int = 1048576, compression: Compression = Compression.NoContextTakeover) -> http::Response
+pub func upgrade(request: http::Request, on_open: func(Conn) -> void, protocols: ?[]string = null, origins: ?[]string = null, headers: ?map[string, string] = null, max_message_size: int = 1048576, compression: Compression = Compression.NoContextTakeover, read_timeout: ?time::Duration = null, write_timeout: ?time::Duration = null) -> http::Response
     if request.method != "GET" then
         return http::status(405)
     end
+    if request.version != "1.1" then
+        return http::status(400)
+    end
+    let host_raw = single_header(request.headers, "host") orelse ""
+    let host_authority = parse_host_authority(host_raw) orelse return http::status(400)
     if has_request_body(request.headers) then
         return http::status(400)
     end
@@ -301,6 +308,16 @@ pub func upgrade(request: http::Request, on_open: func(Conn) -> void, protocols:
         if !matches_origin(origin, allowed) then
             return http::status(403)
         end
+    else
+        let origin_values = request.headers.get_all("origin")
+        if len(origin_values) > 1 then
+            return http::status(403)
+        end
+        if len(origin_values) == 1 then
+            if !is_same_origin(str::trim(origin_values[0]), host_authority) then
+                return http::status(403)
+            end
+        end
     end
 
     let chosen_protocol = select_server_protocol(request.headers, protocols)
@@ -319,7 +336,7 @@ pub func upgrade(request: http::Request, on_open: func(Conn) -> void, protocols:
     if headers: extra then
         for extra: value, name do
             let lowered = str::lower(name)
-            let is_reserved = lowered == "upgrade" or lowered == "connection" or lowered == "sec-websocket-accept" or lowered == "sec-websocket-protocol" or lowered == "sec-websocket-extensions"
+            let is_reserved = lowered == "upgrade" or lowered == "connection" or lowered == "sec-websocket-accept" or lowered == "sec-websocket-protocol" or lowered == "sec-websocket-extensions" or lowered == "content-length" or lowered == "transfer-encoding"
             if is_reserved then
                 continue
             end
@@ -331,11 +348,21 @@ pub func upgrade(request: http::Request, on_open: func(Conn) -> void, protocols:
     end
 
     let captured_headers = resp_headers
+    let has_read_timeout = read_timeout != null
+    let read_timeout_val = timeout_ms(read_timeout)
+    let has_write_timeout = write_timeout != null
+    let write_timeout_val = timeout_ms(write_timeout)
     return http::upgrade(resp_headers, func(conn: net::TcpConn) -> void
         let stream_id = conn_stream_id(conn)
         ws_attach(stream_id, false, max_message_size, deflate.is_enabled, deflate.client_no_context_takeover, deflate.server_no_context_takeover, deflate.client_max_window_bits, deflate.server_max_window_bits) catch e then
             conn.close()
             return
+        end
+        if has_read_timeout then
+            stream_set_read_timeout(stream_id, read_timeout_val)
+        end
+        if has_write_timeout then
+            stream_set_write_timeout(stream_id, write_timeout_val)
         end
         let ws_conn = Conn(conn = conn, stream_id = stream_id, negotiated_protocol = chosen_protocol, handshake_headers = captured_headers, peer_address = conn.remote_address(), compressed = deflate.is_enabled)
         on_open(ws_conn)
@@ -390,7 +417,7 @@ func build_client_request(parsed: url::Url, port: int, is_tls: bool, key: string
                 return WsError.InvalidHandshake
             end
             let lowered = str::lower(name)
-            let is_reserved = lowered == "host" or lowered == "upgrade" or lowered == "connection" or lowered == "sec-websocket-key" or lowered == "sec-websocket-version" or lowered == "sec-websocket-protocol" or lowered == "sec-websocket-extensions"
+            let is_reserved = lowered == "host" or lowered == "upgrade" or lowered == "connection" or lowered == "sec-websocket-key" or lowered == "sec-websocket-version" or lowered == "sec-websocket-protocol" or lowered == "sec-websocket-extensions" or lowered == "content-length" or lowered == "transfer-encoding"
             if is_reserved then
                 continue
             end
@@ -442,6 +469,35 @@ func has_header_token(headers: http::Headers, name: string, wanted: string) -> b
         end
     end
     return false
+end
+
+func parse_host_authority(host: string) -> ?url::Url
+    if host == "" or str::contains(host, "/") or str::contains(host, "?") or str::contains(host, "#") or str::contains(host, "@") or str::contains(host, " ") or str::contains(host, "\t") then
+        return null
+    end
+    let parsed = url::parse("http://$host") catch return null
+    if parsed.host == "" or parsed.path != "/" or parsed.query != null or parsed.fragment != null then
+        return null
+    end
+    return parsed
+end
+
+func is_same_origin(origin: string, host_url: url::Url) -> bool
+    let parsed = url::parse(origin) catch return false
+    let scheme = str::lower(parsed.scheme)
+    if scheme != "http" and scheme != "https" then
+        return false
+    end
+    if parsed.host == "" or (parsed.path != "" and parsed.path != "/") or parsed.query != null or parsed.fragment != null then
+        return false
+    end
+    if str::lower(parsed.host) != str::lower(host_url.host) then
+        return false
+    end
+    let default_port = if scheme == "https" then 443 else 80 end
+    let origin_port = parsed.port orelse default_port
+    let host_port = host_url.port orelse default_port
+    return origin_port == host_port
 end
 
 func matches_origin(origin: string, allowed: []string) -> bool

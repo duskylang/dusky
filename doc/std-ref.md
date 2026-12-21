@@ -34,6 +34,7 @@ Each module is imported with `import "std/<name>"` and used through its name (`i
 - [std/json](#stdjson)
 - [std/toml](#stdtoml)
 - [std/sqlite](#stdsqlite)
+- [std/ws](#stdws)
 - [Shared error sets](#shared-error-sets)
 - [Known limitations](#known-limitations)
 
@@ -2577,6 +2578,13 @@ end
 
 `import "std/ws"` provides a WebSocket client (`ws://` and `wss://`) and server upgrades on top of `std/http`, implementing RFC 6455 framing and RFC 7692 `permessage-deflate` compression.
 
+### Functions
+
+| Function | Returns | Description |
+| :------- | :------ | :---------- |
+| `connect(target: string, headers: ?map[string, string] = null, protocols: ?[]string = null, timeout: ?time::Duration = time::seconds(30), ca: ?string = null, verify: bool = true, max_message_size: int = 1048576, compression: Compression = Compression.NoContextTakeover, read_timeout: ?time::Duration = null, write_timeout: ?time::Duration = time::seconds(30))` | `WsError!Conn` | Opens a `ws://` or `wss://` connection, performs the HTTP/1.1 upgrade handshake, validates `Sec-WebSocket-Accept`, subprotocol and extension responses, and returns a `ws::Conn`. |
+| `upgrade(request: http::Request, on_open: func(Conn) -> void, protocols: ?[]string = null, origins: ?[]string = null, headers: ?map[string, string] = null, max_message_size: int = 1048576, compression: Compression = Compression.NoContextTakeover, read_timeout: ?time::Duration = null, write_timeout: ?time::Duration = null)` | `http::Response` | Validates an HTTP/1.1 upgrade request (returning `405`, `400`, `426` or `403` when invalid or rejected by origin checks), negotiates subprotocols and `permessage-deflate`, writes `101 Switching Protocols`, and runs `on_open(conn)` inside the connection task. |
+
 ### Client
 
 ```nim
@@ -2592,8 +2600,6 @@ end
 try conn.close(1000, "bye")
 ```
 
-- `ws::connect(target, headers = null, protocols = null, timeout = time::seconds(30), ca = null, verify = true, max_message_size = 1048576, compression = Compression.NoContextTakeover) -> WsError!Conn` opens a `ws://` or `wss://` connection, performs the HTTP/1.1 upgrade handshake, validates `Sec-WebSocket-Accept`, subprotocol and extension responses, and returns a `ws::Conn`.
-
 ### Server upgrade
 
 Inside an `http::Server` handler, return `ws::upgrade(...)` to accept a WebSocket connection:
@@ -2604,38 +2610,81 @@ import "std/ws"
 
 server.serve(func(req: http::Request) -> http::Response
     if req.path == "/ws" then
-        return ws::upgrade(req, func(conn: ws::Conn) -> void
-            for true do
-                let msg = conn.recv() catch break
-                when msg do
-                    text: t then conn.send_text(t) catch break end
-                    binary: b then conn.send_bytes(b) catch break end
+        return ws::upgrade(
+            req,
+            func(conn: ws::Conn) -> void
+                for true do
+                    let msg = conn.recv() catch break
+                    when msg do
+                        text: t then conn.send_text(t) catch break end
+                        binary: b then conn.send_bytes(b) catch break end
+                    end
                 end
-            end
-        end)
+            end,
+            origins = ["https://app.example"]
+        )
     end
     return http::status(404)
 end)
 ```
 
-- `ws::upgrade(request, on_open, protocols = null, origins = null, headers = null, max_message_size = 1048576, compression = Compression.NoContextTakeover) -> http::Response` validates the upgrade request (returning `405`, `400`, `426`, or `403` when invalid or rejected by `origins`), negotiates subprotocols and `permessage-deflate`, writes `101 Switching Protocols`, and runs `on_open(conn)` inside the connection task. When `origins` is `null`, any `Origin` is accepted; when a list is provided, the request's `Origin` header must appear once and match an entry (case-insensitive, or `"*"`). Servers that authenticate browser clients with cookies or ambient credentials should always pass an explicit `origins` allowlist.
-- `http::upgrade(headers, on_upgrade)` in `std/http` is the underlying `101 Switching Protocols` response builder that hands the detached `net::TcpConn` (with any pipelined bytes preserved) to `on_upgrade`.
+When `origins` is `null` (the default), requests with an `Origin` header must match the request's `Host` (same-origin), while non-browser requests without `Origin` are allowed. Pass an explicit allowlist (such as `origins = ["https://app.example"]`) to allow specific cross-origin browser clients, or `origins = ["*"]` to opt in to unrestricted origins. Upgraded connections keep the HTTP server's `write_timeout` (30 s by default) unless `write_timeout` is passed; set `read_timeout` (or pass `timeout` to `recv` with periodic `ping` heartbeats) and `http::listen(..., max_connections = ...)` to bound idle connections.
 
-### Connection methods and types
+`http::upgrade(headers, on_upgrade)` in `std/http` is the underlying `101 Switching Protocols` response builder that hands the detached `net::TcpConn` (with any pipelined bytes preserved) to `on_upgrade`.
 
-- `Message`: union with `text: string` and `binary: buffer`.
-- `Compression`: `Disabled`, `NoContextTakeover` (default, resets deflate context per message), `ContextTakeover`. Use `Compression.Disabled` over `wss://` if a single message of 512 bytes or more can combine secrets with untrusted input.
-- `conn.recv(timeout = null) -> WsError!Message`: reads the next complete message (reassembling fragments, inflating compressed messages, validating UTF-8 on text frames, and automatically replying `Pong` to incoming `Ping` frames). Fails with `WsError.Closed` when the peer sends a `Close` frame (echoing a `Close` reply automatically), or `WsError.ConnectionReset` on an abrupt disconnect.
-- `conn.send_text(text) -> WsError!void` / `conn.send_bytes(data) -> WsError!void`: sends a text or binary message (compressing messages of 512 bytes or more when `permessage-deflate` was negotiated). Multiple tasks may send concurrently on the same connection while one task reads.
-- `conn.ping(data = null)` / `conn.pong(data = null)`: sends a Ping or Pong control frame (payload up to 125 bytes).
-- `conn.close(code = 1000, reason = "") -> WsError!void`: sends a Close frame (validating the status code and 123-byte reason limit) and closes the connection.
-- `conn.close_now() -> void`: closes the underlying TCP connection immediately without sending a Close frame.
-- `conn.protocol() -> string`, `conn.headers() -> http::Headers`, `conn.remote_address() -> net::Address`, `conn.is_compressed() -> bool`, `conn.close_code() -> ?int`, `conn.close_reason() -> string`.
-- `conn.set_read_timeout(timeout)`, `conn.set_write_timeout(timeout)`, `conn.set_max_message_size(max)`.
+### Types
+
+| Type | Kind | Description |
+| :---- | :--- | :---------- |
+| `Message` | `union` | Incoming WebSocket message with variants `text: string` and `binary: buffer`. |
+| `Compression` | `enum` | `permessage-deflate` mode: `Disabled`, `NoContextTakeover` (default, resets deflate context per message), or `ContextTakeover`. Use `Compression.Disabled` over `wss://` if a single message of 512 bytes or more can combine secrets with untrusted input. |
+| `Conn` | `struct` | An open client or server WebSocket connection. |
+
+### `Conn` methods
+
+| Method | Returns | Description |
+| :----- | :------ | :---------- |
+| `recv(timeout: ?time::Duration = null)` | `WsError!Message` | Reads the next complete message, reassembling fragments, inflating compressed messages, validating UTF-8 on text frames, and automatically replying `Pong` to incoming `Ping` frames. Fails with `Closed` when the peer sends a `Close` frame (echoing a `Close` reply automatically), or `ConnectionReset` on an abrupt disconnect. |
+| `send_text(text: string)` | `WsError!void` | Sends a text message (compressing messages of 512 bytes or more when `permessage-deflate` was negotiated). Safe to call concurrently from multiple tasks while one task reads. |
+| `send_bytes(data: buffer)` | `WsError!void` | Sends a binary message (compressing messages of 512 bytes or more when `permessage-deflate` was negotiated). Safe to call concurrently from multiple tasks while one task reads. |
+| `ping(data: ?buffer = null)` | `WsError!void` | Sends a `Ping` control frame (payload up to 125 bytes). |
+| `pong(data: ?buffer = null)` | `WsError!void` | Sends a `Pong` control frame (payload up to 125 bytes). |
+| `close(code: int = 1000, reason: string = "")` | `WsError!void` | Sends a `Close` frame (validating the status code and 123-byte reason limit) and closes the connection. |
+| `close_now()` | `void` | Closes the underlying TCP connection immediately without sending a `Close` frame. |
+| `protocol()` | `string` | The negotiated `Sec-WebSocket-Protocol`, or `""` when none was negotiated. |
+| `headers()` | `http::Headers` | The HTTP `101` response headers from the handshake. |
+| `remote_address()` | `net::Address` | The peer's network address. |
+| `is_compressed()` | `bool` | Whether `permessage-deflate` compression was negotiated for this connection. |
+| `close_code()` | `?int` | The peer's `Close` status code, or `null` if none was received. |
+| `close_reason()` | `string` | The peer's `Close` reason text, or `""` if none was received. |
+| `set_read_timeout(timeout: ?time::Duration)` | `void` | Sets the default read timeout for subsequent `recv` calls (`null` disables it). |
+| `set_write_timeout(timeout: ?time::Duration)` | `void` | Sets the write timeout for outgoing frames (`null` disables it). |
+| `set_max_message_size(max: int)` | `void` | Updates the maximum accepted message size in bytes. |
 
 ### Errors
 
-`WsError`: `InvalidUrl`, `UnsupportedScheme`, `InvalidHandshake`, `UpgradeRejected`, `HostNotFound`, `ConnectionRefused`, `NetworkUnreachable`, `TimedOut`, `HandshakeFailed`, `UntrustedCertificate`, `ExpiredCertificate`, `WrongHostCertificate`, `InvalidCertificate`, `ConnectionReset`, `ProtocolError`, `InvalidUtf8`, `MessageTooLarge`, `Closed`, `Busy`, `Other`.
+| `WsError` | When |
+| :-------- | :--- |
+| `InvalidUrl` | The target URL could not be parsed or has no host. |
+| `UnsupportedScheme` | The URL scheme was not `ws` or `wss`. |
+| `InvalidHandshake` | The handshake request or `101` response failed WebSocket validation (missing/invalid headers, bad `Sec-WebSocket-Accept`, unexpected subprotocol or extension). |
+| `UpgradeRejected` | The server responded with a non-`101` HTTP status (such as `400`, `403`, `404`, `426`). |
+| `HostNotFound` | DNS lookup for the target host failed. |
+| `ConnectionRefused` | The remote host refused the TCP connection. |
+| `NetworkUnreachable` | The network or host could not be reached. |
+| `TimedOut` | The handshake, `recv`, or a write exceeded its timeout. |
+| `HandshakeFailed` | The TLS handshake failed. |
+| `UntrustedCertificate` | The server's TLS certificate is not trusted by the configured CA store. |
+| `ExpiredCertificate` | The server's TLS certificate has expired or is not yet valid. |
+| `WrongHostCertificate` | The server's TLS certificate does not match the target host name. |
+| `InvalidCertificate` | The server's TLS certificate or provided CA bundle is malformed. |
+| `ConnectionReset` | The peer closed or reset the underlying connection abruptly without a `Close` frame. |
+| `ProtocolError` | A WebSocket framing, masking, control-frame, close-code, or `permessage-deflate` protocol violation occurred. |
+| `InvalidUtf8` | A text message or `Close` reason contained invalid UTF-8 bytes. |
+| `MessageTooLarge` | A received message (compressed or inflated) exceeded `max_message_size`. |
+| `Closed` | The connection was closed cleanly via a `Close` frame or is already closed. |
+| `Busy` | Another task is already reading from the same connection. |
+| `Other` | Any other network, I/O, or internal error. |
 
 ## Shared error sets
 

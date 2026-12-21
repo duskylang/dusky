@@ -120,6 +120,26 @@ int dusky_zip_restart(DuskyZip *zip) {
     return status == Z_OK ? DUSKY_ZIP_OK : DUSKY_ZIP_INVALID;
 }
 
+int dusky_zip_restart_preserving_dict(DuskyZip *zip) {
+    if (zip->is_compressor) {
+        return dusky_zip_restart(zip);
+    }
+    unsigned char dict[32768];
+    uint32_t dict_len = 0;
+    if (zng_inflateGetDictionary(&zip->stream, dict, &dict_len) != Z_OK) {
+        return DUSKY_ZIP_INVALID;
+    }
+    if (zng_inflateReset(&zip->stream) != Z_OK) {
+        return DUSKY_ZIP_INVALID;
+    }
+    if (dict_len > 0) {
+        if (zng_inflateSetDictionary(&zip->stream, dict, dict_len) != Z_OK) {
+            return DUSKY_ZIP_INVALID;
+        }
+    }
+    return DUSKY_ZIP_OK;
+}
+
 int dusky_zip_compress(DuskyZip *zip, const unsigned char *in, size_t in_len, unsigned char *out, size_t out_cap, int mode, size_t *consumed, size_t *produced) {
     int flush = flush_of(mode);
     size_t in_used = 0;

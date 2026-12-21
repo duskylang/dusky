@@ -568,8 +568,8 @@ func test_http_upgrade_pipelined() -> !void
     await(serving)
 end
 
-func connect_error(target: string, protocols: ?[]string = null, compression: ws::Compression = ws::Compression.NoContextTakeover) -> ?ws::WsError
-    let conn = ws::connect(target, protocols = protocols, compression = compression) catch e then
+func connect_error(target: string, headers: ?map[string, string] = null, protocols: ?[]string = null, compression: ws::Compression = ws::Compression.NoContextTakeover) -> ?ws::WsError
+    let conn = ws::connect(target, headers = headers, protocols = protocols, compression = compression) catch e then
         return e
     end
     conn.close_now()
@@ -695,6 +695,224 @@ func test_security_hardening() -> !void
     downgrade_listener.close()
 end
 
+func test_security_review_fixes() -> !void
+    let server = try http::listen("127.0.0.1", 0, stop_on_signal = false)
+    let port = server.port()
+    let mut blocked_on_open_ran = false
+    let mut stalled_timed_out = false
+
+    let serving = spawn(func() -> void
+        server.serve(func(req: http::Request) -> http::Response
+            if req.path == "/blocked-upgrade" then
+                let mut resp = ws::upgrade(req, func(conn: ws::Conn) -> void
+                    blocked_on_open_ran = true
+                    conn.send_text("should-not-run") catch return
+                end)
+                resp.status = 403
+                return resp
+            end
+            if req.path == "/default-origin" then
+                return ws::upgrade(
+                    req,
+                    func(conn: ws::Conn) -> void
+                        conn.send_text("ok") catch return
+                        conn.close(1000, "done") catch return
+                    end,
+                    compression = ws::Compression.Disabled
+                )
+            end
+            if req.path == "/any-origin" then
+                return ws::upgrade(
+                    req,
+                    func(conn: ws::Conn) -> void
+                        conn.send_text("any-ok") catch return
+                        conn.close(1000, "done") catch return
+                    end,
+                    origins = ["*"],
+                    compression = ws::Compression.Disabled
+                )
+            end
+            if req.path == "/read-timeout" then
+                return ws::upgrade(
+                    req,
+                    func(conn: ws::Conn) -> void
+                        conn.recv() catch e then
+                            stalled_timed_out = e == ws::WsError.TimedOut
+                        end
+                    end,
+                    read_timeout = time::milliseconds(40),
+                    compression = ws::Compression.Disabled
+                )
+            end
+            if req.path == "/bad-http-upgrade-header" then
+                let mut h = http::status(200).headers
+                h.set("Upgrade", "echo")
+                h.set("Connection", "Upgrade")
+                h.set("Content-Length", "5")
+                return http::upgrade(h, func(conn: net::TcpConn) -> void
+                    conn.close()
+                end)
+            end
+            if req.path == "/ws-reserved-framing" then
+                return ws::upgrade(
+                    req,
+                    func(conn: ws::Conn) -> void
+                        conn.close(1000, "done") catch return
+                    end,
+                    headers = {"Content-Length": "5", "Transfer-Encoding": "chunked", "X-Safe": "yes"},
+                    compression = ws::Compression.Disabled
+                )
+            end
+            if req.path == "/deflate-bfinal" then
+                return ws::upgrade(
+                    req,
+                    func(conn: ws::Conn) -> void
+                        for true do
+                            let msg = conn.recv() catch break
+                            when msg do
+                                text: t then conn.send_text("got:$t") catch break end
+                                binary: _ then break end
+                            end
+                        end
+                    end,
+                    compression = ws::Compression.ContextTakeover
+                )
+            end
+            return http::status(404)
+        end)
+    end)
+
+    # 1. Mutating an upgrade response to 403 must reject and never run on_open.
+    assert(connect_error("ws://127.0.0.1:$port/blocked-upgrade") == ws::WsError.UpgradeRejected)
+    assert(!blocked_on_open_ran)
+
+    # 2. Default origins=null enforces same-origin when Origin is present, allows no Origin.
+    let no_origin = try ws::connect("ws://127.0.0.1:$port/default-origin")
+    let no_origin_msg = try no_origin.recv()
+    when no_origin_msg do
+        text: t then assert(t == "ok") end
+        binary: _ then assert(false) end
+    end
+    no_origin.close_now()
+
+    let same_origin = try ws::connect("ws://127.0.0.1:$port/default-origin", headers = {"Origin": "http://127.0.0.1:$port"})
+    let same_origin_msg = try same_origin.recv()
+    when same_origin_msg do
+        text: t then assert(t == "ok") end
+        binary: _ then assert(false) end
+    end
+    same_origin.close_now()
+
+    assert(connect_error("ws://127.0.0.1:$port/default-origin", headers = {"Origin": "https://evil.example"}) == ws::WsError.UpgradeRejected)
+    assert(connect_error("ws://127.0.0.1:$port/default-origin", headers = {"Origin": "http://127.0.0.1:1"}) == ws::WsError.UpgradeRejected)
+    let any_conn = try ws::connect("ws://127.0.0.1:$port/any-origin", headers = {"Origin": "https://any.example"})
+    let any_msg = try any_conn.recv()
+    when any_msg do
+        text: t then assert(t == "any-ok") end
+        binary: _ then assert(false) end
+    end
+    any_conn.close_now()
+
+    # 3. Configurable read_timeout closes stalled server readers.
+    let stalled = try ws::connect("ws://127.0.0.1:$port/read-timeout")
+    task::sleep(time::milliseconds(100))
+    assert(stalled_timed_out)
+    stalled.close_now()
+
+    # 4. RFC 7692 BFINAL=1 with ContextTakeover preserves dictionary and rejects trailing bytes.
+    let raw_deflate = try net::tcp_connect("127.0.0.1", port)
+    try raw_deflate.write("GET /deflate-bfinal HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Extensions: permessage-deflate\r\n\r\n")
+    let deflate_status = (try raw_deflate.read_line()) orelse ""
+    assert(str::starts_with(deflate_status, "HTTP/1.1 101"))
+    for true do
+        let line = try raw_deflate.read_line()
+        if line == null or line == "" then
+            break
+        end
+    end
+    # Frame 1: RFC 7692 §7.2.3.4 BFINAL=1 "Hello" (RSV1=1 -> 0xC1, masked len 7 -> 0x87, zero mask)
+    let mut f1 = buffer::new(13) catch return
+    f1[0] = try to_byte(0xC1)
+    f1[1] = try to_byte(0x87)
+    f1[6] = try to_byte(0xf3)
+    f1[7] = try to_byte(0x48)
+    f1[8] = try to_byte(0xcd)
+    f1[9] = try to_byte(0xc9)
+    f1[10] = try to_byte(0xc9)
+    f1[11] = try to_byte(0x07)
+    f1[12] = try to_byte(0x00)
+    try raw_deflate.write_bytes(f1)
+    let resp1 = (try raw_deflate.read_exact(11)) orelse return
+    assert(resp1[0] == 0x81)
+    assert(resp1[1] == 9)
+    assert((try str::from_bytes(try buffer::slice(resp1, 2, 11))) == "got:Hello")
+
+    # Frame 2: RFC 7692 §7.2.3.4 BFINAL=1 "Hello" again (must not decode as empty string)
+    try raw_deflate.write_bytes(f1)
+    let resp2 = (try raw_deflate.read_exact(11)) orelse return
+    assert(resp2[0] == 0x81)
+    assert(resp2[1] == 9)
+    assert((try str::from_bytes(try buffer::slice(resp2, 2, 11))) == "got:Hello")
+
+    # Frame 3: RFC 7692 §7.2.3.2 back-reference "Hello" using preserved sliding window dictionary
+    let mut f3 = buffer::new(11) catch return
+    f3[0] = try to_byte(0xC1)
+    f3[1] = try to_byte(0x85)
+    f3[6] = try to_byte(0xf2)
+    f3[7] = try to_byte(0x00)
+    f3[8] = try to_byte(0x11)
+    f3[9] = try to_byte(0x00)
+    f3[10] = try to_byte(0x00)
+    try raw_deflate.write_bytes(f3)
+    let resp3 = (try raw_deflate.read_exact(11)) orelse return
+    assert(resp3[0] == 0x81)
+    assert(resp3[1] == 9)
+    assert((try str::from_bytes(try buffer::slice(resp3, 2, 11))) == "got:Hello")
+
+    # Frame 4: BFINAL=1 with trailing garbage byte must fail with Close 1002
+    let mut f4 = buffer::new(14) catch return
+    f4[0] = try to_byte(0xC1)
+    f4[1] = try to_byte(0x88)
+    f4[6] = try to_byte(0xf3)
+    f4[7] = try to_byte(0x48)
+    f4[8] = try to_byte(0xcd)
+    f4[9] = try to_byte(0xc9)
+    f4[10] = try to_byte(0xc9)
+    f4[11] = try to_byte(0x07)
+    f4[12] = try to_byte(0x00)
+    f4[13] = try to_byte(0xaa)
+    try raw_deflate.write_bytes(f4)
+    let close_garbage = (try raw_deflate.read_exact(4)) orelse return
+    assert(close_garbage[0] == 0x88)
+    assert(close_garbage[1] == 2)
+    assert(close_garbage[2] == 0x03)
+    assert(close_garbage[3] == 0xEA)
+    raw_deflate.close()
+
+    # 5. HTTP/1.0 WebSocket upgrade request is rejected with 400.
+    let raw_http10 = try net::tcp_connect("127.0.0.1", port)
+    try raw_http10.write("GET /default-origin HTTP/1.0\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+    let http10_status = (try raw_http10.read_line()) orelse ""
+    assert(str::starts_with(http10_status, "HTTP/1.1 400"))
+    raw_http10.close()
+
+    # 6. Content-Length / Transfer-Encoding rejected in http::upgrade and reserved in ws::upgrade.
+    let raw_bad_hdr = try net::tcp_connect("127.0.0.1", port)
+    try raw_bad_hdr.write("GET /bad-http-upgrade-header HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nUpgrade: echo\r\nConnection: Upgrade\r\n\r\n")
+    let bad_hdr_status = (try raw_bad_hdr.read_line()) orelse ""
+    assert(str::starts_with(bad_hdr_status, "HTTP/1.1 500"))
+    raw_bad_hdr.close()
+
+    let clean_ws = try ws::connect("ws://127.0.0.1:$port/ws-reserved-framing", headers = {"Content-Length": "9", "Transfer-Encoding": "chunked"})
+    assert((clean_ws.headers().get("x-safe") orelse "") == "yes")
+    assert(!clean_ws.headers().has("content-length"))
+    assert(!clean_ws.headers().has("transfer-encoding"))
+    clean_ws.close_now()
+
+    server.close()
+    await(serving)
+end
+
 func main() -> !void
     try test_basic_echo_and_protocols()
     try test_origins_and_rejection()
@@ -706,4 +924,5 @@ func main() -> !void
     try test_http_upgrade_pipelined()
     try test_wss_tls()
     try test_security_hardening()
+    try test_security_review_fixes()
 end

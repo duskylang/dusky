@@ -349,15 +349,23 @@ pub const WsReader = struct {
     fn decompressMessage(self: *Self) compression.DecompressError![]const u8 {
         const zip = try self.ensureDecompressor();
         self.decoded_buf.clearRetainingCapacity();
-        try self.inflateSlice(zip, self.message_buf.items);
-        try self.inflateSlice(zip, &deflate_tail);
+        var stream_ended = try self.inflateSlice(zip, self.message_buf.items);
+        if (!stream_ended) {
+            stream_ended = try self.inflateSlice(zip, &deflate_tail);
+        }
         if (self.peer_no_context_takeover) {
-            _ = compression.dusky_zip_restart(zip);
+            if (compression.dusky_zip_restart(zip) != .ok) {
+                return error.InvalidData;
+            }
+        } else if (stream_ended) {
+            if (compression.dusky_zip_restart_preserving_dict(zip) != .ok) {
+                return error.InvalidData;
+            }
         }
         return self.decoded_buf.items;
     }
 
-    fn inflateSlice(self: *Self, zip: *compression.Zip, input: []const u8) compression.DecompressError!void {
+    fn inflateSlice(self: *Self, zip: *compression.Zip, input: []const u8) compression.DecompressError!bool {
         var rest = input;
         const limit = self.max_message_size +| 1;
         while (true) {
@@ -379,16 +387,21 @@ pub const WsReader = struct {
             switch (status) {
                 .ok => {
                     if (rest.len == 0 and produced < out_cap) {
-                        break;
+                        return false;
                     }
                     if (consumed == 0 and produced == 0) {
                         if (rest.len > 0) {
                             return error.InvalidData;
                         }
-                        break;
+                        return false;
                     }
                 },
-                .done => break,
+                .done => {
+                    if (rest.len > 0) {
+                        return error.InvalidData;
+                    }
+                    return true;
+                },
                 .invalid => return error.InvalidData,
                 .out_of_memory => return error.OutOfMemory,
                 _ => return error.InvalidData,

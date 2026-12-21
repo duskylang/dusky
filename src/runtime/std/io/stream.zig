@@ -9,7 +9,6 @@ const WakeResult = @import("../../tasks/scheduler.zig").WakeResult;
 const TlsLayer = @import("../net/tls_layer.zig").TlsLayer;
 const HttpReader = @import("../http/http_reader.zig").HttpReader;
 const WsReader = @import("../ws/ws_reader.zig").WsReader;
-const WsConfig = @import("../ws/ws_reader.zig").WsConfig;
 const stream_read = @import("stream_read.zig");
 const stream_write = @import("stream_write.zig");
 const stream_tls = @import("stream_tls.zig");
@@ -200,18 +199,6 @@ pub const Stream = struct {
             .ws => |reader| reader.destroy(),
         }
         self.protocol = .none;
-    }
-
-    pub fn attachWs(self: *Self, config: WsConfig) !void {
-        self.clearProtocol();
-        self.protocol = .{ .ws = try WsReader.create(self.allocator, config) };
-    }
-
-    pub fn rememberPeer(self: *Self) void {
-        var address: uv.SocketAddress = .{};
-        var length: c_int = @sizeOf(uv.SocketAddress);
-        if (uv.uv_tcp_getpeername(self.uvHandle(), &address, &length) != 0) return;
-        self.peer = address;
     }
 
     pub fn releaseAtExit(self: *Self) void {

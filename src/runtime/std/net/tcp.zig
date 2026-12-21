@@ -16,6 +16,13 @@ const max_ip_length = 64;
 const max_host_length = 255;
 const max_ready_connections = 64;
 
+fn rememberPeer(stream: *Stream) void {
+    var address: uv.SocketAddress = .{};
+    var length: c_int = @sizeOf(uv.SocketAddress);
+    if (uv.uv_tcp_getpeername(stream.uvHandle(), &address, &length) != 0) return;
+    stream.peer = address;
+}
+
 pub const NetError = enum {
     HostNotFound,
     ConnectionRefused,
@@ -318,7 +325,7 @@ fn onConnect(uv_request: *uv.Request, status: c_int) callconv(.c) void {
         return;
     }
     if (status == 0) {
-        attempt.stream.rememberPeer();
+        rememberPeer(attempt.stream);
         request.finish(idResult(attempt.stream_id));
         return;
     }
@@ -491,7 +498,7 @@ pub const Listener = struct {
 
     fn prepareAcceptedStream(self: *Self, stream_id: i64) !void {
         const stream = self.event_loop.streamAt(stream_id).?;
-        stream.rememberPeer();
+        rememberPeer(stream);
         const certificate = self.tls_certificate orelse return;
         stream_tls.useServerTls(stream, certificate) catch {
             self.event_loop.closeStream(stream_id);

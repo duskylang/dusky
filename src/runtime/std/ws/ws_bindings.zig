@@ -63,7 +63,8 @@ fn wsAttach(vm: *VM, args: []v.Value) anyerror!NativeResult {
         .own_max_window_bits = @intCast(args[7].int64),
         .io = vm.io,
     };
-    stream.attachWs(config) catch return fail(WsError.Other);
+    stream.clearProtocol();
+    stream.protocol = .{ .ws = WsReader.create(stream.allocator, config) catch return fail(WsError.Other) };
     return ok(v.NULL_VALUE);
 }
 

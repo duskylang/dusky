@@ -25,7 +25,7 @@ end
 
 func code(n: int) -> int
     let value = parse(n) catch e then
-        when e
+        when e do
             ParseError.Empty then return -1 end
             ParseError.BadDigit, ParseError.TooLong then return -2 end
         end
@@ -36,7 +36,7 @@ end
 func is_empty(n: int) -> bool
     let mut result = false
     parse(n) catch e then
-        when e
+        when e do
             ParseError.Empty then result = true end
             else then result = false end
         end
@@ -53,7 +53,7 @@ end
 
 func load_code(n: int) -> int
     let value = load(n) catch e then
-        when e
+        when e do
             IoError.NotFound then return 10 end
             ParseError.Empty then return 20 end
             ParseError.BadDigit then return 30 end
@@ -65,7 +65,7 @@ end
 
 func load_or_zero(n: int) -> int
     let value = load(n) catch e then
-        when e
+        when e do
             IoError.NotFound then return 0 end
             else then return -1 end
         end
@@ -79,7 +79,7 @@ func count(list: []int) -> int
     for i < len(list) do
         let value = parse(list[i]) catch e then
             i = i + 1
-            when e
+            when e do
                 ParseError.Empty then
                     empties = empties + 1
                     continue
@@ -115,7 +115,7 @@ func main() -> void
 
     let mut last: ?ParseError = null
     let mut seen = 0
-    when last
+    when last do
         null then seen = 1 end
         ParseError.Empty then seen = 2 end
         else then seen = 3 end
@@ -123,7 +123,7 @@ func main() -> void
     assert(seen == 1)
 
     last = ParseError.TooLong
-    when last
+    when last do
         null then seen = 1 end
         ParseError.TooLong then seen = 4 end
         else then seen = 3 end

@@ -1,0 +1,7 @@
+func bad[E: error + int | string](x: int) -> int
+    return x
+end
+
+func main() -> void
+    let _ = bad(1)
+end

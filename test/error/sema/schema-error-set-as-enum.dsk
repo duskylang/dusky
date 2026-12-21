@@ -1,0 +1,12 @@
+error ParseError
+    Empty
+end
+
+schema BadSchema
+    enum ParseError
+        Empty: "empty"
+    end
+end
+
+func main() -> void
+end

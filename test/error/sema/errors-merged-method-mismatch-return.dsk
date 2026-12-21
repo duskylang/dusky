@@ -1,0 +1,22 @@
+error A
+    One
+
+    func message(self: @) -> string
+        return "a"
+    end
+end
+
+error B
+    Two
+
+    func message(self: @) -> int
+        return 2
+    end
+end
+
+error All = A | B
+
+func main() -> void
+    let e: All = A.One
+    let _ = e.message()
+end

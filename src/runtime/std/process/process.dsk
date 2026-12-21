@@ -35,7 +35,7 @@ pub struct Result
     termination: Termination
 
     pub func is_success(self: @) -> bool
-        when self.termination
+        when self.termination do
             Exited: code then return code == 0 end
             Signaled: _ then return false end
         end

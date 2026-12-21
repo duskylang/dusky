@@ -1,0 +1,10 @@
+schema Api end
+
+struct User
+    address: struct
+        schema Api
+            zip: "z"
+        end
+        zip: string
+    end
+end

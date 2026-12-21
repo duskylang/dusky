@@ -13,7 +13,7 @@ func make_ages() -> map[string, int]
 end
 
 func describe(colors: map[string, Color], key: string) -> string
-    when colors[key]
+    when colors[key] do
         Color.Red then return "red" end
         Color.Green then return "green" end
         Color.Blue then return "blue" end
@@ -22,7 +22,7 @@ func describe(colors: map[string, Color], key: string) -> string
 end
 
 func bucket(ages: map[string, int], key: string) -> string
-    when ages[key]
+    when ages[key] do
         0..17 then return "minor" end
         null then return "missing" end
         else then return "adult" end
@@ -83,7 +83,7 @@ func main() -> void
     assert(inventory.counts["pear"] == null)
     assert(make_ages()["bob"] == 27)
 
-    let label = when ages["bob"]
+    let label = when ages["bob"] do
         27 then "bob" end
         null then "none" end
         else then "other" end

@@ -324,6 +324,7 @@ pub const Operation = struct {
                 .int => api.sqlite3_bind_int64(statement, index, param.int),
                 .float => api.sqlite3_bind_double(statement, index, param.float),
                 .text => api.sqlite3_bind_text64(statement, index, param.text.ptr, param.text.len, api.transient_destructor, api.utf8_encoding),
+                .blob => api.sqlite3_bind_blob64(statement, index, param.blob.ptr, param.blob.len, api.transient_destructor),
             };
             if (status != 0) {
                 self.recordWorkerFailure(self.database, status);

@@ -1,0 +1,22 @@
+error A
+    One
+
+    func tag() -> string
+        return "a"
+    end
+end
+
+error B
+    Two
+
+    func tag() -> string
+        return "b"
+    end
+end
+
+error All = A | B
+
+func main() -> void
+    let e: All = A.One
+    let _ = e.tag()
+end

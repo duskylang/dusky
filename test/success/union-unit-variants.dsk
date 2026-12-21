@@ -18,7 +18,7 @@ union Token
     end
 
     func is_operator(self: @) -> bool
-        return when self
+        return when self do
             plus, minus then true end
             else then false end
         end
@@ -39,7 +39,7 @@ union Maybe[T]
     end
 
     func unwrap_or(self: @, fallback: T) -> T
-        return when self
+        return when self do
             none then fallback end
             some: value then value end
         end
@@ -56,7 +56,7 @@ func make_eof() -> Token
 end
 
 func describe(tok: Token) -> string
-    return when tok
+    return when tok do
         eof then "eof" end
         newline then "nl" end
         plus, minus then "op" end
@@ -66,7 +66,7 @@ func describe(tok: Token) -> string
 end
 
 func describe_nullable(tok: ?Token) -> string
-    return when tok
+    return when tok do
         null then "null" end
         eof then "eof" end
         newline, plus, minus then "punct" end
@@ -161,8 +161,8 @@ func decode_token_error(text: string) -> ?json::JsonError
     return null
 end
 
-func decode_stream_error(text: string, mut diag: json::Diagnostic) -> ?json::JsonError
-    let _ = json::decode[Stream](text, diag) catch err then
+func decode_stream_error(text: string) -> ?json::JsonError
+    let _ = json::decode[Stream](text) catch err then
         return err
     end
     return null
@@ -222,7 +222,7 @@ func main() -> !void
     assert(s_off.off)
     assert(!s_off.on)
     assert(s_on.on)
-    assert((when s_off off then 0 end on then 1 end end) == 0)
+    assert((when s_off do off then 0 end on then 1 end end) == 0)
 
     let m_explicit = Maybe[int](none)
     let m_inferred: Maybe[int] = Maybe(none)
@@ -271,9 +271,12 @@ func main() -> !void
     assert(decode_token_error("\"number\"") == json::JsonError.InvalidUnion)
     assert(decode_token_error("\"nope\"") == json::JsonError.UnknownVariant)
 
-    let mut diag = json::Diagnostic()
-    assert(decode_stream_error("{\"current\":\"eof\",\"items\":[\"eof\",{\"number\":\"bad\"}]}", diag) == json::JsonError.TypeMismatch)
-    assert(diag.path == "items[1].number")
+    if decode_stream_error("{\"current\":\"eof\",\"items\":[\"eof\",{\"number\":\"bad\"}]}"): err then
+        assert(err == json::JsonError.TypeMismatch)
+        assert((err.diagnostic() orelse json::Diagnostic()).path == "items[1].number")
+    else
+        assert(false)
+    end
 
     let plan = serialization::plan_of[Token]()
     assert(serialization::variant_count(plan) == 6)

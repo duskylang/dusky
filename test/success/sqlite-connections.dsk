@@ -30,34 +30,33 @@ func main() -> !void
     let inserted = try db.execute("insert into items (name) values ('a'); insert into items (name) values ('b')")
     assert(inserted.rows == 2 and inserted.last_id == 2)
 
-    let mut diagnostic = sqlite::Diagnostic()
     let mut has_failed = false
-    db.execute("select * from nope", diagnostic = diagnostic) catch e then
+    db.execute("select * from nope") catch e then
         assert(e == sqlite::SqliteError.InvalidSql)
+        assert(str::contains(e.diagnostic().message, "no such table"))
+        assert(e.diagnostic().offset == null)
         has_failed = true
     end
     assert(has_failed)
-    assert(str::contains(diagnostic.message, "no such table"))
-    assert(diagnostic.offset == null)
 
-    db.execute("select * frm items", diagnostic = diagnostic) catch e then
+    db.execute("select * frm items") catch e then
         assert(e == sqlite::SqliteError.InvalidSql)
+        assert(str::contains(e.diagnostic().message, "syntax error"))
+        assert(e.diagnostic().offset == 9)
     end
-    assert(str::contains(diagnostic.message, "syntax error"))
-    assert(diagnostic.offset == 9)
-    db.execute("select 1; selec 2", diagnostic = diagnostic) catch e then
+    db.execute("select 1; selec 2") catch e then
         assert(e == sqlite::SqliteError.InvalidSql)
+        assert(e.diagnostic().offset == 10)
     end
-    assert(diagnostic.offset == 10)
 
     has_failed = false
-    db.execute("insert into items (name) values ('a')", diagnostic = diagnostic) catch e then
+    db.execute("insert into items (name) values ('a')") catch e then
         assert(e == sqlite::SqliteError.Constraint)
+        assert(str::contains(e.diagnostic().message, "UNIQUE"))
+        assert(e.diagnostic().offset == null)
         has_failed = true
     end
     assert(has_failed)
-    assert(str::contains(diagnostic.message, "UNIQUE"))
-    assert(diagnostic.offset == null)
 
     has_failed = false
     db.execute("select * from nope") catch e then

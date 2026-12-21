@@ -16,7 +16,7 @@ struct App[S, E: error]
 end
 
 func map_err(e: MyError) -> string
-    when e
+    when e do
         MyError.Boom then
             return "boom"
         end

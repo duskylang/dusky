@@ -1,0 +1,7 @@
+schema Api end
+
+struct A
+    x: int
+
+    schema Api(tag = "type") end
+end

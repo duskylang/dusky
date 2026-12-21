@@ -16,7 +16,7 @@ union Shape
 end
 
 func apply(op: Op, a: int, b: int) -> int
-    when op
+    when op do
         Op.Add then return a + b end
         Op.Sub then return a - b end
         Op.Mul then return a * b end
@@ -26,7 +26,7 @@ func apply(op: Op, a: int, b: int) -> int
 end
 
 func size(s: Shape) -> int
-    when s
+    when s do
         circle: r then return r * 3 end
         square: side then return side * side end
         line: n then return n end
@@ -35,7 +35,7 @@ func size(s: Shape) -> int
 end
 
 func grade(n: int) -> string
-    return when n
+    return when n do
         90..100 then "A" end
         80..89 then "B" end
         70..79 then "C" end
@@ -46,7 +46,7 @@ end
 
 func digit(c: byte) -> int
     let mut out = -1
-    when c
+    when c do
         '0' then out = 0 end
         '1' then out = 1 end
         '2' then out = 2 end
@@ -58,7 +58,7 @@ end
 
 func maybe(n: ?int) -> int
     let mut out = 0
-    when n
+    when n do
         1 then out = 10 end
         2 then out = 20 end
         3 then out = 30 end
@@ -70,7 +70,7 @@ end
 
 func maybe_null(n: ?int) -> int
     let mut out = 0
-    when n
+    when n do
         null then out = -1 end
         1, 2, 3, 4 then out = 1 end
         else then out = 2 end
@@ -80,7 +80,7 @@ end
 
 func sparse(n: int) -> int
     let mut out = 0
-    when n
+    when n do
         1 then out = 1 end
         1000 then out = 2 end
         -5000 then out = 3 end
@@ -91,9 +91,9 @@ func sparse(n: int) -> int
 end
 
 func nested(a: int, b: int) -> int
-    when a
+    when a do
         1 then
-            when b
+            when b do
                 10 then return 110 end
                 11 then return 111 end
                 12 then return 112 end

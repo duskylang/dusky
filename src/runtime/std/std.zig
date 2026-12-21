@@ -35,7 +35,9 @@ pub const modules = [_]Module{
     .{ .path = "enum", .source = @embedFile("enum/enum.dsk"), .bindings = &@import("enum/enum_bindings.zig").bindings },
     .{ .path = "uuid", .source = @embedFile("uuid/uuid.dsk"), .bindings = &@import("uuid/uuid_bindings.zig").bindings },
     .{ .path = "fmt", .source = @embedFile("fmt/fmt.dsk"), .bindings = &@import("fmt/fmt_bindings.zig").bindings },
+    .{ .path = "ascii", .source = @embedFile("ascii/ascii.dsk") },
     .{ .path = "toml", .source = @embedFile("toml/toml.dsk") },
+    .{ .path = "jwt", .source = @embedFile("jwt/jwt.dsk") },
 };
 
 pub fn find(path: []const u8) ?*const Module {

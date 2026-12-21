@@ -152,6 +152,14 @@ pub const BytecodeGen = struct {
             }
         }
 
+        const error_payload_formats = try self.allocator.alloc(?u16, program.error_names.len);
+        @memset(error_payload_formats, null);
+        for (0..program.error_names.len) |id| {
+            if (self.type_table.error_payload_types.get(@intCast(id))) |payload_type_id| {
+                error_payload_formats[id] = try self.formatTypeId(payload_type_id);
+            }
+        }
+
         return bc.Program{
             .string_pool = string_pool,
             .main_func_index = main_index,
@@ -160,6 +168,7 @@ pub const BytecodeGen = struct {
             .struct_descriptors = try self.struct_descriptors.toOwnedSlice(self.allocator),
             .union_descriptors = try self.union_descriptors.toOwnedSlice(self.allocator),
             .error_names = try self.copyNames(program.error_names),
+            .error_payload_formats = error_payload_formats,
             .format_types = try self.format_types.toOwnedSlice(self.allocator),
             .serialization_plans = serialization_plans,
             .global_count = program.globals.len,
@@ -170,7 +179,7 @@ pub const BytecodeGen = struct {
     fn bindExtern(self: *Self, ext: ir.Extern) !bc.Function {
         const num_args: u8 = @intCast(ext.params.len);
         const kind: bc.FunctionKind = switch (ext.binding) {
-            .native => |func| .{ .native = .{ .func = func, .num_args = num_args, .error_base = ext.error_base } },
+            .native => |func| .{ .native = .{ .func = func, .num_args = num_args, .error_base_id = ext.error_base_id } },
             .intrinsic => |intrinsic| blk: {
                 try self.intrinsic_by_uid.put(ext.uid, intrinsic);
                 break :blk .{ .intrinsic = intrinsic };
@@ -356,7 +365,7 @@ pub const BytecodeGen = struct {
     fn genValue(self: *Self, value: *const ir.Value, target_reg: u8) anyerror!u8 {
         switch (value.data) {
             .i_int, .i_float, .i_bool, .i_null, .i_void => {
-                try self.genLoadConst(typedValueFromIr(value), target_reg);
+                try self.genLoadConst(typedValueFromIr(self.type_table, value), target_reg);
                 self.register_types[target_reg] = value.type_id;
             },
 
@@ -408,6 +417,23 @@ pub const BytecodeGen = struct {
 
             .map_init => {
                 try self.genMapInit(value, target_reg);
+            },
+
+            .error_init => |constructor| {
+                const payload_reg = try self.genValue(constructor.payload, try self.consumeRegister());
+                defer self.freeRegister();
+                const payload_kind = valueTypeFromTypeId(self.type_table, constructor.payload.type_id);
+                try self.genLoadConst(.{ .type = .error_value, .value = v.Value.fromErrorId(constructor.variant_id) }, target_reg);
+                self.register_types[target_reg] = value.type_id;
+                try self.chunk_instructions.append(self.allocator, .{ .op = .ERROR_INIT, .a = target_reg, .b = payload_reg, .c = @intFromEnum(payload_kind) });
+                try self.recordHeapMap();
+            },
+
+            .error_payload => |subject| {
+                const error_reg = try self.genValue(subject, try self.consumeRegister());
+                defer self.freeRegister();
+                try self.chunk_instructions.append(self.allocator, .{ .op = .ERROR_PAYLOAD, .a = target_reg, .b = error_reg });
+                self.register_types[target_reg] = value.type_id;
             },
 
             .struct_init => {
@@ -642,7 +668,8 @@ pub const BytecodeGen = struct {
             .void => .void_value,
             .array => |item| .{ .array = try self.formatTypeId(item) },
             .map => |map| .{ .map = .{ .key = try self.formatTypeId(map.key), .value = try self.formatTypeId(map.value) } },
-            .@"enum" => |enumeration| if (enumeration.error_set != null) .error_value else .{ .enumeration = try self.enumNames(enumeration) },
+            .@"enum" => |enumeration| .{ .enumeration = try self.enumNames(enumeration) },
+            .error_set => .error_value,
             .@"struct" => |structure| if (structure.is_opaque_format)
                 .{ .opaque_type = try self.displayTypeName(structure.identifier) }
             else
@@ -776,7 +803,7 @@ pub const BytecodeGen = struct {
                 }
                 return BytecodeError.UndefinedVariable;
             },
-            .@"enum" => return BytecodeError.UndefinedVariable,
+            .@"enum", .error_set => return BytecodeError.UndefinedVariable,
             .array => {
                 const array_reg = try self.genValue(idx.target, try self.consumeRegister());
                 defer self.freeRegister();
@@ -842,7 +869,7 @@ pub const BytecodeGen = struct {
                 const field_type_id = (@"struct".fields.get(member_name) orelse @panic("genNullableIndexedLoad: unknown struct field")).type_id;
                 const field_kind = valueTypeFromTypeId(self.type_table, field_type_id);
 
-                if (field_kind.isHeapType()) {
+                if (!field_kind.needsNullBox()) {
                     try self.genStructLoad(target_reg, obj_reg, @intCast(field_index));
                 } else {
                     const raw_reg = try self.consumeRegister();
@@ -855,7 +882,7 @@ pub const BytecodeGen = struct {
             .array => |item_type_id| {
                 const item_kind = valueTypeFromTypeId(self.type_table, item_type_id);
 
-                if (item_kind.isHeapType()) {
+                if (!item_kind.needsNullBox()) {
                     try self.genArrayLoad(target_reg, obj_reg, idx.index);
                 } else {
                     const raw_reg = try self.consumeRegister();
@@ -972,7 +999,7 @@ pub const BytecodeGen = struct {
                 variant_kinds[tag] = vt;
                 if (vt.isHeapType()) {
                     bitmap |= @as(u256, 1) << @intCast(tag);
-                } else {
+                } else if (vt.needsNullBox()) {
                     box_bitmap |= @as(u256, 1) << @intCast(tag);
                 }
             } else {
@@ -1178,6 +1205,13 @@ pub const BytecodeGen = struct {
         const left_reg = try self.genValue(bo.left, try self.consumeRegister());
         const right_reg = try self.genValue(bo.right, try self.consumeRegister());
         defer self.freeRegisterN(2);
+
+        const is_equality = bo.kind == .i_cmp_eq or bo.kind == .i_cmp_neq;
+
+        if (is_equality and (self.type_table.hasErrorPayload(bo.left.type_id) or self.type_table.hasErrorPayload(bo.right.type_id))) {
+            try self.chunk_instructions.append(self.allocator, .{ .op = .ERROR_ID, .a = left_reg, .b = left_reg });
+            try self.chunk_instructions.append(self.allocator, .{ .op = .ERROR_ID, .a = right_reg, .b = right_reg });
+        }
 
         const op = opCodeFromBinaryOp(bo.kind);
 
@@ -1443,6 +1477,9 @@ pub const BytecodeGen = struct {
         switch (handler) {
             .try_call => |tc| {
                 const saved_next_free = self.next_free_register;
+                if (tc.error_uid) |uid| {
+                    try self.bindVariable(uid, call_reg);
+                }
                 try self.genInstructionBlock(tc.cleanup);
                 self.freeRegisterN(self.next_free_register - saved_next_free);
                 const op: bc.OpCode = if (tc.is_top_level) .PANIC_ERR else .RETURN_ERR;
@@ -1558,7 +1595,7 @@ pub const BytecodeGen = struct {
 
     fn isBuiltInSteps(value: *const ir.Value) bool {
         return switch (value.data) {
-            .struct_init, .i_array, .map_init, .union_init, .block_value, .try_call, .catch_call => true,
+            .error_init, .struct_init, .i_array, .map_init, .union_init, .block_value, .try_call, .catch_call => true,
             else => false,
         };
     }
@@ -1609,7 +1646,8 @@ pub const BytecodeGen = struct {
             .capture_ref, .capture_raw => false,
             .union_init => |union_init| if (union_init.value) |payload| readsVariable(payload, uid) else false,
             .null_box_init => |box| if (box.value) |inner| readsVariable(inner, uid) else false,
-            .union_tag, .union_payload, .int_to_float, .array_length, .bytes_length => |inner| readsVariable(inner, uid),
+            .error_init => |constructor| readsVariable(constructor.payload, uid),
+            .error_payload, .union_tag, .union_payload, .int_to_float, .array_length, .bytes_length => |inner| readsVariable(inner, uid),
             .map_advance, .map_entry_key, .map_entry_value => |map_cursor| readsVariable(map_cursor.map, uid) or readsVariable(map_cursor.cursor, uid),
             .try_call, .catch_call, .block_value => true,
             .i_float, .i_int, .i_bool, .i_string, .i_void, .i_null, .func_ref, .format_of => false,
@@ -1672,7 +1710,15 @@ pub const BytecodeGen = struct {
         var table_index: usize = undefined;
         if (when.table) |table| {
             case_positions = try self.allocator.alloc(u16, when.cases.len);
-            const subject_reg = try self.genValue(table.subject, try self.consumeRegister());
+            const table_reg = try self.consumeRegister();
+            var subject_reg = try self.genValue(table.subject, table_reg);
+
+            if (self.type_table.isErrorSet(table.subject.type_id)) {
+                try self.chunk_instructions.append(self.allocator, .{ .op = .ERROR_ID, .a = table_reg, .b = subject_reg });
+                self.register_types[table_reg] = self.type_table.getPrimitive(.int);
+                subject_reg = table_reg;
+            }
+
             table_index = self.chunk_jump_tables.items.len;
             try self.chunk_jump_tables.append(self.allocator, undefined);
             var table_inst = bc.Instruction{ .op = .JUMP_TABLE, .a = subject_reg };
@@ -1872,7 +1918,7 @@ pub const BytecodeGen = struct {
                 }
                 return BytecodeError.UndefinedVariable;
             },
-            .@"enum", .@"union" => return BytecodeError.UndefinedVariable,
+            .@"enum", .error_set, .@"union" => return BytecodeError.UndefinedVariable,
             .array => {
                 const array_reg = try self.genValue(indexed.target, try self.consumeRegister());
                 const index_reg = try self.genValue(indexed.index, try self.consumeRegister());
@@ -2010,8 +2056,10 @@ pub const BytecodeGen = struct {
         return switch (plan.shape) {
             .nullable => |child| .{ .nullable = @intCast(child) },
             .array => |child| .{ .array = .{ .item = @intCast(child), .proxy = try self.runtimeProxySite(plan.item_proxy_site, funcs) } },
-            .map => |child| .{ .map = .{ .item = @intCast(child), .proxy = try self.runtimeProxySite(plan.item_proxy_site, funcs) } },
+            .map => |child| .{ .map = .{ .item = @intCast(child), .proxy = try self.runtimeProxySite(plan.item_proxy_site, funcs), .should_sort_keys = plan.should_sort_keys } },
             .proxy => .{ .proxy = (try self.runtimeProxySite(plan.root_proxy_site, funcs)).? },
+            .bytes => .bytes,
+            .raw => .{ .raw = try self.structDescriptorOf(plan.type_id) },
             .scalar => switch (type_ptr.kind) {
                 .int => .int,
                 .byte => .byte,
@@ -2037,9 +2085,9 @@ pub const BytecodeGen = struct {
                 }
                 break :blk .{ .enumeration = runtime_variants };
             },
-            .tagged_union => |variants| blk: {
-                const runtime_variants = try self.allocator.alloc(serialization_plan.Variant, variants.len);
-                for (variants, runtime_variants) |variant, *runtime_variant| {
+            .tagged_union => |tagged| blk: {
+                const runtime_variants = try self.allocator.alloc(serialization_plan.Variant, tagged.variants.len);
+                for (tagged.variants, runtime_variants) |variant, *runtime_variant| {
                     runtime_variant.* = .{
                         .name = try self.allocator.dupe(u8, variant.name),
                         .aliases = try self.copyNames(variant.aliases),
@@ -2048,7 +2096,19 @@ pub const BytecodeGen = struct {
                         .proxy = try self.runtimeProxySite(variant.proxy_site, funcs),
                     };
                 }
-                break :blk .{ .tagged_union = .{ .descriptor = try self.getOrCreateUnionDescriptor(plan.type_id), .variants = runtime_variants } };
+                const representation: serialization_plan.UnionRepresentation = switch (tagged.representation) {
+                    .external => .external,
+                    .match_keys => .match_keys,
+                    .tagged => |style| .{ .tagged = .{
+                        .tag_field = try self.allocator.dupe(u8, style.tag_field),
+                        .content_field = if (style.content_field) |field| try self.allocator.dupe(u8, field) else null,
+                    } },
+                };
+                break :blk .{ .tagged_union = .{
+                    .descriptor = try self.getOrCreateUnionDescriptor(plan.type_id),
+                    .variants = runtime_variants,
+                    .representation = representation,
+                } };
             },
         };
     }
@@ -2062,6 +2122,7 @@ pub const BytecodeGen = struct {
                 .name = try self.allocator.dupe(u8, field.name),
                 .aliases = try self.copyNames(field.aliases),
                 .omits_null = field.omits_null,
+                .is_flattened = field.is_flattened,
                 .slot = field.field_index,
                 .plan = @intCast(field.plan),
                 .default = if (field.default_value) |value| try self.planDefault(owner_type, struct_field, value, funcs) else null,
@@ -2074,6 +2135,7 @@ pub const BytecodeGen = struct {
     fn buildFieldLookup(self: *Self, fields: []const serialization_plan.Field) ![]const serialization_plan.NameEntry {
         var total_names: usize = 0;
         for (fields) |field| {
+            if (field.is_flattened) continue;
             total_names += 1 + field.aliases.len;
         }
         if (total_names <= 8) {
@@ -2082,6 +2144,7 @@ pub const BytecodeGen = struct {
         const entries = try self.allocator.alloc(serialization_plan.NameEntry, total_names);
         var cursor: usize = 0;
         for (fields, 0..) |field, i| {
+            if (field.is_flattened) continue;
             entries[cursor] = .{ .name = field.name, .index = i };
             cursor += 1;
             for (field.aliases) |alias| {
@@ -2166,14 +2229,17 @@ pub const BytecodeGen = struct {
         const value_type = if (field_type.is_nullable) self.type_table.typeIdByNullableTypeId.get(field.type_id) orelse field.type_id else field.type_id;
         const constant = try self.constantValue(value, value_type) orelse return .{ .function = try self.addPlanDefault(owner_type, field, value, funcs) };
         const value_kind = valueTypeFromTypeId(self.type_table, value_type);
-        const needs_box = field_type.is_nullable and constant != .null and !value_kind.isHeapType();
+        const needs_box = field_type.is_nullable and constant != .null and value_kind.needsNullBox();
         return .{ .constant = .{ .value = constant, .box_kind = if (needs_box) value_kind else null } };
     }
 
     fn constantValue(self: *Self, value: *ir.Value, type_id: tt.TypeId) !?serialization_plan.ConstantValue {
         const target = self.type_table.getTypePtrById(type_id);
         return switch (value.data) {
-            .i_int => |number| if (target.kind == .float) .{ .float = @floatFromInt(number) } else .{ .int = number },
+            .i_int => |number| if (target.kind == .float)
+                .{ .float = @floatFromInt(number) }
+            else
+                .{ .int = typedValueFromIr(self.type_table, value).value.int64 },
             .i_float => |number| .{ .float = number },
             .i_bool => |flag| .{ .boolean = flag },
             .i_null => .null,
@@ -2232,11 +2298,11 @@ const TypedValueHashContext = struct {
         const tag: u8 = @intFromEnum(tv.type);
         hasher.update(std.mem.asBytes(&tag));
         switch (tv.type) {
-            .int64 => hasher.update(std.mem.asBytes(&tv.value.int64)),
+            .int64, .error_value => hasher.update(std.mem.asBytes(&tv.value.int64)),
             .float64 => hasher.update(std.mem.asBytes(&@as(u64, @bitCast(tv.value.float64)))),
             .bool => hasher.update(std.mem.asBytes(&tv.value.bool)),
             .null => {},
-            .string, .buffer, .array, .nullable, .@"struct", .@"union", .function, .cell, .task, .map, .resource => @panic("TypedValueHashContext.hash: constants are only primitives"),
+            .payload_error, .string, .buffer, .array, .null_box, .@"struct", .@"union", .function, .cell, .task, .map, .resource => @panic("TypedValueHashContext.hash: constants are only primitives"),
         }
         return hasher.final();
     }
@@ -2244,11 +2310,11 @@ const TypedValueHashContext = struct {
     pub fn eql(_: @This(), a: TypedValue, b: TypedValue) bool {
         if (a.type != b.type) return false;
         return switch (a.type) {
-            .int64 => a.value.int64 == b.value.int64,
+            .int64, .error_value => a.value.int64 == b.value.int64,
             .float64 => @as(u64, @bitCast(a.value.float64)) == @as(u64, @bitCast(b.value.float64)),
             .bool => a.value.bool == b.value.bool,
             .null => true,
-            .string, .buffer, .array, .nullable, .@"struct", .@"union", .function, .cell, .task, .map, .resource => @panic("TypedValueHashContext.eql: constants are only primitives"),
+            .payload_error, .string, .buffer, .array, .null_box, .@"struct", .@"union", .function, .cell, .task, .map, .resource => @panic("TypedValueHashContext.eql: constants are only primitives"),
         };
     }
 };
@@ -2262,7 +2328,13 @@ fn valueTypeFromTypeId(type_table: *tt.TypeTable, type_id: tt.TypeId) v.ValueTyp
     const ty = type_table.getTypePtrById(type_id);
 
     if (ty.is_nullable) {
-        return .nullable;
+        if (ty.kind == .unknown) {
+            return .null_box;
+        }
+
+        const base_type = type_table.typeIdByNullableTypeId.get(type_id) orelse return .null_box;
+        const base_kind = valueTypeFromTypeId(type_table, base_type);
+        return if (base_kind.needsNullBox()) .null_box else base_kind;
     }
 
     return switch (ty.kind) {
@@ -2280,6 +2352,7 @@ fn valueTypeFromTypeId(type_table: *tt.TypeTable, type_id: tt.TypeId) v.ValueTyp
         .cell => .cell,
         .resource => .resource,
         .@"enum" => .int64,
+        .error_set => |set| if (set.has_payload) .payload_error else .error_value,
         //note: void -> null
         .void => .null,
         .null => .null,
@@ -2287,9 +2360,12 @@ fn valueTypeFromTypeId(type_table: *tt.TypeTable, type_id: tt.TypeId) v.ValueTyp
     };
 }
 
-fn typedValueFromIr(ir_value: *const ir.Value) TypedValue {
+fn typedValueFromIr(type_table: *tt.TypeTable, ir_value: *const ir.Value) TypedValue {
     return switch (ir_value.data) {
-        .i_int => |i| TypedValue{ .value = .{ .int64 = i }, .type = .int64 },
+        .i_int => |integer| if (type_table.isErrorSet(ir_value.type_id))
+            .{ .value = v.Value.fromErrorId(integer), .type = .error_value }
+        else
+            .{ .value = .{ .int64 = integer }, .type = .int64 },
         .i_float => |f| TypedValue{ .value = .{ .float64 = f }, .type = .float64 },
         .i_bool => |b| TypedValue{ .value = .{ .bool = b }, .type = .bool },
         .i_string => @panic("typedValueFromIr: strings go to the string pool"),

@@ -1,0 +1,299 @@
+import "std/json"
+import "std/toml"
+
+schema Api(case = "snake") end
+
+struct CircleShape
+    radius: float
+end
+
+struct RectShape
+    width: float
+    height: float
+end
+
+union TaggedShape
+    Circle: CircleShape
+    Rect: RectShape
+    Empty
+
+    schema Api(tag = "type")
+        Circle: "circle", "c"
+        Rect: "rect"
+        Empty: "empty"
+    end
+end
+
+union ContentEvent
+    Count: int
+    Shape: CircleShape
+    Ping
+
+    schema Api(tag = "kind", content = "data")
+        Count: "count"
+        Shape: "shape"
+        Ping: "ping"
+    end
+end
+
+union KeyShape
+    Circle: CircleShape
+    Rect: RectShape
+
+    schema Api(match_by_keys = true) end
+end
+
+struct WrapTagged
+    item: TaggedShape
+end
+
+struct WrapContent
+    item: ContentEvent
+end
+
+struct WrapKey
+    item: KeyShape
+end
+
+union ExternalBlockShape
+    Circle: CircleShape
+    Rect: RectShape
+end
+
+schema ExternalApi
+    union ExternalBlockShape(tag = "kind")
+        Circle: "circle"
+        Rect: "rect"
+    end
+end
+
+func decode_tagged_json_err(text: string, options: json::DecodeOptions = @()) -> ?json::JsonError
+    let _ = json::decode[TaggedShape, Api](text, options) catch e then
+        return e
+    end
+    return null
+end
+
+func decode_content_json_err(text: string) -> ?json::JsonError
+    let _ = json::decode[ContentEvent, Api](text) catch e then
+        return e
+    end
+    return null
+end
+
+func decode_key_json_err(text: string) -> ?json::JsonError
+    let _ = json::decode[KeyShape, Api](text) catch e then
+        return e
+    end
+    return null
+end
+
+func decode_tagged_toml_err(text: string, options: toml::DecodeOptions = @()) -> ?toml::TomlError
+    let _ = toml::decode[WrapTagged, Api](text, options) catch e then
+        return e
+    end
+    return null
+end
+
+func decode_content_toml_err(text: string) -> ?toml::TomlError
+    let _ = toml::decode[WrapContent, Api](text) catch e then
+        return e
+    end
+    return null
+end
+
+func decode_key_toml_err(text: string) -> ?toml::TomlError
+    let _ = toml::decode[WrapKey, Api](text) catch e then
+        return e
+    end
+    return null
+end
+
+func is_invalid_union_json(err: ?json::JsonError) -> bool
+    if err: e then
+        when e do
+            json::JsonError.InvalidUnion: d then return true end
+            else then return false end
+        end
+    end
+    return false
+end
+
+func is_unknown_variant_json(err: ?json::JsonError) -> bool
+    if err: e then
+        when e do
+            json::JsonError.UnknownVariant: d then return true end
+            else then return false end
+        end
+    end
+    return false
+end
+
+func is_missing_field_json(err: ?json::JsonError) -> bool
+    if err: e then
+        when e do
+            json::JsonError.MissingField: d then return true end
+            else then return false end
+        end
+    end
+    return false
+end
+
+func is_unknown_field_json(err: ?json::JsonError) -> bool
+    if err: e then
+        when e do
+            json::JsonError.UnknownField: d then return true end
+            else then return false end
+        end
+    end
+    return false
+end
+
+func is_invalid_union_toml(err: ?toml::TomlError) -> bool
+    if err: e then
+        when e do
+            toml::TomlError.InvalidUnion: d then return true end
+            else then return false end
+        end
+    end
+    return false
+end
+
+func is_unknown_variant_toml(err: ?toml::TomlError) -> bool
+    if err: e then
+        when e do
+            toml::TomlError.UnknownVariant: d then return true end
+            else then return false end
+        end
+    end
+    return false
+end
+
+func is_missing_field_toml(err: ?toml::TomlError) -> bool
+    if err: e then
+        when e do
+            toml::TomlError.MissingField: d then return true end
+            else then return false end
+        end
+    end
+    return false
+end
+
+func is_unknown_field_toml(err: ?toml::TomlError) -> bool
+    if err: e then
+        when e do
+            toml::TomlError.UnknownField: d then return true end
+            else then return false end
+        end
+    end
+    return false
+end
+
+func main() -> void
+    let circle = TaggedShape(Circle = CircleShape(radius = 2.5))
+    let circle_json = json::encode[TaggedShape, Api](circle) catch ""
+    assert(circle_json == "{\"type\":\"circle\",\"radius\":2.5}")
+
+    let empty = TaggedShape(Empty)
+    assert((json::encode[TaggedShape, Api](empty) catch "") == "{\"type\":\"empty\"}")
+
+    let decoded_reordered = json::decode[TaggedShape, Api]("{\"radius\":3.5,\"type\":\"circle\"}") catch empty
+    when decoded_reordered do
+        Circle: c then assert(c.radius == 3.5) end
+        else then assert(false) end
+    end
+
+    let decoded_alias = json::decode[TaggedShape, Api]("{\"type\":\"c\",\"radius\":4.0}") catch empty
+    when decoded_alias do
+        Circle: c then assert(c.radius == 4.0) end
+        else then assert(false) end
+    end
+
+    let decoded_empty = json::decode[TaggedShape, Api]("{\"type\":\"empty\"}") catch circle
+    when decoded_empty do
+        Empty then end
+        else then assert(false) end
+    end
+
+    assert(is_unknown_variant_json(decode_tagged_json_err("{\"type\":\"triangle\"}")))
+    assert(is_invalid_union_json(decode_tagged_json_err("{\"radius\":2.5}")))
+    assert(is_unknown_field_json(decode_tagged_json_err("{\"type\":\"circle\",\"radius\":2.5,\"width\":1.0}", json::DecodeOptions(should_reject_unknown_fields = true))))
+
+    let ignored_extra = json::decode[TaggedShape, Api]("{\"type\":\"circle\",\"radius\":2.5,\"width\":\"ignored\"}") catch empty
+    when ignored_extra do
+        Circle: c then assert(c.radius == 2.5) end
+        else then assert(false) end
+    end
+
+    let ev = ContentEvent(Count = 42)
+    assert((json::encode[ContentEvent, Api](ev) catch "") == "{\"kind\":\"count\",\"data\":42}")
+    assert((json::encode[ContentEvent, Api](ContentEvent(Ping)) catch "") == "{\"kind\":\"ping\"}")
+
+    let ev_reordered = json::decode[ContentEvent, Api]("{\"data\":99,\"kind\":\"count\"}") catch ContentEvent(Ping)
+    when ev_reordered do
+        Count: n then assert(n == 99) end
+        else then assert(false) end
+    end
+
+    assert(is_missing_field_json(decode_content_json_err("{\"kind\":\"count\"}")))
+
+    let ks = KeyShape(Circle = CircleShape(radius = 2.5))
+    assert((json::encode[KeyShape, Api](ks) catch "") == "{\"radius\":2.5}")
+
+    let ks_rect = json::decode[KeyShape, Api]("{\"width\":1.0,\"height\":2.0}") catch ks
+    when ks_rect do
+        Rect: r then
+            assert(r.width == 1.0)
+            assert(r.height == 2.0)
+        end
+        else then assert(false) end
+    end
+
+    assert(is_invalid_union_json(decode_key_json_err("{\"radius\":2.5,\"width\":1.0}")))
+    assert(is_invalid_union_json(decode_key_json_err("{}")))
+    assert(is_missing_field_json(decode_key_json_err("{\"width\":1.0}")))
+
+    let ext_shape = ExternalBlockShape(Circle = CircleShape(radius = 7.0))
+    assert((json::encode[ExternalBlockShape, ExternalApi](ext_shape) catch "") == "{\"kind\":\"circle\",\"radius\":7}")
+
+    let toml_tagged = toml::encode[WrapTagged, Api](WrapTagged(item = circle)) catch ""
+    let toml_tagged_back = toml::decode[WrapTagged, Api](toml_tagged) catch WrapTagged(item = empty)
+    when toml_tagged_back.item do
+        Circle: c then assert(c.radius == 2.5) end
+        else then assert(false) end
+    end
+
+    let toml_reordered = toml::decode[WrapTagged, Api]("[item]\nradius = 5.5\ntype = \"circle\"\n") catch WrapTagged(item = empty)
+    when toml_reordered.item do
+        Circle: c then assert(c.radius == 5.5) end
+        else then assert(false) end
+    end
+
+    let toml_empty = toml::decode[WrapTagged, Api]("[item]\ntype = \"empty\"\n") catch WrapTagged(item = circle)
+    when toml_empty.item do
+        Empty then end
+        else then assert(false) end
+    end
+
+    assert(is_unknown_variant_toml(decode_tagged_toml_err("[item]\ntype = \"nope\"\n")))
+    assert(is_invalid_union_toml(decode_tagged_toml_err("[item]\nradius = 1.0\n")))
+    assert(is_unknown_field_toml(decode_tagged_toml_err("[item]\ntype = \"circle\"\nradius = 1.0\nwidth = 2.0\n", toml::DecodeOptions(should_reject_unknown_fields = true))))
+
+    let toml_content = toml::encode[WrapContent, Api](WrapContent(item = ContentEvent(Count = 12))) catch ""
+    let toml_content_back = toml::decode[WrapContent, Api](toml_content) catch WrapContent(item = ContentEvent(Ping))
+    when toml_content_back.item do
+        Count: n then assert(n == 12) end
+        else then assert(false) end
+    end
+
+    assert(is_missing_field_toml(decode_content_toml_err("[item]\nkind = \"count\"\n")))
+
+    let toml_key = toml::encode[WrapKey, Api](WrapKey(item = ks)) catch ""
+    let toml_key_back = toml::decode[WrapKey, Api](toml_key) catch WrapKey(item = KeyShape(Rect = RectShape(width = 0.0, height = 0.0)))
+    when toml_key_back.item do
+        Circle: c then assert(c.radius == 2.5) end
+        else then assert(false) end
+    end
+
+    assert(is_invalid_union_toml(decode_key_toml_err("[item]\nradius = 1.0\nwidth = 2.0\n")))
+end

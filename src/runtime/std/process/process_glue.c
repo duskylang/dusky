@@ -36,3 +36,11 @@ int dusky_process_kill(uv_process_t *process) {
     return uv_process_kill(process, 9);
 #endif
 }
+
+int dusky_process_stop(uv_process_t *process) {
+#ifdef SIGTERM
+    return uv_process_kill(process, SIGTERM);
+#else
+    return uv_process_kill(process, 15);
+#endif
+}

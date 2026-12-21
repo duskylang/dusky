@@ -1,5 +1,5 @@
 func main() -> void
-    when 0.5
+    when 0.5 do
         "a"..1.0 then
         end
 

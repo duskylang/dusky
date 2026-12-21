@@ -1,0 +1,9 @@
+error Failure
+    Empty
+    Detail: string
+end
+
+func main() -> void
+    let failure = Failure.Detail("a")
+    let is_same = failure == Failure.Detail("b")
+end

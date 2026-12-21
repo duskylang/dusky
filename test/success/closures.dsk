@@ -135,7 +135,7 @@ func main() -> void
     end
 
     let shape = Shape(circle = 3)
-    when shape
+    when shape do
         circle: r then
             let area = func() -> return r * r
             assert(area() == 9)

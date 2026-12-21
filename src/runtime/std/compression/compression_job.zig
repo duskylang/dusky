@@ -74,7 +74,7 @@ pub const CompressionJob = struct {
 
     fn takeWakeResult(self: *Self) WakeResult {
         if (self.failure) |failure| {
-            return .{ .value = .{ .int64 = @intFromEnum(failure) }, .kind = .int64, .has_failed = true, .error_is_relative = true };
+            return WakeResult.fail(failure);
         }
         const output = self.output.?;
         self.output = null;

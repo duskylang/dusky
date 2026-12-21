@@ -1,0 +1,3 @@
+func main() -> void
+    let point = @(1, 2)
+end

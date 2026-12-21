@@ -115,7 +115,7 @@ fn newSystemConfig(bundle: *const Bundle) ?*tls.Config {
 }
 
 fn netFailure(failure: NetError) WakeResult {
-    return .{ .value = .{ .int64 = @intFromEnum(failure) }, .kind = .int64, .has_failed = true, .error_is_relative = true };
+    return WakeResult.fail(failure);
 }
 
 const LoadJob = struct {

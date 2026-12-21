@@ -1,0 +1,10 @@
+import "std/json"
+import "std/buffer"
+
+struct Packet
+    data: buffer
+end
+
+func main() -> !void
+    let _ = try json::encode(Packet(data = buffer::from_string("abc")))
+end

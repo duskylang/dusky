@@ -1,0 +1,7 @@
+error ParseError
+    let Empty = 1
+    Empty
+end
+
+func main() -> void
+end

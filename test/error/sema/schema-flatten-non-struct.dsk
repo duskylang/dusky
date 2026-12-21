@@ -1,0 +1,9 @@
+schema Api end
+
+struct Bad
+    count: int
+
+    schema Api
+        count: flatten
+    end
+end

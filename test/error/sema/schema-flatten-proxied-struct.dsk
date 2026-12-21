@@ -1,0 +1,30 @@
+import "std/json"
+
+struct Box
+    n: int
+end
+
+func box_to_int(b: Box) -> int
+    return b.n
+end
+
+func int_to_box(n: int) -> Box
+    return Box(n = n)
+end
+
+schema Api
+    Box: via(box_to_int, int_to_box)
+end
+
+struct Parent
+    id: int
+    box: Box
+
+    schema Api
+        box: flatten
+    end
+end
+
+func main() -> !void
+    let _ = try json::encode[Parent, Api](Parent(id = 2, box = Box(n = 9)))
+end

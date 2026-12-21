@@ -1,6 +1,7 @@
 const std = @import("std");
 const v = @import("../../value.zig");
 const VM = @import("../../vm.zig").VM;
+const hash_seed = @import("../../hash_seed.zig");
 const encoder = @import("json_encoder.zig");
 const decoder = @import("json_decoder.zig");
 
@@ -10,8 +11,30 @@ pub const collectNested = encoder.collectNested;
 pub const decode = decoder.decode;
 pub const decodeProxied = decoder.decodeProxied;
 pub const describeStep = decoder.describeStep;
+pub const fillDiagnostic = decoder.fillDiagnostic;
 
 pub const kept_output_capacity = 1 << 20;
+
+pub const SeededKeyContext = struct {
+    seed: u64,
+
+    pub fn hash(self: @This(), key: []const u8) u64 {
+        return std.hash.Wyhash.hash(self.seed, key);
+    }
+
+    pub fn eql(_: @This(), a: []const u8, b: []const u8) bool {
+        return std.mem.eql(u8, a, b);
+    }
+};
+
+pub const SeededKeySet = std.HashMapUnmanaged([]const u8, void, SeededKeyContext, 80);
+
+pub fn seededKeyContext(seed: *?u64) SeededKeyContext {
+    if (seed.* == null) {
+        seed.* = hash_seed.next();
+    }
+    return .{ .seed = seed.*.? };
+}
 
 pub const JsonError = enum {
     InvalidJson,

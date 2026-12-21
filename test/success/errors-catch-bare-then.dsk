@@ -1,0 +1,46 @@
+error E
+    Fail
+end
+
+func fail_void(should_fail: bool) -> E!void
+    if should_fail then
+        return E.Fail
+    end
+end
+
+func fail_int(should_fail: bool) -> E!int
+    if should_fail then
+        return E.Fail
+    end
+    return 7
+end
+
+func unwrap_or_zero(should_fail: bool) -> int
+    let x = fail_int(should_fail) catch then
+        return 0
+    end
+    return x
+end
+
+func sum_valid() -> int
+    let mut total = 0
+    for 0..4: i do
+        let v = fail_int(i == 2) catch then
+            continue
+        end
+        total = total + v
+    end
+    return total
+end
+
+func main() -> void
+    let mut ran = false
+    fail_void(true) catch then
+        ran = true
+    end
+    assert(ran)
+
+    assert(unwrap_or_zero(false) == 7)
+    assert(unwrap_or_zero(true) == 0)
+    assert(sum_valid() == 28)
+end

@@ -2,7 +2,7 @@ import "std/str": from_codepoint
 
 func codepoint_reason(codepoint: int) -> string
     let text = str::from_codepoint(codepoint) catch e then
-        return when e
+        return when e do
             str::StringError.InvalidUtf8 then "invalid" end
             else then "other" end
         end

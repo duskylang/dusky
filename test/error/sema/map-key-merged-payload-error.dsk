@@ -1,0 +1,15 @@
+error ParseError
+    Empty
+    BadOffset: int
+end
+
+error IoFail
+    Closed
+end
+
+error AppError = ParseError | IoFail
+
+func main() -> void
+    let mut labels: map[AppError, string] = {}
+    labels[IoFail.Closed] = "closed"
+end

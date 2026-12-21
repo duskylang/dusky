@@ -1,0 +1,25 @@
+import "std/json"
+
+schema Api end
+
+struct Inner
+    a: map[string, int]
+
+    schema Api
+        a: flatten
+    end
+end
+
+struct Outer
+    inner: Inner
+    b: map[string, int]
+
+    schema Api
+        inner: flatten
+        b: flatten
+    end
+end
+
+func main() -> !void
+    let _ = try json::encode[Outer, Api](Outer(inner = Inner(a = {}), b = {}))
+end

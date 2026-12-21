@@ -1,0 +1,26 @@
+error A
+    One
+
+    pub func message(self: @) -> string
+        return "a"
+    end
+end
+
+error B
+    Two
+end
+
+error All = A | B
+
+trait Describable
+    func message(self: @) -> string
+end
+
+func describe[T: Describable](item: T) -> string
+    return item.message()
+end
+
+func main() -> void
+    let e: All = A.One
+    let _ = describe(e)
+end

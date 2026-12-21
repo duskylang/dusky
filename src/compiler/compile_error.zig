@@ -4,7 +4,6 @@ const allocPrint = std.fmt.allocPrint;
 const Token = @import("lexer.zig").Token;
 pub const Loc = @import("lexer.zig").Loc;
 
-/// Why a visibility marker ('pub' or '~') is refused where it was written.
 pub const MarkerRefusal = enum {
     declaration,
     local_variable,
@@ -59,9 +58,23 @@ pub const CompileErrorReporter = struct {
         return CompileError.ParserError;
     }
 
-    pub fn librariesNotSupported(self: *Self, path: []const u8, loc: Loc) CompileError {
-        self.log(try allocPrint(self.allocator, "Can't import '{s}': libraries aren't supported yet", .{path}), loc);
-        return error.LibrariesNotSupported;
+    pub fn unknownLibrary(self: *Self, name: []const u8, has_manifest: bool, loc: Loc) CompileError {
+        const message = if (has_manifest)
+            try allocPrint(self.allocator, "Library '{s}' isn't declared in [dependencies] of dusky.toml", .{name})
+        else
+            try allocPrint(self.allocator, "Can't import library '{s}': no dusky.toml found for this project", .{name});
+        self.log(message, loc);
+        return error.UnknownLibrary;
+    }
+
+    pub fn libraryHasNoExports(self: *Self, name: []const u8, loc: Loc) CompileError {
+        self.log(try allocPrint(self.allocator, "Library '{s}' doesn't declare [exports] in its dusky.toml", .{name}), loc);
+        return error.LibraryHasNoExports;
+    }
+
+    pub fn libraryExportNotFound(self: *Self, name: []const u8, subpath: []const u8, loc: Loc) CompileError {
+        self.log(try allocPrint(self.allocator, "Library '{s}' doesn't export '{s}'", .{ name, subpath }), loc);
+        return error.LibraryExportNotFound;
     }
 
     pub fn unknownStdModule(self: *Self, path: []const u8, loc: Loc) CompileError {
@@ -77,6 +90,11 @@ pub const CompileErrorReporter = struct {
     pub fn cantReadModule(self: *Self, path: []const u8, reason: []const u8, loc: Loc) CompileError {
         self.log(try allocPrint(self.allocator, "Can't read module '{s}': {s}", .{ path, reason }), loc);
         return error.CantReadModule;
+    }
+
+    pub fn moduleOutsidePackage(self: *Self, path: []const u8, file_path: []const u8, loc: Loc) CompileError {
+        self.log(try allocPrint(self.allocator, "Module '{s}' resolves to '{s}', which is outside its package", .{ path, file_path }), loc);
+        return error.ModuleOutsidePackage;
     }
 
     pub fn importCycle(self: *Self, chain: []const u8, loc: Loc) CompileError {
@@ -103,7 +121,7 @@ pub const CompileErrorReporter = struct {
         return error.NotDefined;
     }
 
-        pub fn importNotAtTop(self: *Self, loc: Loc) CompileError {
+    pub fn importNotAtTop(self: *Self, loc: Loc) CompileError {
         self.log("Imports must come first in the file, before any other declaration", loc);
         return CompileError.ParserError;
     }
@@ -187,7 +205,7 @@ pub const CompileErrorReporter = struct {
     }
 
     pub fn selfTypeOutsideType(self: *Self, loc: Loc) CompileError {
-        self.log("'@' can only be used inside a struct, enum, union, or trait", loc);
+        self.log("'@' can only be used inside a struct, enum, error set, union or trait", loc);
         return error.SelfTypeOutsideType;
     }
 
@@ -355,7 +373,6 @@ pub const CompileErrorReporter = struct {
         return error.CantInferNullType;
     }
 
-
     pub fn unwrappedValueCantBeMutable(self: *Self, identifier: []const u8, loc: Loc) CompileError {
         self.log(try allocPrint(self.allocator, "Unwrapped value '{s}' cannot be mutable", .{identifier}), loc);
         return error.UnwrappedCantBeMutable;
@@ -420,6 +437,111 @@ pub const CompileErrorReporter = struct {
             loc,
         );
         return error.InvalidStructField;
+    }
+
+    pub fn invalidErrorSetFunction(self: *Self, set_name: []const u8, function: []const u8, loc: Loc) CompileError {
+        self.log(
+            try allocPrint(
+                self.allocator,
+                "Function '{s}' does not exist on error set '{s}'",
+                .{ function, set_name },
+            ),
+            loc,
+        );
+        return error.InvalidErrorSetFunction;
+    }
+
+    pub fn inferredErrorSetMethod(self: *Self, function: []const u8, loc: Loc) CompileError {
+        self.log(
+            try allocPrint(
+                self.allocator,
+                "cannot call method '{s}' on an inferred error set: name the error set to use methods",
+                .{function},
+            ),
+            loc,
+        );
+        return error.InvalidErrorSetFunction;
+    }
+
+    pub fn mergedErrorSetMissingMethod(self: *Self, merged_name: []const u8, member_name: []const u8, function: []const u8, loc: Loc) CompileError {
+        self.log(
+            try allocPrint(
+                self.allocator,
+                "error set '{s}' in merged set '{s}' has no method '{s}'",
+                .{ member_name, merged_name, function },
+            ),
+            loc,
+        );
+        return error.InvalidErrorSetFunction;
+    }
+
+    pub fn mergedErrorSetStaticMethod(self: *Self, merged_name: []const u8, member_name: []const u8, function: []const u8, loc: Loc) CompileError {
+        self.log(
+            try allocPrint(
+                self.allocator,
+                "method '{s}' on '{s}' must take 'self' to be called on merged error set '{s}'",
+                .{ function, member_name, merged_name },
+            ),
+            loc,
+        );
+        return error.InvalidErrorSetFunction;
+    }
+
+    pub fn mergedErrorSetMethodMismatch(
+        self: *Self,
+        merged_name: []const u8,
+        function: []const u8,
+        first_member: []const u8,
+        first_sig: []const u8,
+        other_member: []const u8,
+        other_sig: []const u8,
+        loc: Loc,
+    ) CompileError {
+        self.log(
+            try allocPrint(
+                self.allocator,
+                "method '{s}' on merged error set '{s}' has different signatures: '{s}' has {s}, '{s}' has {s}",
+                .{ function, merged_name, first_member, first_sig, other_member, other_sig },
+            ),
+            loc,
+        );
+        return error.InvalidErrorSetFunction;
+    }
+
+    pub fn invalidErrorVariant(self: *Self, set_name: []const u8, variant: []const u8, loc: Loc) CompileError {
+        self.log(
+            try allocPrint(
+                self.allocator,
+                "error set '{s}' has no variant '{s}'",
+                .{ set_name, variant },
+            ),
+            loc,
+        );
+        return error.InvalidErrorVariant;
+    }
+
+    pub fn mergedErrorSetHasNoVariants(self: *Self, set_name: []const u8, variant: []const u8, loc: Loc) CompileError {
+        self.log(
+            try allocPrint(
+                self.allocator,
+                "merged error set '{s}' has no variant '{s}'; use the defining error set",
+                .{ set_name, variant },
+            ),
+            loc,
+        );
+        return error.InvalidErrorVariant;
+    }
+
+    pub fn invalidVariantAccess(self: *Self, kind_name: []const u8, type_name: []const u8, variant: []const u8, loc: Loc) CompileError {
+        self.log(
+            try allocPrint(
+                self.allocator,
+                "cannot access variant '{s}' on a value of {s} '{s}'",
+                .{ variant, kind_name, type_name },
+            ),
+            loc,
+        );
+        return error.InvalidVariantAccess;
     }
 
     pub fn invalidUnionVariant(self: *Self, union_name: []const u8, variant: []const u8, loc: Loc) CompileError {
@@ -566,6 +688,11 @@ pub const CompileErrorReporter = struct {
 
     pub fn cantCompareTasks(self: *Self, op: []const u8, loc: Loc) CompileError {
         self.log(try allocPrint(self.allocator, "'{s}' can't compare tasks", .{op}), loc);
+        return error.CantCompare;
+    }
+
+    pub fn cantCompareErrorPayload(self: *Self, op: []const u8, variant: []const u8, loc: Loc) CompileError {
+        self.log(try allocPrint(self.allocator, "'{s}' compares only the error variant, never its payload: write '{s}' without a payload, or match it in 'when' to compare the payload", .{ op, variant }), loc);
         return error.CantCompare;
     }
 
@@ -1324,6 +1451,9 @@ pub const CompileError = error{
     NullableMustBeUnwrapped,
     InvalidParameterType,
     InvalidEnumFunction,
+    InvalidErrorSetFunction,
+    InvalidErrorVariant,
+    InvalidVariantAccess,
     InvalidUnionVariant,
     InvalidUnionMember,
     InvalidUnionFunction,
@@ -1363,10 +1493,13 @@ pub const CompileError = error{
     NotVisible,
     CantBuildOutsideModule,
     PrivateTypeInPublicSignature,
-    LibrariesNotSupported,
+    UnknownLibrary,
+    LibraryHasNoExports,
+    LibraryExportNotFound,
     UnknownStdModule,
     ModuleNotFound,
     CantReadModule,
+    ModuleOutsidePackage,
     ImportCycle,
     ModuleNotImported,
     SlotResultDiffers,

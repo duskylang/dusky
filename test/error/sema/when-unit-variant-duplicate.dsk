@@ -5,7 +5,7 @@ end
 
 func main() -> void
     let t = Token(eof)
-    when t
+    when t do
         eof, eof then end
         number: n then end
     end

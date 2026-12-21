@@ -3,7 +3,7 @@ import "std/io"
 
 func describe(text: string) -> string
     let n = str::to_int(text) catch e then
-        return when e
+        return when e do
             ConversionError.Invalid then "invalid" end
             ConversionError.Overflow then "overflow" end
         end

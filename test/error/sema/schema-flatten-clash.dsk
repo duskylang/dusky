@@ -1,0 +1,20 @@
+import "std/json"
+
+schema Api end
+
+struct Inner
+    id: int
+end
+
+struct Outer
+    id: int
+    inner: Inner
+
+    schema Api
+        inner: flatten
+    end
+end
+
+func main() -> void
+    let _ = json::encode[Outer, Api](Outer(id = 1, inner = Inner(id = 2))) catch ""
+end

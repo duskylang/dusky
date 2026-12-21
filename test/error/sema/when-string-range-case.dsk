@@ -3,7 +3,7 @@ import "std/io"
 let name = "b"
 
 func main() -> void
-    when name
+    when name do
         "a".."c" then io::println("${1}") end
         else then io::println("${0}") end
     end

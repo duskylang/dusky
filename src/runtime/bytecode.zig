@@ -11,6 +11,7 @@ pub const Program = struct {
     struct_descriptors: []const StructDescriptor,
     union_descriptors: []const UnionDescriptor,
     error_names: []const []const u8,
+    error_payload_formats: []const ?u16 = &.{},
     format_types: []const FormatType = &.{},
     serialization_plans: []const serialization_plan.Plan = &.{},
     global_count: usize = 0,
@@ -117,7 +118,7 @@ pub const HeapMap = struct {
 pub const NativeFn = struct {
     func: native.NativeFnPtr,
     num_args: u8,
-    error_base: i64 = 0,
+    error_base_id: i64 = 0,
 };
 
 pub const FunctionKind = union(enum) {
@@ -158,13 +159,14 @@ pub const Chunk = struct {
             std.debug.print("{d:0>4}  {s: <10} ", .{ i, @tagName(ty) });
             switch (ty) {
                 .int64 => std.debug.print("{d}", .{constant.int64}),
+                .error_value, .payload_error => std.debug.print("{d}", .{constant.toErrorId()}),
                 .float64 => std.debug.print("{d}", .{constant.float64}),
                 .bool => std.debug.print("{}", .{constant.bool}),
                 .null => std.debug.print("null", .{}),
                 .array => std.debug.print("<array>", .{}),
                 .@"struct" => std.debug.print("<struct>", .{}),
                 .@"union" => std.debug.print("<union>", .{}),
-                .nullable => std.debug.print("<nullable:", .{}),
+                .null_box => std.debug.print("<null_box>", .{}),
                 .function => std.debug.print("<func>", .{}),
                 .cell => std.debug.print("<cell>", .{}),
                 .task => std.debug.print("<task>", .{}),
@@ -262,7 +264,8 @@ pub const Chunk = struct {
             .UNION_INIT => std.debug.print("R[{d}] D[{d}]", .{ inst.a, inst.bEx() }),
             .UNION_LOAD => std.debug.print("R[{d}] R[{d}] T[{d}]", .{ inst.a, inst.b, inst.c }),
             .UNION_STORE => std.debug.print("R[{d}] T[{d}] R[{d}]", .{ inst.a, inst.b, inst.c }),
-            .UNION_TAG, .UNION_PAYLOAD => std.debug.print("R[{d}] R[{d}]", .{ inst.a, inst.b }),
+            .UNION_TAG, .UNION_PAYLOAD, .ERROR_ID, .ERROR_PAYLOAD => std.debug.print("R[{d}] R[{d}]", .{ inst.a, inst.b }),
+            .ERROR_INIT => std.debug.print("R[{d}] R[{d}] K[{d}]", .{ inst.a, inst.b, inst.c }),
             .NULL_BOX_INIT => std.debug.print("R[{d}] B[{d}] R[{d}]", .{ inst.a, inst.b, inst.c }),
             .NULL_BOX_UNWRAP,
             .NULL_BOX_NNULL,
@@ -397,6 +400,9 @@ pub const OpCode = enum(u8) {
     RETURN,
     RETURN_ERR,
     PANIC_ERR,
+    ERROR_ID,
+    ERROR_INIT,
+    ERROR_PAYLOAD,
 
     JUMP,
     JUMP_IF_FALSE,
@@ -427,6 +433,7 @@ pub const OpCode = enum(u8) {
             .CALL_CLOSURE,
             .MAKE_CLOSURE,
             .CELL_NEW,
+            .ERROR_INIT,
             .TASK_SPAWN,
             => true,
             else => false,

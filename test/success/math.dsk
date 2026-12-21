@@ -123,7 +123,7 @@ func check_limits() -> void
     assert(math::max_int == 9223372036854775807)
     assert(math::min_int == -math::max_int - 1)
     assert("${math::min_int}" == "-9223372036854775808")
-    let sign = when 42
+    let sign = when 42 do
         math::min_int..-1 then
             "negative"
         end

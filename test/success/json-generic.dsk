@@ -85,7 +85,7 @@ func main() -> !void
     assert(r3.payloadData.inner.firstName == "eve")
 
     let o1 = try parse_union[User]("{\"value\":{\"firstName\":\"frank\"}}")
-    when o1
+    when o1 do
         value: u then assert(u.firstName == "frank") end
         message: _ then assert(false) end
     end

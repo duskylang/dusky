@@ -9,9 +9,11 @@ Each module is imported with `import "std/<name>"` and used through its name (`i
 - [std/array](#stdarray)
 - [std/map](#stdmap)
 - [std/str](#stdstr)
+- [std/ascii](#stdascii)
 - [std/buffer](#stdbuffer)
 - [std/compression](#stdcompression)
 - [std/crypto](#stdcrypto)
+- [std/jwt](#stdjwt)
 - [std/encoding](#stdencoding)
 - [std/enum](#stdenum)
 - [std/fmt](#stdfmt)
@@ -159,7 +161,7 @@ import "std/io"
 
 func describe_age(text: string) -> string
     let age = str::to_int(text) catch e then
-        return when e
+        return when e do
             ConversionError.Invalid then "not a number" end
             ConversionError.Overflow then "too big" end
         end
@@ -177,6 +179,45 @@ func main() -> void
     io::println(describe_age("abc"))    # not a number
 end
 ```
+
+## std/ascii
+
+Checks and case changes for one `byte`, by its ASCII meaning. Bytes from 128 to 255 (parts of multi-byte UTF-8 characters) are never letters, digits, whitespace or control bytes, and the case functions return them unchanged.
+
+```dusky
+import "std/ascii"
+import "std/str"
+
+func is_identifier(text: string) -> bool
+    let mut i = 0
+    for i < str::len(text) do
+        let b = str::byte_at(text, i) orelse return false
+        let can_start = ascii::is_alphabetic(b) or b == '_'
+        let can_continue = ascii::is_alphanumeric(b) or b == '_'
+        if i == 0 and !can_start then
+            return false
+        end
+        if !can_continue then
+            return false
+        end
+        i = i + 1
+    end
+    return str::len(text) > 0
+end
+```
+
+| Function | Returns | Description |
+| :------- | :------ | :---------- |
+| `is_alphanumeric(b: byte)` | `bool` | `a`-`z`, `A`-`Z` or `0`-`9`. |
+| `is_alphabetic(b: byte)` | `bool` | `a`-`z` or `A`-`Z`. |
+| `is_lower(b: byte)` | `bool` | `a`-`z`. |
+| `is_upper(b: byte)` | `bool` | `A`-`Z`. |
+| `is_digit(b: byte)` | `bool` | `0`-`9`. |
+| `is_hex(b: byte)` | `bool` | `0`-`9`, `a`-`f` or `A`-`F`. |
+| `is_whitespace(b: byte)` | `bool` | Space, `\t`, `\n`, `\r`, vertical tab (11) or form feed (12). |
+| `is_control(b: byte)` | `bool` | Below 32, or 127 (delete). |
+| `to_lower(b: byte)` | `byte` | The lowercase letter for `A`-`Z`; any other byte unchanged. |
+| `to_upper(b: byte)` | `byte` | The uppercase letter for `a`-`z`; any other byte unchanged. |
 
 ## std/buffer
 
@@ -504,6 +545,62 @@ Signing and checking run on the calling task. Ed25519 and ECDSA take well under 
 
 The module declares the error set `CryptoError` (`InvalidHash`, `InvalidOptions`, `PasswordTooLong`, `Busy`, `InvalidKey`, `InvalidNonce`, `KeyMismatch`, `AuthenticationFailed`, `EntropyUnavailable`). `generate_key_pair` and ECDSA `sign` fail with `EntropyUnavailable` if the system's secure random source can't be read.
 
+## std/jwt
+
+Signing, verifying, and inspecting JSON Web Tokens (JWS) with symmetric secrets, asymmetric keys, and local or remote JSON Web Key Sets (JWKS). Import with `import "std/jwt"`.
+
+| Function / Method | Returns | Description |
+| :---------------- | :------ | :---------- |
+| `sign[T, S: schema](claims: T, key: SigningKey, options: SignOptions)` | `JwtError!string` | Signs `claims` (a struct, string-keyed map, or `@()`) with the registered claims in `options` and returns the compact JWS string. |
+| `verify[T, S: schema](token: string, key: VerifyKey, options: VerifyOptions)` | `JwtError!Token[T]` | Verifies the signature and registered claims, then decodes custom claims into `T`. |
+| `decode_header(token: string)` | `JwtError!Header` | Parses the token header without verifying the signature. |
+| `decode_unverified[T, S: schema](token: string)` | `JwtError!Token[T]` | Parses header, registered claims, and custom claims `T` without verifying the signature or validating claims. |
+| `parse_jwk(json_text: string)` | `JwtError!Jwk` | Parses a public JSON Web Key (`OKP` Ed25519, `EC` P-256/P-384, or `RSA`) into a `Jwk` (`public_key`, `kty`, `kid: ?string`, `alg: ?Algorithm`, `use: ?string`, `key_ops: ?[]string`). |
+| `parse_key_set(json_text: string)` | `JwtError!KeySet` | Parses a JWKS document (`{"keys": [...]}`), skipping non-signing and unsupported entries. A document with more than 128 entries fails with `InvalidKey`. |
+| `key_set(keys: []Jwk)` | `KeySet` | Builds a `KeySet` from an array of `Jwk` values. |
+| `KeySet.len()` | `int` | Number of keys in the set. |
+| `KeySet.find(kid: string)` | `?Jwk` | First key in the set with the given `kid`, or `null`. |
+| `remote_key_set(url: string, options: RemoteKeySetOptions = @())` | `JwtError!RemoteKeySet` | Creates a cached remote JWKS verifier for an `https://` URL (`http://` only with `should_allow_http`, otherwise `InvalidOptions`). |
+| `RemoteKeySet.verify[T, S: schema](token: string, options: VerifyOptions)` | `JwtError!Token[T]` | Verifies `token` against the cached keys, refreshing them when they are older than `cache_max_age` or when no key matches the token (see Remote key sets). |
+| `RemoteKeySet.refresh()` | `JwtError!void` | Fetches and parses the remote JWKS document immediately. |
+| `RemoteKeySet.keys()` | `?KeySet` | Returns the currently cached `KeySet`, or `null` before the first fetch. |
+
+Supported algorithms (`Algorithm`): `HS256`, `HS384`, `HS512`, `RS256`, `RS384`, `RS512`, `PS256`, `PS384`, `PS512`, `ES256`, `ES384`, and `EdDSA`. Unsecured tokens (`alg: "none"`) and unknown algorithms are always rejected with `UnsupportedAlgorithm`.
+
+Keys are passed as `SigningKey` (`secret: string`, `secret_bytes: buffer`, or `private_key: crypto::PrivateKey`) and `VerifyKey` (`secret: string`, `secret_bytes: buffer`, `public_key: crypto::PublicKey`, or `key_set: KeySet`). Symmetric algorithms reject empty keys with `InvalidKey` (RFC 7518 recommends at least 32, 48, and 64 bytes for `HS256`, `HS384`, and `HS512` respectively). Using a key whose kind or curve doesn't fit the algorithm fails with `KeyMismatch`.
+
+With a `KeySet`, each token is checked against one key at most. A key is a candidate when its `use` (if set) is `sig`, its `key_ops` (if set, even empty) contain `verify`, its `alg` (if set) is the token's algorithm, and its kind and curve fit that algorithm. With a `kid` in the header, the first candidate with that `kid` is used. Without one, the token is accepted only when exactly one candidate exists, and fails with `InvalidToken` when several do. No candidate fails with `KeyNotFound`.
+
+`SignOptions` takes `algorithm: Algorithm`, `issuer: ?string = null`, `subject: ?string = null`, `audience: []string = []`, `expires_in: ?time::Duration = null`, `expires_at: ?time::Timestamp = null`, `not_before: ?time::Timestamp = null`, `issued_at: bool = true`, `id: ?string = null`, `kid: ?string = null`, `typ: ?string = "JWT"`, `cty: ?string = null`, and `now: ?time::Timestamp = null`. Setting both `expires_in` and `expires_at` fails with `InvalidOptions`. If `claims` already contains a registered claim key that `SignOptions` also sets, `sign` fails with `InvalidClaims` (pass `issued_at = false` when supplying `iat` in `claims`). When a token has no custom claims, sign `@()` (or `jwt::NoClaims()`) and verify or decode it as `jwt::NoClaims`, an empty struct: the registered claims are still read into `Token[T]`.
+
+`VerifyOptions` requires a non-empty `algorithms: []Algorithm` allowlist, and accepts `issuer: ?string = null`, `issuers: []string = []`, `subject: ?string = null`, `audience: ?string = null`, `audiences: []string = []`, `leeway: time::Duration = time::seconds(0)`, `max_age: ?time::Duration = null`, `typ: ?string = null`, `required_claims: []string = []`, and `now: ?time::Timestamp = null`. Signatures are verified before payload claims are decoded or checked. `exp` and `nbf` are enforced automatically whenever present; `aud` accepts either a single JSON string or an array of strings and is returned as `[]string` on `Token[T]`.
+
+`Token[T]` holds `header: Header` (`algorithm`, `typ`, `kid`, `cty`), `claims: T`, `issuer: ?string`, `subject: ?string`, `audience: []string`, `expires_at: ?time::Timestamp`, `not_before: ?time::Timestamp`, `issued_at: ?time::Timestamp`, and `id: ?string`.
+
+**Remote key sets.** `RemoteKeySetOptions` takes `cache_max_age: time::Duration = time::minutes(10)`, `cooldown: time::Duration = time::seconds(30)`, `timeout: ?time::Duration = time::seconds(5)`, `max_body: int = 1048576`, `client: ?http::Client = null`, and `should_allow_http: bool = false`. Keys are fetched over `https` only: a fetch redirected to an `http` URL fails with `FetchFailed`, unless `should_allow_http` is set (for local servers). `verify` fetches the keys when none are cached, when they are older than `cache_max_age`, and again when no cached key matches the token. Fetches start at most once per `cooldown`, and tasks that need keys while a fetch is running wait for that one. When a fetch fails, `verify` keeps using the keys it has, so it fails with `FetchFailed` only when it has none yet; a token whose key is missing stays `KeyNotFound`. `refresh()` fetches right away, ignoring `cooldown`.
+
+```nim
+import "std/jwt"
+import "std/time"
+
+struct Session
+    role: string
+end
+
+let token = try jwt::sign(
+    Session(role = "editor"),
+    @(secret = secret_key),
+    @(algorithm = jwt::Algorithm.HS256, subject = "user-1", expires_in = time::hours(1)),
+)
+let verified = try jwt::verify[Session](
+    token,
+    @(secret = secret_key),
+    @(algorithms = [jwt::Algorithm.HS256], subject = "user-1"),
+)
+```
+
+The module declares the error set `JwtError` (`InvalidToken`, `InvalidClaims`, `UnsupportedAlgorithm`, `InvalidSignature`, `InvalidKey`, `KeyMismatch`, `KeyNotFound`, `Expired`, `NotYetValid`, `IssuedInFuture`, `InvalidIssuer`, `InvalidSubject`, `InvalidAudience`, `InvalidType`, `MissingClaim`, `InvalidOptions`, `FetchFailed`).
+
 ## std/encoding
 
 Writing bytes as text and reading them back, in hex or base64. Import with `import "std/encoding"`.
@@ -768,6 +865,7 @@ The program's surroundings: its arguments, environment, current folder and exit 
 | `platform()` | `Platform` | The system the program runs on: `Linux`, `MacOS`, `Windows` or `Other`. |
 | `args()` | `OsError![]string` | The program's arguments. |
 | `env(name: string)` | `OsError!?string` | An environment variable's value, or `null` when it isn't set (a variable set to nothing is `""`). |
+| `environ()` | `OsError!map[string, string]` | Every environment variable, by name. Handy for running a program with one variable added: `let mut vars = try os::environ()` then `vars["NAME"] = "value"` and `process::run(args, env = vars)`. |
 | `cwd()` | `OsError!string` | The current folder, as an absolute path. |
 | `set_exit_code(code: int)` | `OsError!void` | The code the program exits with when it ends normally. The program keeps running. |
 | `watch_signal(signal: Signal)` | `OsError!SignalStream` | Starts listening for a signal. |
@@ -852,7 +950,7 @@ Durations measure elapsed time, so there's no adding "a month": months and years
 
 `from_iso_string` reads the same form: a date, an uppercase `T`, a time, and then `Z` or an offset like `+05:30`, with nothing before or after. Seconds can have a fraction of one or more digits; past milliseconds, digits are checked and dropped. It rejects leap seconds, `24:00`, a date or time on its own, week and ordinal dates, and ranges. The offset only places the moment and isn't kept: `1970-01-01T05:30:00+05:30` is the same timestamp as `from_unix_ms(0)`.
 
-`to_utc_iso_string` with `from_iso_string`, and `to_unix_ms` with `from_unix_ms`, are pairs of one-argument functions, so a schema's `via` can store timestamps as text or as numbers: `via(time::to_utc_iso_string, time::from_iso_string)` (see [std/serialization](#stdserialization)). `to_iso_string` doesn't fit there, since it takes a zone and can fail.
+`to_utc_iso_string` with `from_iso_string`, and `to_unix_ms` with `from_unix_ms`, are pairs of one-argument functions, so a schema's `via` can store timestamps as text or as numbers: `via(time::to_utc_iso_string, time::from_iso_string)` (see [std/serialization](#stdserialization)). `to_iso_string` doesn't fit directly since it takes an optional zone argument.
 
 ```nim
 let epoch = time::from_unix_ms(0)
@@ -965,7 +1063,7 @@ Numbers. Import with `import "std/math"`.
 | `max_int`, `min_int` | `int` | The largest and smallest `int`: `9223372036854775807` and `-9223372036854775808`. |
 | `max_float`, `smallest_float` | `float` | The largest finite `float` (about `1.8e308`) and the smallest positive one (`5e-324`). The most negative finite `float` is `-max_float`. |
 | `min(values: []T)`, `max(values: []T)` | `MathError!T` | The smallest or largest item of an `[]int` or `[]float`; fails with `MathError.Empty` for an empty array. |
-| `sum(values: []T)` | `T` | The total of an `[]int` or `[]float`; `0` for an empty array. An `int` total that doesn't fit stops the program, like `+`. |
+| `sum(values: []T)` | `MathError!T` | Adds an `[]int` or `[]float` from left to right. An empty array sums to zero. Returns `MathError.Overflow` if any running integer total falls outside the `int` range. Float sums can produce infinity or `nan`. |
 | `abs(value: int)` | `int` | Absolute value of an `int`. `abs` of the smallest `int` doesn't fit and stops the program, like any integer overflow. |
 | `f_abs(value: float)` | `float` | Absolute value of a `float`. |
 | `clamp(value: int, lower: int, upper: int)`, `f_clamp(value: float, lower: float, upper: float)` | `MathError!int` / `MathError!float` | `value` limited to `lower..upper`; fails with `MathError.InvalidBounds` when `lower > upper` (or a bound is `nan`). `f_clamp` keeps a `nan` value as it is. |
@@ -985,7 +1083,7 @@ math::is_close(1e-12, 0.0)                              # false
 math::is_close(1e-12, 0.0, absolute_tolerance = 1e-9)   # true
 ```
 
-The module declares the error set `MathError` (`InvalidBounds`, `Empty`).
+The module declares the error set `MathError` (`InvalidBounds`, `Empty`, `Overflow`).
 
 ## std/task
 
@@ -1292,7 +1390,7 @@ func main() -> !void
     try fs::delete("out", recursive = true)
 
     let config = fs::read("config.json") catch e then
-        when e
+        when e do
             fs::FsError.NotFound then io::println("no config, using defaults") end
             else then io::eprintln("can't read config.json") end
         end
@@ -1791,7 +1889,7 @@ func main() -> !void
     let server = try http::listen("0.0.0.0", 8080)
     io::println("listening on ${server.port()}")
     server.serve(func(req: http::Request) -> !http::Response
-        when req.path
+        when req.path do
             "/" then return http::text("hello ${req.query_param("name") orelse "world"}") end
             "/users" then
                 if req.method != "POST" then
@@ -1938,7 +2036,7 @@ Server-sent events are a stream with `content_type = "text/event-stream"` and a 
 
 ```nim
 server.serve(handler, on_error = func(req, failure) -> void
-    when failure
+    when failure do
         handler: e then io::eprintln("${req.method} ${req.path}: handler failed: $e") end
         invalid_response: why then io::eprintln("${req.method} ${req.path}: $why") end
         streaming: e then io::eprintln("${req.method} ${req.path}: stream failed: $e") end
@@ -2008,14 +2106,17 @@ let user: User = try serialization::decode(reader)
 | `plan_of[T, S: schema]()` | `int` | The id of `T`'s plan, the description formats read field and variant names from. Known when compiling. |
 | `has_proxies[T, S: schema]()` | `bool` | Whether `T`'s plan uses `via` anywhere. Known when compiling: an `if` on it only compiles the branch taken. |
 | `is_proxied[T, S: schema]()` | `bool` | Whether `T` itself (or the type inside a nullable `T`) is written through a whole-type `via`. Known when compiling, like `has_proxies`. |
+| `raw(text: string)` | `Raw` | A `Raw` holding `text` as is, without checking it. A format checks it when writing (`json::raw` checks it right away). |
 
-For each type, the compiler writes one decode and one encode function that read and fill fields directly, and checks at compile time that the format has every method the type needs. Types must have public instance fields only; functions, tasks, buffers, error values and maps with keys other than `string` can't be written, anywhere inside the type (`InvalidType`, naming the path, such as `Hidden at 'inner[].value'`). Enums are written by variant name; aliases decode by their own names and encode as the first variant with that value.
+`serialization::Raw` holds one value of any shape as unparsed text in the format's own syntax; `raw.text()` returns it. Reading a `Raw` field captures the next value whatever it is, and writing one puts the text back verbatim, so a format needs `RawReader` / `RawWriter` for it (see [Writing a format](#writing-a-format)). `std/json` re-exports it as `json::Raw`.
+
+For each type, the compiler writes one decode and one encode function that read and fill fields directly, and checks at compile time that the format has every method the type needs. Types must have public instance fields only; functions, tasks, error values and maps with keys other than `string` can't be written, anywhere inside the type (`InvalidType`, naming the path, such as `Hidden at 'inner[].value'`). `buffer` values require a format with `BytesReader` / `BytesWriter` (such as `std/sqlite`), or a `via` proxy (for example `encoding::to_base64` / `encoding::from_base64` in JSON or TOML). Enums are written by variant name; aliases decode by their own names and encode as the first variant with that value.
 
 **Defaults.** A field missing from the input takes its declared default. Defaults made of literals (`0`, `""`, `[]`, `null`) are set right away; defaults that call functions run after the whole input has been read, children before their parents, so they never run for input that turns out to be invalid. Inside a value read through a proxy, they run before its `from` sees it. They can allocate and make the task wait. A field without a default is required, even when it's nullable (`MissingField`). A field given twice is `DuplicateField`.
 
 Values nested deeper than `serialization::MAX_DEPTH` (512) levels fail with `DepthExceeded`, when reading or writing. Writing a value that contains itself (an array or struct found again inside itself) fails with `CycleDetected`.
 
-`SerializationError` contains `InvalidInput`, `TypeMismatch`, `MissingField`, `UnknownField`, `DuplicateField`, `OutOfRange`, `InvalidValue`, `UnknownVariant`, `DepthExceeded` and `CycleDetected`. Formats map their own failures to these and can keep details (a position, a message) in their own fields.
+`SerializationError` contains `InvalidInput`, `TypeMismatch`, `MissingField`, `UnknownField`, `DuplicateField`, `OutOfRange`, `InvalidValue`, `UnknownVariant`, `InvalidUnion`, `DepthExceeded` and `CycleDetected`. Formats map their own failures to these and can keep details (a position, a message) in their own fields.
 
 #### Schemas
 
@@ -2055,9 +2156,14 @@ let row = try serialization::decode[User, RowReader, Db](reader)
 let plain = try json::encode(user)
 ```
 
-- `schema Name(case = "...", omit_null = true) ... end` declares a schema at the top of a file. `case` is `"snake"` (`user_id`), `"camel"` (`userId`), `"kebab"` (`user-id`), `"pascal"` (`UserId`) or `"exact"`, the default. `omit_null = true` leaves out every nullable field that is `null` when writing, as if each one had the `omit_null` rule (default `false`). An empty schema is `schema Db end`.
-- Inside a struct, enum or union, `schema Name ... end` (after the fields or variants, before the methods) sets that type's names for that schema.
+- `schema Name(case = "...", omit_null = true, sort_keys = true) ... end` declares a schema at the top of a file. `case` is `"snake"` (`user_id`), `"camel"` (`userId`), `"kebab"` (`user-id`), `"pascal"` (`UserId`) or `"exact"`, the default. `omit_null = true` leaves out every nullable field that is `null` when writing, as if each one had the `omit_null` rule (default `false`). `sort_keys = true` writes every `map[string, V]` with its keys sorted in UTF-8 byte order instead of insertion order (default `false`; struct fields keep declaration order). An empty schema is `schema Db end`.
+- Inside a struct (including inline anonymous structs), enum or union, `schema Name ... end` (after the fields or variants, before the methods) sets that type's names and rules for that schema.
 - Inside a schema, a `struct`, `enum` or `union` block does the same for a type declared elsewhere, such as in another module. The keyword must match the type. A generic type is written without its slots, and the rules apply to every version of it.
+- A union's `schema Name(...)` section or top-level `union Type(...)` block can choose how variants are represented:
+  - `tag = "type"`: writes the variant's outside name in a `"type"` field alongside a struct payload's fields (or alone for a payload-less variant). Every variant with a payload must be a struct, and the tag name can't clash with a payload field.
+  - `tag = "type", content = "data"`: puts the payload of any serializable type in a separate `"data"` field (omitted for payload-less variants).
+  - `match_by_keys = true`: writes a struct payload directly with no tag field and picks the variant from the keys present. Every variant must be a struct with at least one required key (a field with no default) that no other variant has.
+  - `tag` and `match_by_keys = true` can't be combined, `content` requires `tag`, and union options may be declared in only one place for a given `(union, schema)`.
 - A member can have rules in only one place for a given schema. Schemas reach public fields only.
 - Nested values follow the same schema: encoding a `User` with `Api` uses `Api`'s names for the `Address` inside it.
 
@@ -2067,15 +2173,40 @@ let plain = try json::encode(user)
 | `userId: "user_id", "legacy_id"` | The first name is written; every name is accepted when reading. Getting two of them is a duplicate. |
 | `password: skip` | Never read or written; the field takes its default, so it must have one. |
 | `nickname: omit_null` | Not written when `null`. Only for nullable fields. |
+| `paging: flatten` | Reads and writes a non-nullable struct, union, or `map[string, V]` field's keys directly in the parent object instead of a nested one. Can't be combined with other rules, can't form a cycle, and its keys can't clash with sibling keys. At most one flattened map is allowed per flattened object hierarchy. |
 | `createdAt: "created", via(to, from)` | The field is written as another type (see Proxies). Rules combine with commas. |
 | `OnHold: "on-hold"` | A variant's outside name, in an enum or union. Variants only take names. |
 | `time::Timestamp: via(to, from)` | Directly inside a schema: every value of that type is written as another type. |
 
-Names are worked out when compiling, never by changing incoming text. `case` applies first, then explicit names. It splits a name at `_`, `-`, a capital after a lowercase letter or digit, and the last capital of a run of capitals before a lowercase letter: `userID` becomes `user_id`, `HTTPServer` becomes `http_server`, `line2` stays one word. Letters outside ASCII don't change case. Two members ending up with the same name, an unknown member, `skip` without a default and `omit_null` on a field that can't be null are compile errors (`InvalidSchema`).
+Names are worked out when compiling, never by changing incoming text. `case` applies first, then explicit names. It splits a name at `_`, `-`, a capital after a lowercase letter or digit, and the last capital of a run of capitals before a lowercase letter: `userID` becomes `user_id`, `HTTPServer` becomes `http_server`, `line2` stays one word. Letters outside ASCII don't change case. Two members ending up with the same name, an unknown member, `skip` without a default, `omit_null` on a field that can't be null, and flattening more than one map in the same object hierarchy are compile errors (`InvalidSchema`).
+
+#### Collecting unknown fields (`flatten` on a map)
+
+Flattening a `map[string, V]` captures every key in the parent object that isn't claimed by a declared field, a sibling flattened struct or union, or an enclosing union's tag field. Combined with `json::Raw`, it handles forward-compatible payloads and lossless round-tripping without modeling every field:
+
+```nim
+import "std/json"
+
+schema Api end
+
+struct Event
+    id: string
+    extra: map[string, json::Raw]
+
+    schema Api
+        extra: flatten
+    end
+end
+```
+
+- When no unknown keys appear in the input, the flattened map decodes to `{}` (no default value is required).
+- When `should_reject_unknown_fields = true` is set, unknown keys are still accepted because the flattened map consumes them.
+- Each flattened object hierarchy may contain at most one flattened map (`InvalidSchema` otherwise), and it always runs after declared fields and other flattened structs/unions have claimed their keys.
+- On encode, the map's entries are written into the parent object (respecting `sort_keys = true`). If a key in the map is one the object reserves, encoding fails with `DuplicateField` (`DuplicateKey` in `std/json` and `std/toml`). Reserved keys are every name and alias of a declared field (written or omitted as `null`), the keys of flattened sibling structs and unions, union tag and content fields, and, for a `match_by_keys = true` union, every key that would identify one of its other variants when read back.
 
 #### Proxies
 
-`via(to, from)` writes a value as another type through two functions: `to` takes the value and returns the other type, and `from` takes it back, returning the value or failing. The other type can be anything serializable, including a struct with its own schema sections. A `from` that fails makes reading fail with `InvalidValue`.
+`via(to, from)` writes a value as another type through two functions: `to` takes the value and returns the other type (or fails), and `from` takes it back, returning the value or failing. The other type can be anything serializable, including a struct with its own schema sections. A `to` or `from` that fails makes encoding or reading fail with `InvalidValue`.
 
 ```nim
 func ms_to_seconds(milliseconds: int) -> int
@@ -2105,26 +2236,32 @@ A format is a struct whose methods match traits in `std/serialization`. A type o
 | :----------- | :------ |
 | `ScalarWriter` | `write_int(value: int)`, `write_float(value: float)`, `write_bool(value: bool)`, `write_string(value: string)` |
 | `NullWriter` | `write_null()` |
+| `BytesWriter` | `write_bytes(value: buffer)` |
+| `RawWriter` | `write_raw(text: string)` |
 | `StructWriter` | `begin_struct(fields: int, count: int)`, `field(fields: int, index: int)`, `end_struct()` |
 | `ArrayWriter` | `begin_array(length: int)`, `item(index: int)`, `end_array()` |
 | `MapWriter` | `begin_map(length: int)`, `key(name: string)`, `end_map()` |
 | `EnumWriter` | `write_variant(variants: int, index: int)` |
 | `UnionWriter` | `begin_union(variants: int, index: int)`, `end_union()` |
+| `ObjectWriter` | `required_key(name: string)` (for tagged/flattened union keys that must not be omitted when null). Tagged and key-matched unions and flattened fields are written through `MapWriter` too. |
 
 | Reader trait | Methods |
 | :----------- | :------ |
 | `ScalarReader` | `read_int()`, `read_float()`, `read_bool()`, `read_string()` |
 | `NullReader` | `read_null() -> bool`: `true` when the next value is null, which it consumes |
+| `BytesReader` | `read_bytes() -> buffer` |
+| `RawReader` | `read_raw() -> string`: captures the next value of any shape as raw text |
 | `StructReader` | `begin_struct(fields: int)`, `next_field(fields: int) -> int`, `missing_field(fields: int, index: int)` |
 | `ArrayReader` | `begin_array()`, `has_item() -> bool` |
 | `MapReader` | `begin_map()`, `next_key() -> ?string` |
 | `EnumReader` | `read_variant(variants: int) -> int` |
 | `UnionReader` | `begin_union(variants: int) -> int`, `end_union()` |
+| `ObjectReader` | `peek_tag(field: string)`, `peek_keys()`, `begin_tagged_struct(fields: int, skip_key: string)`, `begin_flat_struct(fields: int)`, `begin_flat_map()`, `check_flat_unknown()`, `begin_content_union(tag_field: string, content_field: string, has_payload: bool, should_check_unknown: bool)`, `end_content_union()` |
 | `DocumentReader` | `end_document()`, for `decode_document` |
 
 Every method is `pub` (the derived code calling it lives in `std/serialization`), takes `mut self: @` and returns `SerializationError!` its result. `byte` values go through `read_int` / `write_int` and are checked against `0..255` (`OutOfRange`).
 
-`fields` and `variants` are plan ids. Read names with `field_count(fields: int) -> int`, `field_name(fields: int, index: int) -> string`, `variant_count(variants: int) -> int`, `variant_name(variants: int, index: int) -> string` and `variant_has_payload(variants: int, index: int) -> bool`, and match input with `find_field(fields: int, name: string) -> int` and `find_variant(variants: int, name: string) -> int`, which accept every outside name, aliases included, and return an index or `-1`. For a payload-less union variant, derived codecs call `begin_union` and `end_union` with no payload read or write in between. `find_field_in(fields: int, text: string, start: int, stop: int) -> int` and `find_variant_in` (same arguments) match a slice of the input without copying it. `next_field` returns the index of the next known field, or `-1` when the struct ends; unknown names are the format's choice to skip or reject. A format reading rows can match column names once per result and then answer `next_field` by position.
+`fields` and `variants` are plan ids. Read names with `field_count(fields: int) -> int`, `field_name(fields: int, index: int) -> string`, `variant_count(variants: int) -> int`, `variant_name(variants: int, index: int) -> string` and `variant_has_payload(variants: int, index: int) -> bool`, and match input with `find_field(fields: int, name: string) -> int`, `find_variant(variants: int, name: string) -> int`, and `match_variant_keys(variants: int, keys: []string) -> int`, which accept every outside name, aliases included, and return an index or `-1`. For a payload-less union variant, derived codecs call `begin_union` and `end_union` with no payload read or write in between. `find_field_in(fields: int, text: string, start: int, stop: int) -> int` and `find_variant_in` (same arguments) match a slice of the input without copying it. `next_field` returns the index of the next known field, or `-1` when the struct ends; unknown names are the format's choice to skip or reject. For flattened objects, `begin_flat_map` opens a map cursor (read with `next_key`) over the keys not yet consumed by declared fields, flattened structs/unions, or union tags, marking them consumed. A format reading rows can match column names once per result and then answer `next_field` by position.
 
 ```nim
 import "std/serialization"
@@ -2179,7 +2316,7 @@ end
 
 ## std/json
 
-`json::encode[T, S: schema](value: T, options: EncodeOptions = @()) -> JsonError!string` writes compact JSON. `json::decode[T, S: schema](text: string, mut diagnostic: ?Diagnostic = null, options: DecodeOptions = @()) -> JsonError!T` reads one complete JSON value; trailing whitespace is allowed. The target type can be explicit or come from the expected result type, and the schema is optional (see [Schemas](#schemas)):
+`json::encode[T, S: schema](value: T, options: EncodeOptions = @()) -> JsonError!string` writes compact JSON. `json::decode[T, S: schema](text: string, options: DecodeOptions = @()) -> JsonError!T` reads one complete JSON value; trailing whitespace is allowed. The target type can be explicit or come from the expected result type, and the schema is optional (see [Schemas](#schemas)):
 
 ```dusky
 import "std/json"
@@ -2212,9 +2349,14 @@ Supported types, at the root and inside other values, are the ones `std/serializ
 | `map[string, T]` | Object |
 | Struct | Object with the field names (or the schema's names) |
 | Enum | Variant name as a string |
-| Union | Object with one variant-named member and its payload, or the variant name as a string when payload-less |
+| Union | Object with one variant-named member and its payload, or the variant name as a string when payload-less (other shapes through the schema's `tag`, `content` or `match` options) |
+| `json::Raw` | Any valid JSON value, kept verbatim |
 
 Concrete generic and recursive types work. A union built as `Response(success = value)` uses `{"success": ...}`, and a payload-less variant like `Token(eof)` uses `"eof"`. Static fields and methods do not participate.
+
+**Raw JSON (`json::Raw`).** `json::Raw` is re-exported from `std/serialization` (`serialization::Raw`) and holds an unparsed sub-value verbatim—useful for pass-through metadata, webhooks, plugin config, or two-phase decoding (and can be combined with a flattened `map[string, json::Raw]` field to capture unknown keys alongside known fields). Construct a validated JSON raw value with `json::raw(text: string, options: DecodeOptions = @()) -> JsonError!Raw` (or decode directly into `json::Raw`). Read the underlying text with `raw.text() -> string`, and decode it later with `json::decode[T](raw.text())`. On encode, `std/json` validates that `raw.text()` is a single complete JSON value (failing with `InvalidValue` otherwise) and writes it verbatim. A nullable `?json::Raw` decodes JSON `null` as Dusky `null`, whereas non-nullable `json::Raw` decodes it as `Raw("null")`. Custom formats built on `std/serialization` can support `Raw` by implementing `RawReader` (`read_raw`) and `RawWriter` (`write_raw`); formats that don't (such as `std/toml` or `std/sqlite`) reject `Raw` at compile time unless proxied with `via`.
+
+**Polymorphic JSON.** By default a union is written with its variant name as the key. A schema can choose another shape (see [Schemas](#schemas)): a tag field inside the object with `tag = "type"` (`{"type": "circle", "radius": 2.5}`), a tag and a content field with `tag = "type", content = "data"` (`{"type": "circle", "data": {...}}`), or no tag at all with `match_by_keys = true`, where the variant is picked from the keys present (`{"radius": 2.5}`). The tag can appear anywhere in the object. A union whose variant depends on the kind of value (`"api"` or `["api", "web"]`) is not supported directly: proxy it through `json::Raw` with `via(to, from)` and inspect the raw text.
 
 **Fields and numbers.** Missing fields and defaults follow `std/serialization`: an absent field uses its declared default or fails with `MissingField`, and defaults that call functions run only after the whole document passed. Explicit JSON null is accepted only for nullable fields, regardless of defaults.
 
@@ -2224,7 +2366,7 @@ Unknown fields are ignored by default, but their values must still be valid JSON
 
 Encoding includes null fields (unless the schema says `omit_null`, for the field or the whole schema) and fields equal to their defaults. Struct fields appear in declaration order, and map entries in insertion order. Shared objects are written independently wherever they occur; cycles fail with `CycleDetected`. Decoding does not restore sharing between separate JSON objects.
 
-**Schemas and proxies.** `json::encode[User, Api](user)` and `json::decode[User, Api](text)` use a schema's names. A fast built-in engine handles every type, proxies included: it reads or writes the other type, and only the `to` and `from` functions themselves run as Dusky code. A `from` that fails makes decoding fail with `InvalidValue`, and a `json::Diagnostic` then points at that value (its path and position). Encoding fails with `InvalidValue` if a `to` function mutates the value being encoded.
+**Schemas and proxies.** `json::encode[User, Api](user)` and `json::decode[User, Api](text)` use a schema's names. A fast built-in engine handles every type, proxies included: it reads or writes the other type, and only the `to` and `from` functions themselves run as Dusky code. A `from` that fails makes decoding fail with `InvalidValue`, and a `json::Diagnostic` then points at that value (its path and position). A `to` that fails, or mutates the value being encoded, makes encoding fail with `InvalidValue`.
 
 **Options.** `DecodeOptions` has `should_reject_unknown_fields: bool = false` and `max_depth: int = 128`. `EncodeOptions` has `max_depth: int = 128`. A depth limit must be between 1 and 512, otherwise the operation fails with `InvalidOptions`. Each array or object adds one level; nullable wrappers and scalar values do not. Ignored values use the same limit.
 
@@ -2234,23 +2376,24 @@ let user = try json::decode[User](text,
 let encoded = try json::encode(user, json::EncodeOptions(max_depth = 64))
 ```
 
-**Diagnostics.** Pass a mutable `json::Diagnostic()` as the second decode argument when the error's field path or location is needed. It contains `path: string`, `byte_offset: ?int`, `line: ?int` and `column: ?int`. The object is cleared before each call; a successful call leaves an empty path and null positions. Each caller owns its diagnostic object.
+**Diagnostics.** Decode errors carry a `json::Diagnostic` payload containing `path: string`, `byte_offset: ?int`, `line: ?int` and `column: ?int`. Read it with `e.diagnostic()` (returns `?Diagnostic`, `null` for encode/options variants without a location) or match the variant in `when`:
 
 ```dusky
-let mut diagnostic = json::Diagnostic()
-let user: User = json::decode(text, diagnostic) catch e then
-    io::eprintln("invalid user at ${diagnostic.path}, byte ${diagnostic.byte_offset}")
+let user: User = json::decode(text) catch e then
+    if e.diagnostic(): diag then
+        io::eprintln("invalid user at ${diag.path}, byte ${diag.byte_offset}")
+    end
     return e
 end
 ```
 
 Paths use forms such as `users[2].age`; map keys and field names containing punctuation are quoted, as in `["a.b"][0]`. The root path is empty. Byte offsets start at zero; lines and byte columns start at one. Missing fields point to the closing object; lexical errors report where the invalid input was detected.
 
-`JsonError` contains `InvalidJson`, `TypeMismatch`, `MissingField`, `UnknownField`, `DuplicateKey`, `NumberOutOfRange`, `UnknownVariant`, `InvalidUnion`, `NonFiniteNumber`, `DepthExceeded`, `CycleDetected`, `InvalidOptions` and `InvalidValue`. Errors have no payload; diagnostics are separate. Pretty printing and streaming are not supported.
+`JsonError` contains `InvalidJson: Diagnostic`, `TypeMismatch: Diagnostic`, `MissingField: Diagnostic`, `UnknownField: Diagnostic`, `DuplicateKey: Diagnostic`, `NumberOutOfRange: Diagnostic`, `UnknownVariant: Diagnostic`, `InvalidUnion: Diagnostic`, `DepthExceeded: Diagnostic`, `InvalidValue: Diagnostic`, plus bare variants `NonFiniteNumber`, `CycleDetected` and `InvalidOptions`. Pretty printing and streaming are not supported.
 
 ## std/toml
 
-`toml::encode[T, S: schema](value: T, options: EncodeOptions = @()) -> TomlError!string` writes a TOML v1.0.0 document. `toml::decode[T, S: schema](text: string, mut diagnostic: ?Diagnostic = null, options: DecodeOptions = @()) -> TomlError!T` reads one complete TOML v1.0.0 document. Built on `std/serialization`, the target type can be explicit or come from the expected result type, and the schema is optional (see [Schemas](#schemas)):
+`toml::encode[T, S: schema](value: T, options: EncodeOptions = @()) -> TomlError!string` writes a TOML v1.0.0 document. `toml::decode[T, S: schema](text: string, options: DecodeOptions = @()) -> TomlError!T` reads one complete TOML v1.0.0 document. Built on `std/serialization`, the target type can be explicit or come from the expected result type, and the schema is optional (see [Schemas](#schemas)):
 
 ```dusky
 import "std/toml"
@@ -2289,17 +2432,17 @@ Supported types are the ones `std/serialization` supports, with the TOML require
 | `map[string, T]` | Table (`[section]` or inline `{ ... }`) |
 | Struct | Table with the field names (or the schema's names) |
 | Enum | Variant name as a string |
-| Union | Single-key table `{ variant = payload }` (or section), or variant name as a string when payload-less |
+| Union | Single-key table `{ variant = payload }` (or section), or variant name as a string when payload-less (other shapes through the schema's `tag`, `content` or `match_by_keys` options) |
 
-**Nulls and root values.** TOML has no null value. When encoding, `null` struct fields and map entries are omitted automatically, while `null` inside an array, as a union payload, or at the root fails with `NullNotSupported`. Encoding a non-table value (a scalar, array, enum, or payload-less union variant) at the root fails with `InvalidRoot`. When decoding, absent nullable fields use their declared default (or fail with `MissingField` if they have none).
+**Nulls and root values.** TOML has no null value. When encoding, `null` struct fields and map entries are omitted automatically, while `null` inside an array, as a union payload, as a flattened externally-tagged payload-less union variant (use `tag = "..."` instead), or at the root fails with `NullNotSupported`. Encoding a non-table value (a scalar, array, enum, or payload-less union variant) at the root fails with `InvalidRoot`. When decoding, absent nullable fields use their declared default (or fail with `MissingField` if they have none).
 
 **Tables, keys and numbers.** Standard `[table]` headers, `[[array_of_tables]]` headers, dotted keys, inline tables, and out-of-order super-tables follow TOML v1.0.0 rules, rejecting duplicate keys, reopening dotted or explicit tables, and mutating inline tables or static arrays (`DuplicateKey`). Unknown fields are ignored by default (while still validated for TOML syntax); set `should_reject_unknown_fields = true` to fail with `UnknownField`. Integers accept signed 64-bit values (`NumberOutOfRange` on overflow; `byte` is checked against `0..255`). Encoding orders scalar and inline keys before `[subtable]` and `[[array_of_tables]]` sections, using inline tables inside nested arrays of tables.
 
 **Dates and times.** Offset date-time, local date-time, local date, and local time literals are parsed and calendar-validated. Decoding them into a `string` (or a `time::Timestamp` via a schema `via(time::to_utc_iso_string, time::from_iso_string)` proxy) yields canonical ISO-8601 text (`T` separator and uppercase `Z`).
 
-**Options and diagnostics.** `DecodeOptions` has `should_reject_unknown_fields: bool = false` and `max_depth: int = 128`. `EncodeOptions` has `max_depth: int = 128`. Depth limits must be between 1 and 512 (`InvalidOptions`). Pass a mutable `toml::Diagnostic()` as the second argument to `decode` to inspect `path`, `byte_offset`, `line`, and `column` on failure; it is cleared at the start of every call.
+**Options and diagnostics.** `DecodeOptions` has `should_reject_unknown_fields: bool = false` and `max_depth: int = 128`. `EncodeOptions` has `max_depth: int = 128` and `max_section_depth: ?int = null`. Depth limits must be between 1 and 512 (`InvalidOptions`). `max_section_depth` decides how deep `[table]` and `[[array_of_tables]]` sections go: tables nested deeper are written inline (`{ ... }`), so `1` gives `[dependencies]` followed by `zlib = { git = "..." }` lines, and `0` writes everything under the root inline. `null` (the default) has no limit; a negative value is `InvalidOptions`. Decode errors carry a `toml::Diagnostic` payload (`path`, `byte_offset`, `line`, `column`), readable via `e.diagnostic()` (`?Diagnostic`) or `when`.
 
-`TomlError` contains `InvalidToml`, `TypeMismatch`, `MissingField`, `UnknownField`, `DuplicateKey`, `NumberOutOfRange`, `UnknownVariant`, `InvalidUnion`, `DepthExceeded`, `CycleDetected`, `InvalidOptions`, `InvalidValue`, `InvalidRoot` and `NullNotSupported`.
+`TomlError` contains `InvalidToml: Diagnostic`, `TypeMismatch: Diagnostic`, `MissingField: Diagnostic`, `UnknownField: Diagnostic`, `DuplicateKey: Diagnostic`, `NumberOutOfRange: Diagnostic`, `UnknownVariant: Diagnostic`, `InvalidUnion: Diagnostic`, `DepthExceeded: Diagnostic`, `InvalidValue: Diagnostic`, plus bare variants `CycleDetected`, `InvalidOptions`, `InvalidRoot` and `NullNotSupported`.
 
 ## std/sqlite
 
@@ -2309,7 +2452,7 @@ Embedded SQL databases using a bundled SQLite. Import with `import "std/sqlite"`
 
 | Function / method | Returns | Description |
 | :---------------- | :------ | :---------- |
-| `open(path: string, journal: Journal = Journal.Wal, foreign_keys: bool = true, busy_timeout: ?time::Duration = time::seconds(5), read_only: bool = false, create: bool = true, mut diagnostic: ?Diagnostic = null)` | `SqliteError!Database` | Opens a database file or `":memory:"`. |
+| `open(path: string, journal: Journal = Journal.Wal, foreign_keys: bool = true, busy_timeout: ?time::Duration = time::seconds(5), read_only: bool = false, create: bool = true)` | `SqliteError!Database` | Opens a database file or `":memory:"`. |
 | `db.close()` | `void` | Closes the connection after pending operations finish. Safe to call more than once. |
 | `version()` | `string` | The bundled SQLite version string. |
 
@@ -2321,9 +2464,9 @@ Close connections with `defer db.close()` when finished. A `Database` dropped wi
 
 | Method (`Database` and `Tx`) | Returns | Description |
 | :--------------------------- | :------ | :---------- |
-| `execute(sql: string, timeout: ?time::Duration = null, mut diagnostic: ?Diagnostic = null)` | `SqliteError!Changes` | Runs one or more statements separated by `;` (no parameters). |
-| `execute_with[P, S: schema](sql: string, params: P, timeout: ?time::Duration = null, mut diagnostic: ?Diagnostic = null)` | `SqliteError!Changes` | Runs one statement, binding `:name` parameters from a struct. |
-| `execute_many[P, S: schema](sql: string, rows: []P, timeout: ?time::Duration = null, mut diagnostic: ?Diagnostic = null)` | `SqliteError!Changes` | Runs one statement once for each struct in `rows`, in a single worker job. |
+| `execute(sql: string, timeout: ?time::Duration = null)` | `SqliteError!Changes` | Runs one or more statements separated by `;` (no parameters). |
+| `execute_with[P, S: schema](sql: string, params: P, timeout: ?time::Duration = null)` | `SqliteError!Changes` | Runs one statement, binding `:name` parameters from a struct. |
+| `execute_many[P, S: schema](sql: string, rows: []P, timeout: ?time::Duration = null)` | `SqliteError!Changes` | Runs one statement once for each struct in `rows`, in a single worker job. |
 
 `Changes` has `rows: int` (total rows changed) and `last_id: int` (the last inserted rowid). `execute_with` and `execute_many` take exactly one statement and cache prepared statements per connection. Wrap `execute_many` in `db.transaction` when inserting many rows so all rows commit atomically.
 
@@ -2343,10 +2486,10 @@ Parameters are encoded through `std/serialization`, so schema renames (`S: schem
 
 | Method (`Database` and `Tx`) | Returns | Description |
 | :--------------------------- | :------ | :---------- |
-| `query[T, S: schema](sql: string, timeout: ?time::Duration = null, max_bytes: int = 67108864, mut diagnostic: ?Diagnostic = null)` | `SqliteError![]T` | Returns every row decoded into `T`. |
-| `query_with[T, S: schema, P](sql: string, params: P, timeout: ?time::Duration = null, max_bytes: int = 67108864, mut diagnostic: ?Diagnostic = null)` | `SqliteError![]T` | Same, with `:name` parameters from `params`. |
-| `query_one[T, S: schema](sql: string, timeout: ?time::Duration = null, max_bytes: int = 67108864, mut diagnostic: ?Diagnostic = null)` | `SqliteError!?T` | Returns the first row, or `null` when no rows match. |
-| `query_one_with[T, S: schema, P](sql: string, params: P, timeout: ?time::Duration = null, max_bytes: int = 67108864, mut diagnostic: ?Diagnostic = null)` | `SqliteError!?T` | Same, with `:name` parameters from `params`. |
+| `query[T, S: schema](sql: string, timeout: ?time::Duration = null, max_bytes: int = 67108864)` | `SqliteError![]T` | Returns every row decoded into `T`. |
+| `query_with[T, S: schema, P](sql: string, params: P, timeout: ?time::Duration = null, max_bytes: int = 67108864)` | `SqliteError![]T` | Same, with `:name` parameters from `params`. |
+| `query_one[T, S: schema](sql: string, timeout: ?time::Duration = null, max_bytes: int = 67108864)` | `SqliteError!?T` | Returns the first row, or `null` when no rows match. |
+| `query_one_with[T, S: schema, P](sql: string, params: P, timeout: ?time::Duration = null, max_bytes: int = 67108864)` | `SqliteError!?T` | Same, with `:name` parameters from `params`. |
 
 For `_with` queries, name the row type (and optional schema) in brackets and let the compiler infer the parameter struct's type:
 
@@ -2376,6 +2519,7 @@ Rows decode through `std/serialization`: column names match struct field names (
 | `float` | `REAL` | `REAL` or `INTEGER` |
 | `bool` | `INTEGER` (`0` or `1`) | `INTEGER` (`0` or `1`) |
 | `string` | `TEXT` | Valid UTF-8 `TEXT` |
+| `buffer` | `BLOB` | `BLOB` |
 | `?T` | `NULL` or `T` | `NULL` or `T` |
 | Enum | `TEXT` (variant name) | `TEXT` (variant name or schema alias) |
 | Proxied type (`via`) | The proxy's target type | The proxy's target type |
@@ -2392,7 +2536,7 @@ let total = try db.transaction(func(tx)
 end)
 ```
 
-`db.transaction[T](body: func(Tx) -> SqliteError!T, mut diagnostic: ?Diagnostic = null) -> SqliteError!T` starts a `BEGIN IMMEDIATE` transaction, runs `body` with a `sqlite::Tx` handle (which has the same six execute and query methods as `Database`), commits when `body` returns, and rolls back if `body` or `COMMIT` fails.
+`db.transaction[T](body: func(Tx) -> SqliteError!T) -> SqliteError!T` starts a `BEGIN IMMEDIATE` transaction, runs `body` with a `sqlite::Tx` handle (which has the same six execute and query methods as `Database`), commits when `body` returns, and rolls back if `body` or `COMMIT` fails.
 
 While a transaction is open, operations from other tasks on the same `Database` wait in order until it ends. Inside `body`, always use `tx`: calling `db` methods, `db.close()` or a nested `db.transaction` from the task that owns the transaction is a runtime error, and using a `Tx` after its transaction has ended (or from another task) is also a runtime error.
 
@@ -2400,12 +2544,12 @@ While a transaction is open, operations from other tasks on the same `Database` 
 
 Every execute and query method accepts `timeout: ?time::Duration = null` (`null` means no timeout, zero or negative expires at once, positive sub-millisecond durations round up to 1 ms). When a timeout expires, a running statement is interrupted and fails with `TimedOut`, and an operation waiting in the connection's queue is removed and fails with `TimedOut` immediately. The connection remains usable afterward. `busy_timeout` on `open` controls how long SQLite waits for another connection's lock before failing with `Busy` (`null` or zero disables busy waiting).
 
-Pass a mutable `sqlite::Diagnostic()` to any call to inspect SQLite's error text (`message: string`) and statement byte offset (`offset: ?int`, `null` when SQLite does not report one):
+Every `SqliteError` variant carries a `sqlite::Diagnostic` payload containing SQLite's error text (`message: string`) and statement byte offset (`offset: ?int`, `null` when SQLite does not report one), readable via `e.diagnostic()` or `when`:
 
 ```nim
-let mut diagnostic = sqlite::Diagnostic()
-db.execute("select * frm users", diagnostic = diagnostic) catch e then
-    io::eprintln("${diagnostic.message} (offset ${diagnostic.offset})")
+db.execute("select * frm users") catch e then
+    let diag = e.diagnostic()
+    io::eprintln("${diag.message} (offset ${diag.offset})")
 end
 ```
 
@@ -2422,7 +2566,7 @@ end
 | `UnknownParameter` | `params` contained a field not present in the SQL statement. |
 | `TypeMismatch` | A column's value did not match the target Dusky type, or `params` had an unsupported shape. |
 | `MissingColumn` | A required struct field had no matching column in the query result. |
-| `TooLarge` | A query result exceeded `max_bytes`. |
+| `TooLarge` | A query result exceeded `max_bytes`, or a string or blob is longer than SQLite allows (1,000,000,000 bytes by default). |
 | `TimedOut` | The call exceeded `timeout`. |
 | `Full` | The disk or database is full. |
 | `Corrupt` | The database file is corrupt or not a SQLite database. |
@@ -2452,5 +2596,5 @@ These are known gaps in v0.19. Most are planned in the [roadmap](https://github.
 - **Building strings in a loop**: `s = str::concat(s, x)` copies the whole string every time. To build a long string, collect the pieces in an array and call `str::join` once.
 - **Network**: TCP and TLS only: no UDP, no half-closing a connection and no socket options other than `reuse_port` on listeners. Only one task at a time can wait in `accept` on a listener. TLS has no client certificates, no choosing a server certificate by host name, and no revocation checks.
 - **HTTP**: HTTP/1.1 only: no HTTP/2 and no WebSocket. The client uses only `http://` and `https://` proxies (no SOCKS, and `HTTP_PROXY` and similar variables aren't read on their own), doesn't store cookies between requests, has no client certificates, and decompresses only gzip and deflate (not `br` or `zstd`). The server has no router (handlers match `req.path` themselves) and compresses only with gzip.
-- **Serialization**: map keys must be strings, and schemas have no flattening of nested structs and no unions written without their variant name. Values written through `std/serialization` are read field by field into the type, never into a general tree of values.
-- **SQLite**: `buffer` parameters and `BLOB` columns are not supported yet, and queries load their rows (up to `max_bytes`) rather than streaming a cursor.
+- **Serialization**: map keys must be strings, and unions can't pick their variant from the kind of value (a string or an array) rather than from a tag or keys. Values written through `std/serialization` are read field by field into the type, never into a general tree of values.
+- **SQLite**: queries load their rows (up to `max_bytes`) rather than streaming a cursor.

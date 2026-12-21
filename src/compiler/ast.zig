@@ -88,6 +88,8 @@ pub const UnionStmt = struct {
 };
 
 pub const ErrorSetStmt = struct {
+    static_fields: []const Field = &.{},
+    funcs: []const StatementNode = &.{},
     identifier: []const u8,
     variants: []const ErrorVariant = &.{},
     members: []const *TypeAnnotation = &.{},
@@ -117,6 +119,7 @@ pub const SchemaTypeRule = struct {
 pub const SchemaBlock = struct {
     kind: SchemaBlockKind,
     type_name: []const u8,
+    options: []const SchemaOption = &.{},
     members: []const SchemaMember,
     loc: err.Loc,
 };
@@ -125,6 +128,7 @@ pub const SchemaBlockKind = enum { @"struct", @"enum", @"union" };
 
 pub const SchemaSection = struct {
     schema_name: []const u8,
+    options: []const SchemaOption = &.{},
     members: []const SchemaMember,
     loc: err.Loc,
 };
@@ -140,6 +144,7 @@ pub const SchemaRule = struct {
         name: []const u8,
         skip,
         omit_null,
+        flatten,
         via: SchemaVia,
     },
     loc: err.Loc,
@@ -159,6 +164,7 @@ pub const TraitStmt = struct {
 };
 
 pub const ErrorVariant = struct {
+    payload: ?*TypeAnnotation = null,
     identifier: []const u8,
     loc: err.Loc,
 };
@@ -192,6 +198,8 @@ pub const WhenStmt = struct {
 };
 
 pub const WhenProng = struct {
+    error_capture: ?[]const u8 = null,
+    error_capture_is_mut: bool = false,
     pattern: union(enum) {
         values: []const *ExpNode,
         variant: struct { name: []const u8, capture: []const u8, is_mut: bool },
@@ -279,7 +287,18 @@ pub const TypeAnnotation = struct {
                 }
                 try text.appendSlice(alloc, ") -> ");
                 if (func.error_set) |set| {
-                    try text.print(alloc, "{s}!", .{set});
+                    switch (set) {
+                        .named => |named| try text.print(alloc, "{s}!", .{named.identifier}),
+                        .merged => |members| {
+                            try text.append(alloc, '(');
+                            for (members, 0..) |member, i| {
+                                if (i > 0) try text.appendSlice(alloc, " | ");
+                                try text.appendSlice(alloc, member.identifier);
+                            }
+                            try text.appendSlice(alloc, ")!");
+                        },
+                        .inferred => try text.append(alloc, '!'),
+                    }
                 }
                 try text.appendSlice(alloc, try func.return_type.value(alloc));
                 return text.toOwnedSlice(alloc);
@@ -291,7 +310,7 @@ pub const TypeAnnotation = struct {
 pub const FuncTypeAnnotation = struct {
     params: []const FuncTypeParam,
     return_type: *TypeAnnotation,
-    error_set: ?[]const u8,
+    error_set: ?FnErrorSet,
 };
 
 pub const FuncTypeParam = struct {
@@ -323,6 +342,7 @@ pub const Exp = union(enum) {
     string_interpolation: []const *ExpNode,
     bool_literal: bool,
     identifier: []const u8,
+    type_self: void,
     anonymous_init: AnonymousInit,
     array_literal: ArrayLiteral,
     map_literal: MapLiteral,
@@ -364,7 +384,7 @@ pub const CatchExp = struct {
     operand: *ExpNode,
     fallback: union(enum) {
         value: *ExpNode,
-        block: struct { capture: []const u8, body: Block },
+        block: struct { capture: ?[]const u8, body: Block },
         exit: *StatementNode,
     },
 };
@@ -400,9 +420,15 @@ pub const FnDef = struct {
     body_block: Block,
 };
 
+pub const ErrorSetRef = struct {
+    identifier: []const u8,
+    loc: err.Loc,
+};
+
 pub const FnErrorSet = union(enum) {
     inferred: err.Loc,
-    named: struct { identifier: []const u8, loc: err.Loc },
+    named: ErrorSetRef,
+    merged: []const ErrorSetRef,
 };
 
 pub const FnParam = struct {
@@ -456,7 +482,10 @@ pub const ReturnStmt = struct {
 };
 
 pub const DeferStmt = struct {
-    statement: *StatementNode,
+    body: union(enum) {
+        statement: *StatementNode,
+        block: struct { capture: []const u8, body: Block },
+    },
     is_error_only: bool,
 };
 

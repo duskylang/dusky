@@ -410,11 +410,11 @@ func is_invalid_iso_timestamp(text: string) -> bool
 end
 
 func check_diagnostic() -> void
-    let mut diagnostic = json::Diagnostic()
-    let event = json::decode[Event, Api]("{\n\"title\":\"x\",\"starts_at\":\"1970-01-01T00:00:00Z\",\"duration_s\":1,\"price\":{\"whole\":0}}", diagnostic) catch e then
+    let event = json::decode[Event, Api]("{\n\"title\":\"x\",\"starts_at\":\"1970-01-01T00:00:00Z\",\"duration_s\":1,\"price\":{\"whole\":0}}") catch e then
         assert(e == json::JsonError.MissingField)
-        assert(diagnostic.path == "price.cents")
-        assert(diagnostic.line == 2)
+        let diag = e.diagnostic() orelse json::Diagnostic()
+        assert(diag.path == "price.cents")
+        assert(diag.line == 2)
         return
     end
     assert(false)

@@ -4,7 +4,7 @@ import "std/task"
 import "std/time"
 
 func net_error_name(e: net::NetError) -> string
-    return when e
+    return when e do
         net::NetError.ConnectionRefused then "refused" end
         net::NetError.AddressInUse then "in use" end
         net::NetError.InvalidAddress then "invalid" end
@@ -14,7 +14,7 @@ func net_error_name(e: net::NetError) -> string
 end
 
 func io_error_name(e: io::IoError) -> string
-    return when e
+    return when e do
         io::IoError.Busy then "busy" end
         io::IoError.Closed then "closed" end
         else then "other" end

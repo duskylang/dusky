@@ -105,7 +105,7 @@ def build(src_dir: Path, out_bin: Path) -> None:
 def run_once(binary: Path, bench_file: Path) -> tuple[float, int, str, int]:
     """Run one benchmark once: (seconds, peak memory KiB, stdout, exit code)."""
     start = time.perf_counter()
-    proc = subprocess.Popen([str(binary), str(bench_file)], cwd=str(ROOT),
+    proc = subprocess.Popen([str(binary), "run", str(bench_file)], cwd=str(ROOT),
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     out = proc.stdout.read()
     _, status, rusage = os.wait4(proc.pid, 0)

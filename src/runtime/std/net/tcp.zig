@@ -7,6 +7,7 @@ const Scheduler = @import("../../tasks/scheduler.zig").Scheduler;
 const TaskState = @import("../../tasks/scheduler.zig").TaskState;
 const WakeResult = @import("../../tasks/scheduler.zig").WakeResult;
 const Stream = @import("../io/stream.zig").Stream;
+const stream_tls = @import("../io/stream_tls.zig");
 const IoError = @import("../io/stream.zig").IoError;
 const ServerCertificate = @import("tls_layer.zig").ServerCertificate;
 
@@ -492,7 +493,7 @@ pub const Listener = struct {
         const stream = self.event_loop.streamAt(stream_id).?;
         stream.rememberPeer();
         const certificate = self.tls_certificate orelse return;
-        stream.useServerTls(certificate) catch {
+        stream_tls.useServerTls(stream, certificate) catch {
             self.event_loop.closeStream(stream_id);
             return error.AcceptFailed;
         };

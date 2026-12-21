@@ -8,6 +8,7 @@ const TaskState = @import("../../tasks/scheduler.zig").TaskState;
 const Scheduler = @import("../../tasks/scheduler.zig").Scheduler;
 const WakeResult = @import("../../tasks/scheduler.zig").WakeResult;
 const NetError = @import("tcp.zig").NetError;
+const stream_tls = @import("../io/stream_tls.zig");
 const v = @import("../../value.zig");
 const Bundle = std.crypto.Certificate.Bundle;
 const der = std.crypto.Certificate.der;
@@ -94,7 +95,7 @@ fn continueStarter(event_loop: *EventLoop, config: ?*tls.Config, waiter: TrustSt
         }
         break :blk ms - elapsed;
     } else null;
-    const wait = stream.startClientTls(waiter.task, shared_config, false, waiter.host, remaining_timeout, waiter.is_tunneled) catch return netFailure(.Other);
+    const wait = stream_tls.startClientTls(stream, waiter.task, shared_config, false, waiter.host, remaining_timeout, waiter.is_tunneled) catch return netFailure(.Other);
     return switch (wait) {
         .parked => null,
         .done => .{ .value = v.NULL_VALUE, .kind = .null },

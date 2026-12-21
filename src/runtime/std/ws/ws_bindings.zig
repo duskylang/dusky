@@ -5,6 +5,7 @@ const native = @import("../../native.zig");
 const io = @import("../io/io_bindings.zig");
 const http_bindings = @import("../http/http_bindings.zig");
 const stream_read = @import("../io/stream_read.zig");
+const stream_tls = @import("../io/stream_tls.zig");
 const IoError = stream_read.IoError;
 const ws = @import("ws.zig");
 const ws_frame = @import("ws_frame.zig");
@@ -71,10 +72,10 @@ fn wsReadMessage(vm: *VM, args: []v.Value) anyerror!NativeResult {
     if (stream.isBusy()) {
         return fail(WsError.Busy);
     }
-    if (stream.ws_reader == null) {
+    if (stream.wsReader() == null) {
         return fail(WsError.Closed);
     }
-    stream.ensureHandshakeStarted();
+    stream_tls.ensureHandshakeStarted(stream);
     if (stream.readyOutcome(.ws_message)) |outcome| {
         switch (outcome.result) {
             .data => |data| {
@@ -101,7 +102,7 @@ fn wsReadMessage(vm: *VM, args: []v.Value) anyerror!NativeResult {
 
 fn wsLastIsText(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const stream = vm.event_loop.streamAt(args[0].int64) orelse return ok(.{ .bool = false });
-    const reader = stream.ws_reader orelse return ok(.{ .bool = false });
+    const reader = stream.wsReader() orelse return ok(.{ .bool = false });
     return ok(.{ .bool = reader.is_last_text });
 }
 
@@ -123,7 +124,7 @@ fn wsSendPong(vm: *VM, args: []v.Value) anyerror!NativeResult {
 
 fn wsSendClose(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const stream = vm.event_loop.streamAt(args[0].int64) orelse return fail(IoError.Closed);
-    const reader = stream.ws_reader orelse return fail(IoError.Closed);
+    const reader = stream.wsReader() orelse return fail(IoError.Closed);
     if (reader.has_sent_close) {
         return ok(v.NULL_VALUE);
     }
@@ -138,20 +139,20 @@ fn wsSendClose(vm: *VM, args: []v.Value) anyerror!NativeResult {
 
 fn wsCloseCode(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const stream = vm.event_loop.streamAt(args[0].int64) orelse return ok(.{ .int64 = -1 });
-    const reader = stream.ws_reader orelse return ok(.{ .int64 = -1 });
+    const reader = stream.wsReader() orelse return ok(.{ .int64 = -1 });
     const code: i64 = if (reader.close_code) |c| @intCast(c) else -1;
     return ok(.{ .int64 = code });
 }
 
 fn wsCloseReason(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const stream = vm.event_loop.streamAt(args[0].int64) orelse return ok(try vm.allocBytesValue("", .string));
-    const reader = stream.ws_reader orelse return ok(try vm.allocBytesValue("", .string));
+    const reader = stream.wsReader() orelse return ok(try vm.allocBytesValue("", .string));
     return ok(try vm.allocBytesValue(reader.close_reason.items, .string));
 }
 
 fn wsSetMaxMessageSize(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const stream = vm.event_loop.streamAt(args[0].int64) orelse return ok(v.NULL_VALUE);
-    const reader = stream.ws_reader orelse return ok(v.NULL_VALUE);
+    const reader = stream.wsReader() orelse return ok(v.NULL_VALUE);
     reader.max_message_size = if (args[1].int64 < 0) std.math.maxInt(usize) else @intCast(args[1].int64);
     return ok(v.NULL_VALUE);
 }
@@ -166,7 +167,7 @@ fn wsIsValidCloseCode(_: *VM, args: []v.Value) anyerror!NativeResult {
 
 fn sendDataFrame(vm: *VM, stream_id: i64, opcode: Opcode, payload: []const u8) anyerror!NativeResult {
     const stream = vm.event_loop.streamAt(stream_id) orelse return fail(IoError.Closed);
-    const reader = stream.ws_reader orelse return fail(IoError.Closed);
+    const reader = stream.wsReader() orelse return fail(IoError.Closed);
     if (reader.has_sent_close or reader.has_received_close) {
         return fail(IoError.Closed);
     }
@@ -186,7 +187,7 @@ fn sendDataFrame(vm: *VM, stream_id: i64, opcode: Opcode, payload: []const u8) a
 
 fn sendControlFrame(vm: *VM, stream_id: i64, opcode: Opcode, payload: []const u8) anyerror!NativeResult {
     const stream = vm.event_loop.streamAt(stream_id) orelse return fail(IoError.Closed);
-    const reader = stream.ws_reader orelse return fail(IoError.Closed);
+    const reader = stream.wsReader() orelse return fail(IoError.Closed);
     if (reader.has_sent_close or reader.has_received_close) {
         return fail(IoError.Closed);
     }

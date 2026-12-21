@@ -12,32 +12,44 @@ const HttpError = @import("../http/http.zig").HttpError;
 const max_http_head_size = @import("../http/http_reader.zig").max_head_size;
 const idle_timeout_ms = @import("../http/connection_pool.zig").idle_timeout_ms;
 
+pub fn holdHostSlot(stream: *Stream, key: []const u8) !void {
+    stream.host_key = try stream.allocator.dupe(u8, key);
+}
+
+pub fn releaseHostSlot(stream: *Stream) void {
+    const key = stream.host_key orelse return;
+    stream.host_key = null;
+    defer stream.allocator.free(key);
+    stream.event_loop.http.releaseHostSlot(stream.event_loop, key);
+}
+
 pub fn startHttpMessage(stream: *Stream, kind: MessageKind) !void {
-    if (stream.http_reader) |reader| {
+    if (stream.httpReader()) |reader| {
         return reader.startMessage(kind);
     }
-    stream.http_reader = try HttpReader.create(stream.allocator, kind);
+    stream.clearProtocol();
+    stream.protocol = .{ .http = try HttpReader.create(stream.allocator, kind) };
 }
 
 pub fn detachHttp(stream: *Stream) void {
-    const reader = stream.http_reader orelse return;
-    reader.destroy();
-    stream.http_reader = null;
+    if (stream.protocol == .http) {
+        stream.clearProtocol();
+    }
 }
 
 pub fn isReusable(stream: *const Stream) bool {
-    const reader = stream.http_reader orelse return false;
+    const reader = stream.httpReader() orelse return false;
     const is_idle = stream.waiter == null and !stream.is_closed and !stream.has_ended and stream.failure == null and stream.bufferedBytes().len == 0;
     const is_tls_ready = if (stream.tls_layer) |layer| layer.handshake == .done else true;
     return is_idle and is_tls_ready and !stream.is_reuse_forbidden and reader.isMessageComplete() and reader.canKeepAlive();
 }
 
 pub fn enterPool(stream: *Stream, key: []const u8) !void {
-    stream.releaseHostSlot();
+    releaseHostSlot(stream);
     stream.pool_key = try stream.allocator.dupe(u8, key);
     stream.buffered.clearAndFree(stream.allocator);
     stream.read_offset = 0;
-    if (stream.http_reader) |reader| {
+    if (stream.httpReader()) |reader| {
         reader.releaseBody();
     }
     try stream.startReading();
@@ -65,7 +77,7 @@ pub fn evictFromPool(stream: *Stream) void {
 }
 
 pub fn headOutcome(stream: *Stream) ?ReadOutcome {
-    const reader = stream.http_reader orelse return stream_read.httpFailure(.Other);
+    const reader = stream.httpReader() orelse return stream_read.httpFailure(.Other);
     const available = stream.bufferedBytes();
     switch (reader.feedHead(available)) {
         .done => |length| {
@@ -93,7 +105,7 @@ pub fn headOutcome(stream: *Stream) ?ReadOutcome {
 }
 
 pub fn bodyOutcome(stream: *Stream, read: BodyRead) ?ReadOutcome {
-    const reader = stream.http_reader orelse return .{ .result = .{ .failure = .Other } };
+    const reader = stream.httpReader() orelse return .{ .result = .{ .failure = .Other } };
     reader.dropTakenBody();
     if (feedHttpBody(stream, reader, std.math.maxInt(usize)) != null) {
         return .{ .result = .{ .failure = .Other } };
@@ -126,7 +138,7 @@ pub fn bodyOutcome(stream: *Stream, read: BodyRead) ?ReadOutcome {
 }
 
 pub fn wholeBodyOutcome(stream: *Stream, cap: usize) ?ReadOutcome {
-    const reader = stream.http_reader orelse return stream_read.httpFailure(.Other);
+    const reader = stream.httpReader() orelse return stream_read.httpFailure(.Other);
     if (feedHttpBody(stream, reader, cap +| 1)) |failure| {
         return stream_read.httpFailure(failure);
     }

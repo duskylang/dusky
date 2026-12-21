@@ -12,6 +12,9 @@ const RuntimeErrorReporter = @import("../../runtime_error.zig").RuntimeErrorRepo
 
 pub const IoError = @import("stream.zig").IoError;
 const ReadMode = @import("stream.zig").ReadMode;
+const stream_file = @import("stream_file.zig");
+const stream_tls = @import("stream_tls.zig");
+const terminal = @import("terminal.zig");
 const Stream = @import("stdio.zig").Stream;
 pub const error_sets = .{IoError};
 
@@ -103,7 +106,7 @@ pub fn readStream(vm: *VM, stream_id: i64, mode: ReadMode, timeout_ms: i64) anye
     if (stream.isBusy()) {
         return fail(IoError.Busy);
     }
-    stream.ensureHandshakeStarted();
+    stream_tls.ensureHandshakeStarted(stream);
     if (stream.readyOutcome(mode)) |outcome| {
         switch (outcome.result) {
             .data => |data| {
@@ -161,7 +164,7 @@ pub fn streamSetWriteTimeout(vm: *VM, args: []v.Value) anyerror!NativeResult {
 pub fn streamFlush(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const stream = vm.event_loop.streamAt(args[0].int64) orelse return fail(IoError.Closed);
     const current = vm.running_task.?;
-    const outcome = stream.flush(current) catch return fail(IoError.Other);
+    const outcome = stream_file.flush(stream, current) catch return fail(IoError.Other);
     switch (outcome) {
         .done => return ok(.{ .null = {} }),
         .failure => |failure| return fail(failure),
@@ -209,7 +212,7 @@ fn isTerminal(vm: *VM, fd: i64) bool {
 
 fn stdinSetRaw(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const stream = vm.event_loop.streamAt(args[0].int64) orelse return fail(IoError.Closed);
-    stream.setTerminalMode(args[1].bool) catch |failure| {
+    terminal.setTerminalMode(stream, args[1].bool) catch |failure| {
         return fail(if (failure == error.NotTerminal) IoError.NotTerminal else IoError.Other);
     };
     return ok(.{ .null = {} });

@@ -8,6 +8,8 @@ const net = @import("../net/net_bindings.zig");
 const fs = @import("../fs/fs_bindings.zig");
 const http = @import("http.zig");
 const ReadMode = @import("../io/stream.zig").ReadMode;
+const stream_http = @import("../io/stream_http.zig");
+const stream_tls = @import("../io/stream_tls.zig");
 const time = @import("../time/time_bindings.zig");
 const httpErrorFromIo = @import("http_reader.zig").httpErrorFromIo;
 const RuntimeErrorReporter = @import("../../runtime_error.zig").RuntimeErrorReporter;
@@ -81,7 +83,7 @@ pub fn streamReadHead(vm: *VM, args: []v.Value) anyerror!NativeResult {
     if (stream.isBusy()) {
         return fail(HttpError.Other);
     }
-    stream.startHttpMessage(if (args[1].bool) .head_response else .response) catch return fail(HttpError.Other);
+    stream_http.startHttpMessage(stream, if (args[1].bool) .head_response else .response) catch return fail(HttpError.Other);
     return readHttp(vm, args[0].int64, .http_head, args[2].int64);
 }
 
@@ -99,13 +101,13 @@ fn streamReadRequestHead(vm: *VM, args: []v.Value) anyerror!NativeResult {
     if (stream.isBusy()) {
         return fail(HttpError.Other);
     }
-    stream.startHttpMessage(.request) catch return fail(HttpError.Other);
+    stream_http.startHttpMessage(stream, .request) catch return fail(HttpError.Other);
     return readHttp(vm, args[0].int64, .http_head, args[1].int64);
 }
 
 pub fn streamDetachHttp(vm: *VM, args: []v.Value) anyerror!NativeResult {
     if (vm.event_loop.streamAt(args[0].int64)) |stream| {
-        stream.detachHttp();
+        stream_http.detachHttp(stream);
     }
     return ok(v.NULL_VALUE);
 }
@@ -113,7 +115,7 @@ pub fn streamDetachHttp(vm: *VM, args: []v.Value) anyerror!NativeResult {
 fn streamDrainRequestBody(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const cap: usize = @intCast(@max(args[1].int64, 0));
     if (vm.event_loop.streamAt(args[0].int64)) |stream| {
-        if (stream.http_reader) |reader| {
+        if (stream.httpReader()) |reader| {
             reader.releaseBody();
         }
     }
@@ -122,7 +124,7 @@ fn streamDrainRequestBody(vm: *VM, args: []v.Value) anyerror!NativeResult {
 
 fn claimContinue(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const stream = vm.event_loop.streamAt(args[0].int64) orelse return ok(.{ .bool = false });
-    const reader = stream.http_reader orelse return ok(.{ .bool = false });
+    const reader = stream.httpReader() orelse return ok(.{ .bool = false });
     const can_claim = !reader.has_sent_continue and !reader.isMessageComplete();
     reader.has_sent_continue = true;
     return ok(.{ .bool = can_claim });
@@ -137,7 +139,7 @@ fn requestBodyState(vm: *VM, args: []v.Value) anyerror!NativeResult {
 
 fn bodyStateOf(vm: *VM, stream_id: i64, expects_continue: bool) RequestBodyState {
     const stream = vm.event_loop.streamAt(stream_id) orelse return .gone;
-    const reader = stream.http_reader orelse return .gone;
+    const reader = stream.httpReader() orelse return .gone;
     if (reader.isMessageComplete()) {
         return .complete;
     }
@@ -182,7 +184,7 @@ fn readHttp(vm: *VM, stream_id: i64, mode: ReadMode, timeout_ms: i64) anyerror!N
     if (stream.isBusy()) {
         return fail(HttpError.Other);
     }
-    stream.ensureHandshakeStarted();
+    stream_tls.ensureHandshakeStarted(stream);
     if (stream.readyOutcome(mode)) |outcome| {
         switch (outcome.result) {
             .data => |data| {
@@ -208,7 +210,7 @@ fn readHttp(vm: *VM, stream_id: i64, mode: ReadMode, timeout_ms: i64) anyerror!N
 
 fn streamDecodeBody(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const stream = vm.event_loop.streamAt(args[0].int64) orelse return ok(.{ .null = {} });
-    const reader = stream.http_reader orelse return ok(.{ .null = {} });
+    const reader = stream.httpReader() orelse return ok(.{ .null = {} });
     try reader.startDecoding(@enumFromInt(args[1].int64));
     return ok(.{ .null = {} });
 }
@@ -219,8 +221,8 @@ fn poolTake(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const key = bytesArg(args, 0);
     while (event_loop.http.pool.takeNewest(event_loop.allocator, key)) |stream_id| {
         const stream = event_loop.streamAt(stream_id) orelse continue;
-        stream.leavePool();
-        if (!stream.isReusable()) {
+        stream_http.leavePool(stream);
+        if (!stream_http.isReusable(stream)) {
             event_loop.closeStream(stream_id);
             continue;
         }
@@ -236,23 +238,23 @@ fn poolPut(vm: *VM, args: []v.Value) anyerror!NativeResult {
     if (stream.pool_key != null) {
         return ok(.{ .null = {} });
     }
-    if (!stream.isReusable()) {
+    if (!stream_http.isReusable(stream)) {
         event_loop.closeStream(stream_id);
         return ok(.{ .null = {} });
     }
-    stream.enterPool(bytesArg(args, 0)) catch {
-        stream.leavePool();
+    stream_http.enterPool(stream, bytesArg(args, 0)) catch {
+        stream_http.leavePool(stream);
         event_loop.closeStream(stream_id);
         return ok(.{ .null = {} });
     };
     const evicted = event_loop.http.pool.add(event_loop.allocator, bytesArg(args, 0), stream_id) catch {
-        stream.leavePool();
+        stream_http.leavePool(stream);
         event_loop.closeStream(stream_id);
         return ok(.{ .null = {} });
     };
     const oldest = evicted orelse return ok(.{ .null = {} });
     if (event_loop.streamAt(oldest)) |oldest_stream| {
-        oldest_stream.leavePool();
+        stream_http.leavePool(oldest_stream);
     }
     event_loop.closeStream(oldest);
     return ok(.{ .null = {} });
@@ -317,7 +319,7 @@ fn parseRequestHead(vm: *VM, args: []v.Value) anyerror!NativeResult {
 fn requestBodyFailure(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const failure: RequestBodyFailure = blk: {
         const stream = vm.event_loop.streamAt(args[0].int64) orelse break :blk .none;
-        const reader = stream.http_reader orelse break :blk .none;
+        const reader = stream.httpReader() orelse break :blk .none;
         break :blk if (reader.was_body_too_large) .too_large else if (reader.was_body_invalid) .invalid else .none;
     };
     return ok(.{ .int64 = @intFromEnum(failure) });
@@ -325,7 +327,7 @@ fn requestBodyFailure(vm: *VM, args: []v.Value) anyerror!NativeResult {
 
 fn markRequestBodyTooLarge(vm: *VM, args: []v.Value) anyerror!NativeResult {
     if (vm.event_loop.streamAt(args[0].int64)) |stream| {
-        if (stream.http_reader) |reader| {
+        if (stream.httpReader()) |reader| {
             reader.was_body_too_large = true;
         }
     }
@@ -411,7 +413,7 @@ fn streamHoldHostSlot(vm: *VM, args: []v.Value) anyerror!NativeResult {
         vm.event_loop.http.releaseHostSlot(&vm.event_loop, bytesArg(args, 1));
         return ok(.{ .null = {} });
     };
-    stream.holdHostSlot(bytesArg(args, 1)) catch {
+    stream_http.holdHostSlot(stream, bytesArg(args, 1)) catch {
         vm.event_loop.http.releaseHostSlot(&vm.event_loop, bytesArg(args, 1));
     };
     return ok(.{ .null = {} });

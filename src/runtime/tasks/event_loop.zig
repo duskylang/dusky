@@ -3,6 +3,7 @@ const uv = @import("loop/libuv.zig");
 const HandleOwner = @import("loop/handle_owner.zig").HandleOwner;
 const v = @import("../value.zig");
 const Stream = @import("../std/io/stream.zig").Stream;
+const stream_file = @import("../std/io/stream_file.zig");
 const Network = @import("../std/net/net_ev.zig").Network;
 const Compressions = @import("../std/compression/compression_ev.zig").Compressions;
 const HttpConnections = @import("../std/http/http_ev.zig").HttpConnections;
@@ -112,7 +113,7 @@ pub const EventLoop = struct {
         switch (slot.kind) {
             .stream => {
                 if (self.streamAt(slot.table_id)) |stream| {
-                    stream.flushOutputBeforeClose();
+                    stream_file.flushOutputBeforeClose(stream);
                 }
                 self.closeStream(slot.table_id);
             },

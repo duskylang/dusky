@@ -9,6 +9,7 @@ const tls_layer = @import("tls_layer.zig");
 const TaskState = @import("../../tasks/scheduler.zig").TaskState;
 const HandshakeWait = @import("../io/stream.zig").HandshakeWait;
 const Stream = @import("../io/stream.zig").Stream;
+const stream_tls = @import("../io/stream_tls.zig");
 const RuntimeErrorReporter = @import("../../runtime_error.zig").RuntimeErrorReporter;
 const Binding = native.Binding;
 const NativeResult = native.NativeResult;
@@ -178,14 +179,14 @@ fn startClientTls(vm: *VM, stream: *Stream, args: []v.Value, is_tunneled: bool) 
     const config = tls_layer.newClientConfig(should_verify, ca) catch |failure| {
         return fail(if (failure == error.InvalidCertificate) NetError.InvalidCertificate else NetError.Other);
     };
-    const wait = stream.startClientTls(current, config, true, host, timeout_ms, is_tunneled) catch return fail(NetError.Other);
+    const wait = stream_tls.startClientTls(stream, current, config, true, host, timeout_ms, is_tunneled) catch return fail(NetError.Other);
     return handshakeResult(current, wait);
 }
 
 fn startWithSystemRoots(vm: *VM, stream: *Stream, current: *TaskState, stream_id: i64, host: []const u8, timeout_ms: ?u64, is_tunneled: bool) anyerror!NativeResult {
     const trust_store = &vm.event_loop.net.trust_store;
     if (trust_store.config) |config| {
-        const wait = stream.startClientTls(current, config, false, host, timeout_ms, is_tunneled) catch return fail(NetError.Other);
+        const wait = stream_tls.startClientTls(stream, current, config, false, host, timeout_ms, is_tunneled) catch return fail(NetError.Other);
         return handshakeResult(current, wait);
     }
     stream.beginWaitingForTrustStore();
@@ -207,7 +208,7 @@ fn streamAcceptTls(vm: *VM, args: []v.Value) anyerror!NativeResult {
     }
     const certificate = vm.event_loop.net.certificateAt(args[1].int64) orelse return fail(NetError.InvalidCertificate);
     const current = vm.running_task.?;
-    const wait = stream.startServerTls(current, certificate, timeoutArg(args[2].int64)) catch return fail(NetError.Other);
+    const wait = stream_tls.startServerTls(stream, current, certificate, timeoutArg(args[2].int64)) catch return fail(NetError.Other);
     return handshakeResult(current, wait);
 }
 
@@ -217,7 +218,7 @@ fn streamHandshake(vm: *VM, args: []v.Value) anyerror!NativeResult {
         return fail(NetError.HandshakeFailed);
     }
     const current = vm.running_task.?;
-    const wait = stream.awaitHandshake(current, timeoutArg(args[1].int64)) catch return fail(NetError.Other);
+    const wait = stream_tls.awaitHandshake(stream, current, timeoutArg(args[1].int64)) catch return fail(NetError.Other);
     return handshakeResult(current, wait);
 }
 

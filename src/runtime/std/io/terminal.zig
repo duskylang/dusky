@@ -1,8 +1,25 @@
 const std = @import("std");
 const uv = @import("../../tasks/loop/libuv.zig");
 const HandleOwner = @import("../../tasks/loop/handle_owner.zig").HandleOwner;
+const Stream = @import("stream.zig").Stream;
 
 const handle_alignment = std.mem.Alignment.@"16";
+
+pub fn setTerminalMode(stream: *Stream, is_raw: bool) error{ NotTerminal, Other }!void {
+    if (stream.kind != .tty) {
+        return error.NotTerminal;
+    }
+    if (stream.handle_memory.len == 0) {
+        return error.Other;
+    }
+    const mode: uv.TtyMode = if (is_raw) .raw else .normal;
+    if (uv.uv_tty_set_mode(stream.uvHandle(), mode) != 0) {
+        return error.Other;
+    }
+    if (is_raw) {
+        stream.event_loop.console.has_used_raw_mode = true;
+    }
+}
 
 pub const TerminalSize = struct {
     columns: u32,

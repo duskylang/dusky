@@ -34,7 +34,6 @@ pub const bindings = native.BindingMap.initComptime(.{
     .{ "stream_close", Binding{ .native = &io.streamClose } },
     .{ "ws_attach", Binding{ .native = &wsAttach } },
     .{ "ws_read_message", Binding{ .native = &wsReadMessage } },
-    .{ "ws_last_is_text", Binding{ .native = &wsLastIsText } },
     .{ "ws_send_text", Binding{ .native = &wsSendText } },
     .{ "ws_send_bytes", Binding{ .native = &wsSendBytes } },
     .{ "ws_send_ping", Binding{ .native = &wsSendPing } },
@@ -99,12 +98,6 @@ fn wsReadMessage(vm: *VM, args: []v.Value) anyerror!NativeResult {
     stream.parkReader(current, .ws_message, timeout) catch return fail(WsError.Other);
     current.park();
     return native.parked();
-}
-
-fn wsLastIsText(vm: *VM, args: []v.Value) anyerror!NativeResult {
-    const stream = vm.event_loop.streamAt(args[0].int64) orelse return ok(.{ .bool = false });
-    const reader = stream.wsReader() orelse return ok(.{ .bool = false });
-    return ok(.{ .bool = reader.is_last_text });
 }
 
 fn wsSendText(vm: *VM, args: []v.Value) anyerror!NativeResult {

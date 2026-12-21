@@ -231,6 +231,68 @@ func test_concurrent_read_write() -> !void
     await(serving)
 end
 
+func recv_when_free(conn: ws::Conn) -> ws::WsError!ws::Message
+    for true do
+        let msg = conn.recv() catch e then
+            if e != ws::WsError.Busy then
+                return e
+            end
+
+            task::sleep(time::milliseconds(0))
+            continue
+        end
+
+        return msg
+    end
+end
+
+func assert_type_matches_content(msg: ws::Message) -> void
+    when msg do
+        text: t then assert(t == "text") end
+        binary: b then assert(buffer::equal(b, buffer::from_string("bin"))) end
+    end
+end
+
+func test_concurrent_readers_keep_message_types() -> !void
+    let server = try http::listen("127.0.0.1", 0, stop_on_signal = false)
+    let port = server.port()
+
+    let serving = spawn(func() -> void
+        server.serve(func(req: http::Request) -> http::Response
+            return ws::upgrade(req, func(conn: ws::Conn) -> void
+                for true do
+                    conn.recv() catch break
+                    conn.send_bytes(buffer::from_string("bin")) catch break
+                    conn.send_text("text") catch break
+                end
+            end)
+        end)
+    end)
+
+    let conn = try ws::connect("ws://127.0.0.1:$port/")
+    let mut received = 0
+    let read_one = func() -> void
+        let msg = recv_when_free(conn) catch return
+        assert_type_matches_content(msg)
+        received = received + 1
+    end
+
+    let mut round = 0
+    for round < 50 do
+        let first = spawn(read_one)
+        let second = spawn(read_one)
+        try conn.send_text("next")
+        await(first)
+        await(second)
+        round = round + 1
+    end
+
+    assert(received == 100)
+    conn.close() catch e then end
+    server.close()
+    await(serving)
+end
+
 func test_compression_modes() -> !void
     let server = try http::listen("127.0.0.1", 0, stop_on_signal = false)
     let port = server.port()
@@ -917,6 +979,7 @@ func main() -> !void
     try test_basic_echo_and_protocols()
     try test_origins_and_rejection()
     try test_concurrent_read_write()
+    try test_concurrent_readers_keep_message_types()
     try test_compression_modes()
     try test_max_message_size_and_timeout()
     try test_fragmentation_and_interleaved_ping()

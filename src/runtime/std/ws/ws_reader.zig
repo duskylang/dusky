@@ -46,7 +46,6 @@ pub const WsReader = struct {
     empty_fragment_count: u32 = 0,
     message_buf: std.ArrayList(u8) = .empty,
     decoded_buf: std.ArrayList(u8) = .empty,
-    is_last_text: bool = false,
     has_sent_close: bool = false,
     has_received_close: bool = false,
     close_code: ?u16 = null,
@@ -192,22 +191,26 @@ pub const WsReader = struct {
                 continue;
             }
 
-            const final_bytes = if (self.is_message_compressed)
+            if (self.is_message_compressed) {
                 self.decompressMessage() catch |err| {
                     return switch (err) {
                         error.TooLarge => self.failProtocol(stream, ws.close_message_too_big, .MessageTooLarge),
                         error.InvalidData => self.failProtocol(stream, ws.close_protocol_error, .ProtocolError),
                         error.OutOfMemory => self.failProtocol(stream, ws.close_message_too_big, .Other),
                     };
-                }
-            else
-                self.message_buf.items;
+                };
+            }
 
-            if (self.fragment_opcode == .text and !std.unicode.utf8ValidateSlice(final_bytes)) {
+            const message = if (self.is_message_compressed) &self.decoded_buf else &self.message_buf;
+
+            if (self.fragment_opcode == .text and !std.unicode.utf8ValidateSlice(message.items)) {
                 return self.failProtocol(stream, ws.close_invalid_payload, .InvalidUtf8);
             }
-            self.is_last_text = self.fragment_opcode == .text;
-            return .{ .result = .{ .data = final_bytes }, .consumed = 0 };
+
+            message.append(self.allocator, @intFromEnum(self.fragment_opcode)) catch {
+                return self.failProtocol(stream, ws.close_message_too_big, .Other);
+            };
+            return .{ .result = .{ .data = message.items }, .consumed = 0 };
         }
 
         if (stream.failure) |failure| {
@@ -346,7 +349,7 @@ pub const WsReader = struct {
         return zip;
     }
 
-    fn decompressMessage(self: *Self) compression.DecompressError![]const u8 {
+    fn decompressMessage(self: *Self) compression.DecompressError!void {
         const zip = try self.ensureDecompressor();
         self.decoded_buf.clearRetainingCapacity();
         var stream_ended = try self.inflateSlice(zip, self.message_buf.items);
@@ -362,7 +365,6 @@ pub const WsReader = struct {
                 return error.InvalidData;
             }
         }
-        return self.decoded_buf.items;
     }
 
     fn inflateSlice(self: *Self, zip: *compression.Zip, input: []const u8) compression.DecompressError!bool {

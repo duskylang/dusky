@@ -53,11 +53,15 @@ pub struct Conn
     ~compressed: bool
 
     pub func recv(self: @, timeout: ?time::Duration = null) -> WsError!Message
-        let payload = try ws_read_message(self.stream_id, timeout_ms(timeout))
-        if ws_last_is_text(self.stream_id) then
+        let tagged_payload = try ws_read_message(self.stream_id, timeout_ms(timeout))
+        let opcode_index = buffer::len(tagged_payload) - 1
+        let payload = buffer::slice(tagged_payload, 0, opcode_index) catch return WsError.Other
+
+        if tagged_payload[opcode_index] == TEXT_OPCODE then
             let text = str::from_bytes(payload) catch return WsError.InvalidUtf8
             return @(text = text)
         end
+
         return @(binary = payload)
     end
 
@@ -174,7 +178,6 @@ extern func stream_set_write_timeout(stream_id: int, timeout_ms: int) -> void
 extern func stream_close(stream_id: int) -> void
 extern func ws_attach(stream_id: int, is_client: bool, max_message_size: int, is_deflate_enabled: bool, peer_no_context_takeover: bool, own_no_context_takeover: bool, peer_max_window_bits: int, own_max_window_bits: int) -> WsError!void
 extern func ws_read_message(stream_id: int, timeout_ms: int) -> WsError!buffer
-extern func ws_last_is_text(stream_id: int) -> bool
 extern func ws_send_text(stream_id: int, text: string) -> io::IoError!void
 extern func ws_send_bytes(stream_id: int, data: buffer) -> io::IoError!void
 extern func ws_send_ping(stream_id: int, data: buffer) -> io::IoError!void
@@ -187,6 +190,7 @@ extern func ws_is_valid_close_code(code: int) -> bool
 
 let WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 let MAX_CONTROL_PAYLOAD = 125
+let TEXT_OPCODE = 1
 
 pub func connect(target: string, headers: ?map[string, string] = null, protocols: ?[]string = null, timeout: ?time::Duration = time::seconds(30), ca: ?string = null, verify: bool = true, max_message_size: int = 1048576, compression: Compression = Compression.NoContextTakeover, read_timeout: ?time::Duration = null, write_timeout: ?time::Duration = time::seconds(30)) -> WsError!Conn
     let parsed = url::parse(target) catch return WsError.InvalidUrl

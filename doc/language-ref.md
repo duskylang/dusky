@@ -1,6 +1,6 @@
 # Language Reference
 
-This is the reference for **v0.18 - Toji** (in development). Planned features are listed in the [roadmap](roadmap.md).
+This is the reference for **v0.19 - Kageyama** (in development). Planned features are listed in the [roadmap](https://github.com/orgs/duskylang/projects/4).
 
 Code blocks use Nim highlighting, which is close enough to Dusky's syntax.
 
@@ -58,7 +58,7 @@ let total = 1 #= explanation =# + 2
 
 **Blocks** are delimited by keywords: `then ... end`, `do ... end`, and `end` for definitions. Indentation is only for readability.
 
-**Line breaks** aren't significant. A statement can span several lines, but two expressions on consecutive lines can also join into one: `when n` followed by `-1 then` on the next line is read as `when n - 1`.
+**Line breaks** aren't significant. A statement can span several lines. For example, `n` followed by `- 1` on the next line forms the expression `n - 1`.
 
 **Hoisting**: functions, structs, enums, unions, error sets, [constants and globals](#constants-and-globals) can be used before they're defined. Local variables must be defined before use.
 
@@ -73,7 +73,7 @@ let name = "Dusky"
 let count: int = 100
 ```
 
-A local variable with a type annotation can also be declared without an initial value and assigned later. The compiler checks that every path reaching a read has assigned it; an immutable `let` can be assigned once per path (and not inside a loop when declared outside it), while `let mut` can be reassigned freely afterward.
+A local variable with a type annotation can also be declared without an initial value and assigned later. The compiler checks that every path reaching a read has assigned it; a `let` without `mut` can be assigned once per path (and not inside a loop when declared outside it), while `let mut` can be reassigned freely afterward.
 
 ```nim
 let user: User
@@ -85,7 +85,7 @@ end
 io::println(user.name)
 ```
 
-Variables are immutable by default. Add `mut` to allow reassignment.
+Variables are read-only by default: a `let` name can't be reassigned or used to change its value. Add `mut` to allow both. `mut` marks where changes happen; it doesn't make other values unchangeable.
 
 ```nim
 let x = 10
@@ -122,17 +122,17 @@ io::println("$snapshot")   # [1, 2]
 
 Strings and primitives can't be changed in place, so sharing them never shows.
 
-A value read through a name that can't change it (a `let` variable, a parameter or capture without `mut`, `self` in a method without `mut self`, or a field or item reached through one of them) can't go into a mutable place: a `let mut` variable, an assignment to one or to its fields and items, or a `mut` argument (`append` and `insert` take the stored item as `mut`). Constructors, array literals and `if`, `when`, `orelse` and `catch` results count as the values they hold. Otherwise the value could change without any `mut` on its own name:
+A value read through a name that can't change it (a `let` variable, a parameter or capture without `mut`, `self` in a method without `mut self`, or a field or item reached through one of them) can't go into a mutable place: a `let mut` variable, an assignment to one or to its fields and items, or a `mut` argument (`append` and `insert` take the stored item as `mut`). Constructors, array literals and `if`, `when`, `orelse` and `catch` results count as the values they hold. This keeps a read-only name from being turned into a writable one directly:
 
 ```nim
 let frozen = [1, 2]
-let mut z = frozen                      # error: 'frozen' can't change, so it can't go into a mutable value
+let mut z = frozen                      # error: 'frozen' is read-only, so it can't go into a mutable value
 let mut x = Obj(items = frozen)         # error, same reason
 let view = Obj(items = frozen)          # fine: nothing changes through 'view'
 let mut owned = Obj(items = copy(frozen))   # fine
 ```
 
-New values (literals, constructors of new values, call results and `copy(x)`) can go anywhere. The other way around is fine too: a `let` can share a `let mut` value, and sees its changes.
+New values (literals, constructors of new values, call results and `copy(x)`) can go anywhere. The other way around is fine too: a `let` can share a `let mut` value, and sees its changes. This check covers that one direct step and isn't a guarantee: a call result counts as a new value, so a value passed through a function and returned (`let mut z = id(frozen)`) can end up in a mutable place.
 
 ### Constants and globals
 
@@ -247,7 +247,7 @@ let b = to_byte(n) catch 0 # fails with ConversionError.Overflow outside 0..255
 let digit = '7' - '0'      # arithmetic on bytes gives an int: 7
 let code: int = comma      # a byte converts to int automatically
 
-when comma
+when comma do
     'a'..'z' then io::println("lower") end
     ',' then io::println("comma") end
     else then io::println("other") end
@@ -283,6 +283,7 @@ let text = str::from_bytes(bytes) catch "not UTF-8"
 - Writing requires a `let mut` variable (or a mutable struct holding the buffer). A function that writes to a buffer argument takes it as `mut b: buffer`, and the caller must pass a mutable value (see [Mutable parameters](#mutable-parameters)). An index outside the buffer stops the program with a runtime error.
 - `buffer::from_string(s)` copies a string's UTF-8 bytes into a new buffer. `str::from_bytes(b)` copies a buffer into a new string, and fails with `StringError.InvalidUtf8` when the bytes aren't valid UTF-8. Changing the buffer afterwards never changes the string.
 - `==` on buffers compares identity: a buffer is only equal to itself. `buffer::equal(a, b)` compares their bytes.
+- `buffer::slice(b, start, stop)` and `str::slice(s, start, stop)` return views that share the original's bytes instead of copying them. Writing through a buffer slice changes the original buffer, and the other way around. Use `copy(buffer::slice(b, start, stop))` (or `copy(str::slice(...))`) for an independent copy (see [Slices are views](std-ref.md#slices-are-views)).
 
 ### Multiline strings
 
@@ -385,7 +386,8 @@ end
 ```
 
 - A field needs a type, a default value, or both (`auth_method = "DUSK"` infers `string`).
-- `@` means "the type being defined" and works in any type position inside a struct, enum, union or trait: method parameters (`self: @`, `mut self: @`, `other: @`), return types (`-> @`, `-> ?@`, `-> !@`, `-> SomeError!@`), local annotations (`let p: @ = @(...)`), compound types (`?@`, `[]@`, `map[string, @]`, `func(@) -> @`, `Task[@]`), and recursive fields or union payloads (`next: ?@`). Inside a generic type (`struct Stack[T]`), `@` refers to the parameterized type (`Stack[T]`). Using `@` as a type outside a struct, enum, union or trait (including inside a nested inline struct) is an error.
+- `@` means "the type being defined" and works in any type position inside a struct, enum, error set, union or trait: method parameters (`self: @`, `mut self: @`, `other: @`), return types (`-> @`, `-> ?@`, `-> !@`, `-> SomeError!@`), local annotations (`let p: @ = @(...)`), compound types (`?@`, `[]@`, `map[string, @]`, `func(@) -> @`, `Task[@]`), and recursive fields or union/error payloads (`next: ?@`). Inside a generic type (`struct Stack[T]`), `@` refers to the parameterized type (`Stack[T]`). Using `@` as a type outside a struct, enum, error set, union or trait (including inside a nested inline struct) is an error.
+- `@.Member` reaches the type's own members wherever `TypeName.Member` would: enum and error variants (`return @.Red`, `@.InvalidUrl(url)`, `when` cases like `@.InvalidUrl: url then`, `self == @.Red`), static fields (`@.START`, also in field defaults) and methods (`@.wrap(item)`, or `@.add_one` as a function value). Union variants don't need it, since they're written without the type name. Like `@` itself, it is an error outside a struct, enum, error set, union or trait.
 
 ### Creating and using structs
 
@@ -428,7 +430,7 @@ Members are written in this order: static fields, then instance fields, then `sc
 
 ### Nested structs
 
-A field can define a struct inline. Nested structs can only have fields, no methods or static fields.
+A field can define a struct inline. Nested structs have fields and, after them, optional `schema` sections (see [std/serialization](std-ref.md#stdserialization)); they can't have methods or static fields.
 
 ```nim
 struct Customer
@@ -461,7 +463,7 @@ let a: Point = @(x = 1, y = 2)
 show(@(x = 3, y = 4))
 ```
 
-`let b = @(x = 1, y = 2)` without an annotation creates a new anonymous struct type with those fields. It can still be used where a named struct is expected (`show(b)`), as long as it has the same fields, in the same order, of the same types. A field set to `null` (`@(next = null)`) only holds `null`: it fits a nullable field, and reads as `null`. A field set to an empty `[]` needs a type, so build that struct where its type is known (`let c: Cart = @(items = [])`).
+`let b = @(x = 1, y = 2)` without an annotation creates a new anonymous struct type with those fields, and `@()` alone creates one with no fields. It can still be used where a named struct is expected (`show(b)`), as long as it has the same fields, in the same order, of the same types. A field set to `null` (`@(next = null)`) only holds `null`: it fits a nullable field, and reads as `null`. A field set to an empty `[]` needs a type, so build that struct where its type is known (`let c: Cart = @(items = [])`).
 
 ## 5. Enums
 
@@ -552,7 +554,7 @@ end
 To handle every variant, use [`when`](#when):
 
 ```nim
-when next_token(false)
+when next_token(false) do
     eof then io::println("done") end
     number: n then io::println("$n") end
     ident: name then io::println(name) end
@@ -593,7 +595,7 @@ union Shape
     square: int
 
     func area(self: @) -> int
-        when self
+        when self do
             circle: r then return 3 * r * r end
             square: side then return side * side end
         end
@@ -776,23 +778,23 @@ The condition must be a `bool`. For nullable capture (`if value: name then`), se
 
 ### When
 
-`when` runs the case that matches a value. It works on `int`, `byte`, `float`, `string`, enums, unions, error sets and their nullable versions. Each case is `pattern then ... end`, and the whole `when` ends with `end`. Cases never fall through.
+`when subject do` runs the case that matches the subject. The required `do` separates the subject from the first case, so a case like `-1 then` can come first. It works on `int`, `byte`, `float`, `string`, enums, unions, error sets and their nullable versions. Each case is `pattern then ... end`, and the whole `when` ends with `end`. Cases never fall through.
 
 ```nim
-when color
+when color do
     Color.Red then io::println("red") end
     Color.Green, Color.Blue then
         io::println("cold")
     end
 end
 
-when code
+when code do
     200 then io::println("ok") end
     404, 410 then io::println("gone") end
     else then io::println("other") end
 end
 
-when command
+when command do
     "start", "run" then io::println("go") end
     "stop" then io::println("halt") end
     else then io::println("unknown") end
@@ -802,7 +804,7 @@ end
 Union cases name a payload variant and capture its payload (`_` ignores it), or name one or more payload-less variants separated by commas:
 
 ```nim
-when token
+when token do
     eof, newline then io::println("break") end
     number: n then io::println("$n") end
     ident: _ then io::println("identifier") end
@@ -812,7 +814,7 @@ end
 `variant: mut name` captures a payload so it can be changed in place, with the same rules as `if value: mut name`: the subject must be mutable, the payload must be an array, buffer, struct or union, and the capture can't be reassigned:
 
 ```nim
-when shape
+when shape do
     poly: mut points then append(points, Point(x = 0, y = 0)) end
     circle: _ then end
 end
@@ -821,7 +823,7 @@ end
 A nullable subject can have a `null` case. In the other cases the value is already unwrapped:
 
 ```nim
-when maybe_shape
+when maybe_shape do
     null then io::println("none") end
     circle: r then io::println("$r") end
     square: s then io::println("$s") end
@@ -843,7 +845,7 @@ Rules:
 Range matching uses the same rules in statements and expressions:
 
 ```nim
-let category = when temperature
+let category = when temperature do
     0.0..10.0 then
         "cold"
     end
@@ -858,8 +860,6 @@ let category = when temperature
 end
 ```
 
-For a negative first case, parenthesize its lower bound (`(-5)..(-1)`) so the minus is not parsed as part of the subject expression.
-
 ### Conditional expressions
 
 `if` and `when` can produce values in declarations, assignments, arguments, returns, array items and other expressions. Each selected branch produces its final expression:
@@ -869,7 +869,7 @@ let size = if is_ready then 10 else 0 end
 
 func sign(n: int) -> return if n > 0 then 1 elif n < 0 then -1 else 0 end
 
-let description = when code
+let description = when code do
     200 then "ok" end
     404 then "missing" end
     else then "other" end
@@ -924,7 +924,7 @@ for items: item do
 end
 ```
 
-Use `_` to ignore either capture, as in `for items: _, index do ... end`. Captures are immutable and visible only inside the loop body. They can shadow outer names, which become visible again after the loop. Assignments and mutations through a capture are errors. `for items: mut item do` makes the item capture mutable, so changes through it (fields, items, `append`) change the array's element. It needs a mutable source and items that are arrays, maps, buffers, structs or unions, and the capture can't be reassigned. To replace elements, or to change items of other types, use a mutable source array and its index.
+Use `_` to ignore either capture, as in `for items: _, index do ... end`. Captures are read-only and visible only inside the loop body. They can shadow outer names, which become visible again after the loop. Assignments and mutations through a capture are errors. `for items: mut item do` makes the item capture mutable, so changes through it (fields, items, `append`) change the array's element. It needs a mutable source and items that are arrays, maps, buffers, structs or unions, and the capture can't be reassigned. To replace elements, or to change items of other types, use a mutable source array and its index.
 
 The source can be any expression returning a non-nullable array, buffer or string. Unwrap nullable values first. Buffers and strings are traversed byte by byte: the item is a `byte` and the index its byte offset. The loop evaluates the source and its length once, retains that array, and reads each item when its iteration begins. Empty arrays run zero iterations. Appended items are not visited; changes to upcoming elements are visible. Reassigning the source variable does not change the array being traversed. Heap values retain their ordinary shared identity; iteration does not clone them.
 
@@ -989,12 +989,15 @@ end
 - Deferred code can't leave early or fail on its own: `return`, a `break` or `continue` out of it, `try` and `errdefer` are compile errors (`ExitInsideDefer`, `TryInsideDefer`, `ErrdeferInsideDefer`), so handle errors there with `catch`. A loop written inside the deferred statement can use `break` and `continue` as usual.
 - A [runtime error](#runtime-errors) stops the program without running deferred code.
 
-`errdefer` is the same, but runs only when the function leaves with an error: a failed `try`, `return SomeError.X`, or a `catch` block that returns an error. It undoes a half-finished setup, while the success path keeps what it built:
+`errdefer` is the same, but runs only when the function leaves with an error: a failed `try`, `return SomeError.X`, or a `catch` block that returns an error. It undoes a half-finished setup, while the success path keeps what it built. Use `errdefer e then ... end` to inspect the error being returned:
 
 ```nim
 func open_pair(a: string, b: string) -> fs::FsError!Pair
     let first = try fs::open(a)
-    errdefer first.close() catch e then end     # only if opening b fails
+    errdefer first.close() catch then end       # only if opening b fails
+    errdefer e then
+        io::eprintln("open failed: $e")
+    end
     let second = try fs::open(b)
     return Pair(first = first, second = second)
 end
@@ -1088,7 +1091,7 @@ A positional argument after a named one is a `PositionalAfterNamed` error (`dele
 
 ### Mutable parameters
 
-Parameters are immutable. Arrays, buffers, structs and unions can be taken as `mut` to change the caller's value through them: items, fields, `append`, and union payloads through `mut` captures. The argument must then be mutable: a `let mut` variable or a field or item of one (`grow(config.items)`), or a new value such as `[1, 2]`. Primitive, string and enum parameters can't be `mut`.
+Parameters are read-only. Arrays, buffers, structs and unions can be taken as `mut` to change the caller's value through them: items, fields, `append`, and union payloads through `mut` captures. The argument must then be mutable: a `let mut` variable or a field or item of one (`grow(config.items)`), or a new value such as `[1, 2]`. Primitive, string and enum parameters can't be `mut`.
 
 A generic `T` parameter can be `mut` too (`mut item: T`). The argument then has to be mutable only when `T` is filled with an array, buffer, struct or union; an `int`, string or enum goes through as is. A function that stores a `T` argument somewhere mutable, like `append`, needs it as `mut`, since the stored value could be changed through that place later:
 
@@ -1498,6 +1501,7 @@ io::println("${map(["1", "x"], parse) catch []}")                    # []
 - An error slot that nothing constrains defaults to `none`, so `App.init(void)` on `App[S, E: error]` infers `App[void, none]` without explicit type arguments.
 - A function with an error slot fails only with `E`: `try str::to_int(s)` in its body is an error (`'ConversionError.Invalid' is not in error E`). Catch other errors there.
 - When `E` is already bound (for example on `self` in a generic struct method), a function whose error set is a subset of `E` (including `none`) fits `E` while inferring the remaining slots. Unrelated or wider error sets are still an error.
+- An error slot can carry trait bounds with `+` (`[E: error + Describable]`), allowing the function body to call those trait methods on values of `E`. Declared, merged, and inferred error sets must provide the trait's methods; `none` (and empty inferred sets) satisfy trait bounds on an error slot vacuously so non-failing functions still work. Type lists can't be combined with `: error`.
 
 `catch e then` on a call that fails with `E` gives `e` the type `E`. It can be returned, passed on, stored (`?E`, `[]E`) or printed, but not matched with `when`, since its errors depend on the call:
 
@@ -1610,16 +1614,49 @@ A function that can fail says so in its return type. Errors are values: the call
 
 ### Error sets
 
-An error set lists the errors a function can return. Errors have no payload.
+An error set lists the errors a function can return. A variant can carry one typed value.
 
 ```nim
 error ParseError
     Empty
     BadDigit
+    BadOffset: int
 end
 ```
 
-An error is written like an enum variant (`ParseError.Empty`). It can be stored in variables, fields, arrays and nullables (`?ParseError`), passed around, and compared with `==` and `!=`, also against errors from other sets. Interpolating an error gives its set and name: `ParseError.Empty`, or `fs::FsError.NotFound` for a set from a module.
+Declare a payload with `BadOffset: int` inside an error set and construct it with `ParseError.BadOffset(position)`. A qualified `when` case binds the payload to a read-only name (`ParseError.BadOffset: position`, or across multiple variants with the same payload type like `ParseError.BadOffset, ParseError.BadLength: position`), discards it with `_`, or omits the capture (`ParseError.BadOffset then`, including in multi-variant cases like `ParseError.Empty, ParseError.BadOffset then`). Variants are referenced through their defining error set, not on an error value (`failure.BadOffset` and `failure.Empty` are compile errors): use `when` to match and unpack variants, or `==` / `!=` to compare error values.
+
+```nim
+when failure do
+    ParseError.BadOffset: position then
+        return "bad offset $position"
+    end
+    else then
+        return "invalid input"
+    end
+end
+```
+
+Equality and array search compare the defining variant. Two `BadOffset` errors compare equal even if their positions differ, and `==` / `!=` also accept a bare payload variant name (`failure == ParseError.BadOffset`, `app != ParseError.BadOffset`). Error sets can't be used as map keys. Only constructing a payload variant allocates an error object. Bare variants occupy one VM word, including in mixed and nullable sets.
+
+A bare error is written through its defining set (`ParseError.Empty`). It can be stored in variables, fields, arrays and nullables (`?ParseError`), passed around, and compared with `==` and `!=`, also against errors from other sets. Interpolating an error gives its set and name (`ParseError.Empty`, or `fs::FsError.NotFound` for a set from a module), followed by its formatted payload when it carries one (`ParseError.BadOffset(12)`). Error sets are distinct from enums and aren't accepted by `std/enum` or `enum` schema blocks.
+
+A block-form error set can declare static fields before its variants and methods after them. They follow enum visibility and initializer rules. For example:
+
+```nim
+error InputError
+    pub let label = "input"
+
+    Empty
+    Invalid
+
+    pub func is_empty(self: @) -> bool
+        return self == InputError.Empty
+    end
+end
+```
+
+Read a static field as `InputError.label`. A value of type `InputError` (or an inferred error set whose variants come from `InputError`) can call `failure.is_empty()`, or use `InputError.is_empty(failure)`. Error sets and their methods take no type parameters.
 
 An error set can also be declared as the union of existing error sets with `= ... | ...` (no `end`), including module-qualified names and other merged error sets:
 
@@ -1632,7 +1669,11 @@ error AppError =
 error InternalError = AppError | SecretError
 ```
 
-A merged error set contains every variant from its members, flattened and deduplicated. It works anywhere an error set is expected: return types (`AppError!void`), function types (`func(Request) -> AppError!void`), `Task[T, AppError]`, error slots (`[E: error]`), variables, fields and `when`. Inside a `-> AppError!T` function, `try` accepts any call whose errors are a subset of `AppError`, and `return ParseError.Empty` succeeds directly. An error value from a constituent set can be assigned or passed where `AppError` is expected. In an exhaustive `when` on a merged error, each case names its defining set (`fs::FsError.NotFound`, `ParseError.Empty`). A `pub` merged error set can't include a private error set, and merged error sets can't refer to themselves directly or indirectly.
+A merged error set contains every variant from its members, flattened and deduplicated. It works anywhere an error set is expected: return types (`AppError!void`), function types (`func(Request) -> AppError!void`), `Task[T, AppError]`, error slots (`[E: error]`), variables, fields and `when`. Inside a `-> AppError!T` function, `try` accepts any call whose errors are a subset of `AppError`, and `return ParseError.Empty` succeeds directly. An error value from a constituent set can be assigned or passed where `AppError` is expected. Variants aren't accessed through the merged set's name (`AppError.Empty` is a compile error): always reference them through their defining set, including in `when` cases (`fs::FsError.NotFound`, `ParseError.Empty`). A `pub` merged error set can't include a private error set, and merged error sets can't refer to themselves directly or indirectly.
+
+A merged error set can also be written inline before `!` in function return types and function types as `(ParseError | fs::FsError)!T`, without declaring a separate name.
+
+When every constituent error set of a merged or inferred error set declares an instance method with the same name and signature, that method can be called directly on values of that set (`failure.message()`), through `?.`, via `try`/`catch` when it can fail, or referenced as a function value (`AppError.message` for named merged sets). Parameter defaults shared by every member are preserved. Calling a method when a member is missing it or has a different signature is a compile error.
 
 ### Functions that can fail
 
@@ -1696,7 +1737,7 @@ func first_or_null[T](mut items: []T) -> ?T
 end
 ```
 
-`call catch e then ... end` runs a block with the error bound to `e`. When the result is used (`let`, assignment, argument, `return`), the block must leave with `return`, `break` or `continue`. Used as a statement, or for an `E!void` call, it can just end.
+`call catch e then ... end` runs a block with the error bound to `e`, and `call catch then ... end` runs a block without binding the error. When the result is used (`let`, assignment, argument, `return`), the block must leave with `return`, `break` or `continue`. Used as a statement, or for an `E!void` call, it can just end.
 
 ```nim
 func describe(n: int) -> int
@@ -1729,7 +1770,7 @@ Catch the error, then use [`when`](#when) on it. Cases name the errors, and with
 
 ```nim
 let digit = parse_digit(n) catch e then
-    when e
+    when e do
         ParseError.Empty then return 0 end
         ParseError.BadDigit then return -1 end
     end
@@ -1737,6 +1778,18 @@ end
 ```
 
 This also works when the error set is inferred (`!T`): the cases must then cover every error the function can return.
+
+A `when` case on an error set can also match a whole error set instead of listing its variants one by one, optionally capturing the error with that set's type (`SetName: capture` or `mod::SetName: capture`, or `SetA, SetB` without a capture):
+
+```nim
+when err do
+    ParseError.Empty then return "empty" end
+    ParseError: pe then return pe.message() end
+    fs::FsError: fe then return "$fe" end
+end
+```
+
+A set case matches every variant of that set that is in the subject and wasn't already matched by an earlier case. Naming a set that isn't in the subject, a set with nothing left to match, a variant after its own set's case, capturing a multi-set case, or mixing sets and variants in the same case are compile errors. Set cases work on merged and inferred error sets alike.
 
 A caught error can also be passed to a function, stored in a field or assigned to a variable typed with an error set. This works when every error it can hold is in that set, for inferred sets too:
 
@@ -1905,11 +1958,12 @@ import "std/str": split as split_text,
     trim
 ```
 
-- Import paths are plain double-quoted string literals without interpolation. Paths use `/` without a `.dsk` extension, and cannot be empty, contain empty segments (`"@/a//b"`), end with `/`, or use `..`.
-- `"@/"` is the project: the folder of the file passed to `dusky`. `"@/ui/button"` is the file `ui/button.dsk` in that folder.
-- `"std/"` is the [standard library](std-ref.md): `"std/array"`, `"std/map"`, `"std/str"`, `"std/buffer"`, `"std/compression"`, `"std/math"`, `"std/task"`, `"std/io"`, `"std/fs"`, `"std/net"`, `"std/url"`, `"std/http"`, `"std/time"`, `"std/os"`, `"std/path"`, `"std/random"`, `"std/process"`, `"std/serialization"`, `"std/json"`.
-- Any other first part (`import "jsonc"`) names a library. Libraries aren't supported yet (`LibrariesNotSupported`).
+- Import paths are plain double-quoted string literals without interpolation. Paths use `/` without a `.dsk` extension, and cannot be empty, contain empty segments (`"@/a//b"`), end with `/`, use `.` or `..` segments, or contain `\`, `:` or a NUL byte.
+- `"@/"` is the project's import root: the directory containing `dusky.toml` (walking up from the entry file), or a subdirectory under it when `[package].root` is set in `dusky.toml` (e.g. `root = "src"` makes `"@/ui/button"` resolve to `src/ui/button.dsk`), or the folder of the file passed to `dusky` when there is no `dusky.toml`. Inside a dependency library, `"@/"` resolves relative to that library's own `root` (or package directory if omitted). `entry` and `[exports]` in `dusky.toml` always resolve relative to the `dusky.toml` directory.
+- `"std/"` is the [standard library](std-ref.md): `"std/array"`, `"std/map"`, `"std/str"`, `"std/buffer"`, `"std/compression"`, `"std/math"`, `"std/task"`, `"std/io"`, `"std/fs"`, `"std/net"`, `"std/url"`, `"std/http"`, `"std/time"`, `"std/os"`, `"std/path"`, `"std/random"`, `"std/process"`, `"std/serialization"`, `"std/json"`, `"std/toml"`, `"std/crypto"`, `"std/encoding"`, `"std/fmt"`, `"std/uuid"`, `"std/enum"`.
+- Any other first part (`import "router"`, `import "router/middleware"`) names a library declared under `[dependencies]` in the importing package's `dusky.toml`. Package names and dependency aliases use ASCII letters, digits, `_` and `-`, and start with a letter or digit; `"std"` is reserved. A library must explicitly declare its public entrypoints under `[exports]` (`"."` for the root import, and submodule names for `"router/..."`). Importing an undeclared library is `UnknownLibrary`, importing a package without `[exports]` is `LibraryHasNoExports`, and importing an unlisted submodule is `LibraryExportNotFound`.
 - A missing file is a `ModuleNotFound` error and an unknown `std/` module an `UnknownStdModule` error, both at the import.
+- A dependency's module must stay inside its package folder once symlinks are resolved: a file that resolves outside it is a `ModuleOutsidePackage` error at the import.
 
 ### Using a module
 
@@ -1986,7 +2040,7 @@ end
 - Variants follow their type, and a trait's methods follow the trait. `main` needs no `pub`: the file passed to `dusky` runs its own `main`.
 - From another file, a private name is a `NotVisible` error, through `::`, a selective import, a field read or write, or a method call. Inside its own file it works like any other name.
 - Another file can build a struct only through its public fields: a `~` field with a default value gets it, and a `~` field without one makes the struct impossible to build outside its file (`CantBuildOutsideModule`; give the file a function that builds it).
-- A `pub` declaration can't mention a private type: a `pub` function's parameters, return type and error set, a public field or `pub` static field, a `pub` method, a union variant (`PrivateTypeInPublicSignature`). Mark the type `pub` too, or keep both private.
+- A `pub` declaration can't mention a private type: a `pub` function's parameters, return type and error set, a public field or `pub` static field, a `pub` method, a union variant or an error variant payload (`PrivateTypeInPublicSignature`). Mark the type `pub` too, or keep both private.
 - A method without `pub` doesn't count for a trait outside its file. A struct passed to a generic function from another module (a `std/io` `Reader`, a `std/serialization` format) needs `pub` on the methods the trait asks for.
 
 ### Rules
@@ -2016,7 +2070,7 @@ The **prelude** is always available. Everything else is in the **standard librar
 
 The prelude also declares the error set `ConversionError` (`Invalid`, `Overflow`).
 
-`copy(x)` copies everything reachable from `x`: nested arrays, map values, struct fields, union payloads and buffers, so changing the copy never changes the original (shared references inside `x`, including cycles, are kept shared within the copy). Map keys aren't copied: a struct key stays the same struct, so it still finds its entry in the copy. Strings and nullable primitives are immutable, so they are shared instead of copied, and `copy` of an `int`, `float`, `bool`, `byte`, string or enum returns the value itself.
+`copy(x)` copies everything reachable from `x`: nested arrays, map values, struct fields, union and error payloads, and buffers, so changing the copy never changes the original (shared references inside `x`, including cycles, are kept shared within the copy). Map keys aren't copied: a struct key stays the same struct, so it still finds its entry in the copy. Strings and nullable primitives are immutable, so they are shared instead of copied, and `copy` of an `int`, `float`, `bool`, `byte`, string or enum returns the value itself. The exception is a slice from `str::slice` or `buffer::slice`: `copy` turns it into a new string or buffer holding only the sliced bytes, so it no longer shares writes with (or keeps alive) the original. This also happens for slices inside the copied value, map keys included.
 
 ### Errors from the prelude
 
@@ -2041,7 +2095,7 @@ The program doesn't run if it has a compile error. Runtime errors (a failed `ass
 
 ## 17. Known Limitations
 
-These are known gaps in v0.18. Most are planned in the [roadmap](roadmap.md).
+These are known gaps in v0.19. Most are planned in the [roadmap](https://github.com/orgs/duskylang/projects/4).
 
 - **Registers**: a function can have at most 255 variables and temporaries alive at once. Going over is a compile error; split the code into smaller functions.
 - **Function size**: a function can compile to at most 65,535 bytecode instructions. Going over is a compile error; split the code into smaller functions.

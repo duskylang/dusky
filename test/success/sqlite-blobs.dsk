@@ -1,0 +1,208 @@
+import "std/array": append, len
+import "std/buffer"
+import "std/encoding"
+import "std/json"
+import "std/serialization"
+import "std/sqlite"
+import "std/str"
+import "std/toml"
+
+struct BlobRow
+    id: int
+    data: buffer
+    extra: ?buffer = null
+end
+
+struct BytesBox
+    payload: buffer
+    maybe: ?buffer = null
+end
+
+struct BytesEncoder
+    items: []?buffer = []
+
+    pub func write_int(mut self: @, value: int) -> serialization::SerializationError!void
+    end
+    pub func write_float(mut self: @, value: float) -> serialization::SerializationError!void
+    end
+    pub func write_bool(mut self: @, value: bool) -> serialization::SerializationError!void
+    end
+    pub func write_string(mut self: @, value: string) -> serialization::SerializationError!void
+    end
+    pub func write_null(mut self: @) -> serialization::SerializationError!void
+        let mut none: ?buffer = null
+        append(self.items, none)
+    end
+    pub func write_bytes(mut self: @, value: buffer) -> serialization::SerializationError!void
+        let mut present: ?buffer = copy(value)
+        append(self.items, present)
+    end
+    pub func begin_struct(mut self: @, fields: int, count: int) -> serialization::SerializationError!void
+    end
+    pub func field(mut self: @, fields: int, index: int) -> serialization::SerializationError!void
+    end
+    pub func end_struct(mut self: @) -> serialization::SerializationError!void
+    end
+end
+
+struct BytesDecoder
+    items: []?buffer
+    pos: int = 0
+
+    pub func read_int(mut self: @) -> serialization::SerializationError!int
+        return 0
+    end
+    pub func read_float(mut self: @) -> serialization::SerializationError!float
+        return 0.0
+    end
+    pub func read_bool(mut self: @) -> serialization::SerializationError!bool
+        return false
+    end
+    pub func read_string(mut self: @) -> serialization::SerializationError!string
+        return ""
+    end
+    pub func read_null(mut self: @) -> serialization::SerializationError!bool
+        if self.pos < len(self.items) and self.items[self.pos] == null then
+            self.pos = self.pos + 1
+            return true
+        end
+        return false
+    end
+    pub func read_bytes(mut self: @) -> serialization::SerializationError!buffer
+        let item = self.items[self.pos] orelse return serialization::SerializationError.TypeMismatch
+        self.pos = self.pos + 1
+        return copy(item)
+    end
+    pub func begin_struct(mut self: @, fields: int) -> serialization::SerializationError!void
+    end
+    pub func next_field(mut self: @, fields: int) -> serialization::SerializationError!int
+        if self.pos >= serialization::field_count(fields) then
+            return -1
+        end
+        return self.pos
+    end
+    pub func missing_field(mut self: @, fields: int, index: int) -> serialization::SerializationError!void
+        return serialization::SerializationError.MissingField
+    end
+end
+
+func buf_to_b64(data: buffer) -> string
+    return encoding::to_base64(data)
+end
+
+func b64_to_buf(text: string) -> encoding::EncodingError!buffer
+    return try encoding::from_base64(text)
+end
+
+schema B64Api
+    buffer: via(buf_to_b64, b64_to_buf)
+end
+
+func make_binary() -> !buffer
+    let mut buf = try buffer::new(6)
+    buf[0] = 0
+    buf[1] = 1
+    buf[2] = 127
+    buf[3] = 128
+    buf[4] = 254
+    buf[5] = 255
+    return buf
+end
+
+func main() -> !void
+    let db = try sqlite::open(":memory:")
+    let _setup = try db.execute("create table blobs (id integer primary key, data blob not null, extra blob);")
+
+    let bin = try make_binary()
+    let empty = try buffer::new(0)
+    let tail = buffer::from_string("hello\0world")
+
+    let _ins1 = try db.execute_with(
+        "insert into blobs (id, data, extra) values (:id, :data, :extra)",
+        BlobRow(id = 1, data = bin, extra = tail)
+    )
+    let _ins2 = try db.execute_many(
+        "insert into blobs (id, data, extra) values (:id, :data, :extra)",
+        [
+            BlobRow(id = 2, data = empty, extra = null),
+            BlobRow(id = 3, data = tail, extra = empty)
+        ]
+    )
+
+    let rows = try db.query[BlobRow]("select id, data, extra from blobs order by id")
+    assert(len(rows) == 3)
+    assert(rows[0].id == 1)
+    assert(buffer::equal(rows[0].data, bin))
+    if rows[0].extra: extra0 then
+        assert(buffer::equal(extra0, tail))
+    else
+        assert(false)
+    end
+
+    assert(rows[1].id == 2)
+    assert(buffer::len(rows[1].data) == 0)
+    assert(rows[1].extra == null)
+
+    assert(rows[2].id == 3)
+    assert(buffer::equal(rows[2].data, tail))
+    if rows[2].extra: extra2 then
+        assert(buffer::len(extra2) == 0)
+    else
+        assert(false)
+    end
+
+    let empty_type = try db.query_one[string]("select typeof(data) from blobs where id = 2")
+    assert(empty_type == "blob")
+    let null_type = try db.query_one[string]("select typeof(extra) from blobs where id = 2")
+    assert(null_type == "null")
+
+    let scalar_blob = try db.query_one[buffer]("select data from blobs where id = 1")
+    if scalar_blob: b then
+        assert(buffer::equal(b, bin))
+    else
+        assert(false)
+    end
+
+    let mut mismatch_failed = false
+    db.query[BlobRow]("select 1 as id, 'not-a-blob' as data, null as extra") catch e then
+        assert(e == sqlite::SqliteError.TypeMismatch)
+        assert(str::contains(e.diagnostic().message, "expected a blob, found text"))
+        mismatch_failed = true
+    end
+    assert(mismatch_failed)
+
+    let box = BytesBox(payload = bin, maybe = tail)
+    let encoded_json = try json::encode[BytesBox, B64Api](box)
+    let decoded_json = try json::decode[BytesBox, B64Api](encoded_json)
+    assert(buffer::equal(decoded_json.payload, bin))
+    if decoded_json.maybe: m then
+        assert(buffer::equal(m, tail))
+    else
+        assert(false)
+    end
+
+    let encoded_toml = try toml::encode[BytesBox, B64Api](box)
+    let decoded_toml = try toml::decode[BytesBox, B64Api](encoded_toml)
+    assert(buffer::equal(decoded_toml.payload, bin))
+    if decoded_toml.maybe: m then
+        assert(buffer::equal(m, tail))
+    else
+        assert(false)
+    end
+
+    let mut encoder = BytesEncoder()
+    try serialization::encode(BytesBox(payload = bin, maybe = null), encoder)
+    let mut decoder = BytesDecoder(items = encoder.items)
+    let roundtrip = try serialization::decode[BytesBox, BytesDecoder](decoder)
+    assert(buffer::equal(roundtrip.payload, bin))
+    assert(roundtrip.maybe == null)
+
+    let mut has_too_big = false
+    db.query_one[buffer]("select zeroblob(2000000000)") catch e then
+        assert(e == sqlite::SqliteError.TooLarge)
+        has_too_big = true
+    end
+    assert(has_too_big)
+
+    db.close()
+end

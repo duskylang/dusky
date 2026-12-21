@@ -1,4 +1,4 @@
-import "std/array": len
+import "std/array": contains, len
 import "std/io"
 
 error ParseError
@@ -15,6 +15,11 @@ let e = ParseError.Empty
 struct Report
     code: ParseError
     cause: ?IoError
+end
+
+union Outcome
+    failure: ParseError
+    success
 end
 
 func same(a: ParseError, b: ParseError) -> bool
@@ -50,6 +55,27 @@ func main() -> void
     let list = [ParseError.Empty, ParseError.BadDigit]
     assert(list[1] == ParseError.BadDigit)
     assert(len(list) == 2)
+
+    let optional_report: ?Report = r2
+    let optional_list: ?[]ParseError = list
+    assert(optional_report?.code == ParseError.Empty)
+    assert(optional_list?[1] == ParseError.BadDigit)
+
+    let outcome = Outcome(failure = ParseError.BadDigit)
+    let success = Outcome(success)
+    assert(outcome.failure == ParseError.BadDigit)
+    assert(success.failure == null)
+
+    let translations: map[string, IoError] = {"empty": IoError.NotFound}
+    let mapped = translations["empty"]
+    let missing = translations["bad_digit"]
+    assert("$mapped" == "IoError.NotFound")
+    assert("$missing" == "null")
+
+    let failures: []?IoError = [mapped, missing]
+    assert(contains(failures, IoError.NotFound))
+    assert(contains(failures, null))
+    assert(copy(failures)[0] == IoError.NotFound)
 
     assert(same(ParseError.Empty, ParseError.Empty))
     assert(!same(ParseError.Empty, ParseError.BadDigit))

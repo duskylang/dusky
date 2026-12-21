@@ -22,21 +22,27 @@ pub const Value = extern union {
     bool: bool,
     null: void,
     heap_obj: *HeapValue,
-};
+    error_tag: ErrorTag,
 
-const HeapValueType = enum(u8) {
-    array,
-    @"struct",
-    string,
-    buffer,
-    @"union",
-    null_box,
-    closure,
-    cell,
-    task,
-    map,
-    map_storage,
-    resource,
+    pub fn isNull(self: Value) bool {
+        return @as(u64, @bitCast(self)) == 0;
+    }
+
+    pub fn isHeapReference(self: Value) bool {
+        return !self.isNull() and !self.error_tag.is_bare_error;
+    }
+
+    pub fn fromErrorId(id: i64) Value {
+        std.debug.assert(id > 0 and id <= std.math.maxInt(i63));
+        return .{ .error_tag = .{ .is_bare_error = true, .id = @intCast(id) } };
+    }
+
+    pub fn toErrorId(self: Value) i64 {
+        if (!self.isHeapReference()) {
+            return self.error_tag.id;
+        }
+        return HeapValue.getParentPtr(PayloadError, self.heap_obj).variant_id;
+    }
 };
 
 pub const HeapValue = extern struct {
@@ -53,6 +59,28 @@ pub const HeapValue = extern struct {
         if (ptr.kind != .array) return ptr;
         return &getParentPtr(Array, ptr).newestCopy().obj;
     }
+};
+
+const HeapValueType = enum(u8) {
+    array,
+    @"struct",
+    string,
+    buffer,
+    @"union",
+    null_box,
+    closure,
+    cell,
+    task,
+    map,
+    map_storage,
+    resource,
+    bytes_view,
+    payload_error,
+};
+
+pub const ErrorTag = packed struct(u64) {
+    is_bare_error: bool,
+    id: i63,
 };
 
 pub const Struct = extern struct {
@@ -328,7 +356,7 @@ pub const Map = extern struct {
         const raw: u64 = switch (self.key_type) {
             .int64 => @bitCast(key.int64),
             .bool => @intFromBool(key.bool),
-            .string => std.hash.Wyhash.hash(self.seed, HeapValue.getParentPtr(Bytes, key.heap_obj).slice()),
+            .string => std.hash.Wyhash.hash(self.seed, Bytes.of(key.heap_obj)),
             .@"struct" => HeapValue.getParentPtr(Struct, key.heap_obj).ensureIdentity(),
             else => unreachable,
         };
@@ -441,7 +469,7 @@ pub const MapStorage = extern struct {
         return switch (self.key_type) {
             .int64 => a.int64 == b.int64,
             .bool => a.bool == b.bool,
-            .string => HeapValue.getParentPtr(Bytes, a.heap_obj).eql(HeapValue.getParentPtr(Bytes, b.heap_obj)),
+            .string => a.heap_obj == b.heap_obj or std.mem.eql(u8, Bytes.of(a.heap_obj), Bytes.of(b.heap_obj)),
             .@"struct" => a.heap_obj == b.heap_obj,
             else => unreachable,
         };
@@ -574,6 +602,81 @@ pub const Bytes = extern struct {
 
         return new_obj;
     }
+
+    pub fn plain(obj: *HeapValue) *Self {
+        std.debug.assert(obj.kind == .string or obj.kind == .buffer);
+        return HeapValue.getParentPtr(Self, obj);
+    }
+
+    pub inline fn of(obj: *HeapValue) []const u8 {
+        return mutableOf(obj);
+    }
+
+    pub inline fn mutableOf(obj: *HeapValue) []u8 {
+        if (obj.kind == .bytes_view) {
+            return HeapValue.getParentPtr(BytesView, obj).mutableSlice();
+        }
+        return HeapValue.getParentPtr(Self, obj).mutableSlice();
+    }
+
+    pub inline fn lenOf(obj: *HeapValue) usize {
+        return HeapValue.getParentPtr(Self, obj).len;
+    }
+
+    pub inline fn startOf(obj: *HeapValue) [*]u8 {
+        if (obj.kind == .bytes_view) {
+            const view = HeapValue.getParentPtr(BytesView, obj);
+            return view.parentBytes().getDataPtr() + view.offset;
+        }
+        return HeapValue.getParentPtr(Self, obj).getDataPtr();
+    }
+};
+
+pub const BytesView = extern struct {
+    const Self = @This();
+
+    obj: HeapValue,
+    len: usize,
+    parent: Value,
+    offset: usize,
+
+    comptime {
+        std.debug.assert(@offsetOf(Self, "len") == @offsetOf(Bytes, "len"));
+    }
+
+    pub fn init(allocator: std.mem.Allocator, parent: *HeapValue, offset: usize, len: usize) !*Self {
+        std.debug.assert(parent.kind == .string or parent.kind == .buffer);
+        const ptr = try allocator.create(Self);
+        ptr.* = .{ .obj = .{ .kind = .bytes_view }, .parent = .{ .heap_obj = parent }, .offset = offset, .len = len };
+        return ptr;
+    }
+
+    pub fn parentBytes(self: *const Self) *Bytes {
+        return HeapValue.getParentPtr(Bytes, self.parent.heap_obj);
+    }
+
+    pub fn parentKind(self: *const Self) HeapValueType {
+        return self.parent.heap_obj.kind;
+    }
+
+    pub fn mutableSlice(self: *const Self) []u8 {
+        return self.parentBytes().getDataPtr()[self.offset..][0..self.len];
+    }
+
+    pub fn slice(self: *const Self) []const u8 {
+        return self.mutableSlice();
+    }
+
+    pub fn clone(self: *const Self, allocator: std.mem.Allocator) !*Self {
+        const ptr = try allocator.create(Self);
+        ptr.* = self.*;
+        ptr.obj.gc_forward = null;
+        return ptr;
+    }
+
+    pub fn calc_size() usize {
+        return @sizeOf(Self);
+    }
 };
 
 pub const NullBox = extern struct {
@@ -691,6 +794,29 @@ pub const Task = extern struct {
     }
 };
 
+pub const PayloadError = extern struct {
+    const Self = @This();
+
+    obj: HeapValue,
+    payload_kind: ValueType,
+    variant_id: i64,
+    payload: Value,
+
+    pub fn init(allocator: std.mem.Allocator, variant_id: i64, payload: Value, payload_kind: ValueType) !*Self {
+        const ptr = try allocator.create(Self);
+        ptr.* = .{ .obj = .{ .kind = .payload_error }, .payload_kind = payload_kind, .variant_id = variant_id, .payload = payload };
+        return ptr;
+    }
+
+    pub fn clone(self: *const Self, allocator: std.mem.Allocator) !*Self {
+        return Self.init(allocator, self.variant_id, self.payload, self.payload_kind);
+    }
+
+    pub fn calc_size() usize {
+        return @sizeOf(Self);
+    }
+};
+
 pub const ResourceId = struct {
     registry_slot_index: u32,
     registry_slot_version: u32,
@@ -724,6 +850,8 @@ pub const Resource = extern struct {
 
 pub const ValueType = enum(u8) {
     int64,
+    error_value,
+    payload_error,
     float64,
     bool,
     null,
@@ -734,7 +862,7 @@ pub const ValueType = enum(u8) {
     array,
     @"struct",
     @"union",
-    nullable,
+    null_box,
     function,
     cell,
     task,
@@ -743,14 +871,18 @@ pub const ValueType = enum(u8) {
 
     pub fn isHeapType(self: ValueType) bool {
         return switch (self) {
-            .string, .buffer, .array, .@"struct", .@"union", .nullable, .function, .cell, .task, .map, .resource => true,
+            .payload_error, .string, .buffer, .array, .@"struct", .@"union", .null_box, .function, .cell, .task, .map, .resource => true,
             else => false,
         };
     }
 
+    pub fn needsNullBox(self: ValueType) bool {
+        return self != .error_value and !self.isHeapType();
+    }
+
     pub fn isImmutable(self: ValueType) bool {
         return switch (self) {
-            .int64, .float64, .bool, .null, .string, .resource => true,
+            .int64, .error_value, .float64, .bool, .null, .string, .resource => true,
             else => false,
         };
     }

@@ -140,7 +140,7 @@ fn onSlotTimeout(handle: *uv.Handle) callconv(.c) void {
     const event_loop = waiter.event_loop;
     event_loop.http.host_slots.removeWaiter(event_loop.allocator, waiter.key, waiter);
     event_loop.pending_operations -= 1;
-    const failure: WakeResult = .{ .value = .{ .int64 = @intFromEnum(HttpError.TimedOut) }, .kind = .int64, .has_failed = true, .error_is_relative = true };
+    const failure = WakeResult.fail(HttpError.TimedOut);
     waiter.scheduler.wake(waiter.task, failure) catch |wake_failure| {
         event_loop.callback_failure = wake_failure;
     };

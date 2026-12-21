@@ -1,7 +1,7 @@
 let lower = 0.0
 
 func main() -> void
-    when 0.5
+    when 0.5 do
         lower..1.0 then
         end
 

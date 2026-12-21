@@ -1,0 +1,14 @@
+error E
+    Fail
+end
+
+func fail() -> E!int
+    return E.Fail
+end
+
+func main() -> void
+    let x = fail() catch then
+        let _ = 1
+    end
+    let _ = x
+end

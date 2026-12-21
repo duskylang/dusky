@@ -1,0 +1,633 @@
+import "std/json"
+import "std/toml"
+import "std/serialization"
+import "std/array"
+import "std/map"
+
+schema Api end
+
+union ExtUnion
+    Num: int
+    Empty
+
+    schema Api
+        Num: "num", "old_num"
+    end
+end
+
+struct ExtParent
+    id: int
+    body: ExtUnion
+
+    schema Api
+        body: flatten
+    end
+end
+
+union NullableContent
+    Num: ?int
+    None
+
+    schema Api(tag = "kind", content = "data")
+    end
+end
+
+union TaggedContent
+    Num: int
+    None
+
+    schema Api(tag = "kind", content = "data")
+    end
+end
+
+struct ContentParent
+    id: int
+    body: TaggedContent
+
+    schema Api
+        body: flatten
+    end
+end
+
+struct Inner
+    a: int
+end
+
+struct OuterPayload
+    inner: Inner
+
+    schema Api
+        inner: flatten
+    end
+end
+
+union TaggedWithFlat
+    Item: OuterPayload
+    Empty
+
+    schema Api(tag = "kind")
+    end
+end
+
+struct WithX
+    x: int
+end
+
+union TaggedChoice
+    Some: WithX
+    None
+
+    schema Api(tag = "kind")
+    end
+end
+
+struct ChoiceParent
+    id: int
+    choice: TaggedChoice
+
+    schema Api
+        choice: flatten
+    end
+end
+
+schema TagRec end
+schema KeyRec end
+
+struct NumExpr
+    value: int
+end
+
+struct GroupExpr
+    items: []RecExpr
+end
+
+union RecExpr
+    num: NumExpr
+    group: GroupExpr
+
+    schema TagRec(tag = "type")
+    end
+
+    schema KeyRec(match_by_keys = true)
+    end
+end
+
+schema DollarApi end
+
+union DollarEvent
+    Empty
+
+    schema DollarApi(tag = "\$value")
+    end
+end
+
+struct CountingWriter
+    announced: int = -1
+    received: int = 0
+
+    pub func write_int(mut self: @, value: int) -> serialization::SerializationError!void
+    end
+    pub func write_float(mut self: @, value: float) -> serialization::SerializationError!void
+    end
+    pub func write_bool(mut self: @, value: bool) -> serialization::SerializationError!void
+    end
+    pub func write_string(mut self: @, value: string) -> serialization::SerializationError!void
+    end
+    pub func write_null(mut self: @) -> serialization::SerializationError!void
+    end
+    pub func begin_struct(mut self: @, fields: int, count: int) -> serialization::SerializationError!void
+    end
+    pub func field(mut self: @, fields: int, index: int) -> serialization::SerializationError!void
+    end
+    pub func end_struct(mut self: @) -> serialization::SerializationError!void
+    end
+    pub func begin_map(mut self: @, length: int) -> serialization::SerializationError!void
+        self.announced = length
+        self.received = 0
+    end
+    pub func key(mut self: @, name: string) -> serialization::SerializationError!void
+        self.received = self.received + 1
+    end
+    pub func required_key(mut self: @, name: string) -> serialization::SerializationError!void
+        self.received = self.received + 1
+    end
+    pub func end_map(mut self: @) -> serialization::SerializationError!void
+    end
+end
+
+struct CycleA
+    body: CycleB
+
+    schema Api
+        body: flatten
+    end
+end
+
+struct CycleB
+    children: []CycleC
+end
+
+struct CycleC
+    nested: CycleA
+
+    schema Api
+        nested: flatten
+    end
+end
+
+let mut default_order: []string = []
+
+func child_default() -> int
+    array::append(default_order, "child")
+    return 1
+end
+
+func parent_default() -> int
+    array::append(default_order, "parent")
+    return 2
+end
+
+struct DefaultChild
+    c: int = child_default()
+end
+
+struct DefaultParent
+    p: int = parent_default()
+    child: DefaultChild
+
+    schema Api
+        child: flatten
+    end
+end
+
+error BadNum
+    Invalid
+end
+
+func int_to_int(n: int) -> int
+    return n
+end
+
+func fail_positive(n: int) -> BadNum!int
+    if n < 0 then
+        return BadNum.Invalid
+    end
+    return n
+end
+
+struct ProxiedChild
+    num: int
+
+    schema Api
+        num: via(int_to_int, fail_positive)
+    end
+end
+
+struct ProxiedParent
+    child: ProxiedChild
+
+    schema Api
+        child: flatten
+    end
+end
+
+struct CreatedPayload
+    extra: map[string, int]
+
+    schema Api
+        extra: flatten
+    end
+end
+
+union FlatMapUnion
+    created: CreatedPayload
+    ping
+
+    schema Api(tag = "type")
+    end
+end
+
+struct FlatMapUnionParent
+    event: FlatMapUnion
+
+    schema Api
+        event: flatten
+    end
+end
+
+struct AliasAndOmit
+    id: int
+    opt: ?int = null
+    extra: map[string, int]
+
+    schema Api
+        id: "id", "legacy_id"
+        opt: omit_null
+        extra: flatten
+    end
+end
+
+struct PosNum
+    value: int
+end
+
+func pos_to_int(p: PosNum) -> int
+    return p.value
+end
+
+func int_to_pos(n: int) -> BadNum!PosNum
+    if n < 0 then
+        return BadNum.Invalid
+    end
+    return PosNum(value = n)
+end
+
+schema PosMapApi
+    PosNum: via(pos_to_int, int_to_pos)
+end
+
+struct ProxiedExtra
+    name: string
+    extra: map[string, PosNum]
+
+    schema PosMapApi
+        extra: flatten
+    end
+end
+
+struct KeyWithMap
+    x: int
+    extra: map[string, int]
+
+    schema Api
+        extra: flatten
+    end
+end
+
+struct KeyPlain
+    y: int
+end
+
+union KeyChoice
+    a: KeyWithMap
+    b: KeyPlain
+
+    schema Api(match_by_keys = true) end
+end
+
+struct KeyChoiceParent
+    choice: KeyChoice
+
+    schema Api
+        choice: flatten
+    end
+end
+
+union PlainStatus
+    ready
+    off
+
+    schema Api(tag = "kind") end
+end
+
+struct MapOnlyWriter
+    keys: int = 0
+
+    pub func write_int(mut self: @, value: int) -> serialization::SerializationError!void
+    end
+    pub func write_float(mut self: @, value: float) -> serialization::SerializationError!void
+    end
+    pub func write_bool(mut self: @, value: bool) -> serialization::SerializationError!void
+    end
+    pub func write_string(mut self: @, value: string) -> serialization::SerializationError!void
+    end
+    pub func write_null(mut self: @) -> serialization::SerializationError!void
+    end
+    pub func begin_map(mut self: @, length: int) -> serialization::SerializationError!void
+    end
+    pub func key(mut self: @, name: string) -> serialization::SerializationError!void
+        self.keys = self.keys + 1
+    end
+    pub func required_key(mut self: @, name: string) -> serialization::SerializationError!void
+        self.keys = self.keys + 1
+    end
+    pub func end_map(mut self: @) -> serialization::SerializationError!void
+    end
+end
+
+func main() -> !void
+    let mut has_empty_null_error = false
+    toml::encode[ExtParent, Api](ExtParent(id = 1, body = ExtUnion(Empty))) catch e then
+        when e do
+            toml::TomlError.NullNotSupported then has_empty_null_error = true end
+            else then assert(false) end
+        end
+    end
+    assert(has_empty_null_error)
+
+    let mut has_content_null_error = false
+    toml::encode[NullableContent, Api](NullableContent(Num = null)) catch e then
+        when e do
+            toml::TomlError.NullNotSupported then has_content_null_error = true end
+            else then assert(false) end
+        end
+    end
+    assert(has_content_null_error)
+
+    let cp_toml = try toml::encode[ContentParent, Api](ContentParent(id = 1, body = TaggedContent(Num = 5)))
+    let cp = try toml::decode[ContentParent, Api](cp_toml, toml::DecodeOptions(should_reject_unknown_fields = true))
+    assert(cp.id == 1)
+    when cp.body do
+        Num: n then assert(n == 5) end
+        None then assert(false) end
+    end
+
+    let mut has_toml_extra_error = false
+    toml::decode[TaggedWithFlat, Api]("kind = \"Item\"\na = 1\nextra = 2\n", toml::DecodeOptions(should_reject_unknown_fields = true)) catch e then
+        when e do
+            toml::TomlError.UnknownField: _ then has_toml_extra_error = true end
+            else then assert(false) end
+        end
+    end
+    assert(has_toml_extra_error)
+
+    let mut has_json_wrong_var = false
+    json::decode[ChoiceParent, Api]("{\"id\":1,\"kind\":\"None\",\"x\":3}", json::DecodeOptions(should_reject_unknown_fields = true)) catch e then
+        when e do
+            json::JsonError.UnknownField: _ then has_json_wrong_var = true end
+            else then assert(false) end
+        end
+    end
+    assert(has_json_wrong_var)
+
+    let mut has_toml_wrong_var = false
+    toml::decode[ChoiceParent, Api]("id = 1\nkind = \"None\"\nx = 3\n", toml::DecodeOptions(should_reject_unknown_fields = true)) catch e then
+        when e do
+            toml::TomlError.UnknownField: _ then has_toml_wrong_var = true end
+            else then assert(false) end
+        end
+    end
+    assert(has_toml_wrong_var)
+
+    let ext_toml = try toml::decode[ExtParent, Api]("id = 1\nold_num = 5\n", toml::DecodeOptions(should_reject_unknown_fields = true))
+    assert(ext_toml.id == 1)
+    when ext_toml.body do
+        Num: n then assert(n == 5) end
+        Empty then assert(false) end
+    end
+
+    let ext_json = try json::decode[ExtParent, Api]("{\"id\":1,\"old_num\":5}", json::DecodeOptions(should_reject_unknown_fields = true))
+    assert(ext_json.id == 1)
+    when ext_json.body do
+        Num: n then assert(n == 5) end
+        Empty then assert(false) end
+    end
+
+    let tag_group: GroupExpr = try json::decode[GroupExpr, TagRec]("{\"items\":[{\"type\":\"num\",\"value\":1},{\"type\":\"group\",\"items\":[]}]}")
+    assert(array::len(tag_group.items) == 2)
+    assert((try json::encode[GroupExpr, TagRec](tag_group)) == "{\"items\":[{\"type\":\"num\",\"value\":1},{\"type\":\"group\",\"items\":[]}]}")
+
+    let key_group: GroupExpr = try json::decode[GroupExpr, KeyRec]("{\"items\":[{\"value\":1},{\"items\":[]}]}")
+    assert(array::len(key_group.items) == 2)
+    assert((try json::encode[GroupExpr, KeyRec](key_group)) == "{\"items\":[{\"value\":1},{\"items\":[]}]}")
+
+    let dollar_toml = try toml::encode[DollarEvent, DollarApi](DollarEvent(Empty))
+    assert(dollar_toml == "\"\$value\" = \"Empty\"\n")
+    let dollar_back = try toml::decode[DollarEvent, DollarApi](dollar_toml)
+    when dollar_back do
+        Empty then end
+    end
+
+    let mut has_json_empty_payload_error = false
+    json::decode[ExtParent, Api]("{\"id\":1,\"Empty\":42}") catch e then
+        when e do
+            json::JsonError.InvalidUnion: _ then has_json_empty_payload_error = true end
+            else then assert(false) end
+        end
+    end
+    assert(has_json_empty_payload_error)
+
+    let mut has_toml_empty_payload_error = false
+    toml::decode[ExtParent, Api]("id = 1\nEmpty = 42\n") catch e then
+        when e do
+            toml::TomlError.InvalidUnion: _ then has_toml_empty_payload_error = true end
+            else then assert(false) end
+        end
+    end
+    assert(has_toml_empty_payload_error)
+
+    let mut has_json_content_payload_error = false
+    json::decode[ContentParent, Api]("{\"id\":1,\"kind\":\"None\",\"data\":42}") catch e then
+        when e do
+            json::JsonError.InvalidUnion: _ then has_json_content_payload_error = true end
+            else then assert(false) end
+        end
+    end
+    assert(has_json_content_payload_error)
+
+    let mut flat_counter = CountingWriter()
+    try serialization::encode[ContentParent, CountingWriter, Api](ContentParent(id = 1, body = TaggedContent(Num = 5)), flat_counter)
+    assert(flat_counter.announced == 3)
+    assert(flat_counter.received == 3)
+
+    let mut union_counter = CountingWriter()
+    try serialization::encode[TaggedChoice, CountingWriter, Api](TaggedChoice(Some = WithX(x = 9)), union_counter)
+    assert(union_counter.announced == 2)
+    assert(union_counter.received == 2)
+
+    let cycle_val = try json::decode[CycleA, Api]("{\"children\":[{\"children\":[]}]}")
+    assert(array::len(cycle_val.body.children) == 1)
+
+    let def_toml = try toml::decode[DefaultParent, Api]("")
+    assert(def_toml.p == 2)
+    assert(def_toml.child.c == 1)
+    assert(array::len(default_order) == 2)
+    assert(default_order[0] == "child")
+    assert(default_order[1] == "parent")
+
+    let mut has_flat_proxy_path = false
+    json::decode[ProxiedParent, Api]("{\"num\":-5}") catch e then
+        when e do
+            json::JsonError.InvalidValue: diag then
+                assert(diag.path == "num")
+                has_flat_proxy_path = true
+            end
+            else then assert(false) end
+        end
+    end
+    assert(has_flat_proxy_path)
+
+    let mut has_inactive_map_unknown = false
+    json::decode[FlatMapUnionParent, Api]("{\"type\":\"ping\",\"junk\":1}", json::DecodeOptions(should_reject_unknown_fields = true)) catch e then
+        when e do
+            json::JsonError.UnknownField: diag then
+                assert(diag.path == "junk")
+                has_inactive_map_unknown = true
+            end
+            else then assert(false) end
+        end
+    end
+    assert(has_inactive_map_unknown)
+
+    let active_map = try json::decode[FlatMapUnionParent, Api]("{\"type\":\"created\",\"junk\":1}", json::DecodeOptions(should_reject_unknown_fields = true))
+    when active_map.event do
+        created: payload then assert(payload.extra["junk"] == 1) end
+        ping then assert(false) end
+    end
+
+    let mut has_json_alias_dup = false
+    json::encode[AliasAndOmit, Api](AliasAndOmit(id = 1, extra = {"legacy_id": 2})) catch e then
+        when e do
+            json::JsonError.DuplicateKey: _ then has_json_alias_dup = true end
+            else then assert(false) end
+        end
+    end
+    assert(has_json_alias_dup)
+
+    let mut has_toml_alias_dup = false
+    toml::encode[AliasAndOmit, Api](AliasAndOmit(id = 1, extra = {"legacy_id": 2})) catch e then
+        when e do
+            toml::TomlError.DuplicateKey: _ then has_toml_alias_dup = true end
+            else then assert(false) end
+        end
+    end
+    assert(has_toml_alias_dup)
+
+    let mut has_json_omit_dup = false
+    json::encode[AliasAndOmit, Api](AliasAndOmit(id = 1, opt = null, extra = {"opt": 7})) catch e then
+        when e do
+            json::JsonError.DuplicateKey: _ then has_json_omit_dup = true end
+            else then assert(false) end
+        end
+    end
+    assert(has_json_omit_dup)
+
+    let mut has_toml_omit_dup = false
+    toml::encode[AliasAndOmit, Api](AliasAndOmit(id = 1, opt = null, extra = {"opt": 7})) catch e then
+        when e do
+            toml::TomlError.DuplicateKey: _ then has_toml_omit_dup = true end
+            else then assert(false) end
+        end
+    end
+    assert(has_toml_omit_dup)
+
+    let mut has_flat_map_proxy_path = false
+    json::decode[ProxiedExtra, PosMapApi]("{\"name\":\"ok\",\"bad\":-1}") catch e then
+        when e do
+            json::JsonError.InvalidValue: diag then
+                assert(diag.path == "bad")
+                has_flat_map_proxy_path = true
+            end
+            else then assert(false) end
+        end
+    end
+    assert(has_flat_map_proxy_path)
+
+    let mut has_json_key_match_dup = false
+    json::encode[KeyChoice, Api](KeyChoice(a = KeyWithMap(x = 1, extra = {"y": 2}))) catch e then
+        when e do
+            json::JsonError.DuplicateKey: _ then has_json_key_match_dup = true end
+            else then assert(false) end
+        end
+    end
+    assert(has_json_key_match_dup)
+
+    let mut has_json_flat_key_match_dup = false
+    json::encode[KeyChoiceParent, Api](KeyChoiceParent(choice = KeyChoice(a = KeyWithMap(x = 1, extra = {"y": 2})))) catch e then
+        when e do
+            json::JsonError.DuplicateKey: _ then has_json_flat_key_match_dup = true end
+            else then assert(false) end
+        end
+    end
+    assert(has_json_flat_key_match_dup)
+
+    let mut has_toml_key_match_dup = false
+    toml::encode[KeyChoice, Api](KeyChoice(a = KeyWithMap(x = 1, extra = {"y": 2}))) catch e then
+        when e do
+            toml::TomlError.DuplicateKey: _ then has_toml_key_match_dup = true end
+            else then assert(false) end
+        end
+    end
+    assert(has_toml_key_match_dup)
+
+    let mut has_toml_flat_key_match_dup = false
+    toml::encode[KeyChoiceParent, Api](KeyChoiceParent(choice = KeyChoice(a = KeyWithMap(x = 1, extra = {"y": 2})))) catch e then
+        when e do
+            toml::TomlError.DuplicateKey: _ then has_toml_flat_key_match_dup = true end
+            else then assert(false) end
+        end
+    end
+    assert(has_toml_flat_key_match_dup)
+
+    let key_match_json = try json::encode[KeyChoice, Api](KeyChoice(a = KeyWithMap(x = 1, extra = {"z": 3})))
+    assert(key_match_json == "{\"x\":1,\"z\":3}")
+    when try json::decode[KeyChoice, Api](key_match_json) do
+        a: payload then assert(payload.x == 1 and map::len(payload.extra) == 1) end
+        else then assert(false) end
+    end
+
+    let key_match_toml = try toml::encode[KeyChoiceParent, Api](KeyChoiceParent(choice = KeyChoice(a = KeyWithMap(x = 1, extra = {"z": 3}))))
+    when (try toml::decode[KeyChoiceParent, Api](key_match_toml)).choice do
+        a: payload then assert(payload.x == 1 and map::len(payload.extra) == 1) end
+        else then assert(false) end
+    end
+
+    let mut map_only = MapOnlyWriter()
+    try serialization::encode[PlainStatus, MapOnlyWriter, Api](PlainStatus(ready), map_only)
+    try serialization::encode[TaggedChoice, MapOnlyWriter, Api](TaggedChoice(Some = WithX(x = 9)), map_only)
+    try serialization::encode[ChoiceParent, MapOnlyWriter, Api](ChoiceParent(id = 1, choice = TaggedChoice(None)), map_only)
+    assert(map_only.keys == 5)
+
+    let mut has_strict_unknown_position = false
+    json::decode[FlatMapUnionParent, Api]("{\n  \"junk\": 1,\n  \"type\": \"ping\"\n}", json::DecodeOptions(should_reject_unknown_fields = true)) catch e then
+        when e do
+            json::JsonError.UnknownField: diag then
+                assert(diag.path == "junk")
+                assert(diag.byte_offset == 10 and diag.line == 2 and diag.column == 9)
+                has_strict_unknown_position = true
+            end
+            else then assert(false) end
+        end
+    end
+    assert(has_strict_unknown_position)
+end

@@ -41,7 +41,7 @@ func greet[W: io::Writer](mut out: W) -> io::IoError!void
 end
 
 func route(req: http::Request) -> !http::Response
-    when req.path
+    when req.path do
         "/chunks" then
             return http::stream(func(mut writer: http::BodyWriter) -> io::IoError!void
                 try pieces(writer, ["a", "bb", "ccc"])

@@ -35,7 +35,7 @@ func main() -> !void
     assert(chain::Color.Blue == core::Color.Blue)
 
     let item: facade::Item = facade::Item(num = 5)
-    when item
+    when item do
         num: n then assert(n == 5) end
         none_item then assert(false) end
     end
@@ -45,7 +45,7 @@ func main() -> !void
 
     let mut saw_bad = false
     facade::fail_bad() catch e then
-        when e
+        when e do
             facade::CoreError.Bad then saw_bad = true end
         end
     end

@@ -13,7 +13,7 @@ end
 
 func main() -> void
     let s = Shape(circle = 1)
-    when s
+    when s do
         circle: r then io::println("${r}") end
         circle: x then io::println("${x}") end
         square: x then io::println("${x}") end

@@ -153,7 +153,13 @@ const Collector = struct {
                 try self.copyHeapValue(&wake_result.value);
             }
         }
-        if (task.status == .done) return;
+        if (task.status == .done) {
+            if (task.has_failed) {
+                try self.copyHeapValue(&task.result);
+            }
+            return;
+        }
+
         try self.copyHeapValue(&task.stack[0]);
         const active_frames = task.frames[0..task.frame_count];
         for (active_frames, 0..) |frame, frame_index| {
@@ -175,8 +181,7 @@ const Collector = struct {
     }
 
     fn copyHeapValue(self: *Self, value: *v.Value) !void {
-        const raw: u64 = @bitCast(value.*);
-        if (raw == 0) return;
+        if (!value.isHeapReference()) return;
         if (self.program.string_pool.contains(value.heap_obj)) return;
         if (v.Closure.isStatic(value.heap_obj)) return;
         const current = value.heap_obj.followRelocated();
@@ -258,6 +263,16 @@ const Collector = struct {
                     try self.copyHeapValue(&slot[0]);
                 }
             },
+            .bytes_view => {
+                const view = v.HeapValue.getParentPtr(v.BytesView, obj);
+                try self.copyHeapValue(&view.parent);
+            },
+            .payload_error => {
+                const payload_error = v.HeapValue.getParentPtr(v.PayloadError, obj);
+                if (payload_error.payload_kind.isHeapType()) {
+                    try self.copyHeapValue(&payload_error.payload);
+                }
+            },
             .string, .buffer, .null_box, .resource => {},
         }
     }
@@ -286,6 +301,8 @@ pub fn cloneHeapObj(allocator: std.mem.Allocator, obj_ptr: *v.HeapValue) !*v.Hea
         .map_storage => &(try v.HeapValue.getParentPtr(v.MapStorage, obj_ptr).clone(allocator)).obj,
         .resource => &(try v.HeapValue.getParentPtr(v.Resource, obj_ptr).clone(allocator)).obj,
         .string, .buffer => &(try v.HeapValue.getParentPtr(v.Bytes, obj_ptr).clone(allocator)).obj,
+        .bytes_view => &(try v.HeapValue.getParentPtr(v.BytesView, obj_ptr).clone(allocator)).obj,
+        .payload_error => &(try v.HeapValue.getParentPtr(v.PayloadError, obj_ptr).clone(allocator)).obj,
     };
 }
 
@@ -302,5 +319,7 @@ pub fn heapObjectSize(ptr: *v.HeapValue) usize {
         .map_storage => v.MapStorage.calc_size(v.HeapValue.getParentPtr(v.MapStorage, ptr).capacity),
         .resource => v.Resource.calc_size(),
         .string, .buffer => v.Bytes.calc_size(v.HeapValue.getParentPtr(v.Bytes, ptr).len),
+        .bytes_view => v.BytesView.calc_size(),
+        .payload_error => v.PayloadError.calc_size(),
     };
 }

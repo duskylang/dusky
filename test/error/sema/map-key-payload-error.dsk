@@ -1,0 +1,9 @@
+error ParseError
+    Empty
+    BadOffset: int
+end
+
+func main() -> void
+    let mut labels: map[ParseError, string] = {}
+    labels[ParseError.Empty] = "empty"
+end

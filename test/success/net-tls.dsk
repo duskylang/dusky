@@ -11,7 +11,7 @@ func fixture(name: string) -> fs::FsError!string
 end
 
 func net_error_name(e: net::NetError) -> string
-    return when e
+    return when e do
         net::NetError.UntrustedCertificate then "untrusted" end
         net::NetError.ExpiredCertificate then "expired" end
         net::NetError.WrongHostCertificate then "wrong host" end
@@ -22,7 +22,7 @@ func net_error_name(e: net::NetError) -> string
 end
 
 func io_error_name(e: io::IoError) -> string
-    return when e
+    return when e do
         io::IoError.HandshakeFailed then "handshake" end
         io::IoError.Closed then "closed" end
         else then "other" end

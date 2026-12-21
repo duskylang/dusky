@@ -3,7 +3,7 @@ enum Color
 end
 
 func main() -> void
-    when Color.Red
+    when Color.Red do
         0..1 then
         end
     end

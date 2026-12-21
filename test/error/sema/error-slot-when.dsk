@@ -1,6 +1,6 @@
 func check[E: error](f: func() -> E!int) -> int
     let n = f() catch e then
-        when e
+        when e do
             ConversionError.Invalid then return 1 end
         end
         return 0

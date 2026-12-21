@@ -21,7 +21,7 @@ func load(n: int) -> !int
 end
 
 func main() -> void
-    when parse(0)
+    when parse(0) do
         ParseError.Empty then io::println("${1}") end
         else then io::println("${2}") end
     end

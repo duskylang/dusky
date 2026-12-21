@@ -1,0 +1,39 @@
+import "std/array": append
+import "std/buffer"
+import "std/str"
+import "std/io"
+
+func main() -> !void
+    let mut rows: []string = []
+    for 0..99999: i do
+        append(rows, "record $i, status=ok, payload=${(i * 7919) % 100000} padding padding")
+    end
+    let text = str::join(rows, "\n")
+    let mut lines = 0
+    let mut bytes = 0
+    for 0..9: round do
+        let mut at = 0
+        for at < str::len(text) do
+            let stop = str::find(text, "\n", at) orelse str::len(text)
+            let line = try str::slice(text, at, stop)
+            bytes = bytes + str::len(line)
+            lines = lines + 1
+            at = stop + 1
+        end
+    end
+
+    let mut data = try buffer::new(1048576)
+    for 0..1048575: i do
+        data[i] = try to_byte(i % 251)
+    end
+    let mut sum = 0
+    for 0..199: round do
+        let mut offset = 0
+        for offset < buffer::len(data) do
+            let frame = try buffer::slice(data, offset, offset + 4096)
+            sum = sum + frame[0] + frame[4095]
+            offset = offset + 4096
+        end
+    end
+    io::println("${lines + bytes + sum}")
+end

@@ -37,7 +37,7 @@ func main() -> !void
         io::println("${text}")
     end
     assert(visits == 3)
-    io::println("${when 3
+    io::println("${when 3 do
         1 then "one" end
         else then "other" end
     end}")

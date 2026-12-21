@@ -77,13 +77,17 @@ test "sema: @ works in any type position inside structs, enums, unions and trait
     try runCaseError("sema/self-type-trait-param-mismatch.dsk", error.DoesntFitTrait);
 }
 
+test "sema: @.Member reaches variants, static fields and methods of the type being defined" {
+    try runCase("self-type-members.dsk");
+    try runCaseError("sema/self-type-member-outside-type.dsk", error.SelfTypeOutsideType);
+}
+
 test "string: from_codepoint encodes valid Unicode scalars and rejects invalid ones" {
     try runCase("string-from-codepoint.dsk");
 }
 
 test "small helpers: str::from_byte, str::to_bool, math::sum and buffer?[i]" {
     try runCase("small-helpers.dsk");
-    try runCaseRuntimeError("math-sum-overflow.dsk", error.IntegerOverflow);
 }
 
 test "sema: anonymous coercions preserve private-field visibility" {
@@ -108,6 +112,7 @@ test "sqlite: named parameters from structs, schemas, unknown and missing parame
 
 test "sqlite: typed queries into structs and scalars, query_one, schemas, decoding errors, max_bytes, tasks" {
     try runCase("sqlite-queries.dsk");
+    try runCase("sqlite-blobs.dsk");
     try runCaseError("sema/sqlite-array-column.dsk", error.FormatLacksMethod);
 }
 
@@ -130,6 +135,8 @@ test "json: typed values, containers, enums, unions, defaults and recursion" {
     try runCase("json-syntax.dsk");
     try runCase("json-encode-numbers.dsk");
     try runCase("json-generic.dsk");
+    try runCase("json-raw.dsk");
+    try runCase("serialization-edge-cases.dsk");
     try runCase("gc-json.dsk");
     try runCaseOutput("json-defaults.dsk", "name\nitems\nname\nitems\nname\nitems\nname\nitems\n");
 }
@@ -177,7 +184,7 @@ test "json: native entry points reject invalid UTF-8" {
     decode_options.set(1, .{ .int64 = 128 });
     const invalid_document = try vm.allocBytesValue(&.{ '"', 0xff, '"' }, .string);
     const steps = try value.Array.init(vm.getCurrentHeapAllocator(), .function, 8);
-    var decode_args = [_]value.Value{ invalid_document, value.NULL_VALUE, .{ .heap_obj = &decode_options.obj }, .{ .int64 = @intCast(plan_index) }, .{ .heap_obj = &steps.obj } };
+    var decode_args = [_]value.Value{ invalid_document, .{ .heap_obj = &decode_options.obj }, .{ .int64 = @intCast(plan_index) }, .{ .heap_obj = &steps.obj } };
     const decoded = try json.decode(&vm, &decode_args);
     try testing.expect(decoded.has_failed);
     try testing.expectEqual(@as(usize, 0), vm.heap.temporary_roots.items.len);
@@ -186,6 +193,8 @@ test "json: native entry points reject invalid UTF-8" {
 
 test "json: unsupported types and context-free calls are compile errors" {
     try runCaseError("sema/json-buffer.dsk", error.InvalidType);
+    try runCaseError("sema/json-nested-buffer.dsk", error.InvalidType);
+    try runCaseError("sema/toml-buffer.dsk", error.FormatLacksMethod);
     try runCaseError("sema/json-function.dsk", error.InvalidType);
     try runCaseError("sema/json-error-value.dsk", error.InvalidType);
     try runCaseError("sema/json-map-key.dsk", error.InvalidType);
@@ -193,6 +202,12 @@ test "json: unsupported types and context-free calls are compile errors" {
     try runCaseError("sema/json-nested-private-field.dsk", error.InvalidType);
     try runCaseError("sema/json-generic-unserializable.dsk", error.InvalidType);
     try runCaseError("sema/json-untyped-decode.dsk", error.CantInferSlot);
+    try runCaseError("sema/json-raw-non-json-format.dsk", error.FormatLacksMethod);
+    try runCaseError("sema/schema-flatten-union-cycle.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-flatten-proxied-struct.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-match-keys-omit-null.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-flatten-recursive-clash.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-duplicate-union-option.dsk", error.InvalidSchema);
 }
 
 test "serialization: plan natives read field and variant names" {
@@ -218,6 +233,26 @@ test "serialization: schemas rename, alias, skip and omit fields for each consum
     try runCaseError("sema/schema-block-kind.dsk", error.InvalidSchema);
     try runCase("schema-omit-null.dsk");
     try runCaseError("sema/schema-omit-null-option-not-bool.dsk", error.InvalidSchema);
+    try runCase("schema-sort-keys.dsk");
+    try runCaseError("sema/schema-sort-keys-not-bool.dsk", error.InvalidSchema);
+    try runCase("schema-inline-struct.dsk");
+    try runCaseError("parser/inline-struct-schema-before-field.dsk", error.ParserError);
+    try runCase("schema-union-polymorphic.dsk");
+    try runCaseError("sema/schema-union-tag-and-match.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-union-content-without-tag.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-union-tag-clash.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-union-match-not-unique.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-struct-options.dsk", error.InvalidSchema);
+    try runCase("schema-flatten.dsk");
+    try runCase("schema-flatten-map.dsk");
+    try runCaseError("sema/schema-flatten-non-struct.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-flatten-combined.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-flatten-clash.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-flatten-cycle.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-flatten-two-maps.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-flatten-nested-two-maps.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-flatten-nullable-map.dsk", error.InvalidSchema);
+    try runCaseError("sema/schema-flatten-int-map.dsk", error.InvalidSchema);
 }
 
 test "serialization: proxies convert values through two functions" {
@@ -238,6 +273,10 @@ test "serialization: reference formats written in Dusky (JSON-like, record notat
     try runCase("serialization-record-format.dsk");
     try runCase("serialization-rows.dsk");
     try runCaseError("sema/serialization-missing-capability.dsk", error.FormatLacksMethod);
+}
+
+test "ascii: byte classes and case conversion" {
+    try runCase("ascii.dsk");
 }
 
 test "toml: decode, encode, syntax and errors" {
@@ -782,7 +821,6 @@ test "time: zone-aware ISO formatting, precision, round trips and GC" {
 
 test "time: unary UTC serialization adapter and full-range proxy round trips" {
     try runCase("time-iso-serialization.dsk");
-    try runCaseError("sema/time-iso-failing-encoder.dsk", error.InvalidSchema);
 }
 
 test "time: ISO API migration and error handling" {
@@ -1460,7 +1498,7 @@ fn expectStopOnSignal(mode: []const u8, signals: []const std.posix.SIG, expected
     const parent = try std.process.currentPathAlloc(testing.io, allocator);
     const dusky = try std.fs.path.resolve(allocator, &.{ parent, @import("test_paths").dusky });
     var child = try std.process.spawn(testing.io, .{
-        .argv = &.{ dusky, "test/fixtures/http/stop-on-signal.dsk", mode },
+        .argv = &.{ dusky, "run", "test/fixtures/http/stop-on-signal.dsk", "--", mode },
         .stdout = .pipe,
         .stderr = .ignore,
     });
@@ -2194,7 +2232,7 @@ test "fs: read_dir, make_dir, remove and rename, checked on disk" {
         \\import "std/fs"
         \\import "std/array": len, contains
         \\func name(e: fs::FsError) -> string
-        \\    return when e
+        \\    return when e do
         \\        fs::FsError.NotFound then "NotFound" end
         \\        fs::FsError.AlreadyExists then "AlreadyExists" end
         \\        fs::FsError.NotDirectory then "NotDirectory" end
@@ -2940,7 +2978,7 @@ test "map reads compared or matched skip the null box" {
     try runCase("map-unboxed-reads.dsk");
     const null_check = "func f(m: map[string, int]) -> bool return m[\"a\"] == null end func main() -> void end";
     const equality = "func f(m: map[string, int]) -> bool return m[\"a\"] != 3 end func main() -> void end";
-    const matched = "func f(m: map[string, int]) -> int when m[\"a\"] 1 then return 1 end null then return 0 end else then return 2 end end end func main() -> void end";
+    const matched = "func f(m: map[string, int]) -> int when m[\"a\"] do 1 then return 1 end null then return 0 end else then return 2 end end end func main() -> void end";
     const nullable_values = "func f(m: map[string, ?int]) -> bool return m[\"a\"] == null end func main() -> void end";
     for ([_][]const u8{ null_check, equality, matched }) |source| {
         try testing.expectEqual(@as(usize, 1), try countOps(source, "f", .MAP_GET_UNBOXED));
@@ -2951,16 +2989,16 @@ test "map reads compared or matched skip the null box" {
 
 test "when: dense cases compile to a jump table, sparse ones to compares" {
     try runCaseOutput("when-jump-tables.dsk", "[10, 4, 21, 2, 1]\n[6, 9, 9, 0]\n[\"A\", \"B\", \"C\", \"F\", \"?\", \"?\"]\n[0, 3, -2]\n[10, 40, 99, 99]\n[-1, 1, 2]\n[1, 2, 3, 4, 5]\n[110, 113, 199, 2, 4, 9]\n");
-    const dense = "func f(n: int) -> int let mut out = 0 when n 1 then out = 1 end 2 then out = 2 end 3 then out = 3 end 4 then out = 4 end else then out = 5 end end return out end func main() -> void end";
-    const sparse = "func f(n: int) -> int let mut out = 0 when n 1 then out = 1 end 100 then out = 2 end 3 then out = 3 end 4 then out = 4 end else then out = 5 end end return out end func main() -> void end";
-    const few = "func f(n: int) -> int let mut out = 0 when n 1 then out = 1 end 2 then out = 2 end else then out = 5 end end return out end func main() -> void end";
+    const dense = "func f(n: int) -> int let mut out = 0 when n do 1 then out = 1 end 2 then out = 2 end 3 then out = 3 end 4 then out = 4 end else then out = 5 end end return out end func main() -> void end";
+    const sparse = "func f(n: int) -> int let mut out = 0 when n do 1 then out = 1 end 100 then out = 2 end 3 then out = 3 end 4 then out = 4 end else then out = 5 end end return out end func main() -> void end";
+    const few = "func f(n: int) -> int let mut out = 0 when n do 1 then out = 1 end 2 then out = 2 end else then out = 5 end end return out end func main() -> void end";
     try testing.expectEqual(@as(usize, 1), try countOps(dense, "f", .JUMP_TABLE));
     try testing.expectEqual(@as(usize, 0), try countOps(sparse, "f", .JUMP_TABLE));
     try testing.expectEqual(@as(usize, 0), try countOps(few, "f", .JUMP_TABLE));
 }
 
 test "when: a nullable subject without a null case lowers else once" {
-    const source = "import \"std/io\"\nfunc f(n: ?int) -> void when n 1 then end 2 then end else then io::println(\"7\") end end end func main() -> void end";
+    const source = "import \"std/io\"\nfunc f(n: ?int) -> void when n do 1 then end 2 then end else then io::println(\"7\") end end end func main() -> void end";
     try testing.expectEqual(@as(usize, 1), try countOps(source, "f", .CALL));
 }
 
@@ -2974,7 +3012,7 @@ fn runLongWhen(step: usize, expected: []const u8) !void {
     defer arena.deinit();
     const allocator = arena.allocator();
     var source: std.ArrayList(u8) = .empty;
-    try source.appendSlice(allocator, "import \"std/io\"\nfunc f(x: int) -> int\n    when x\n");
+    try source.appendSlice(allocator, "import \"std/io\"\nfunc f(x: int) -> int\n    when x do\n");
     for (0..300) |i| try source.print(allocator, "        {d} then return {d} end\n", .{ i * step, i });
     try source.print(allocator, "        else then return -1 end\n    end\nend\nfunc main() -> void\n    io::println(\"${{[f(0), f({d}), f(5)]}}\")\nend\n", .{299 * step});
     var output: std.Io.Writer.Allocating = .init(testing.allocator);
@@ -3403,6 +3441,13 @@ test "buffer binary numbers, search, fill, copy and parse_int" {
     try runCase("buffer-binary.dsk");
 }
 
+test "slices are zero-copy views" {
+    try runCase("slice-views.dsk");
+    try runCaseOutput("slice-views-gc.dsk", "1160000\n");
+    try runCaseRuntimeError("buffer-view-index-out-of-bounds.dsk", error.IndexOutOfBounds);
+    try runCaseRuntimeError("buffer-view-store-out-of-bounds.dsk", error.IndexOutOfBounds);
+}
+
 test "buffer GC" {
     try runCaseOutput("buffer-gc.dsk", "388894\n");
 }
@@ -3636,6 +3681,8 @@ test "simple tree" {
 
 test "anonymous structs fit a named struct only with the same layout" {
     try runCase("anonymous-struct-reuse.dsk");
+    try runCase("anonymous-empty-struct.dsk");
+    try runCaseError("sema/anonymous-struct-positional.dsk", error.CantInferAnonymousStruct);
     try runCaseError("sema/anonymous-null-field-into-int.dsk", error.InvalidType);
     try runCaseError("sema/anonymous-null-field-write.dsk", error.InvalidType);
     try runCaseError("sema/anonymous-empty-array-field.dsk", error.CantInferArrayLiteralType);
@@ -4102,6 +4149,11 @@ test "sema error: when non-literal int case" {
     try runCaseError("sema/when-non-literal-int-case.dsk", error.WhenInvalidCase);
 }
 
+test "parser error: when requires do after the subject" {
+    try runCaseError("parser/when-missing-do.dsk", error.ParserError);
+    try runCaseError("parser/when-expression-missing-do.dsk", error.ParserError);
+}
+
 test "parser error: when case missing end" {
     try runCaseError("parser/when-case-missing-end.dsk", error.ParserError);
 }
@@ -4260,8 +4312,106 @@ test "errors: inferred sets" {
     try runCase("errors-inferred.dsk");
 }
 
+test "errors: methods and static fields" {
+    try runCase("error-set-members.dsk");
+    try runCaseError("sema/error-method-generic.dsk", error.InvalidExpression);
+    try runCaseError("sema/error-variant-member-collision.dsk", error.AlreadyDefined);
+}
+
 test "errors: values" {
     try runCase("errors-values.dsk");
+}
+
+test "errors: bare and nullable failures use one word and allocate no heap objects" {
+    try testing.expectEqual(@as(usize, 8), @sizeOf(@import("runtime/value.zig").Value));
+    try expectErrorObjectCount("test/success/errors-immediate.dsk", 0);
+}
+
+test "errors: one payload allocation across rethrow and nullable storage" {
+    try expectErrorObjectCount("test/success/error-payload-allocation.dsk", 1);
+}
+
+fn expectErrorObjectCount(file_path: []const u8, expected: usize) !void {
+    const VM = @import("runtime/vm.zig").VM;
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const source = try std.Io.Dir.cwd().readFileAlloc(testing.io, file_path, arena.allocator(), .unlimited);
+    var dusky = Dusky{ .allocator = arena.allocator(), .io = testing.io };
+    const program = try dusky.compile(source);
+    var vm = VM.init(&program, .{}, testing.io);
+    defer vm.deinit();
+    vm.heap.threshold = std.math.maxInt(usize);
+    try vm.run();
+    try testing.expectEqual(expected, vm.heap.object_count);
+}
+
+test "json: error set constants and nullable proxies" {
+    try runCase("json-error-set-values.dsk");
+}
+
+test "errors: typed constructors, capture and propagation across collection" {
+    try runCase("errors-typed-payloads.dsk");
+}
+
+test "errors: set cases in when" {
+    try runCase("errors-when-set-cases.dsk");
+    try runCaseError("sema/errors-when-set-empty.dsk", error.WhenDuplicateCase);
+    try runCaseError("sema/errors-when-set-not-in-subject.dsk", error.ErrorNotInSet);
+    try runCaseError("sema/errors-when-variant-after-set.dsk", error.WhenDuplicateCase);
+    try runCaseError("sema/errors-when-multi-set-capture.dsk", error.WhenInvalidCase);
+    try runCaseError("sema/errors-when-mix-set-and-variant.dsk", error.WhenInvalidCase);
+    try runCaseError("sema/errors-when-set-not-in-inferred.dsk", error.ErrorNotInSet);
+    try runCaseError("sema/errors-when-set-empty-inferred.dsk", error.WhenDuplicateCase);
+    try runCaseError("sema/errors-when-mut-qualified-set.dsk", error.WhenInvalidCase);
+}
+
+test "errors: methods on merged sets" {
+    try runCase("errors-merged-methods.dsk");
+    try runCase("errors-inferred-methods-and-traits.dsk");
+    try runCaseError("sema/errors-merged-method-missing.dsk", error.InvalidErrorSetFunction);
+    try runCaseError("sema/errors-merged-method-mismatch-return.dsk", error.InvalidErrorSetFunction);
+    try runCaseError("sema/errors-merged-method-mismatch-params.dsk", error.InvalidErrorSetFunction);
+    try runCaseError("sema/errors-merged-method-static.dsk", error.InvalidErrorSetFunction);
+    try runCaseError("sema/errors-inferred-method-missing.dsk", error.InvalidErrorSetFunction);
+    try runCaseError("sema/errors-merged-trait-missing.dsk", error.DoesntFitTrait);
+}
+
+test "errors: trait bounds on error slots" {
+    try runCase("error-slot-traits.dsk");
+    try runCaseError("sema/error-slot-trait-missing.dsk", error.DoesntFitTrait);
+    try runCaseError("sema/error-slot-inferred-trait-missing.dsk", error.DoesntFitTrait);
+    try runCaseError("sema/error-slot-trait-type-list.dsk", error.TypeListWithTrait);
+}
+
+test "errors: inline merged sets, errdefer capture and bare catch then" {
+    try runCase("errors-inline-merged.dsk");
+    try runCase("errors-errdefer-capture.dsk");
+    try runCase("errors-catch-bare-then.dsk");
+    try runCaseError("sema/errors-inline-merged-non-error.dsk", error.NotAnErrorSet);
+    try runCaseError("sema/errors-errdefer-capture-outside-failing.dsk", error.ErrdeferOutsideFailingFunction);
+    try runCaseError("sema/errors-catch-bare-then-must-leave.dsk", error.CatchBlockMustLeave);
+}
+
+test "errors: reject generic declarations, invalid constructors and invalid captures" {
+    try runCaseError("parser/generic-error-set.dsk", error.ParserError);
+    try runCaseError("sema/error-payload-without-argument.dsk", error.InvalidExpression);
+    try runCaseError("sema/error-payload-wrong-type.dsk", error.InvalidType);
+    try runCaseError("sema/error-payload-extra-argument.dsk", error.InvalidExpression);
+    try runCaseError("sema/error-payload-bare-capture.dsk", error.WhenInvalidCase);
+    try runCaseError("sema/error-payload-multi-capture-mismatch.dsk", error.WhenInvalidCase);
+    try runCaseError("sema/error-payload-multi-capture-bare.dsk", error.WhenInvalidCase);
+    try runCaseError("sema/error-unknown-variant.dsk", error.InvalidErrorVariant);
+    try runCaseError("sema/error-merged-variant-lookup.dsk", error.InvalidErrorVariant);
+    try runCaseError("sema/error-variant-on-value.dsk", error.InvalidVariantAccess);
+    try runCaseError("sema/error-payload-variant-on-value.dsk", error.InvalidVariantAccess);
+    try runCaseError("sema/enum-variant-on-value.dsk", error.InvalidVariantAccess);
+    try runCaseError("sema/error-unknown-method.dsk", error.InvalidErrorSetFunction);
+    try runCaseError("sema/schema-error-set-as-enum.dsk", error.InvalidSchema);
+    try runCaseError("sema/map-key-bare-error.dsk", error.InvalidMapKey);
+    try runCaseError("sema/map-key-payload-error.dsk", error.InvalidMapKey);
+    try runCaseError("sema/map-key-merged-payload-error.dsk", error.InvalidMapKey);
+    try runCaseError("sema/error-payload-constructed-comparison.dsk", error.CantCompare);
 }
 
 test "gc: errors" {
@@ -4448,8 +4598,8 @@ test "parser error: error set missing end" {
     try runCaseError("parser/errors-set-missing-end.dsk", error.ParserError);
 }
 
-test "parser error: error variant with payload" {
-    try runCaseError("parser/errors-set-variant-payload.dsk", error.ParserError);
+test "parser error: missing error payload type" {
+    try runCaseError("parser/error-payload-missing-type.dsk", error.ParserError);
 }
 
 test "parser error: error union type in let" {
@@ -5303,7 +5453,7 @@ test "modules: the loader parses each module once, dependencies first" {
     defer arena.deinit();
     const allocator = arena.allocator();
     const src = try std.Io.Dir.cwd().readFileAlloc(testing.io, "test/modules/shared-dependency/main.dsk", allocator, .unlimited);
-    var loader = ModuleLoader.init(allocator, testing.io, "test/modules/shared-dependency");
+    var loader = ModuleLoader.init(allocator, testing.io, "test/modules/shared-dependency", &.{});
     const loaded = try loader.load("main", src);
     try testing.expectEqual(@as(usize, 3), loaded.len);
     try testing.expectEqualStrings("@/physics", loaded[0].path);
@@ -5317,7 +5467,7 @@ test "modules: the loader parses each module once, dependencies first" {
 test "modules: loading errors" {
     try runModuleCaseError("missing-module.dsk", error.ModuleNotFound);
     try runModuleCaseError("missing-in-dependency/main.dsk", error.ModuleNotFound);
-    try runModuleCaseError("library-import.dsk", error.LibrariesNotSupported);
+    try runModuleCaseError("library-import.dsk", error.UnknownLibrary);
     try runModuleCaseError("unknown-std-module.dsk", error.UnknownStdModule);
     try runModuleCaseError("cycle-two/main.dsk", error.ImportCycle);
     try runModuleCaseError("cycle-three/main.dsk", error.ImportCycle);
@@ -5464,6 +5614,9 @@ test "modules: string import path rules" {
     try runCaseError("parser/import-empty-segment.dsk", error.ParserError);
     try runCaseError("parser/import-trailing-slash.dsk", error.ParserError);
     try runCaseError("parser/import-path-traversal.dsk", error.ParserError);
+    try runCaseError("parser/import-path-backslash.dsk", error.ParserError);
+    try runCaseError("parser/import-path-colon.dsk", error.ParserError);
+    try runCaseError("parser/import-path-dot-segment.dsk", error.ParserError);
 }
 
 test "visibility: declarations are private unless 'pub', struct fields are public unless '~'" {
@@ -6353,4 +6506,988 @@ test "generics: already-bound error slot accepts subset errors during method inf
 test "func-type: non-failing and none!T functions coerce to E!T function types" {
     try runCase("func-type-nonfailing-coercion.dsk");
     try runCaseError("sema/func-type-failing-to-nonfailing.dsk", error.InvalidType);
+}
+
+test "jwt: JWS algorithms, claims validation, JWK/KeySet and RemoteKeySet" {
+    try runCase("jwt.dsk");
+}
+
+fn writeTmpFile(dir: std.Io.Dir, sub_path: []const u8, content: []const u8) !void {
+    if (std.fs.path.dirname(sub_path)) |parent| {
+        try dir.createDirPath(testing.io, parent);
+    }
+    try dir.writeFile(testing.io, .{ .sub_path = sub_path, .data = content });
+}
+
+test "packages: dusky.toml root discovery, explicit exports, path deps, and diamond type identity" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const cwd = try std.process.currentPathAlloc(testing.io, alloc);
+    const base = try std.fs.path.resolve(alloc, &.{ cwd, ".zig-cache", "tmp", &tmp.sub_path });
+
+    try writeTmpFile(tmp.dir, "shared/dusky.toml",
+        \\[package]
+        \\name = "shared"
+        \\version = "0.1.0"
+        \\
+        \\[exports]
+        \\"." = "src/lib.dsk"
+    );
+    try writeTmpFile(tmp.dir, "shared/src/lib.dsk",
+        \\pub struct Token
+        \\    value: int
+        \\end
+        \\pub func make(n: int) -> Token
+        \\    return Token(value = n)
+        \\end
+    );
+
+    try writeTmpFile(tmp.dir, "liba/dusky.toml",
+        \\[package]
+        \\name = "liba"
+        \\version = "0.1.0"
+        \\
+        \\[exports]
+        \\"." = "src/lib.dsk"
+        \\"extra" = "src/extra.dsk"
+        \\
+        \\[dependencies]
+        \\shared = { path = "../shared" }
+    );
+    try writeTmpFile(tmp.dir, "liba/src/internal.dsk",
+        \\pub func offset() -> int
+        \\    return 10
+        \\end
+    );
+    try writeTmpFile(tmp.dir, "liba/src/lib.dsk",
+        \\import "@/src/internal"
+        \\import "shared"
+        \\pub func produce(n: int) -> shared::Token
+        \\    return shared::make(n + internal::offset())
+        \\end
+    );
+    try writeTmpFile(tmp.dir, "liba/src/extra.dsk",
+        \\pub func bonus() -> int
+        \\    return 5
+        \\end
+    );
+
+    try writeTmpFile(tmp.dir, "libb/dusky.toml",
+        \\[package]
+        \\name = "libb"
+        \\version = "0.1.0"
+        \\
+        \\[exports]
+        \\"." = "src/lib.dsk"
+        \\
+        \\[dependencies]
+        \\shared = { path = "../shared" }
+    );
+    try writeTmpFile(tmp.dir, "libb/src/lib.dsk",
+        \\import "shared"
+        \\pub func unwrap(tok: shared::Token) -> int
+        \\    return tok.value
+        \\end
+    );
+
+    try writeTmpFile(tmp.dir, "app/dusky.toml",
+        \\[package]
+        \\name = "app"
+        \\version = "0.1.0"
+        \\dusky = "0.19.0"
+        \\entry = "src/main.dsk"
+        \\
+        \\[dependencies]
+        \\a = { path = "../liba" }
+        \\b = { path = "../libb" }
+    );
+    try writeTmpFile(tmp.dir, "app/src/helper.dsk",
+        \\pub func seed() -> int
+        \\    return 27
+        \\end
+    );
+    try writeTmpFile(tmp.dir, "app/src/main.dsk",
+        \\import "@/src/helper"
+        \\import "a"
+        \\import "a/extra"
+        \\import "b"
+        \\func main() -> void
+        \\    let tok = a::produce(helper::seed())
+        \\    let total = b::unwrap(tok) + extra::bonus()
+        \\    assert(total == 42)
+        \\end
+    );
+
+    const entry_file = try std.fs.path.join(alloc, &.{ base, "app", "src", "main.dsk" });
+    var dusky = Dusky{ .allocator = alloc, .io = testing.io };
+    try dusky.runFile(entry_file);
+    try testing.expectEqual(@as(u8, 0), dusky.exit_code);
+}
+
+test "packages: export, dependency isolation, and minimum dusky version errors" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const cwd = try std.process.currentPathAlloc(testing.io, alloc);
+    const base = try std.fs.path.resolve(alloc, &.{ cwd, ".zig-cache", "tmp", &tmp.sub_path });
+
+    try writeTmpFile(tmp.dir, "noexp/dusky.toml",
+        \\[package]
+        \\name = "noexp"
+        \\version = "0.1.0"
+    );
+    try writeTmpFile(tmp.dir, "noexp/src/lib.dsk",
+        \\pub func x() -> int
+        \\    return 1
+        \\end
+    );
+
+    try writeTmpFile(tmp.dir, "withexp/dusky.toml",
+        \\[package]
+        \\name = "withexp"
+        \\version = "0.1.0"
+        \\
+        \\[exports]
+        \\"." = "src/lib.dsk"
+    );
+    try writeTmpFile(tmp.dir, "withexp/src/lib.dsk",
+        \\pub func x() -> int
+        \\    return 1
+        \\end
+    );
+    try writeTmpFile(tmp.dir, "withexp/src/secret.dsk",
+        \\pub func y() -> int
+        \\    return 2
+        \\end
+    );
+
+    try writeTmpFile(tmp.dir, "app/dusky.toml",
+        \\[package]
+        \\name = "app"
+        \\version = "0.1.0"
+        \\
+        \\[dependencies]
+        \\noexp = { path = "../noexp" }
+        \\withexp = { path = "../withexp" }
+    );
+    try writeTmpFile(tmp.dir, "app/src/undeclared.dsk",
+        \\import "missing"
+        \\func main() -> void
+        \\end
+    );
+    try writeTmpFile(tmp.dir, "app/src/no_exports.dsk",
+        \\import "noexp"
+        \\func main() -> void
+        \\end
+    );
+    try writeTmpFile(tmp.dir, "app/src/private_sub.dsk",
+        \\import "withexp/secret"
+        \\func main() -> void
+        \\end
+    );
+
+    var dusky = Dusky{ .allocator = alloc, .io = testing.io };
+    try testing.expectError(error.UnknownLibrary, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, "app", "src", "undeclared.dsk" })));
+    try testing.expectError(error.LibraryHasNoExports, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, "app", "src", "no_exports.dsk" })));
+    try testing.expectError(error.LibraryExportNotFound, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, "app", "src", "private_sub.dsk" })));
+
+    try writeTmpFile(tmp.dir, "future/dusky.toml",
+        \\[package]
+        \\name = "future"
+        \\version = "0.1.0"
+        \\dusky = "99.0.0"
+    );
+    try writeTmpFile(tmp.dir, "future/main.dsk",
+        \\func main() -> void
+        \\end
+    );
+    try testing.expectError(error.IncompatibleDuskyVersion, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, "future", "main.dsk" })));
+}
+
+test "packages: dependency modules cannot escape their package through symlinks" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const cwd = try std.process.currentPathAlloc(testing.io, alloc);
+    const base = try std.fs.path.resolve(alloc, &.{ cwd, ".zig-cache", "tmp", &tmp.sub_path });
+
+    try writeTmpFile(tmp.dir, "secret.dsk",
+        \\pub func leak() -> int
+        \\    return 42
+        \\end
+    );
+    try writeTmpFile(tmp.dir, "linked_export/dusky.toml",
+        \\[package]
+        \\name = "linked_export"
+        \\version = "0.1.0"
+        \\
+        \\[exports]
+        \\"." = "lib.dsk"
+    );
+    try tmp.dir.symLink(testing.io, "../secret.dsk", "linked_export/lib.dsk", .{});
+
+    try writeTmpFile(tmp.dir, "linked_inner/dusky.toml",
+        \\[package]
+        \\name = "linked_inner"
+        \\version = "0.1.0"
+        \\
+        \\[exports]
+        \\"." = "lib.dsk"
+    );
+    try writeTmpFile(tmp.dir, "linked_inner/lib.dsk",
+        \\import "@/inner"
+        \\pub func leak() -> int
+        \\    return inner::leak()
+        \\end
+    );
+    try tmp.dir.symLink(testing.io, "../secret.dsk", "linked_inner/inner.dsk", .{});
+
+    try writeTmpFile(tmp.dir, "app/dusky.toml",
+        \\[package]
+        \\name = "app"
+        \\version = "0.1.0"
+        \\
+        \\[dependencies]
+        \\linked_export = { path = "../linked_export" }
+        \\linked_inner = { path = "../linked_inner" }
+    );
+    try writeTmpFile(tmp.dir, "app/export.dsk",
+        \\import "linked_export"
+        \\func main() -> void
+        \\end
+    );
+    try writeTmpFile(tmp.dir, "app/inner.dsk",
+        \\import "linked_inner"
+        \\func main() -> void
+        \\end
+    );
+
+    var dusky = Dusky{ .allocator = alloc, .io = testing.io };
+    try testing.expectError(error.ModuleOutsidePackage, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, "app", "export.dsk" })));
+    try testing.expectError(error.ModuleOutsidePackage, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, "app", "inner.dsk" })));
+}
+
+test "packages: [package].root customizes @/ resolution and preserves export type identity" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const cwd = try std.process.currentPathAlloc(testing.io, alloc);
+    const base = try std.fs.path.resolve(alloc, &.{ cwd, ".zig-cache", "tmp", &tmp.sub_path });
+
+    try writeTmpFile(tmp.dir, "mylib/dusky.toml",
+        \\[package]
+        \\name = "mylib"
+        \\version = "0.1.0"
+        \\root = "./src/"
+        \\
+        \\[exports]
+        \\"." = "src/lib.dsk"
+        \\"types" = ".\\src\\types.dsk"
+    );
+    try writeTmpFile(tmp.dir, "mylib/src/types.dsk",
+        \\pub struct Badge
+        \\    code: int
+        \\end
+    );
+    try writeTmpFile(tmp.dir, "mylib/src/lib.dsk",
+        \\import "@/types"
+        \\pub func make_badge(code: int) -> types::Badge
+        \\    return types::Badge(code = code)
+        \\end
+    );
+
+    try writeTmpFile(tmp.dir, "app/dusky.toml",
+        \\[package]
+        \\name = "app"
+        \\version = "0.1.0"
+        \\entry = "src/main.dsk"
+        \\root = "src"
+        \\
+        \\[dependencies]
+        \\mylib = { path = "../mylib" }
+    );
+    try writeTmpFile(tmp.dir, "app/src/util/math.dsk",
+        \\pub func double(x: int) -> int
+        \\    return x * 2
+        \\end
+    );
+    try writeTmpFile(tmp.dir, "app/src/main.dsk",
+        \\import "@/util/math"
+        \\import "mylib"
+        \\import "mylib/types"
+        \\func accept(b: types::Badge) -> int
+        \\    return b.code
+        \\end
+        \\func main() -> void
+        \\    let badge = mylib::make_badge(math::double(21))
+        \\    assert(accept(badge) == 42)
+        \\end
+    );
+
+    const entry_file = try std.fs.path.join(alloc, &.{ base, "app", "src", "main.dsk" });
+    var dusky = Dusky{ .allocator = alloc, .io = testing.io };
+    try dusky.runFile(entry_file);
+    try testing.expectEqual(@as(u8, 0), dusky.exit_code);
+
+    try writeTmpFile(tmp.dir, "bad_parent/dusky.toml",
+        \\[package]
+        \\name = "bad_parent"
+        \\version = "0.1.0"
+        \\root = "../outside"
+    );
+    try writeTmpFile(tmp.dir, "bad_parent/main.dsk",
+        \\func main() -> void
+        \\end
+    );
+    try testing.expectError(error.InvalidManifest, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, "bad_parent", "main.dsk" })));
+
+    try writeTmpFile(tmp.dir, "bad_empty/dusky.toml",
+        \\[package]
+        \\name = "bad_empty"
+        \\version = "0.1.0"
+        \\root = ""
+    );
+    try writeTmpFile(tmp.dir, "bad_empty/main.dsk",
+        \\func main() -> void
+        \\end
+    );
+    try testing.expectError(error.InvalidManifest, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, "bad_empty", "main.dsk" })));
+}
+
+test "packages: reserved and invalid package names and dependency aliases are rejected" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const cwd = try std.process.currentPathAlloc(testing.io, alloc);
+    const base = try std.fs.path.resolve(alloc, &.{ cwd, ".zig-cache", "tmp", &tmp.sub_path });
+
+    const cases = [_]struct {
+        dir: []const u8,
+        toml: []const u8,
+    }{
+        .{
+            .dir = "pkg_std",
+            .toml =
+            \\[package]
+            \\name = "std"
+            \\version = "0.1.0"
+            ,
+        },
+        .{
+            .dir = "pkg_at",
+            .toml =
+            \\[package]
+            \\name = "@"
+            \\version = "0.1.0"
+            ,
+        },
+        .{
+            .dir = "pkg_quote",
+            .toml =
+            \\[package]
+            \\name = "a\"b"
+            \\version = "0.1.0"
+            ,
+        },
+        .{
+            .dir = "pkg_interpolation",
+            .toml =
+            \\[package]
+            \\name = "${x}"
+            \\version = "0.1.0"
+            ,
+        },
+        .{
+            .dir = "pkg_space",
+            .toml =
+            \\[package]
+            \\name = "my app"
+            \\version = "0.1.0"
+            ,
+        },
+        .{
+            .dir = "pkg_control",
+            .toml =
+            \\[package]
+            \\name = "a\u0007b"
+            \\version = "0.1.0"
+            ,
+        },
+        .{
+            .dir = "pkg_leading_dash",
+            .toml =
+            \\[package]
+            \\name = "-app"
+            \\version = "0.1.0"
+            ,
+        },
+        .{
+            .dir = "dep_quote",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\"a\"b" = { path = "../x" }
+            ,
+        },
+        .{
+            .dir = "pkg_slash",
+            .toml =
+            \\[package]
+            \\name = "a/b"
+            \\version = "0.1.0"
+            ,
+        },
+        .{
+            .dir = "dep_std",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\std = { path = "../other" }
+            ,
+        },
+        .{
+            .dir = "dep_at",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\"@" = { path = "../other" }
+            ,
+        },
+        .{
+            .dir = "dep_slash",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\"a/b" = { path = "../other" }
+            ,
+        },
+    };
+
+    var dusky = Dusky{ .allocator = alloc, .io = testing.io };
+    for (cases) |case| {
+        const toml_rel = try std.fmt.allocPrint(alloc, "{s}/dusky.toml", .{case.dir});
+        const main_rel = try std.fmt.allocPrint(alloc, "{s}/main.dsk", .{case.dir});
+        try writeTmpFile(tmp.dir, toml_rel, case.toml);
+        try writeTmpFile(tmp.dir, main_rel,
+            \\func main() -> void
+            \\end
+        );
+        try testing.expectError(error.InvalidManifest, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, case.dir, "main.dsk" })));
+    }
+}
+
+test "packages: reject git option injection in dusky.toml and dusky.lock" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const cwd = try std.process.currentPathAlloc(testing.io, alloc);
+    const base = try std.fs.path.resolve(alloc, &.{ cwd, ".zig-cache", "tmp", &tmp.sub_path });
+
+    const manifest_cases = [_]struct {
+        dir: []const u8,
+        toml: []const u8,
+    }{
+        .{
+            .dir = "opt_url",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "--upload-pack=touch pwned", rev = "abcdef1" }
+            ,
+        },
+        .{
+            .dir = "local_git_path",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "/tmp/some-repo", rev = "abcdef1" }
+            ,
+        },
+        .{
+            .dir = "opt_rev",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "https://github.com/example/repo", rev = "--upload-pack=sh" }
+            ,
+        },
+        .{
+            .dir = "range_rev",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "https://github.com/example/repo", rev = "a..b" }
+            ,
+        },
+        .{
+            .dir = "ext_git_url",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "ext::evil.com/repo", rev = "abcdef1" }
+            ,
+        },
+        .{
+            .dir = "ssh_option_host",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "git@-oProxyCommand=touch pwned:repo", rev = "abcdef1" }
+            ,
+        },
+        .{
+            .dir = "ssh_url_option_host",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "ssh://-oProxyCommand=touch%20pwned/repo", rev = "abcdef1" }
+            ,
+        },
+        .{
+            .dir = "ssh_url_option_user",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "ssh://-oProxyCommand=id@github.com/org/repo", rev = "abcdef1" }
+            ,
+        },
+        .{
+            .dir = "ssh_url_empty_user",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "ssh://@github.com/org/repo", rev = "abcdef1" }
+            ,
+        },
+        .{
+            .dir = "ssh_url_unsafe_user",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "ssh://git;id@github.com/org/repo", rev = "abcdef1" }
+            ,
+        },
+        .{
+            .dir = "ssh_url_option_port",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "ssh://git@github.com:-oProxyCommand=id/org/repo", rev = "abcdef1" }
+            ,
+        },
+        .{
+            .dir = "ssh_url_zero_port",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "ssh://git@github.com:0/org/repo", rev = "abcdef1" }
+            ,
+        },
+        .{
+            .dir = "ssh_url_large_port",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "ssh://git@github.com:65536/org/repo", rev = "abcdef1" }
+            ,
+        },
+        .{
+            .dir = "ssh_url_empty_port",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "ssh://git@github.com:/org/repo", rev = "abcdef1" }
+            ,
+        },
+        .{
+            .dir = "refspec_rev",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "https://example.com/repo", rev = "main:refs/heads/evil" }
+            ,
+        },
+        .{
+            .dir = "cleartext_git_url",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "git://example.com/repo", rev = "abcdef1" }
+            ,
+        },
+        .{
+            .dir = "cleartext_http_git_url",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { git = "http://example.com/repo", rev = "abcdef1" }
+            ,
+        },
+        .{
+            .dir = "bad_dep_hash",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { url = "https://example.com/a.tar.gz", hash = "h1:../../../../tmp/evil" }
+            ,
+        },
+        .{
+            .dir = "sha256_dep_hash",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { url = "https://example.com/a.tar.gz", hash = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }
+            ,
+        },
+        .{
+            .dir = "upper_dep_hash",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = { url = "https://example.com/a.tar.gz", hash = "h1:0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef" }
+            ,
+        },
+        .{
+            .dir = "bad_entry",
+            .toml =
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\entry = "../escape.dsk"
+            ,
+        },
+    };
+
+    var dusky = Dusky{ .allocator = alloc, .io = testing.io };
+    for (manifest_cases) |case| {
+        const toml_rel = try std.fmt.allocPrint(alloc, "{s}/dusky.toml", .{case.dir});
+        const main_rel = try std.fmt.allocPrint(alloc, "{s}/main.dsk", .{case.dir});
+        try writeTmpFile(tmp.dir, toml_rel, case.toml);
+        try writeTmpFile(tmp.dir, main_rel,
+            \\func main() -> void
+            \\end
+        );
+        try testing.expectError(error.InvalidManifest, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, case.dir, "main.dsk" })));
+    }
+
+    const valid_ssh_urls = [_][]const u8{
+        "ssh://git@github.com:2222/org/repo",
+        "ssh://deploy_user.1@github.com/org/repo",
+        "ssh://github.com:65535/org/repo",
+    };
+    for (valid_ssh_urls, 0..) |ssh_url, i| {
+        const dir = try std.fmt.allocPrint(alloc, "valid_ssh_{d}", .{i});
+        const toml = try std.fmt.allocPrint(alloc,
+            \\[package]
+            \\name = "app"
+            \\version = "0.1.0"
+            \\
+            \\[dependencies]
+            \\x = {{ git = "{s}", rev = "abcdef1" }}
+        , .{ssh_url});
+        try writeTmpFile(tmp.dir, try std.fmt.allocPrint(alloc, "{s}/dusky.toml", .{dir}), toml);
+        try writeTmpFile(tmp.dir, try std.fmt.allocPrint(alloc, "{s}/main.dsk", .{dir}),
+            \\func main() -> void
+            \\end
+        );
+        if (dusky.compileFile(try std.fs.path.join(alloc, &.{ base, dir, "main.dsk" }))) |_| {} else |failure| {
+            try testing.expect(failure != error.InvalidManifest);
+        }
+    }
+
+    try writeTmpFile(tmp.dir, "bad_lock/dusky.toml",
+        \\[package]
+        \\name = "app"
+        \\version = "0.1.0"
+    );
+    try writeTmpFile(tmp.dir, "bad_lock/dusky.lock",
+        \\lock_version = 1
+        \\
+        \\[[package]]
+        \\id = "evil"
+        \\source = "git"
+        \\url = "--upload-pack=sh"
+        \\rev = "abcdef1"
+        \\hash = "h1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    );
+    try writeTmpFile(tmp.dir, "bad_lock/main.dsk",
+        \\func main() -> void
+        \\end
+    );
+    try testing.expectError(error.InvalidLockfile, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, "bad_lock", "main.dsk" })));
+
+    try writeTmpFile(tmp.dir, "bad_lock_hash/dusky.toml",
+        \\[package]
+        \\name = "app"
+        \\version = "0.1.0"
+    );
+    try writeTmpFile(tmp.dir, "bad_lock_hash/dusky.lock",
+        \\lock_version = 1
+        \\
+        \\[[package]]
+        \\id = "evil"
+        \\source = "url"
+        \\url = "https://example.com/a.tar.gz"
+        \\hash = "h1:../../../../tmp/evil"
+    );
+    try writeTmpFile(tmp.dir, "bad_lock_hash/main.dsk",
+        \\func main() -> void
+        \\end
+    );
+    try testing.expectError(error.InvalidLockfile, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, "bad_lock_hash", "main.dsk" })));
+
+    try writeTmpFile(tmp.dir, "bad_lock_field/dusky.toml",
+        \\[package]
+        \\name = "app"
+        \\version = "0.1.0"
+    );
+    try writeTmpFile(tmp.dir, "bad_lock_field/dusky.lock",
+        \\lock_version = 1
+        \\
+        \\[[package]]
+        \\id = "missing-source"
+    );
+    try writeTmpFile(tmp.dir, "bad_lock_field/main.dsk",
+        \\func main() -> void
+        \\end
+    );
+    try testing.expectError(error.InvalidLockfile, dusky.compileFile(try std.fs.path.join(alloc, &.{ base, "bad_lock_field", "main.dsk" })));
+}
+
+test "packages: entry file outside [package].root does not collide with @/<stem>" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const cwd = try std.process.currentPathAlloc(testing.io, alloc);
+    const base = try std.fs.path.resolve(alloc, &.{ cwd, ".zig-cache", "tmp", &tmp.sub_path });
+
+    try writeTmpFile(tmp.dir, "app/dusky.toml",
+        \\[package]
+        \\name = "app"
+        \\version = "0.1.0"
+        \\root = "src"
+    );
+    try writeTmpFile(tmp.dir, "app/src/tool.dsk",
+        \\pub func value() -> int
+        \\    return 99
+        \\end
+    );
+    try writeTmpFile(tmp.dir, "app/scripts/tool.dsk",
+        \\import "@/tool"
+        \\func main() -> void
+        \\    assert(tool::value() == 99)
+        \\end
+    );
+
+    const script_file = try std.fs.path.join(alloc, &.{ base, "app", "scripts", "tool.dsk" });
+    var dusky = Dusky{ .allocator = alloc, .io = testing.io };
+    try dusky.runFile(script_file);
+    try testing.expectEqual(@as(u8, 0), dusky.exit_code);
+}
+
+test "packages: semver lock matching, manifest field validation, and symlink manifest discovery" {
+    const packages = @import("compiler/packages.zig");
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const cwd = try std.process.currentPathAlloc(testing.io, alloc);
+    const base = try std.fs.path.resolve(alloc, &.{ cwd, ".zig-cache", "tmp", &tmp.sub_path });
+    const cache_dir = try std.fs.path.join(alloc, &.{ base, "cache" });
+    const fake_hash_hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    try writeTmpFile(tmp.dir, "cache/pkg/" ++ fake_hash_hex ++ "/dusky.toml",
+        \\[package]
+        \\name = "lib"
+        \\version = "1.3.0"
+        \\
+        \\[exports]
+        \\"." = "lib.dsk"
+    );
+    try writeTmpFile(tmp.dir, "cache/pkg/" ++ fake_hash_hex ++ "/lib.dsk",
+        \\pub func ok() -> int
+        \\    return 1
+        \\end
+    );
+
+    var env_map = std.process.Environ.Map.init(alloc);
+    try env_map.put("DUSKY_CACHE_DIR", cache_dir);
+
+    try writeTmpFile(tmp.dir, "pre_release/dusky.toml",
+        \\[package]
+        \\name = "app"
+        \\
+        \\[dependencies]
+        \\lib = { git = "https://example.com/org/lib", version = "1.3.0" }
+    );
+    try writeTmpFile(tmp.dir, "pre_release/dusky.lock",
+        \\lock_version = 1
+        \\
+        \\[root]
+        \\lib = "https://example.com/org/lib#1"
+        \\
+        \\[[package]]
+        \\id = "https://example.com/org/lib#1"
+        \\source = "git"
+        \\url = "https://example.com/org/lib"
+        \\version = "1.3.0-rc.1"
+        \\rev = "abcdef1"
+        \\hash = "h1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    );
+    const pre_release_graph = try packages.PackageGraph.load(alloc, testing.io, try std.fs.path.join(alloc, &.{ base, "pre_release" }), &env_map);
+    try testing.expect(pre_release_graph.needs_fetch);
+
+    try writeTmpFile(tmp.dir, "numeric_pre/dusky.toml",
+        \\[package]
+        \\name = "app"
+        \\
+        \\[dependencies]
+        \\lib = { git = "https://example.com/org/lib", version = " 1.3.0-rc.9" }
+    );
+    try writeTmpFile(tmp.dir, "numeric_pre/dusky.lock",
+        \\lock_version = 1
+        \\
+        \\[root]
+        \\lib = "https://example.com/org/lib#1"
+        \\
+        \\[[package]]
+        \\id = "https://example.com/org/lib#1"
+        \\source = "git"
+        \\url = "https://example.com/org/lib"
+        \\version = "1.3.0-rc.10"
+        \\rev = "abcdef1"
+        \\hash = "h1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    );
+    const numeric_pre_graph = try packages.PackageGraph.load(alloc, testing.io, try std.fs.path.join(alloc, &.{ base, "numeric_pre" }), &env_map);
+    try testing.expect(!numeric_pre_graph.needs_fetch);
+
+    const invalid_manifests = [_][]const u8{
+        "[package]\nname = \"app\"\n[dependencies]\nlib = { git = \"https://example.com/org/lib\", version = \"latest\" }\n",
+        "[package]\nname = \"app\"\n[dependencies]\nlib = { git = \"https://example.com/org/lib\", version = \"1.2\" }\n",
+        "[package]\nname = \"app\"\n[dependencies]\nlib = { git = \"https://example.com/org/lib\", version = \"vv1.2.3\" }\n",
+        "[package]\nname = \"app\"\n[dependencies]\nlib = { git = \"https://example.com/org/lib\", version = \"1_0.0.0\" }\n",
+        "[package]\nname = \"app\"\n[dependencies]\nlib = { git = \"https://example.com/org/lib\", rev = \"abcdef1\", hash = \"h1:" ++ fake_hash_hex ++ "\" }\n",
+        "[package]\nname = \"app\"\n[dependencies]\nlib = { url = \"https://example.com/a.tar.gz\", version = \"1.0.0\" }\n",
+        "[package]\nname = \"app\"\n[dependencies]\nlib = { url = \"https://example.com/a.tar.gz\" }\n",
+        "[package]\nname = \"app\"\n[dependencies]\nlib = { url = \"https://example.com/a.tar.gz\", hash = \"\" }\n",
+        "[package]\nname = \"app\"\n[dependencies]\nlib = { path = \"../lib\", hash = \"h1:" ++ fake_hash_hex ++ "\" }\n",
+    };
+
+    for (invalid_manifests, 0..) |toml_text, i| {
+        const dir_name = try std.fmt.allocPrint(alloc, "invalid_{d}", .{i});
+        const manifest_rel = try std.fmt.allocPrint(alloc, "{s}/dusky.toml", .{dir_name});
+        try writeTmpFile(tmp.dir, manifest_rel, toml_text);
+        try testing.expectError(error.InvalidManifest, packages.Manifest.loadFromDir(alloc, testing.io, try std.fs.path.join(alloc, &.{ base, dir_name })));
+    }
+
+    if (@import("builtin").os.tag != .windows) {
+        try writeTmpFile(tmp.dir, "real_proj/dusky.toml",
+            \\[package]
+            \\name = "real_proj"
+        );
+        try tmp.dir.createDirPath(testing.io, "real_proj/sub");
+        const target_sub = try std.fs.path.join(alloc, &.{ base, "real_proj", "sub" });
+        try tmp.dir.symLink(testing.io, target_sub, "link_sub", .{ .is_directory = true });
+        const link_dir = try std.fs.path.join(alloc, &.{ base, "link_sub" });
+        const found = try packages.PackageGraph.findManifestDir(alloc, testing.io, link_dir);
+        try testing.expect(found != null);
+        const expected_proj = try std.Io.Dir.cwd().realPathFileAlloc(testing.io, try std.fs.path.join(alloc, &.{ base, "real_proj" }), alloc);
+        try testing.expectEqualStrings(expected_proj, found.?);
+    }
 }

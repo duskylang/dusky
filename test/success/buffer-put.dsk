@@ -53,10 +53,14 @@ func main() -> !void
         let label = try str::repeat("y", 40)
         let mut stop = try buffer::put(scratch, 0, label)
         stop = try buffer::put(scratch, stop, "$i")
-        let mut part = try buffer::slice(scratch, 0, stop)
+        let mut part = copy(try buffer::slice(scratch, 0, stop))
         if i % 500 == 0 then
             parts = [part]
         end
     end
     assert((try str::from_bytes(parts[0])) == "${try str::repeat("y", 40)}1500")
+
+    let shared = try buffer::slice(scratch, 0, 4)
+    scratch[0] = 'z'
+    assert(shared[0] == 'z')
 end

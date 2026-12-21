@@ -1,5 +1,5 @@
 func classify(value: int) -> int
-    return when value
+    return when value do
         1..5, 8, 10..12 then
             1
         end
@@ -19,7 +19,7 @@ func classify(value: int) -> int
 end
 
 func optional(value: ?int) -> int
-    return when value
+    return when value do
         null then
             0
         end
@@ -51,7 +51,7 @@ func main() -> void
     assert(optional(2) == 1)
     assert(optional(9) == 2)
 
-    when 9223372036854775807
+    when 9223372036854775807 do
         1..9223372036854775807 then
             assert(true)
         end

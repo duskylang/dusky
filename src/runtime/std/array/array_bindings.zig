@@ -75,7 +75,7 @@ fn isItemBefore(kind: v.ValueType, left: v.Value, right: v.Value) bool {
     return switch (kind) {
         .int64 => left.int64 < right.int64,
         .float64 => if (std.math.isNan(right.float64)) !std.math.isNan(left.float64) else left.float64 < right.float64,
-        .string => std.mem.order(u8, v.HeapValue.getParentPtr(v.Bytes, left.heap_obj).slice(), v.HeapValue.getParentPtr(v.Bytes, right.heap_obj).slice()) == .lt,
+        .string => std.mem.order(u8, v.Bytes.of(left.heap_obj), v.Bytes.of(right.heap_obj)) == .lt,
         else => unreachable,
     };
 }
@@ -131,12 +131,13 @@ fn findItem(args: []v.Value) ?usize {
 
 fn isSameItem(kind: v.ValueType, left: v.Value, right: v.Value) bool {
     return switch (kind) {
+        .payload_error => left.toErrorId() == right.toErrorId(),
         .int64 => left.int64 == right.int64,
         .float64 => left.float64 == right.float64,
         .bool => left.bool == right.bool,
         .string => areStringsEqual(left, right),
         .array => areArraysEqual(left, right),
-        .nullable => areNullBoxesEqual(left, right),
+        .null_box => areNullBoxesEqual(left, right),
         else => @as(u64, @bitCast(left)) == @as(u64, @bitCast(right)),
     };
 }
@@ -151,8 +152,8 @@ fn areStringsEqual(left: v.Value, right: v.Value) bool {
     if (is_either_null) {
         return false;
     }
-    const left_bytes = v.HeapValue.getParentPtr(v.Bytes, left.heap_obj).slice();
-    const right_bytes = v.HeapValue.getParentPtr(v.Bytes, right.heap_obj).slice();
+    const left_bytes = v.Bytes.of(left.heap_obj);
+    const right_bytes = v.Bytes.of(right.heap_obj);
     return std.mem.eql(u8, left_bytes, right_bytes);
 }
 

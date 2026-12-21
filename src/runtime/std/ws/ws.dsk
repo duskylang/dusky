@@ -672,7 +672,7 @@ func remaining_ms(started_ns: int, limit_ms: int) -> int
 end
 
 func from_net(failure: net::NetError) -> WsError
-    return when failure
+    return when failure do
         net::NetError.HostNotFound then WsError.HostNotFound end
         net::NetError.ConnectionRefused then WsError.ConnectionRefused end
         net::NetError.NetworkUnreachable then WsError.NetworkUnreachable end
@@ -687,7 +687,7 @@ func from_net(failure: net::NetError) -> WsError
 end
 
 func from_io(failure: io::IoError) -> WsError
-    return when failure
+    return when failure do
         io::IoError.Closed then WsError.Closed end
         io::IoError.Busy then WsError.Busy end
         io::IoError.BrokenPipe, io::IoError.ConnectionReset, io::IoError.UnexpectedEnd then WsError.ConnectionReset end
@@ -700,7 +700,7 @@ func from_io(failure: io::IoError) -> WsError
 end
 
 func from_http(failure: http::HttpError) -> WsError
-    return when failure
+    return when failure do
         http::HttpError.TimedOut then WsError.TimedOut end
         http::HttpError.ConnectionReset then WsError.ConnectionReset end
         http::HttpError.Closed then WsError.Closed end

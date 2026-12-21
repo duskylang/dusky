@@ -27,7 +27,7 @@ func noise(size: int) -> !buffer
 end
 
 func route(req: http::Request, progress: Progress, random: buffer) -> !http::Response
-    when req.path
+    when req.path do
         "/big" then return http::text(big_text()) end
         "/small" then return http::text("short answer") end
         "/json" then return http::json_text("[${str::repeat("{\"id\": 1, \"name\": \"dusk\"}, ", 100) catch ""}{}]") end

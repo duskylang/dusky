@@ -60,7 +60,11 @@ pub const Scheduler = struct {
         task.result = task.stack[0];
         task.freeStack(self.allocator);
         task.status = .done;
-        const wake_result = WakeResult{ .value = task.result, .kind = task.result_kind, .has_failed = task.has_failed };
+        const wake_result = WakeResult{
+            .value = task.result,
+            .kind = task.result_kind,
+            .outcome = if (task.has_failed) .error_value else .ok,
+        };
         for (task.waiters.items) |waiter| {
             try self.wake(waiter, wake_result);
         }
@@ -167,13 +171,30 @@ pub const CallFrame = struct {
 pub const WakeResult = struct {
     value: v.Value,
     kind: v.ValueType,
-    has_failed: bool = false,
-    error_is_relative: bool = false,
+    outcome: WakeOutcome = .ok,
     payload: WakePayload = .none,
 
-    pub fn isHeapValue(self: WakeResult) bool {
-        return !self.has_failed and self.payload == .none and self.kind.isHeapType();
+    pub fn fail(variant: anytype) WakeResult {
+        return .{
+            .value = .{ .int64 = @intFromEnum(variant) },
+            .kind = .int64,
+            .outcome = .error_variant,
+        };
     }
+
+    pub fn isHeapValue(self: WakeResult) bool {
+        return switch (self.outcome) {
+            .ok => self.payload == .none and self.kind.isHeapType(),
+            .error_variant => false,
+            .error_value => true,
+        };
+    }
+};
+
+pub const WakeOutcome = enum {
+    ok,
+    error_variant,
+    error_value,
 };
 
 pub const WakePayload = union(enum) {

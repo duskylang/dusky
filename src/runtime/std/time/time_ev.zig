@@ -63,7 +63,7 @@ pub const LocalLookup = struct {
                 .out_of_memory => return error.OutOfMemory,
             }
         }
-        return .{ .value = .{ .int64 = @intFromEnum(TimeError.LocalTimeUnavailable) }, .kind = .int64, .has_failed = true, .error_is_relative = true };
+        return WakeResult.fail(TimeError.LocalTimeUnavailable);
     }
 };
 

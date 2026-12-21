@@ -1,7 +1,7 @@
 import "std/io"
 
 let n = 1
-when n
+when n do
     1 io::println("${1}") end
     else then io::println("${2}") end
 end

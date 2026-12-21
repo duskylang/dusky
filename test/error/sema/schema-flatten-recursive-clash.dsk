@@ -1,0 +1,29 @@
+import "std/json"
+
+schema Api end
+
+struct ClashingGroup
+    name: string
+    items: []ClashingExpr
+end
+
+struct Wrapper
+    name: string
+    inner: ClashingGroup
+
+    schema Api
+        inner: flatten
+    end
+end
+
+union ClashingExpr
+    wrapped: Wrapper
+    leaf: int
+
+    schema Api(tag = "type", content = "data")
+    end
+end
+
+func main() -> !void
+    let _ = try json::decode[ClashingGroup, Api]("{\"name\":\"root\",\"items\":[]}")
+end

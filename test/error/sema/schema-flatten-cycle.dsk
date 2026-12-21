@@ -1,0 +1,21 @@
+import "std/json"
+
+schema Api end
+
+struct Loop
+    self_ref: Loop
+
+    schema Api
+        self_ref: flatten
+    end
+end
+
+func parse_loop() -> json::JsonError!Loop
+    return try json::decode[Loop, Api]("{}")
+end
+
+func main() -> void
+    let _ = parse_loop() catch e then
+        return
+    end
+end

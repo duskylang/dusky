@@ -44,7 +44,7 @@ end
 
 func run(f: func() -> ParseError!int) -> int
     return f() catch e then
-        when e
+        when e do
             ParseError.Empty then return -1 end
             ParseError.BadDigit then return -2 end
         end
@@ -53,7 +53,7 @@ end
 
 func load_with(f: func(int) -> LoadError!int, n: int) -> int
     return f(n) catch e then
-        when e
+        when e do
             ParseError.Empty then return -1 end
             ParseError.BadDigit then return -2 end
             IoError.NotFound then return -3 end
@@ -112,7 +112,7 @@ func main() -> void
     let step = Step(go = func() -> !int
         return ParseError.Empty
     end)
-    when step
+    when step do
         go: f then assert((f() catch -3) == -3) end
         stop: _ then assert(false) end
     end

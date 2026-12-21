@@ -1,0 +1,13 @@
+schema Api end
+
+struct Inner
+    x: int
+end
+
+struct Outer
+    inner: Inner
+
+    schema Api
+        inner: "i", flatten
+    end
+end

@@ -4,7 +4,7 @@ import "std/io"
 let text = "olá, mundo"
 func slice_or_reason(text: string, start: int, stop: int) -> string
     let piece = str::slice(text, start, stop) catch e then
-        return when e
+        return when e do
             str::StringError.OutOfRange then "out of range" end
             else then "other" end
         end

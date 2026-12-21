@@ -12,6 +12,13 @@ import "@/issues": Issue, IssueComment, Author, PullRequest, Change, plan_change
     is_library_issue, library_marker, finding_markers, library_issue_body, finding_body,
     cve_reference
 
+struct CreatedIssue
+    title: string
+    body: string
+    type: string
+    labels: []string
+end
+
 func main() -> !void
     let manifest = try fs::read("build.zig.zon")
     let pins = try read_pins(manifest)
@@ -101,9 +108,11 @@ func test_library_issue() -> !void
     try plan_changes(library, "", [], changes)
     assert(array::len(changes) == 1)
     assert(changes[0].method == "POST" and changes[0].path == "")
-    let created = try json::decode[map[string, string]](changes[0].payload)
-    assert(created["title"] == "Known CVEs in sqlite/sqlite")
-    let body = created["body"] orelse ""
+    let created = try json::decode[CreatedIssue](changes[0].payload)
+    assert(created.title == "Known CVEs in sqlite/sqlite")
+    assert(created.type == "Bug")
+    assert(array::len(created.labels) == 1 and created.labels[0] == "security")
+    let body = created.body
     assert(str::contains(body, "[$cve](https://www.cve.org/CVERecord?id=$cve)\n\n> Example advisory summary."))
     assert(str::contains(body, "No fixed release verified"))
     assert(str::contains(body, "No fixed-version or fix-commit evidence"))

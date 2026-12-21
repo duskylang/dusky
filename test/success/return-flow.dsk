@@ -33,7 +33,7 @@ enum Color
 end
 
 func code(c: Color) -> int
-    when c
+    when c do
         Color.Red then return 1 end
         Color.Green then return 2 end
         Color.Blue then return 3 end
@@ -45,7 +45,7 @@ union Shape
     square: int
 
     func area(self: @) -> int
-        when self
+        when self do
             circle: r then return 3 * r * r end
             square: side then return side * side end
         end
@@ -53,7 +53,7 @@ union Shape
 end
 
 func describe(n: int) -> string
-    when n
+    when n do
         0 then return "zero" end
         1, 2 then return "small" end
         else then return "big" end
@@ -61,7 +61,7 @@ func describe(n: int) -> string
 end
 
 func maybe_code(c: ?Color) -> int
-    when c
+    when c do
         null then return 0 end
         Color.Red then return 1 end
         else then return 9 end
@@ -82,7 +82,7 @@ end
 
 func single(s: Shape) -> int
     let mut total = 0
-    when s
+    when s do
         circle: r then total = r end
         square: side then total = side end
     end

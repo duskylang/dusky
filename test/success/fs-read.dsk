@@ -3,7 +3,7 @@ import "std/str"
 import "std/buffer"
 
 func error_name(e: fs::FsError) -> string
-    return when e
+    return when e do
         fs::FsError.NotFound then "NotFound" end
         fs::FsError.IsDirectory then "IsDirectory" end
         fs::FsError.InvalidUtf8 then "InvalidUtf8" end

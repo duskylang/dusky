@@ -63,6 +63,13 @@ BENCHMARKS = SHARED_BENCHMARKS + [
         "expected": "4700000",
         "numeric": False,
     },
+    {
+        "key": "slices",
+        "title": "Slices",
+        "desc": "Walk a 7 MB text line by line with str::slice and a 1 MB buffer in 4 KB frames with buffer::slice.",
+        "expected": "67576200",
+        "numeric": False,
+    },
 ]
 
 RESULTS_DIR = BENCH_DIR / "results"
@@ -98,7 +105,7 @@ def build(src_dir: Path, out_bin: Path) -> None:
 def run_once(binary: Path, bench_file: Path) -> tuple[float, int, str, int]:
     """Run one benchmark once: (seconds, peak memory KiB, stdout, exit code)."""
     start = time.perf_counter()
-    proc = subprocess.Popen([str(binary), str(bench_file)], cwd=str(ROOT),
+    proc = subprocess.Popen([str(binary), "run", str(bench_file)], cwd=str(ROOT),
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     out = proc.stdout.read()
     _, status, rusage = os.wait4(proc.pid, 0)

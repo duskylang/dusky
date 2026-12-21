@@ -1,0 +1,277 @@
+import "std/toml": TomlError
+import "std/fs": FsError
+import "std/path"
+import "std/str"
+import "std/array"
+import "std/map"
+import "std/ascii"
+
+schema Manifest(sort_keys = true) end
+
+pub struct TomlFailure
+    path: string
+    cause: TomlError
+end
+
+pub struct IoFailure
+    path: string
+    cause: FsError
+end
+
+pub error ManifestError
+    NotFound: string
+    InvalidToml: TomlFailure
+    IoFailed: IoFailure
+    InvalidName: string
+    UnsupportedLockVersion: string
+
+    pub func message(self: @) -> string
+        when self do
+            @.NotFound: file_path then
+                return "missing '${file_path}'"
+            end
+            @.InvalidToml: info then
+                let diag = info.cause.diagnostic() orelse return "invalid TOML in '${info.path}' (${info.cause})"
+                if info.cause == TomlError.InvalidUnion then
+                    let alias = dependency_alias(diag.path)
+                    let line = line_text(diag)
+                    return """
+                        dependency '${alias}' in '${info.path}'${line}:
+                          use exactly one of 'path', 'git' (with 'version' or 'rev'), or 'url' (with 'hash')
+                        """
+                end
+                let location = location_text(diag)
+                if str::len(location) == 0 then
+                    return "invalid TOML in '${info.path}' (${info.cause})"
+                end
+                return "invalid TOML in '${info.path}'${location}"
+            end
+            @.IoFailed: info then
+                return "I/O error on '${info.path}' (${info.cause})"
+            end
+            @.InvalidName: reason then
+                return reason
+            end
+            @.UnsupportedLockVersion: file_path then
+                return "'${file_path}': unsupported lock_version"
+            end
+        end
+    end
+end
+
+func location_text(diag: toml::Diagnostic) -> string
+    let has_path = str::len(diag.path) > 0
+    if diag.line == null then
+        if has_path then
+            return " at '${diag.path}'"
+        end
+        return ""
+    end
+    if diag.column != null and has_path then
+        return "${line_text(diag)} (${diag.path})"
+    end
+    return line_text(diag)
+end
+
+func line_text(diag: toml::Diagnostic) -> string
+    let line = diag.line orelse return ""
+    let col = diag.column orelse return " at line ${line}"
+    return " at line ${line}, col ${col}"
+end
+
+func dependency_alias(diag_path: string) -> string
+    let prefix = "dependencies."
+    if !str::starts_with(diag_path, prefix) then
+        return diag_path
+    end
+    return str::slice(diag_path, str::len(prefix), str::len(diag_path)) catch diag_path
+end
+
+pub struct PackageMeta
+    name: string
+    version: string = "0.1.0"
+    dusky: ?string = null
+    entry: ?string = null
+    root: ?string = null
+end
+
+pub struct VersionPin
+    version: string
+end
+
+pub struct RevPin
+    rev: string
+end
+
+pub union GitPin
+    version: VersionPin
+    rev: RevPin
+
+    schema Manifest(match_by_keys = true) end
+end
+
+pub struct GitDep
+    git: string
+    pin: GitPin
+
+    schema Manifest
+        pin: flatten
+    end
+end
+
+pub struct UrlDep
+    url: string
+    hash: ?string = null
+end
+
+pub struct PathDep
+    path: string
+end
+
+pub union DepSpec
+    git: GitDep
+    url: UrlDep
+    path: PathDep
+
+    schema Manifest(match_by_keys = true) end
+
+    pub func git_version(url: string, version: string) -> DepSpec
+        return DepSpec(git = GitDep(git = url, pin = GitPin(version = VersionPin(version = version))))
+    end
+
+    pub func git_rev(url: string, rev: string) -> DepSpec
+        return DepSpec(git = GitDep(git = url, pin = GitPin(rev = RevPin(rev = rev))))
+    end
+end
+
+pub struct Doc
+    package: PackageMeta
+    exports: map[string, string] = {}
+    dependencies: map[string, DepSpec] = {}
+end
+
+pub struct LockedPackage
+    id: string
+    source: string
+    url: string
+    version: ?string = null
+    rev: ?string = null
+    hash: string
+    deps: ?map[string, string] = null
+end
+
+pub struct LockfileDoc
+    lock_version: int
+    root: map[string, string] = {}
+    package: []LockedPackage = []
+end
+
+pub func validate_package_name(name: string) -> ManifestError!void
+    if str::len(name) == 0 then
+        return ManifestError.InvalidName("cannot be empty")
+    end
+    if name == "std" or name == "@" then
+        return ManifestError.InvalidName("'${name}' is reserved")
+    end
+    if !is_valid_name_text(name) then
+        return ManifestError.InvalidName("'${name}' is not a valid package name: use letters, digits, '_' and '-', starting with a letter or digit")
+    end
+end
+
+func is_valid_name_text(name: string) -> bool
+    let mut i = 0
+    for i < str::len(name) do
+        let b = str::byte_at(name, i) orelse return false
+        let is_inner_symbol = i > 0 and (b == '_' or b == '-')
+        if !ascii::is_alphanumeric(b) and !is_inner_symbol then
+            return false
+        end
+        i = i + 1
+    end
+    return true
+end
+
+pub func find_project_dir(start_dir: string) -> ?string
+    let mut current = fs::real_path(start_dir) catch start_dir
+    for true do
+        let candidate = path::join([current, "dusky.toml"])
+        if fs::exists(candidate) then
+            return current
+        end
+        let parent = path::dirname(current) orelse return null
+        if parent == current then
+            return null
+        end
+        current = parent
+    end
+end
+
+pub func read(dir: string) -> ManifestError!Doc
+    let file_path = path::join([dir, "dusky.toml"])
+    if !fs::exists(file_path) then
+        return ManifestError.NotFound(file_path)
+    end
+    let text = fs::read(file_path) catch e then
+        return ManifestError.IoFailed(IoFailure(path = file_path, cause = e))
+    end
+    return toml::decode[Doc, Manifest](text) catch e then
+        return ManifestError.InvalidToml(TomlFailure(path = file_path, cause = e))
+    end
+end
+
+pub func write(dir: string, doc: Doc) -> ManifestError!void
+    let file_path = path::join([dir, "dusky.toml"])
+    try write_toml(file_path, doc)
+end
+
+pub func read_lockfile(dir: string) -> ManifestError!?LockfileDoc
+    let file_path = path::join([dir, "dusky.lock"])
+    if !fs::exists(file_path) then
+        return null
+    end
+    let text = fs::read(file_path) catch e then
+        return ManifestError.IoFailed(IoFailure(path = file_path, cause = e))
+    end
+    let lock_doc = toml::decode[LockfileDoc, Manifest](text) catch e then
+        return ManifestError.InvalidToml(TomlFailure(path = file_path, cause = e))
+    end
+    if lock_doc.lock_version != 1 then
+        return ManifestError.UnsupportedLockVersion(file_path)
+    end
+    return lock_doc
+end
+
+pub func write_lockfile(dir: string, doc: LockfileDoc) -> ManifestError!void
+    let file_path = path::join([dir, "dusky.lock"])
+    let mut sorted_doc = copy(doc)
+    sorted_doc.package = []
+    let mut packages_by_id: map[string, LockedPackage] = {}
+    for doc.package: pkg do
+        packages_by_id[pkg.id] = copy(pkg)
+    end
+    let mut ids = map::keys(packages_by_id)
+    array::sort(ids)
+    for ids: id do
+        let mut sorted_pkg = packages_by_id[id] orelse continue
+        sorted_pkg.deps = non_empty(sorted_pkg.deps)
+        array::append(sorted_doc.package, sorted_pkg)
+    end
+    try write_toml(file_path, sorted_doc)
+end
+
+func non_empty(entries: ?map[string, string]) -> ?map[string, string]
+    let present_entries = entries orelse return null
+    if map::len(present_entries) == 0 then
+        return null
+    end
+    return present_entries
+end
+
+func write_toml[T](file_path: string, doc: T) -> ManifestError!void
+    let content = toml::encode[T, Manifest](doc, @(max_section_depth = 1)) catch e then
+        return ManifestError.InvalidToml(TomlFailure(path = file_path, cause = e))
+    end
+    fs::write_atomic(file_path, content) catch e then
+        return ManifestError.IoFailed(IoFailure(path = file_path, cause = e))
+    end
+end

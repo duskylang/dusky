@@ -14,7 +14,7 @@ end
 let n = 3
 
 func main() -> void
-    when n
+    when n do
         1, 2 then io::println("${1}") end
         2 then io::println("${2}") end
         else then io::println("${3}") end

@@ -1,0 +1,22 @@
+error A
+    One
+
+    func format(self: @, prefix: string) -> string
+        return prefix
+    end
+end
+
+error B
+    Two
+
+    func format(self: @, code: int) -> string
+        return "$code"
+    end
+end
+
+error All = A | B
+
+func main() -> void
+    let e: All = A.One
+    let _ = e.format("x")
+end

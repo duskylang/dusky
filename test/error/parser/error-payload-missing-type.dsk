@@ -11,5 +11,5 @@ func parse(n: int) -> ParseError!int
 end
 
 error IoError
-    NotFound: int
+    NotFound:
 end

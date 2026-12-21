@@ -1,0 +1,14 @@
+error ParseError
+    Empty
+    BadOffset: int
+end
+
+error IoFail
+    Closed
+end
+
+error AppError = ParseError | IoFail
+
+func main() -> void
+    let _ = AppError.BadOffset
+end

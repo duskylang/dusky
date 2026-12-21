@@ -47,7 +47,7 @@ func test_basic_echo_and_protocols() -> !void
                                 end
                                 break
                             end
-                            when msg
+                            when msg do
                                 text: t then
                                     conn.send_text("echo:$t") catch break
                                 end
@@ -79,14 +79,14 @@ func test_basic_echo_and_protocols() -> !void
 
     try conn.send_text("hello")
     let r1 = try conn.recv()
-    when r1
+    when r1 do
         text: t then assert(t == "echo:hello") end
         binary: _ then assert(false) end
     end
 
     try conn.send_text("")
     let r_empty = try conn.recv()
-    when r_empty
+    when r_empty do
         text: t then assert(t == "echo:") end
         binary: _ then assert(false) end
     end
@@ -99,7 +99,7 @@ func test_basic_echo_and_protocols() -> !void
     end
     try conn.send_bytes(raw)
     let r2 = try conn.recv()
-    when r2
+    when r2 do
         text: _ then assert(false) end
         binary: b then
             assert(buffer::len(b) == 256)
@@ -111,7 +111,7 @@ func test_basic_echo_and_protocols() -> !void
     let big = repeat_text("abcdefghij", 10000)
     try conn.send_text(big)
     let r3 = try conn.recv()
-    when r3
+    when r3 do
         text: t then assert(t == "echo:$big") end
         binary: _ then assert(false) end
     end
@@ -119,7 +119,7 @@ func test_basic_echo_and_protocols() -> !void
     try conn.ping(buffer::from_string("hi"))
     try conn.send_text("after-ping")
     let r4 = try conn.recv()
-    when r4
+    when r4 do
         text: t then assert(t == "echo:after-ping") end
         binary: _ then assert(false) end
     end
@@ -157,7 +157,7 @@ func test_origins_and_rejection() -> !void
         assert(e == ws::WsError.UpgradeRejected)
         let ok_conn = try ws::connect("ws://127.0.0.1:$port/restricted", headers = {"Origin": "https://app.example"})
         let msg = try ok_conn.recv()
-        when msg
+        when msg do
             text: t then assert(t == "welcome") end
             binary: _ then assert(false) end
         end
@@ -186,7 +186,7 @@ func test_concurrent_read_write() -> !void
             return ws::upgrade(req, func(conn: ws::Conn) -> void
                 for true do
                     let msg = conn.recv() catch break
-                    when msg
+                    when msg do
                         text: t then conn.send_text(t) catch break end
                         binary: b then conn.send_bytes(b) catch break end
                     end
@@ -200,7 +200,7 @@ func test_concurrent_read_write() -> !void
     let reader = spawn(func() -> void
         for received < 20 do
             let msg = conn.recv() catch break
-            when msg
+            when msg do
                 text: _ then received = received + 1 end
                 binary: _ then assert(false) end
             end
@@ -237,7 +237,7 @@ func test_compression_modes() -> !void
 
     let serving = spawn(func() -> void
         server.serve(func(req: http::Request) -> http::Response
-            let mode = when req.path
+            let mode = when req.path do
                 "/no-takeover" then ws::Compression.NoContextTakeover end
                 "/takeover" then ws::Compression.ContextTakeover end
                 else then ws::Compression.Disabled end
@@ -247,7 +247,7 @@ func test_compression_modes() -> !void
                 func(conn: ws::Conn) -> void
                     for true do
                         let msg = conn.recv() catch break
-                        when msg
+                        when msg do
                             text: t then conn.send_text(t) catch break end
                             binary: b then conn.send_bytes(b) catch break end
                         end
@@ -264,13 +264,13 @@ func test_compression_modes() -> !void
     assert(c1.is_compressed())
     try c1.send_text(payload)
     let m1 = try c1.recv()
-    when m1
+    when m1 do
         text: t then assert(t == payload) end
         binary: _ then assert(false) end
     end
     try c1.send_text("tiny")
     let m1b = try c1.recv()
-    when m1b
+    when m1b do
         text: t then assert(t == "tiny") end
         binary: _ then assert(false) end
     end
@@ -283,7 +283,7 @@ func test_compression_modes() -> !void
         let p = "$k:$payload"
         try c2.send_text(p)
         let m2 = try c2.recv()
-        when m2
+        when m2 do
             text: t then assert(t == p) end
             binary: _ then assert(false) end
         end
@@ -295,7 +295,7 @@ func test_compression_modes() -> !void
     assert(!c3.is_compressed())
     try c3.send_text(payload)
     let m3 = try c3.recv()
-    when m3
+    when m3 do
         text: t then assert(t == payload) end
         binary: _ then assert(false) end
     end
@@ -355,7 +355,7 @@ func test_fragmentation_and_interleaved_ping() -> !void
                 req,
                 func(conn: ws::Conn) -> void
                     let msg = conn.recv() catch return
-                    when msg
+                    when msg do
                         text: t then conn.send_text("got:$t") catch return end
                         binary: _ then end
                     end
@@ -433,7 +433,7 @@ func test_wss_tls() -> !void
         server.serve(func(req: http::Request) -> http::Response
             return ws::upgrade(req, func(conn: ws::Conn) -> void
                 let msg = conn.recv() catch return
-                when msg
+                when msg do
                     text: t then conn.send_text("tls:$t") catch return end
                     binary: _ then end
                 end
@@ -451,7 +451,7 @@ func test_wss_tls() -> !void
     let conn = try ws::connect("wss://127.0.0.1:$port/", ca = ca)
     try conn.send_text("secure")
     let msg = try conn.recv()
-    when msg
+    when msg do
         text: t then assert(t == "tls:secure") end
         binary: _ then assert(false) end
     end

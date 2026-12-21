@@ -37,7 +37,7 @@ enum Direction
     South
 
     func label(self: @) -> string
-        when self
+        when self do
             Direction.North then return "north" end
             Direction.South then return "south" end
         end
@@ -53,7 +53,7 @@ union Value
     text: string
 
     func describe(self: @) -> string
-        when self
+        when self do
             number: n then return "num:${n}" end
             text: s then return "str:${s}" end
         end

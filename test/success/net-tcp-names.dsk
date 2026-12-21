@@ -5,7 +5,7 @@ import "std/array"
 import "std/time"
 
 func net_error_name(e: net::NetError) -> string
-    return when e
+    return when e do
         net::NetError.HostNotFound then "not found" end
         net::NetError.TimedOut then "timed out" end
         else then "other" end
@@ -13,7 +13,7 @@ func net_error_name(e: net::NetError) -> string
 end
 
 func io_error_name(e: io::IoError) -> string
-    return when e
+    return when e do
         io::IoError.TimedOut then "timed out" end
         io::IoError.Busy then "busy" end
         else then "other" end

@@ -1,0 +1,524 @@
+import "std/array"
+import "std/buffer"
+import "std/crypto"
+import "std/encoding"
+import "std/fs"
+import "std/http"
+import "std/json"
+import "std/jwt"
+import "std/net"
+import "std/str"
+import "std/task"
+import "std/time"
+
+struct UserClaims
+    role: string
+    level: int
+end
+
+struct SnakeClaims
+    user_id: int
+    is_admin: bool
+end
+
+schema ApiSchema(case = "camel")
+end
+
+struct CollidingClaims
+    sub: string
+    role: string
+end
+
+func fixture(name: string) -> !buffer
+    return try fs::read_bytes("test/fixtures/crypto/${name}")
+end
+
+func tls_fixture(name: string) -> !string
+    return try fs::read("test/fixtures/tls/${name}")
+end
+
+func b64url(bytes: buffer) -> string
+    return encoding::to_base64(bytes, url_safe = true, padding = false)
+end
+
+func b64url_text(text: string) -> string
+    return encoding::to_base64(text, url_safe = true, padding = false)
+end
+
+func sign_err[T](claims: T, key: jwt::SigningKey, options: jwt::SignOptions) -> ?jwt::JwtError
+    let _ = jwt::sign(claims, key, options) catch e then
+        return e
+    end
+    return null
+end
+
+func verify_err[T](token: string, key: jwt::VerifyKey, options: jwt::VerifyOptions) -> ?jwt::JwtError
+    let _ = jwt::verify[T](token, key, options) catch e then
+        return e
+    end
+    return null
+end
+
+func parse_jwk_err(json_text: string) -> ?jwt::JwtError
+    let _ = jwt::parse_jwk(json_text) catch e then
+        return e
+    end
+    return null
+end
+
+func parse_key_set_err(json_text: string) -> ?jwt::JwtError
+    let _ = jwt::parse_key_set(json_text) catch e then
+        return e
+    end
+    return null
+end
+
+func remote_verify_err[T](mut remote: jwt::RemoteKeySet, token: string, options: jwt::VerifyOptions) -> ?jwt::JwtError
+    let _ = remote.verify[T](token, options) catch e then
+        return e
+    end
+    return null
+end
+
+func remote_key_set_err(url_text: string) -> ?jwt::JwtError
+    let _ = jwt::remote_key_set(url_text) catch e then
+        return e
+    end
+    return null
+end
+
+func test_hmac_algorithms() -> !void
+    let algs = [jwt::Algorithm.HS256, jwt::Algorithm.HS384, jwt::Algorithm.HS512]
+    let base_now = time::from_unix_ms(1700000000000)
+    for algs: alg do
+        let token = try jwt::sign(
+            UserClaims(role = "editor", level = 3),
+            @(secret = "super-secret-signing-key-32-bytes!"),
+            @(
+                algorithm = alg,
+                issuer = "https://auth.example.com",
+                subject = "user-42",
+                audience = ["api"],
+                expires_in = time::hours(1),
+                id = "tok-1",
+                kid = "k1",
+                now = base_now,
+            ),
+        )
+        let verified = try jwt::verify[UserClaims](
+            token,
+            @(secret = "super-secret-signing-key-32-bytes!"),
+            @(
+                algorithms = [alg],
+                issuer = "https://auth.example.com",
+                subject = "user-42",
+                audience = "api",
+                typ = "JWT",
+                now = base_now,
+            ),
+        )
+        assert(verified.header.algorithm == alg)
+        assert(verified.header.typ == "JWT")
+        assert(verified.header.kid == "k1")
+        assert(verified.claims.role == "editor")
+        assert(verified.claims.level == 3)
+        assert(verified.issuer == "https://auth.example.com")
+        assert(verified.subject == "user-42")
+        assert(array::len(verified.audience) == 1)
+        assert(verified.audience[0] == "api")
+        assert(verified.id == "tok-1")
+        assert(verified.issued_at != null)
+        assert(verified.expires_at != null)
+        if verified.issued_at: iat then
+            assert(time::to_unix_ms(iat) == 1700000000000)
+        end
+        if verified.expires_at: exp then
+            assert(time::to_unix_ms(exp) == 1700003600000)
+        end
+
+        let bytes_key = buffer::from_string("super-secret-signing-key-32-bytes!")
+        let verified_bytes = try jwt::verify[UserClaims](
+            token,
+            @(secret_bytes = bytes_key),
+            @(algorithms = [alg], now = base_now),
+        )
+        assert(verified_bytes.claims.role == "editor")
+
+        assert(verify_err[UserClaims](token, @(secret = "wrong-secret"), @(algorithms = [alg], now = base_now)) == jwt::JwtError.InvalidSignature)
+        let parts = str::split(token, ".")
+        let tampered_payload = "${parts[0]}.${b64url_text("{\"role\":\"admin\",\"level\":99}")}.${parts[2]}"
+        assert(verify_err[UserClaims](tampered_payload, @(secret = "super-secret-signing-key-32-bytes!"), @(algorithms = [alg], now = base_now)) == jwt::JwtError.InvalidSignature)
+    end
+
+    let token_from_bytes = try jwt::sign(
+        jwt::NoClaims(),
+        @(secret_bytes = buffer::from_string("binary-key")),
+        @(algorithm = jwt::Algorithm.HS256, issued_at = false),
+    )
+    let verified_empty = try jwt::verify[jwt::NoClaims](
+        token_from_bytes,
+        @(secret = "binary-key"),
+        @(algorithms = [jwt::Algorithm.HS256]),
+    )
+    assert(verified_empty.issued_at == null)
+
+    assert(sign_err(@(), @(secret = ""), @(algorithm = jwt::Algorithm.HS256)) == jwt::JwtError.InvalidKey)
+    assert(sign_err(@(), @(secret_bytes = buffer::from_string("")), @(algorithm = jwt::Algorithm.HS256)) == jwt::JwtError.InvalidKey)
+    assert(verify_err[jwt::NoClaims](token_from_bytes, @(secret = ""), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.InvalidKey)
+    assert(verify_err[jwt::NoClaims](token_from_bytes, @(secret_bytes = buffer::from_string("")), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.InvalidKey)
+end
+
+func test_asymmetric_algorithms() -> !void
+    let rsa_priv = try crypto::import_private_key_pem(try fixture("rsa-2048-private.pem"))
+    let rsa_pub = try crypto::import_public_key_pem(try fixture("rsa-2048-public.pem"))
+    let p256_priv = try crypto::import_private_key_pem(try fixture("p256-private-sec1.pem"))
+    let p256_pub = try crypto::import_public_key_pem(try fixture("p256-public.pem"))
+    let p384_priv = try crypto::import_private_key_pem(try fixture("p384-private.pem"))
+    let p384_pub = try crypto::import_public_key_pem(try fixture("p384-public.pem"))
+    let ed_priv = try crypto::import_private_key_pem(try fixture("ed25519-private.pem"))
+    let ed_pub = try crypto::import_public_key_pem(try fixture("ed25519-public.pem"))
+
+    let rsa_algs = [
+        jwt::Algorithm.RS256,
+        jwt::Algorithm.RS384,
+        jwt::Algorithm.RS512,
+        jwt::Algorithm.PS256,
+        jwt::Algorithm.PS384,
+        jwt::Algorithm.PS512
+    ]
+    for rsa_algs: alg do
+        let tok = try jwt::sign(UserClaims(role = "rsa", level = 1), @(private_key = rsa_priv), @(algorithm = alg))
+        let verified = try jwt::verify[UserClaims](tok, @(public_key = rsa_pub), @(algorithms = [alg]))
+        assert(verified.header.algorithm == alg)
+        assert(verified.claims.role == "rsa")
+        assert(verify_err[UserClaims](tok, @(public_key = ed_pub), @(algorithms = [alg])) == jwt::JwtError.KeyMismatch)
+        assert(verify_err[UserClaims](tok, @(secret = rsa_pub.to_pem()), @(algorithms = [alg])) == jwt::JwtError.KeyMismatch)
+    end
+
+    let es256_tok = try jwt::sign(UserClaims(role = "p256", level = 2), @(private_key = p256_priv), @(algorithm = jwt::Algorithm.ES256))
+    let es256_ok = try jwt::verify[UserClaims](es256_tok, @(public_key = p256_pub), @(algorithms = [jwt::Algorithm.ES256]))
+    assert(es256_ok.claims.role == "p256")
+    assert(verify_err[UserClaims](es256_tok, @(public_key = p384_pub), @(algorithms = [jwt::Algorithm.ES256])) == jwt::JwtError.KeyMismatch)
+
+    let es384_tok = try jwt::sign(UserClaims(role = "p384", level = 3), @(private_key = p384_priv), @(algorithm = jwt::Algorithm.ES384))
+    let es384_ok = try jwt::verify[UserClaims](es384_tok, @(public_key = p384_pub), @(algorithms = [jwt::Algorithm.ES384]))
+    assert(es384_ok.claims.role == "p384")
+
+    let ed_tok = try jwt::sign(UserClaims(role = "ed", level = 4), @(private_key = ed_priv), @(algorithm = jwt::Algorithm.EdDSA))
+    let ed_ok = try jwt::verify[UserClaims](ed_tok, @(public_key = ed_pub), @(algorithms = [jwt::Algorithm.EdDSA]))
+    assert(ed_ok.claims.role == "ed")
+
+    assert(sign_err(@(), @(private_key = ed_priv), @(algorithm = jwt::Algorithm.HS256)) == jwt::JwtError.KeyMismatch)
+    assert(sign_err(@(), @(secret = "secret"), @(algorithm = jwt::Algorithm.EdDSA)) == jwt::JwtError.KeyMismatch)
+    assert(sign_err(@(), @(private_key = ed_priv), @(algorithm = jwt::Algorithm.ES256)) == jwt::JwtError.KeyMismatch)
+    assert(verify_err[jwt::NoClaims](ed_tok, @(public_key = ed_pub), @(algorithms = [jwt::Algorithm.RS256])) == jwt::JwtError.UnsupportedAlgorithm)
+end
+
+func test_security_and_malformed_tokens() -> !void
+    let none_tok = "${b64url_text("{\"alg\":\"none\",\"typ\":\"JWT\"}")}.${b64url_text("{\"sub\":\"u\"}")}.${b64url_text("sig")}"
+    assert(verify_err[jwt::NoClaims](none_tok, @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.UnsupportedAlgorithm)
+
+    let unknown_alg_tok = "${b64url_text("{\"alg\":\"ES512\"}")}.${b64url_text("{}")}.${b64url_text("sig")}"
+    assert(verify_err[jwt::NoClaims](unknown_alg_tok, @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.UnsupportedAlgorithm)
+
+    let lowercase_alg_tok = "${b64url_text("{\"alg\":\"hs256\"}")}.${b64url_text("{}")}.${b64url_text("sig")}"
+    assert(verify_err[jwt::NoClaims](lowercase_alg_tok, @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.UnsupportedAlgorithm)
+
+    let valid_tok = try jwt::sign(@(), @(secret = "s"), @(algorithm = jwt::Algorithm.HS256))
+    assert(verify_err[jwt::NoClaims](valid_tok, @(secret = "s"), @(algorithms = [])) == jwt::JwtError.InvalidOptions)
+    assert(verify_err[jwt::NoClaims](valid_tok, @(secret = "s"), @(algorithms = [jwt::Algorithm.HS384])) == jwt::JwtError.UnsupportedAlgorithm)
+
+    let padded = "${b64url_text("{\"alg\":\"HS256\"}")}=.${b64url_text("{}")}.${b64url_text("sig")}"
+    assert(verify_err[jwt::NoClaims](padded, @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.InvalidToken)
+    assert(verify_err[jwt::NoClaims]("only.two", @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.InvalidToken)
+    assert(verify_err[jwt::NoClaims]("a.b.c.d", @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.InvalidToken)
+    assert(verify_err[jwt::NoClaims]("a..c", @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.InvalidToken)
+
+    let array_header = b64url_text("{\"alg\":\"HS256\"}")
+    let array_payload = b64url_text("[1,2,3]")
+    let array_sig = b64url(crypto::hmac("${array_header}.${array_payload}", "s", crypto::Hash.Sha256))
+    assert(verify_err[jwt::NoClaims]("${array_header}.${array_payload}.${array_sig}", @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.InvalidToken)
+
+    let crit_header = b64url_text("{\"alg\":\"HS256\",\"crit\":[\"b64\"],\"b64\":false}")
+    let crit_payload = b64url_text("{}")
+    let crit_sig = b64url(crypto::hmac("${crit_header}.${crit_payload}", "s", crypto::Hash.Sha256))
+    assert(verify_err[jwt::NoClaims]("${crit_header}.${crit_payload}.${crit_sig}", @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.InvalidToken)
+    let crit_null_header = b64url_text("{\"alg\":\"HS256\",\"crit\":null}")
+    let crit_null_sig = b64url(crypto::hmac("${crit_null_header}.${crit_payload}", "s", crypto::Hash.Sha256))
+    assert(verify_err[jwt::NoClaims]("${crit_null_header}.${crit_payload}.${crit_null_sig}", @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.InvalidToken)
+
+    let null_exp_payload = b64url_text("{\"exp\":null,\"role\":\"viewer\"}")
+    let null_exp_sig = b64url(crypto::hmac("${array_header}.${null_exp_payload}", "s", crypto::Hash.Sha256))
+    assert(verify_err[jwt::NoClaims]("${array_header}.${null_exp_payload}.${null_exp_sig}", @(secret = "s"), @(algorithms = [jwt::Algorithm.HS256], required_claims = ["exp"])) == jwt::JwtError.MissingClaim)
+
+    assert(sign_err(42, @(secret = "s"), @(algorithm = jwt::Algorithm.HS256)) == jwt::JwtError.InvalidClaims)
+    assert(sign_err(CollidingClaims(sub = "a", role = "b"), @(secret = "s"), @(algorithm = jwt::Algorithm.HS256, subject = "c")) == jwt::JwtError.InvalidClaims)
+    assert(sign_err(@(), @(secret = "s"), @(algorithm = jwt::Algorithm.HS256, expires_in = time::seconds(10), expires_at = time::from_unix_ms(1700000010000))) == jwt::JwtError.InvalidOptions)
+end
+
+func test_claims_validation_and_schemas() -> !void
+    let t0 = time::from_unix_ms(1700000000000)
+    let token = try jwt::sign(
+        UserClaims(role = "viewer", level = 1),
+        @(secret = "key"),
+        @(
+            algorithm = jwt::Algorithm.HS256,
+            issuer = "iss-a",
+            subject = "sub-1",
+            audience = ["aud-1", "aud-2"],
+            not_before = time::from_unix_ms(1700000010000),
+            expires_at = time::from_unix_ms(1700000060000),
+            typ = "at+jwt",
+            now = t0,
+        ),
+    )
+
+    assert(verify_err[UserClaims](token, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], now = time::from_unix_ms(1700000005000))) == jwt::JwtError.NotYetValid)
+    let ok_nbf_leeway = try jwt::verify[UserClaims](token, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], leeway = time::seconds(5), now = time::from_unix_ms(1700000005000)))
+    assert(array::len(ok_nbf_leeway.audience) == 2)
+
+    assert(verify_err[UserClaims](token, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], now = time::from_unix_ms(1700000060000))) == jwt::JwtError.Expired)
+    let ok_exp_leeway = try jwt::verify[UserClaims](token, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], leeway = time::seconds(5), now = time::from_unix_ms(1700000064000)))
+    assert(ok_exp_leeway.subject == "sub-1")
+    assert(verify_err[UserClaims](token, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], leeway = time::seconds(5), now = time::from_unix_ms(1700000065000))) == jwt::JwtError.Expired)
+
+    assert(verify_err[UserClaims](token, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], issuer = "iss-b", now = time::from_unix_ms(1700000020000))) == jwt::JwtError.InvalidIssuer)
+    let ok_issuers = try jwt::verify[UserClaims](token, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], issuers = ["iss-b", "iss-a"], now = time::from_unix_ms(1700000020000)))
+    assert(ok_issuers.issuer == "iss-a")
+
+    assert(verify_err[UserClaims](token, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], subject = "sub-2", now = time::from_unix_ms(1700000020000))) == jwt::JwtError.InvalidSubject)
+    assert(verify_err[UserClaims](token, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], audience = "aud-3", now = time::from_unix_ms(1700000020000))) == jwt::JwtError.InvalidAudience)
+    let ok_audiences = try jwt::verify[UserClaims](token, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], audiences = ["aud-3", "aud-2"], now = time::from_unix_ms(1700000020000)))
+    assert(ok_audiences.claims.level == 1)
+
+    assert(verify_err[UserClaims](token, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], typ = "JWT", now = time::from_unix_ms(1700000020000))) == jwt::JwtError.InvalidType)
+    assert(verify_err[UserClaims](token, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], required_claims = ["exp", "missing"], now = time::from_unix_ms(1700000020000))) == jwt::JwtError.MissingClaim)
+    let ok_req = try jwt::verify[UserClaims](token, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], required_claims = ["exp", "role"], now = time::from_unix_ms(1700000020000)))
+    assert(ok_req.claims.role == "viewer")
+
+    assert(verify_err[UserClaims](token, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], max_age = time::seconds(15), now = time::from_unix_ms(1700000020000))) == jwt::JwtError.Expired)
+    assert(verify_err[UserClaims](token, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], max_age = time::seconds(30), now = time::from_unix_ms(1699999990000))) == jwt::JwtError.NotYetValid)
+
+    let no_nbf_tok = try jwt::sign(@(), @(secret = "key"), @(algorithm = jwt::Algorithm.HS256, now = t0))
+    assert(verify_err[jwt::NoClaims](no_nbf_tok, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], max_age = time::seconds(30), now = time::from_unix_ms(1699999990000))) == jwt::JwtError.IssuedInFuture)
+    let no_iat_tok = try jwt::sign(@(), @(secret = "key"), @(algorithm = jwt::Algorithm.HS256, issued_at = false))
+    assert(verify_err[jwt::NoClaims](no_iat_tok, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], max_age = time::seconds(30), now = t0)) == jwt::JwtError.MissingClaim)
+
+    assert(verify_err[jwt::NoClaims](no_iat_tok, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], leeway = time::seconds(-1))) == jwt::JwtError.InvalidOptions)
+    assert(verify_err[jwt::NoClaims](no_iat_tok, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], issuer = "a", issuers = ["b"])) == jwt::JwtError.InvalidOptions)
+    assert(verify_err[jwt::NoClaims](no_iat_tok, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256], audience = "a", audiences = ["b"])) == jwt::JwtError.InvalidOptions)
+
+    let schema_tok = try jwt::sign[SnakeClaims, ApiSchema](SnakeClaims(user_id = 7, is_admin = true), @(secret = "key"), @(algorithm = jwt::Algorithm.HS256, typ = null))
+    let header_only = try jwt::decode_header(schema_tok)
+    assert(header_only.algorithm == jwt::Algorithm.HS256)
+    assert(header_only.typ == null)
+    let unverified = try jwt::decode_unverified[SnakeClaims, ApiSchema](schema_tok)
+    assert(unverified.claims.user_id == 7)
+    assert(unverified.claims.is_admin)
+    let verified_schema = try jwt::verify[SnakeClaims, ApiSchema](schema_tok, @(secret = "key"), @(algorithms = [jwt::Algorithm.HS256]))
+    assert(verified_schema.claims.user_id == 7)
+end
+
+func test_jwk_and_key_set() -> !void
+    let ed_priv = try crypto::import_private_key_pem(try fixture("ed25519-private.pem"))
+    let p256_priv = try crypto::import_private_key_pem(try fixture("p256-private-sec1.pem"))
+    let rsa_priv = try crypto::import_private_key_pem(try fixture("rsa-2048-private.pem"))
+
+    let ed_x = b64url(try fixture("ed25519-public.bin"))
+    let p256_x = b64url(try fixture("p256-x.bin"))
+    let p256_y = b64url(try fixture("p256-y.bin"))
+    let rsa_n = b64url(try fixture("rsa-2048-modulus.bin"))
+    let rsa_e = b64url(try fixture("rsa-2048-exponent.bin"))
+
+    let ed_jwk_json = "{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"x\":\"${ed_x}\",\"kid\":\"ed-1\",\"use\":\"sig\",\"alg\":\"EdDSA\"}"
+    let p256_jwk_json = "{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"${p256_x}\",\"y\":\"${p256_y}\",\"kid\":\"ec-1\",\"use\":\"sig\"}"
+    let rsa_jwk_json = "{\"kty\":\"RSA\",\"n\":\"${rsa_n}\",\"e\":\"${rsa_e}\",\"kid\":\"rsa-1\",\"use\":\"sig\"}"
+    let enc_jwk_json = "{\"kty\":\"RSA\",\"n\":\"${rsa_n}\",\"e\":\"${rsa_e}\",\"kid\":\"enc-1\",\"use\":\"enc\"}"
+    let unsupported_jwk_json = "{\"kty\":\"OKP\",\"crv\":\"X25519\",\"x\":\"${ed_x}\",\"kid\":\"x-1\"}"
+
+    let ed_jwk = try jwt::parse_jwk(ed_jwk_json)
+    assert(ed_jwk.kid == "ed-1")
+    assert(ed_jwk.alg == jwt::Algorithm.EdDSA)
+
+    assert(parse_jwk_err(unsupported_jwk_json) == jwt::JwtError.InvalidKey)
+    let mismatched_alg_jwk = "{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"x\":\"${ed_x}\",\"alg\":\"HS256\"}"
+    assert(parse_jwk_err(mismatched_alg_jwk) == jwt::JwtError.InvalidKey)
+    let mismatched_rsa_alg_jwk = "{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"x\":\"${ed_x}\",\"alg\":\"RS256\"}"
+    assert(parse_jwk_err(mismatched_rsa_alg_jwk) == jwt::JwtError.InvalidKey)
+
+    let jwks_json = "{\"keys\":[${ed_jwk_json},${p256_jwk_json},${rsa_jwk_json},${enc_jwk_json},${unsupported_jwk_json}]}"
+    let set = try jwt::parse_key_set(jwks_json)
+    assert(set.len() == 3)
+    assert(set.find("ed-1") != null)
+    assert(set.find("enc-1") == null)
+    assert(set.find("x-1") == null)
+
+    let ed_tok = try jwt::sign(UserClaims(role = "ed", level = 1), @(private_key = ed_priv), @(algorithm = jwt::Algorithm.EdDSA, kid = "ed-1"))
+    let p256_tok = try jwt::sign(UserClaims(role = "ec", level = 2), @(private_key = p256_priv), @(algorithm = jwt::Algorithm.ES256, kid = "ec-1"))
+    let rsa_tok = try jwt::sign(UserClaims(role = "rsa", level = 3), @(private_key = rsa_priv), @(algorithm = jwt::Algorithm.RS256, kid = "rsa-1"))
+    let no_kid_tok = try jwt::sign(UserClaims(role = "nokid", level = 4), @(private_key = p256_priv), @(algorithm = jwt::Algorithm.ES256))
+    let missing_kid_tok = try jwt::sign(UserClaims(role = "miss", level = 5), @(private_key = ed_priv), @(algorithm = jwt::Algorithm.EdDSA, kid = "unknown"))
+
+    let algs = [jwt::Algorithm.EdDSA, jwt::Algorithm.ES256, jwt::Algorithm.RS256]
+    assert((try jwt::verify[UserClaims](ed_tok, @(key_set = set), @(algorithms = algs))).claims.role == "ed")
+    assert((try jwt::verify[UserClaims](p256_tok, @(key_set = set), @(algorithms = algs))).claims.role == "ec")
+    assert((try jwt::verify[UserClaims](rsa_tok, @(key_set = set), @(algorithms = algs))).claims.role == "rsa")
+    assert((try jwt::verify[UserClaims](no_kid_tok, @(key_set = set), @(algorithms = algs))).claims.role == "nokid")
+    assert(verify_err[UserClaims](missing_kid_tok, @(key_set = set), @(algorithms = algs)) == jwt::JwtError.KeyNotFound)
+
+    let p256_a = "{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"${p256_x}\",\"y\":\"${p256_y}\",\"kid\":\"a\"}"
+    let p256_b = "{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"${p256_x}\",\"y\":\"${p256_y}\",\"kid\":\"b\"}"
+    let ambiguous_set = try jwt::parse_key_set("{\"keys\":[${p256_a},${p256_b}]}")
+    assert(verify_err[UserClaims](no_kid_tok, @(key_set = ambiguous_set), @(algorithms = algs)) == jwt::JwtError.InvalidToken)
+    let kid_b_tok = try jwt::sign(UserClaims(role = "b", level = 6), @(private_key = p256_priv), @(algorithm = jwt::Algorithm.ES256, kid = "b"))
+    assert((try jwt::verify[UserClaims](kid_b_tok, @(key_set = ambiguous_set), @(algorithms = algs))).claims.role == "b")
+
+    let rsa_dup = "{\"kty\":\"RSA\",\"n\":\"${rsa_n}\",\"e\":\"${rsa_e}\",\"kid\":\"dup\"}"
+    let p256_dup = "{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"${p256_x}\",\"y\":\"${p256_y}\",\"kid\":\"dup\"}"
+    let dup_set = try jwt::parse_key_set("{\"keys\":[${rsa_dup},${p256_dup}]}")
+    let dup_tok = try jwt::sign(UserClaims(role = "dup", level = 7), @(private_key = p256_priv), @(algorithm = jwt::Algorithm.ES256, kid = "dup"))
+    assert((try jwt::verify[UserClaims](dup_tok, @(key_set = dup_set), @(algorithms = algs))).claims.role == "dup")
+
+    let mut entries: []string = []
+    for 1..128: _ do
+        array::append(entries, p256_a)
+    end
+    assert((try jwt::parse_key_set("{\"keys\":[${str::join(entries, ",")}]}")).len() == 128)
+    array::append(entries, p256_a)
+    assert(parse_key_set_err("{\"keys\":[${str::join(entries, ",")}]}") == jwt::JwtError.InvalidKey)
+
+    let no_ops_jwk = try jwt::parse_jwk("{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"${p256_x}\",\"y\":\"${p256_y}\",\"key_ops\":[]}")
+    assert(no_ops_jwk.key_ops != null)
+    assert(verify_err[UserClaims](no_kid_tok, @(key_set = jwt::key_set([no_ops_jwk])), @(algorithms = algs)) == jwt::JwtError.KeyNotFound)
+    let verify_ops_jwk = try jwt::parse_jwk("{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"${p256_x}\",\"y\":\"${p256_y}\",\"key_ops\":[\"verify\"]}")
+    assert((try jwt::verify[UserClaims](no_kid_tok, @(key_set = jwt::key_set([verify_ops_jwk])), @(algorithms = algs))).claims.role == "nokid")
+    let unrestricted_jwk = try jwt::parse_jwk("{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"${p256_x}\",\"y\":\"${p256_y}\"}")
+    assert(unrestricted_jwk.key_ops == null)
+end
+
+func test_remote_key_set() -> !void
+    let ed_priv = try crypto::import_private_key_pem(try fixture("ed25519-private.pem"))
+    let p256_priv = try crypto::import_private_key_pem(try fixture("p256-private-sec1.pem"))
+    let ed_x = b64url(try fixture("ed25519-public.bin"))
+    let p256_x = b64url(try fixture("p256-x.bin"))
+    let p256_y = b64url(try fixture("p256-y.bin"))
+
+    let jwks_v1 = "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"x\":\"${ed_x}\",\"kid\":\"k1\",\"use\":\"sig\"}]}"
+    let jwks_v2 = "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"x\":\"${ed_x}\",\"kid\":\"k1\",\"use\":\"sig\"},{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"${p256_x}\",\"y\":\"${p256_y}\",\"kid\":\"k2\",\"use\":\"sig\"}]}"
+
+    let mut fetch_count = 0
+    let mut use_v2 = false
+    let mut fail_http = false
+
+    let server = try http::listen("127.0.0.1", 0, stop_on_signal = false)
+    let port = server.port()
+    spawn(func() -> void
+        server.serve(func(req: http::Request) -> http::Response
+            fetch_count = fetch_count + 1
+            if fail_http then
+                return http::text("error", status = 500)
+            end
+            let payload = if use_v2 then jwks_v2 else jwks_v1 end
+            return http::text(payload, status = 200)
+        end)
+    end)
+
+    let url = "http://127.0.0.1:${port}/jwks.json"
+    let mut remote = try jwt::remote_key_set(url, @(cache_max_age = time::minutes(5), cooldown = time::milliseconds(50), should_allow_http = true))
+    assert(remote.keys() == null)
+
+    let tok1 = try jwt::sign(UserClaims(role = "one", level = 1), @(private_key = ed_priv), @(algorithm = jwt::Algorithm.EdDSA, kid = "k1"))
+    let tok2 = try jwt::sign(UserClaims(role = "two", level = 2), @(private_key = p256_priv), @(algorithm = jwt::Algorithm.ES256, kid = "k2"))
+    let tok_missing = try jwt::sign(UserClaims(role = "miss", level = 3), @(private_key = ed_priv), @(algorithm = jwt::Algorithm.EdDSA, kid = "k99"))
+    let tok_hs = try jwt::sign(UserClaims(role = "hs", level = 0), @(secret = "secret"), @(algorithm = jwt::Algorithm.HS256))
+    let algs = [jwt::Algorithm.EdDSA, jwt::Algorithm.ES256]
+
+    assert(remote_verify_err[UserClaims](remote, "not-a-jwt", @(algorithms = algs)) == jwt::JwtError.InvalidToken)
+    assert(remote_verify_err[UserClaims](remote, tok_hs, @(algorithms = algs)) == jwt::JwtError.UnsupportedAlgorithm)
+    assert(remote_verify_err[UserClaims](remote, tok_hs, @(algorithms = [jwt::Algorithm.HS256])) == jwt::JwtError.KeyMismatch)
+    assert(fetch_count == 0)
+
+    let v1 = try remote.verify[UserClaims](tok1, @(algorithms = algs))
+    assert(v1.claims.role == "one")
+    assert(fetch_count == 1)
+
+    let v1_cached = try remote.verify[UserClaims](tok1, @(algorithms = algs))
+    assert(v1_cached.claims.role == "one")
+    assert(fetch_count == 1)
+
+    assert(remote_verify_err[UserClaims](remote, tok_missing, @(algorithms = algs)) == jwt::JwtError.KeyNotFound)
+    assert(fetch_count == 1)
+
+    use_v2 = true
+    task::sleep(time::milliseconds(70))
+    let v2 = try remote.verify[UserClaims](tok2, @(algorithms = algs))
+    assert(v2.claims.role == "two")
+    assert(fetch_count == 2)
+
+    fail_http = true
+    let mut saw_fetch_failed = false
+    remote.refresh() catch e then
+        saw_fetch_failed = e == jwt::JwtError.FetchFailed
+    end
+    assert(saw_fetch_failed)
+    assert(fetch_count == 3)
+
+    assert(remote_key_set_err("ftp://example.com/jwks.json") == jwt::JwtError.InvalidOptions)
+    assert(remote_key_set_err("http://example.com/jwks.json") == jwt::JwtError.InvalidOptions)
+
+    fail_http = false
+    let mut stale = try jwt::remote_key_set(url, @(cache_max_age = time::milliseconds(20), cooldown = time::seconds(0), should_allow_http = true))
+    let before_stale = fetch_count
+    assert((try stale.verify[UserClaims](tok1, @(algorithms = algs))).claims.role == "one")
+    assert(fetch_count == before_stale + 1)
+    fail_http = true
+    task::sleep(time::milliseconds(30))
+    assert((try stale.verify[UserClaims](tok1, @(algorithms = algs))).claims.role == "one")
+    assert(fetch_count == before_stale + 2)
+
+    let mut cold = try jwt::remote_key_set(url, @(cooldown = time::seconds(10), should_allow_http = true))
+    let before_cold = fetch_count
+    assert(remote_verify_err[UserClaims](cold, tok1, @(algorithms = algs)) == jwt::JwtError.FetchFailed)
+    assert(remote_verify_err[UserClaims](cold, tok1, @(algorithms = algs)) == jwt::JwtError.FetchFailed)
+    assert(fetch_count == before_cold + 1)
+
+    fail_http = false
+    let mut shared = try jwt::remote_key_set(url, @(should_allow_http = true))
+    let before_shared = fetch_count
+    let mut verifiers: []Task[string, jwt::JwtError] = []
+    for 1..3: _ do
+        array::append(verifiers, spawn(func() -> jwt::JwtError!string
+            let verified = try shared.verify[UserClaims](tok1, @(algorithms = algs))
+            return verified.claims.role
+        end))
+    end
+    for verifiers: verifier do
+        assert(try await(verifier) == "one")
+    end
+    assert(fetch_count == before_shared + 1)
+
+    let cert = try net::certificate(try tls_fixture("server.pem"), try tls_fixture("server.key"))
+    let secure = try http::listen("127.0.0.1", 0, cert = cert, stop_on_signal = false)
+    spawn(func() -> void
+        secure.serve(func(req: http::Request) -> http::Response
+            return http::redirect(url)
+        end)
+    end)
+    let ca = try tls_fixture("ca.pem")
+    let mut downgraded = try jwt::remote_key_set("https://localhost:${secure.port()}/jwks.json", @(client = http::Client(ca = ca)))
+    let before_downgrade = fetch_count
+    assert(remote_verify_err[UserClaims](downgraded, tok1, @(algorithms = algs)) == jwt::JwtError.FetchFailed)
+    assert(fetch_count == before_downgrade + 1)
+
+    secure.close()
+    server.close()
+end
+
+func main() -> !void
+    try test_hmac_algorithms()
+    try test_asymmetric_algorithms()
+    try test_security_and_malformed_tokens()
+    try test_claims_validation_and_schemas()
+    try test_jwk_and_key_set()
+    try test_remote_key_set()
+end

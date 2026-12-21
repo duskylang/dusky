@@ -12,7 +12,7 @@ func main() -> void
     assert(picked(4) == 8)
     let chosen: func(int) -> int = if true then add_one else func(x) -> return x - 1 end
     assert(chosen(1) == 2)
-    let other: func(int) -> int = when 2
+    let other: func(int) -> int = when 2 do
         1 then add_one end
         else then func(x) -> return x * 10 end
     end

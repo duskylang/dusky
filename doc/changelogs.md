@@ -29,6 +29,7 @@
 
 ### Fixes
 
+- `std/toml` reports where a key-matched union failed (`InvalidUnion` with the path, line and column of the table), like `std/json` already did
 - Float `%` with operands of different signs takes the sign of the right side in optimized builds too (`7.0 % -2.0` is `-1.0`); release binaries used to return `1.0`
 - `std/sqlite` reports a string or blob longer than SQLite allows as `SqliteError.TooLarge` instead of `Other`
 - `array::contains` and `array::index_of` on arrays of nullable heap values (`[]?string`, `[]?[]T`, `[]?Struct`, ...) read them as null boxes, so different strings could match

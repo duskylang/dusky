@@ -1352,6 +1352,24 @@ test "pkg CLI: unreadable lockfiles and flags that don't fit the source are reje
     }
     const manifest_after = try cli.temporary.dir.readFileAlloc(testing.io, "app/dusky.toml", alloc, .unlimited);
     try testing.expect(std.mem.indexOf(u8, manifest_after, "[dependencies]\nlib") == null);
+
+    const mixed_dependencies = [_][]const u8{
+        "web = { git = \"https://example.invalid/web\", url = \"https://example.invalid/web.tar.gz\", version = \"1.0.0\" }",
+        "web = { git = \"https://example.invalid/web\" }",
+        "web = { git = \"https://example.invalid/web\", version = \"1.0.0\", rev = \"abc1234\" }",
+        "web = { path = \"../lib\", version = \"1.0.0\" }",
+        "web = { git = \"https://example.invalid/web\", version = \"1.0.0\", hash = \"h1:abc\" }",
+        "web = {}",
+    };
+    try cli.temporary.dir.createDirPath(testing.io, "mixed");
+    for (mixed_dependencies) |mixed| {
+        const mixed_toml = try std.fmt.allocPrint(alloc, "[package]\nname = \"mixed\"\n\n[dependencies]\n{s}\n", .{mixed});
+        try cli.temporary.dir.writeFile(testing.io, .{ .sub_path = "mixed/dusky.toml", .data = mixed_toml });
+        const fetch_res = try runInDir(alloc, try cli.pathOf("mixed"), &.{ cli.dusky, "fetch" }, env);
+        try expectExit(fetch_res, 1);
+        try testing.expect(std.mem.indexOf(u8, fetch_res.stderr, "dependency 'web' in '") != null);
+        try testing.expect(std.mem.indexOf(u8, fetch_res.stderr, "at line 5, col 7:\n  use exactly one of 'path', 'git'") != null);
+    }
 }
 
 test "pkg CLI: without a cache directory, path dependencies work and remote ones ask for DUSKY_CACHE_DIR" {

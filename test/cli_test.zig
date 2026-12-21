@@ -1368,7 +1368,7 @@ test "pkg CLI: unreadable lockfiles and flags that don't fit the source are reje
         const fetch_res = try runInDir(alloc, try cli.pathOf("mixed"), &.{ cli.dusky, "fetch" }, env);
         try expectExit(fetch_res, 1);
         try testing.expect(std.mem.indexOf(u8, fetch_res.stderr, "dependency 'web' in '") != null);
-        try testing.expect(std.mem.indexOf(u8, fetch_res.stderr, "at line 5, col 7: use exactly one of 'path', 'git'") != null);
+        try testing.expect(std.mem.indexOf(u8, fetch_res.stderr, "at line 5, col 7:\n  use exactly one of 'path', 'git'") != null);
     }
 }
 

@@ -32,8 +32,13 @@ pub error ManifestError
             end
             @.InvalidToml: info then
                 let diag = info.cause.diagnostic() orelse return "invalid TOML in '${info.path}' (${info.cause})"
-                if is_invalid_union(info.cause) then
-                    return "dependency '${dependency_alias(diag.path)}' in '${info.path}'${line_text(diag)}: use exactly one of 'path', 'git' (with 'version' or 'rev'), or 'url' (with 'hash')"
+                if info.cause == TomlError.InvalidUnion then
+                    let alias = dependency_alias(diag.path)
+                    let line = line_text(diag)
+                    return """
+                        dependency '${alias}' in '${info.path}'${line}:
+                          use exactly one of 'path', 'git' (with 'version' or 'rev'), or 'url' (with 'hash')
+                        """
                 end
                 let location = location_text(diag)
                 if str::len(location) == 0 then
@@ -80,17 +85,6 @@ func dependency_alias(diag_path: string) -> string
         return diag_path
     end
     return str::slice(diag_path, str::len(prefix), str::len(diag_path)) catch diag_path
-end
-
-func is_invalid_union(cause: TomlError) -> bool
-    when cause do
-        TomlError.InvalidUnion: _ then
-            return true
-        end
-        else then
-            return false
-        end
-    end
 end
 
 pub struct PackageMeta

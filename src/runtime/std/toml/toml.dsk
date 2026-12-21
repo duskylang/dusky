@@ -93,7 +93,7 @@ pub func decode[T, S: schema](text: string, options: DecodeOptions = @()) -> Tom
     let mut reader = TomlReader(current = root_node, should_reject_unknown_fields = options.should_reject_unknown_fields)
     let value = serialization::decode_document[T, TomlReader, S](reader) catch e then
         let raw = reader.error_kind orelse map_serialization_error(e)
-        let _ = reader.fail_current(raw, e)
+        reader.fail_current(raw, e)
         return wrap_toml_error(raw, reader_diagnostic(reader))
     end
     return value

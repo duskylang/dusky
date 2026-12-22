@@ -465,7 +465,7 @@ pub struct Request
             return HttpError.BodyTooLarge
         end
         self.send_continue() catch e then
-            return from_io(e)
+            return error_from_io(e)
         end
         return try stream_read_whole_body(self.stream_id, self.max_body, timeout_ms(timeout))
     end
@@ -976,26 +976,26 @@ func open_connection(target: url::Url, exchange: Exchange) -> HttpError!int
     end
     let is_tls = target.scheme == "https"
     let stream_id = open_tcp_stream(target.host, port_of(target), remaining_ms(exchange)) catch e then
-        return from_net(e)
+        return error_from_net(e)
     end
     errdefer stream_close(stream_id)
     if !is_tls then
         return stream_id
     end
     stream_start_tls(stream_id, target.host, exchange.ca, exchange.verify, remaining_ms(exchange)) catch e then
-        return from_net(e)
+        return error_from_net(e)
     end
     return stream_id
 end
 
 func open_through_proxy(target: url::Url, exchange: Exchange, proxy: Proxy) -> HttpError!int
     let stream_id = open_tcp_stream(proxy.url.host, port_of(proxy.url), remaining_ms(exchange)) catch e then
-        return from_net(e)
+        return error_from_net(e)
     end
     errdefer stream_close(stream_id)
     if proxy.url.scheme == "https" then
         stream_start_tls(stream_id, proxy.url.host, exchange.ca, exchange.verify, remaining_ms(exchange)) catch e then
-            return from_net(e)
+            return error_from_net(e)
         end
     end
     if target.scheme != "https" then
@@ -1003,7 +1003,7 @@ func open_through_proxy(target: url::Url, exchange: Exchange, proxy: Proxy) -> H
     end
     try open_tunnel(stream_id, target, exchange, proxy)
     stream_start_tunneled_tls(stream_id, target.host, exchange.ca, exchange.verify, remaining_ms(exchange)) catch e then
-        return from_net(e)
+        return error_from_net(e)
     end
     return stream_id
 end
@@ -1024,7 +1024,7 @@ func open_tunnel(stream_id: int, target: url::Url, exchange: Exchange, proxy: Pr
     end
     stream_set_write_timeout(stream_id, remaining_ms(exchange))
     stream_write(stream_id, "${str::join(lines, "\r\n")}\r\n\r\n") catch e then
-        return from_io(e)
+        return error_from_io(e)
     end
     let head = try stream_read_head(stream_id, false, remaining_ms(exchange))
     if head: received then
@@ -1042,7 +1042,7 @@ end
 func receive(stream_id: int, target: url::Url, exchange: Exchange) -> HttpError!Response
     stream_set_write_timeout(stream_id, remaining_ms(exchange))
     stream_write(stream_id, request_head(target, exchange)) catch e then
-        return from_io(e)
+        return error_from_io(e)
     end
     if try should_send_body(stream_id, exchange) then
         if exchange.body: body then
@@ -1079,7 +1079,7 @@ func should_send_body(stream_id: int, exchange: Exchange) -> HttpError!bool
             end
             return true
         end
-        return from_io(e)
+        return error_from_io(e)
     end
     return !stream_has_final_status(stream_id)
 end
@@ -1105,12 +1105,12 @@ func send_body(stream_id: int, body: Body) -> HttpError!void
     when body do
         text: text then
             stream_write(stream_id, text) catch e then
-                return from_io(e)
+                return error_from_io(e)
             end
         end
         bytes: data then
             stream_write_bytes(stream_id, data) catch e then
-                return from_io(e)
+                return error_from_io(e)
             end
         end
         stream: streamed then
@@ -1126,14 +1126,14 @@ func send_body_stream(stream_id: int, write: func(mut BodyWriter) -> io::IoError
     let mut compressor = compression::Compressor(compression::Format.Gzip)
     let mut writer = BodyWriter(stream_id = stream_id, server_id = -1, is_chunked = length < 0, is_discarding = false, remaining = length, pending = pending, used = 0, compressor = compressor, is_compressing = false)
     write(writer) catch e then
-        return from_io(e)
+        return error_from_io(e)
     end
     writer.finish_body() catch e then
-        return from_io(e)
+        return error_from_io(e)
     end
     if writer.is_chunked then
         stream_write(stream_id, "0\r\n\r\n") catch e then
-            return from_io(e)
+            return error_from_io(e)
         end
         return
     end
@@ -1289,7 +1289,7 @@ func timeout_ms(timeout: ?time::Duration) -> int
     return -1
 end
 
-func from_net(failure: net::NetError) -> HttpError
+func error_from_net(failure: net::NetError) -> HttpError
     return when failure do
         net::NetError.HostNotFound then HttpError.HostNotFound end
         net::NetError.ConnectionRefused then HttpError.ConnectionRefused end
@@ -1307,7 +1307,7 @@ func from_net(failure: net::NetError) -> HttpError
     end
 end
 
-func from_io(failure: io::IoError) -> HttpError
+func error_from_io(failure: io::IoError) -> HttpError
     return when failure do
         io::IoError.Closed then HttpError.Closed end
         io::IoError.BrokenPipe then HttpError.ConnectionReset end
@@ -1495,7 +1495,7 @@ pub func listen(host: string, port: int, cert: ?net::Certificate = null, max_bod
         invalid_compression_level(compression_level)
     end
     let listener = open_listener(host, port, cert, backlog, reuse_port) catch e then
-        return from_net(e)
+        return error_from_net(e)
     end
     let server_id = server_state_new()
     return Server(listener = listener, server_id = server_id, owner = own(7, server_id), max_body = max_body, head_timeout_ms = timeout_ms(head_timeout), body_timeout_ms = timeout_ms(body_timeout), idle_timeout_ms = timeout_ms(idle_timeout), write_timeout_ms = timeout_ms(write_timeout), max_connections = max_connections, compress = compress, compression_level = compression_level, stop_on_signal = stop_on_signal, shutdown_timeout_ms = timeout_ms(shutdown_timeout))

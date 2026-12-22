@@ -34,6 +34,7 @@ Each module is imported with `import "std/<name>"` and used through its name (`i
 - [std/json](#stdjson)
 - [std/toml](#stdtoml)
 - [std/sqlite](#stdsqlite)
+- [std/ws](#stdws)
 - [Shared error sets](#shared-error-sets)
 - [Known limitations](#known-limitations)
 
@@ -1948,6 +1949,7 @@ Here Ctrl+C lets the requests in flight finish, then `log.close()` writes what's
 | `query` | `?string` | The query as sent, without the `?`: `"full=1"`; `null` when there's none. |
 | `headers` | `Headers` | The request headers. |
 | `remote_address` | `net::Address` | The client's address. |
+| `version` | `string` | The HTTP version of the request: `"1.1"` or `"1.0"`. |
 | `query_param(name: string)` | `?string` | The first value of a query parameter, decoded, with `+` read as a space. |
 | `text(timeout: ?time::Duration = null)` | `HttpError!string` | The body as text (`InvalidUtf8` when it isn't valid UTF-8). With `null`, the whole body must arrive within the server's `body_timeout` (`TimedOut` otherwise). |
 | `bytes(timeout: ?time::Duration = null)` | `HttpError!buffer` | The body as bytes, with the same timeout. |
@@ -1970,6 +1972,7 @@ The body is read only when the handler asks for it. `text` and `bytes` fail with
 | `redirect(location: string, status: int = 302)` | an empty body with `Location` |
 | `stream(write: func(mut BodyWriter) -> io::IoError!void, content_type: string = ContentType.BINARY, status: int = 200, length: int = -1)` | a body written by `write` after the head is sent (see Streamed responses) |
 | `file(path: string, content_type: string, status: int = 200)` | the file's contents, sent in pieces with its size as `Content-Length`; fails with `fs::FsError` when the file can't be opened |
+| `upgrade(headers: Headers, on_upgrade: func(net::TcpConn) -> void)` | `101 Switching Protocols` with `headers`, then `on_upgrade` gets the connection to speak another protocol, and it's closed when `on_upgrade` returns. Requests that aren't HTTP/1.1 or have a body get a `400` instead. For WebSockets use [`ws::upgrade`](#stdws) |
 
 **Content types.** `content_type` is a string, so any type works (`"application/vnd.api+json"`). `http::ContentType` names the common ones: `HTML`, `CSS`, `JS`, `TEXT`, `CSV` (all with `; charset=utf-8`), `JSON`, `XML`, `SVG`, `PNG`, `JPEG`, `GIF`, `WEBP`, `ICO`, `WASM`, `PDF`, `EVENT_STREAM`, `FORM` and `BINARY` (`application/octet-stream`). `http::content_type_of(path: string)` picks one from a file name's extension, ignoring case: those types plus `.htm`, `.mjs`, `.map`, `.md`, `.avif`, fonts (`.woff`, `.woff2`, `.ttf`, `.otf`), `.mp4`, `.webm`, `.mp3`, `.ogg`, `.wav`, `.zip` and `.gz`. Anything else, including names without an extension and dotfiles like `.env`, gives `BINARY`.
 
@@ -2573,6 +2576,120 @@ end
 | `Closed` | The connection was already closed. |
 | `Other` | Any other SQLite error (check `Diagnostic.message`). |
 
+## std/ws
+
+`import "std/ws"` provides a WebSocket client (`ws://` and `wss://`) and server upgrades on top of `std/http`, implementing RFC 6455 framing and RFC 7692 `permessage-deflate` compression.
+
+### Functions
+
+| Function | Returns | Description |
+| :------- | :------ | :---------- |
+| `connect(target: string, headers: ?map[string, string] = null, protocols: ?[]string = null, timeout: ?time::Duration = time::seconds(30), ca: ?string = null, verify: bool = true, max_message_size: int = 1048576, compression: Compression = Compression.NoContextTakeover, read_timeout: ?time::Duration = null, write_timeout: ?time::Duration = time::seconds(30))` | `WsError!Conn` | Opens a `ws://` or `wss://` connection, performs the HTTP/1.1 upgrade handshake, validates `Sec-WebSocket-Accept`, subprotocol and extension responses, and returns a `ws::Conn`. |
+| `upgrade(request: http::Request, on_open: func(Conn) -> void, protocols: ?[]string = null, origins: ?[]string = null, headers: ?map[string, string] = null, max_message_size: int = 1048576, compression: Compression = Compression.NoContextTakeover, read_timeout: ?time::Duration = null, write_timeout: ?time::Duration = null)` | `http::Response` | Validates an HTTP/1.1 upgrade request (returning `405`, `400`, `426` or `403` when invalid or rejected by origin checks), negotiates subprotocols and `permessage-deflate`, writes `101 Switching Protocols`, and runs `on_open(conn)` inside the connection task. |
+
+### Client
+
+```nim
+import "std/buffer"
+import "std/io"
+import "std/ws"
+
+let conn = try ws::connect("wss://example.com/ws", protocols = ["chat"])
+try conn.send_text("hello")
+let msg = try conn.recv()
+when msg do
+    text: t then io::println(t) end
+    binary: b then io::println("binary: ${buffer::len(b)} bytes") end
+end
+try conn.close(1000, "bye")
+```
+
+### Server upgrade
+
+Inside an `http::Server` handler, return `ws::upgrade(...)` to accept a WebSocket connection:
+
+```nim
+import "std/http"
+import "std/ws"
+
+server.serve(func(req: http::Request) -> http::Response
+    if req.path == "/ws" then
+        return ws::upgrade(
+            req,
+            func(conn: ws::Conn) -> void
+                for true do
+                    let msg = conn.recv() catch break
+                    when msg do
+                        text: t then conn.send_text(t) catch break end
+                        binary: b then conn.send_bytes(b) catch break end
+                    end
+                end
+            end,
+            origins = ["https://app.example"]
+        )
+    end
+    return http::status(404)
+end)
+```
+
+When `origins` is `null` (the default), requests with an `Origin` header must match the request's `Host` (same-origin), while non-browser requests without `Origin` are allowed. Pass an explicit allowlist (such as `origins = ["https://app.example"]`) to allow specific cross-origin browser clients, or `origins = ["*"]` to opt in to unrestricted origins. The default check compares host and port but can't tell `http` from `https` pages when both use their default port, so a site served over HTTPS (directly or behind a proxy) that trusts cookies should pass its `https://` origin explicitly. Upgraded connections keep the HTTP server's `write_timeout` (30 s by default) unless `write_timeout` is passed; set `read_timeout` (or pass `timeout` to `recv` with periodic `ping` heartbeats) and `http::listen(..., max_connections = ...)` to bound idle connections.
+
+`http::upgrade(headers, on_upgrade)` in `std/http` is the underlying `101 Switching Protocols` response builder that hands the detached `net::TcpConn` (with any pipelined bytes preserved) to `on_upgrade`.
+
+### Types
+
+| Type | Kind | Description |
+| :---- | :--- | :---------- |
+| `Message` | `union` | Incoming WebSocket message with variants `text: string` and `binary: buffer`. |
+| `Compression` | `enum` | `permessage-deflate` mode: `Disabled`, `NoContextTakeover` (default, resets deflate context per message), or `ContextTakeover`. Use `Compression.Disabled` over `wss://` if a single message of 512 bytes or more can combine secrets with untrusted input. |
+| `Conn` | `struct` | An open client or server WebSocket connection. |
+
+### `Conn` methods
+
+| Method | Returns | Description |
+| :----- | :------ | :---------- |
+| `recv(timeout: ?time::Duration = null)` | `WsError!Message` | Reads the next complete message, reassembling fragments, inflating compressed messages, validating UTF-8 on text frames, and automatically replying `Pong` to incoming `Ping` frames. Fails with `Closed` when the peer sends a `Close` frame (echoing a `Close` reply automatically), or `ConnectionReset` on an abrupt disconnect. |
+| `send_text(text: string)` | `WsError!void` | Sends a text message (compressing messages of 512 bytes or more when `permessage-deflate` was negotiated). Safe to call concurrently from multiple tasks while one task reads. |
+| `send_bytes(data: buffer)` | `WsError!void` | Sends a binary message (compressing messages of 512 bytes or more when `permessage-deflate` was negotiated). Safe to call concurrently from multiple tasks while one task reads. |
+| `ping(data: ?buffer = null)` | `WsError!void` | Sends a `Ping` control frame (payload up to 125 bytes). |
+| `pong(data: ?buffer = null)` | `WsError!void` | Sends a `Pong` control frame (payload up to 125 bytes). |
+| `close(code: int = 1000, reason: string = "")` | `WsError!void` | Sends a `Close` frame (validating the status code and 123-byte reason limit) and closes the connection. |
+| `close_now()` | `void` | Closes the underlying TCP connection immediately without sending a `Close` frame. |
+| `protocol()` | `string` | The negotiated `Sec-WebSocket-Protocol`, or `""` when none was negotiated. |
+| `headers()` | `http::Headers` | The HTTP `101` response headers from the handshake. |
+| `remote_address()` | `net::Address` | The peer's network address. |
+| `is_compressed()` | `bool` | Whether `permessage-deflate` compression was negotiated for this connection. |
+| `close_code()` | `?int` | The peer's `Close` status code, or `null` if none was received. |
+| `close_reason()` | `string` | The peer's `Close` reason text, or `""` if none was received. |
+| `set_read_timeout(timeout: ?time::Duration)` | `void` | Sets the default read timeout for subsequent `recv` calls (`null` disables it). |
+| `set_write_timeout(timeout: ?time::Duration)` | `void` | Sets the write timeout for outgoing frames (`null` disables it). |
+| `set_max_message_size(max: int)` | `void` | Updates the maximum accepted message size in bytes (a negative value removes the limit). |
+
+### Errors
+
+| `WsError` | When |
+| :-------- | :--- |
+| `InvalidUrl` | The target URL could not be parsed or has no host. |
+| `UnsupportedScheme` | The URL scheme was not `ws` or `wss`. |
+| `InvalidHandshake` | The handshake request or `101` response failed WebSocket validation (missing/invalid headers, bad `Sec-WebSocket-Accept`, unexpected subprotocol or extension). |
+| `UpgradeRejected` | The server responded with a non-`101` HTTP status (such as `400`, `403`, `404`, `426`). |
+| `HostNotFound` | DNS lookup for the target host failed. |
+| `ConnectionRefused` | The remote host refused the TCP connection. |
+| `NetworkUnreachable` | The network or host could not be reached. |
+| `TimedOut` | The handshake, `recv`, or a write exceeded its timeout. |
+| `HandshakeFailed` | The TLS handshake failed. |
+| `UntrustedCertificate` | The server's TLS certificate is not trusted by the configured CA store. |
+| `ExpiredCertificate` | The server's TLS certificate has expired or is not yet valid. |
+| `WrongHostCertificate` | The server's TLS certificate does not match the target host name. |
+| `InvalidCertificate` | The server's TLS certificate or provided CA bundle is malformed. |
+| `ConnectionReset` | The peer closed or reset the underlying connection abruptly without a `Close` frame. |
+| `ProtocolError` | A WebSocket framing, masking, control-frame, close-code, or `permessage-deflate` protocol violation occurred. |
+| `InvalidUtf8` | A text message or `Close` reason contained invalid UTF-8 bytes. |
+| `MessageTooLarge` | A received message (compressed or inflated) exceeded `max_message_size`. |
+| `Closed` | The connection was closed cleanly via a `Close` frame or is already closed. |
+| `Busy` | Another task is already reading from the same connection. |
+| `Other` | Any other network, I/O, or internal error. |
+
 ## Shared error sets
 
 Functions that can fail return an error union, handled with `try` or `catch` like any failing call. Error sets from the standard library are written with their module (`str::StringError.OutOfRange`) unless they're imported by name. Each module's section lists its own error set; these are the small ones shared by the collection modules:
@@ -2595,6 +2712,6 @@ These are known gaps in v0.19. Most are planned in the [roadmap](https://github.
 - **Slices keep their original alive**: a slice from `str::slice` or `buffer::slice` holds on to the whole original string or buffer. Use `copy(str::slice(...))` / `copy(buffer::slice(...))` to keep a small part of a large value without the rest. `str::split` and `str::trim` copy their results.
 - **Building strings in a loop**: `s = str::concat(s, x)` copies the whole string every time. To build a long string, collect the pieces in an array and call `str::join` once.
 - **Network**: TCP and TLS only: no UDP, no half-closing a connection and no socket options other than `reuse_port` on listeners. Only one task at a time can wait in `accept` on a listener. TLS has no client certificates, no choosing a server certificate by host name, and no revocation checks.
-- **HTTP**: HTTP/1.1 only: no HTTP/2 and no WebSocket. The client uses only `http://` and `https://` proxies (no SOCKS, and `HTTP_PROXY` and similar variables aren't read on their own), doesn't store cookies between requests, has no client certificates, and decompresses only gzip and deflate (not `br` or `zstd`). The server has no router (handlers match `req.path` themselves) and compresses only with gzip.
+- **HTTP**: HTTP/1.1 only (no HTTP/2). The client uses only `http://` and `https://` proxies (no SOCKS, and `HTTP_PROXY` and similar variables aren't read on their own), doesn't store cookies between requests, has no client certificates, and decompresses only gzip and deflate (not `br` or `zstd`). The server has no router (handlers match `req.path` themselves) and compresses only with gzip.
 - **Serialization**: map keys must be strings, and unions can't pick their variant from the kind of value (a string or an array) rather than from a tag or keys. Values written through `std/serialization` are read field by field into the type, never into a general tree of values.
 - **SQLite**: queries load their rows (up to `max_bytes`) rather than streaming a cursor.

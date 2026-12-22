@@ -62,12 +62,37 @@ DuskyZip *dusky_zip_compressor_new(int format, int level) {
     return zip;
 }
 
+DuskyZip *dusky_zip_compressor_new_bits(int window_bits, int level) {
+    DuskyZip *zip = calloc(1, sizeof(DuskyZip));
+    if (zip == NULL) {
+        return NULL;
+    }
+    if (zng_deflateInit2(&zip->stream, level, Z_DEFLATED, window_bits, 8, Z_DEFAULT_STRATEGY) != Z_OK) {
+        free(zip);
+        return NULL;
+    }
+    zip->is_compressor = 1;
+    return zip;
+}
+
 DuskyZip *dusky_zip_decompressor_new(int format) {
     DuskyZip *zip = calloc(1, sizeof(DuskyZip));
     if (zip == NULL) {
         return NULL;
     }
     if (zng_inflateInit2(&zip->stream, window_bits_of(format)) != Z_OK) {
+        free(zip);
+        return NULL;
+    }
+    return zip;
+}
+
+DuskyZip *dusky_zip_decompressor_new_bits(int window_bits) {
+    DuskyZip *zip = calloc(1, sizeof(DuskyZip));
+    if (zip == NULL) {
+        return NULL;
+    }
+    if (zng_inflateInit2(&zip->stream, window_bits) != Z_OK) {
         free(zip);
         return NULL;
     }
@@ -93,6 +118,26 @@ size_t dusky_zip_bound(DuskyZip *zip, size_t length) {
 int dusky_zip_restart(DuskyZip *zip) {
     int status = zip->is_compressor ? zng_deflateReset(&zip->stream) : zng_inflateReset(&zip->stream);
     return status == Z_OK ? DUSKY_ZIP_OK : DUSKY_ZIP_INVALID;
+}
+
+int dusky_zip_restart_preserving_dict(DuskyZip *zip) {
+    if (zip->is_compressor) {
+        return dusky_zip_restart(zip);
+    }
+    unsigned char dict[32768];
+    uint32_t dict_len = 0;
+    if (zng_inflateGetDictionary(&zip->stream, dict, &dict_len) != Z_OK) {
+        return DUSKY_ZIP_INVALID;
+    }
+    if (zng_inflateReset(&zip->stream) != Z_OK) {
+        return DUSKY_ZIP_INVALID;
+    }
+    if (dict_len > 0) {
+        if (zng_inflateSetDictionary(&zip->stream, dict, dict_len) != Z_OK) {
+            return DUSKY_ZIP_INVALID;
+        }
+    }
+    return DUSKY_ZIP_OK;
 }
 
 int dusky_zip_compress(DuskyZip *zip, const unsigned char *in, size_t in_len, unsigned char *out, size_t out_cap, int mode, size_t *consumed, size_t *produced) {

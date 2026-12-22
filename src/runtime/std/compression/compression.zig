@@ -19,10 +19,13 @@ pub const max_level = 9;
 pub const CompressionError = enum { InvalidData, TooLarge, InvalidLevel, Finished, Other };
 
 pub extern fn dusky_zip_compressor_new(format: Format, level: c_int) ?*Zip;
+pub extern fn dusky_zip_compressor_new_bits(window_bits: c_int, level: c_int) ?*Zip;
 pub extern fn dusky_zip_decompressor_new(format: Format) ?*Zip;
+pub extern fn dusky_zip_decompressor_new_bits(window_bits: c_int) ?*Zip;
 pub extern fn dusky_zip_free(zip: ?*Zip) void;
 pub extern fn dusky_zip_bound(zip: *Zip, length: usize) usize;
 pub extern fn dusky_zip_restart(zip: *Zip) Status;
+pub extern fn dusky_zip_restart_preserving_dict(zip: *Zip) Status;
 pub extern fn dusky_zip_compress(zip: *Zip, in: [*]const u8, in_len: usize, out: [*]u8, out_cap: usize, mode: FlushMode, consumed: *usize, produced: *usize) Status;
 pub extern fn dusky_zip_decompress(zip: *Zip, in: [*]const u8, in_len: usize, out: [*]u8, out_cap: usize, consumed: *usize, produced: *usize) Status;
 

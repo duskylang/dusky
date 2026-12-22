@@ -3,7 +3,8 @@ const HandleOwner = @import("../../tasks/loop/handle_owner.zig").HandleOwner;
 const TaskState = @import("../../tasks/scheduler.zig").TaskState;
 const WakeResult = @import("../../tasks/scheduler.zig").WakeResult;
 const Stream = @import("stream.zig").Stream;
-const WriteOutcome = @import("stream.zig").WriteOutcome;
+const WriteOutcome = @import("stream_write.zig").WriteOutcome;
+const stream_write = @import("stream_write.zig");
 const stream_read = @import("stream_read.zig");
 const IoError = stream_read.IoError;
 const tls = @import("../net/tls.zig");
@@ -99,6 +100,12 @@ pub fn write(stream: *Stream, layer: *TlsLayer, task: *TaskState, data: []const 
         return .{ .failure = .Other };
     }
     return sendCipherOutput(stream, task);
+}
+
+pub fn writeFireAndForget(stream: *Stream, layer: *TlsLayer, data: []const u8) void {
+    if (layer.handshake != .done or data.len == 0) return;
+    if (tls.dusky_tls_write(layer.session, data.ptr, data.len) < 0) return;
+    _ = sendCipherOutput(stream, null) catch {};
 }
 
 pub fn close(stream: *Stream) void {
@@ -369,7 +376,7 @@ fn sendCipherOutput(stream: *Stream, task: ?*TaskState) !WriteOutcome {
     if (length == 0) return .done;
     const output = tls.dusky_tls_output_bytes(session)[0..length];
     const tunnel = stream.tunnel_layer orelse {
-        const outcome = try stream.sendBytes(task, output);
+        const outcome = try stream_write.sendBytes(stream, task, output);
         tls.dusky_tls_consume_output(session, length);
         return outcome;
     };
@@ -383,7 +390,7 @@ fn sendCipherOutput(stream: *Stream, task: ?*TaskState) !WriteOutcome {
 fn sendTunnelOutput(stream: *Stream, tunnel: *TlsLayer, task: ?*TaskState) !WriteOutcome {
     const length = tls.dusky_tls_output_length(tunnel.session);
     if (length == 0) return .done;
-    const outcome = try stream.sendBytes(task, tls.dusky_tls_output_bytes(tunnel.session)[0..length]);
+    const outcome = try stream_write.sendBytes(stream, task, tls.dusky_tls_output_bytes(tunnel.session)[0..length]);
     tls.dusky_tls_consume_output(tunnel.session, length);
     return outcome;
 }

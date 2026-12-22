@@ -74,22 +74,23 @@ pub fn fileStream(vm: *VM, args: []v.Value) anyerror!NativeResult {
         return failure;
     };
     errdefer stream.close();
-    stream.owns_file = true;
-    stream.can_write_file = mode != .read;
-    stream.is_append = mode == .append;
-    stream.file_offset = if (mode == .append) args[1].int64 else 0;
+    const state = stream.file_state.?;
+    state.owns_file = true;
+    state.can_write_file = mode != .read;
+    state.is_append = mode == .append;
+    state.file_offset = if (mode == .append) args[1].int64 else 0;
     const stream_id = try vm.event_loop.registerStream(stream);
     return native.ok(.{ .int64 = stream_id });
 }
 
 fn streamPosition(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const stream = vm.event_loop.streamAt(args[0].int64) orelse return native.ok(.{ .int64 = 0 });
-    return native.ok(.{ .int64 = stream.filePosition() });
+    return native.ok(.{ .int64 = stream_file.filePosition(stream) });
 }
 
 fn streamSeek(vm: *VM, args: []v.Value) anyerror!NativeResult {
     const stream = vm.event_loop.streamAt(args[0].int64) orelse return native.fail(io.IoError.Closed);
-    if (stream.seekFile(args[1].int64)) |failure| {
+    if (stream_file.seekFile(stream, args[1].int64)) |failure| {
         return native.fail(failure);
     }
     return native.ok(.{ .null = {} });

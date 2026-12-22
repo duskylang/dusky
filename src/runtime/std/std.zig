@@ -38,6 +38,7 @@ pub const modules = [_]Module{
     .{ .path = "ascii", .source = @embedFile("ascii/ascii.dsk") },
     .{ .path = "toml", .source = @embedFile("toml/toml.dsk") },
     .{ .path = "jwt", .source = @embedFile("jwt/jwt.dsk") },
+    .{ .path = "ws", .source = @embedFile("ws/ws.dsk"), .bindings = &@import("ws/ws_bindings.zig").bindings },
 };
 
 pub fn find(path: []const u8) ?*const Module {

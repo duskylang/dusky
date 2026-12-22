@@ -6,12 +6,11 @@ const HandleOwner = @import("../../tasks/loop/handle_owner.zig").HandleOwner;
 const Scheduler = @import("../../tasks/scheduler.zig").Scheduler;
 const TaskState = @import("../../tasks/scheduler.zig").TaskState;
 const WakeResult = @import("../../tasks/scheduler.zig").WakeResult;
-const tls = @import("../net/tls.zig");
 const TlsLayer = @import("../net/tls_layer.zig").TlsLayer;
-const ServerCertificate = @import("../net/tls_layer.zig").ServerCertificate;
 const HttpReader = @import("../http/http_reader.zig").HttpReader;
-const MessageKind = @import("../http/http_reader.zig").MessageKind;
+const WsReader = @import("../ws/ws_reader.zig").WsReader;
 const stream_read = @import("stream_read.zig");
+const stream_write = @import("stream_write.zig");
 const stream_tls = @import("stream_tls.zig");
 const stream_file = @import("stream_file.zig");
 const stream_http = @import("stream_http.zig");
@@ -20,6 +19,7 @@ pub const IoError = stream_read.IoError;
 pub const ReadMode = stream_read.ReadMode;
 pub const BodyRead = stream_read.BodyRead;
 pub const ReadOutcome = stream_read.ReadOutcome;
+pub const WriteOutcome = stream_write.WriteOutcome;
 pub const HandshakeWait = stream_tls.HandshakeWait;
 
 pub const handle_alignment = std.mem.Alignment.@"16";
@@ -32,7 +32,12 @@ pub const Stream = struct {
     const Self = @This();
 
     pub const Kind = enum { tty, pipe, file, tcp, closed_input };
-    pub const OutputWaiter = stream_file.OutputWaiter;
+
+    pub const Protocol = union(enum) {
+        none,
+        http: *HttpReader,
+        ws: *WsReader,
+    };
 
     pub const Waiter = struct {
         task: *TaskState,
@@ -66,7 +71,6 @@ pub const Stream = struct {
     is_reading: bool = false,
     has_ended: bool = false,
     is_closed: bool = false,
-    has_chunk_in_flight: bool = false,
     requests_in_flight: usize = 0,
     peer: ?uv.SocketAddress = null,
     tls_layer: ?*TlsLayer = null,
@@ -74,19 +78,11 @@ pub const Stream = struct {
     is_starting_tls: bool = false,
     is_reuse_forbidden: bool = false,
     host_key: ?[]u8 = null,
-    http_reader: ?*HttpReader = null,
-    id: i64 = 0,
-    owns_file: bool = false,
-    has_uv_file_ownership: bool = false,
-    can_write_file: bool = false,
-    is_append: bool = false,
-    file_offset: i64 = 0,
-    pending_output: std.ArrayList(u8) = .empty,
-    has_output_in_flight: bool = false,
-    output_in_flight_bytes: usize = 0,
-    output_waiters: std.ArrayList(OutputWaiter) = .empty,
-    output_failure: ?IoError = null,
     pool_key: ?[]u8 = null,
+    protocol: Protocol = .none,
+    file_state: ?*stream_file.FileState = null,
+    id: i64 = 0,
+    has_uv_file_ownership: bool = false,
     failure: ?IoError = null,
     waiter: ?Waiter = null,
 
@@ -102,7 +98,7 @@ pub const Stream = struct {
         stream.* = .{ .allocator = allocator, .event_loop = event_loop, .scheduler = scheduler, .kind = kind, .loop = loop, .file = file };
         switch (kind) {
             .tty, .pipe => stream.initHandle(loop, file),
-            .file => {},
+            .file => stream.file_state = try stream_file.FileState.create(allocator),
             .closed_input => stream.has_ended = true,
             .tcp => unreachable,
         }
@@ -111,7 +107,9 @@ pub const Stream = struct {
 
     pub fn openFile(allocator: std.mem.Allocator, event_loop: *EventLoop, scheduler: *Scheduler, loop: *uv.Loop, file: c_int) !*Self {
         const stream = try allocator.create(Self);
-        stream.* = .{ .allocator = allocator, .event_loop = event_loop, .scheduler = scheduler, .kind = .file, .loop = loop, .file = file };
+        errdefer allocator.destroy(stream);
+        const file_state = try stream_file.FileState.create(allocator);
+        stream.* = .{ .allocator = allocator, .event_loop = event_loop, .scheduler = scheduler, .kind = .file, .loop = loop, .file = file, .file_state = file_state };
         return stream;
     }
 
@@ -152,15 +150,15 @@ pub const Stream = struct {
         if (self.host_key) |key| {
             self.allocator.free(key);
         }
-        if (self.http_reader) |reader| {
-            reader.destroy();
-        }
+        self.clearProtocol();
         if (self.pool_key) |key| {
             self.allocator.free(key);
         }
+        const owns_file = if (self.file_state) |state| state.owns_file else false;
+        if (self.file_state) |state| {
+            state.destroy(self.allocator);
+        }
         self.buffered.deinit(self.allocator);
-        self.pending_output.deinit(self.allocator);
-        self.output_waiters.deinit(self.allocator);
         if (self.handle_memory.len > 0) {
             self.allocator.free(self.handle_memory);
         }
@@ -173,18 +171,34 @@ pub const Stream = struct {
         if (self.write_timer_memory.len > 0) {
             self.allocator.free(self.write_timer_memory);
         }
-        const should_close_file = !self.has_uv_file_ownership and self.file >= 0 and (self.owns_file or self.file > 2);
+        const should_close_file = !self.has_uv_file_ownership and self.file >= 0 and (owns_file or self.file > 2);
         if (should_close_file) {
             stream_file.closeFileNow(self.allocator, self.loop, self.file);
         }
         self.allocator.destroy(self);
     }
 
-    pub fn rememberPeer(self: *Self) void {
-        var address: uv.SocketAddress = .{};
-        var length: c_int = @sizeOf(uv.SocketAddress);
-        if (uv.uv_tcp_getpeername(self.uvHandle(), &address, &length) != 0) return;
-        self.peer = address;
+    pub fn httpReader(self: *const Self) ?*HttpReader {
+        return switch (self.protocol) {
+            .http => |reader| reader,
+            else => null,
+        };
+    }
+
+    pub fn wsReader(self: *const Self) ?*WsReader {
+        return switch (self.protocol) {
+            .ws => |reader| reader,
+            else => null,
+        };
+    }
+
+    pub fn clearProtocol(self: *Self) void {
+        switch (self.protocol) {
+            .none => {},
+            .http => |reader| reader.destroy(),
+            .ws => |reader| reader.destroy(),
+        }
+        self.protocol = .none;
     }
 
     pub fn releaseAtExit(self: *Self) void {
@@ -204,7 +218,8 @@ pub const Stream = struct {
     }
 
     pub fn releaseIfDone(self: *Self) void {
-        const is_done = self.is_closed and self.open_handles == 0 and !self.has_chunk_in_flight and !self.has_output_in_flight and self.requests_in_flight == 0;
+        const has_file_in_flight = if (self.file_state) |state| state.hasInFlight() else false;
+        const is_done = self.is_closed and self.open_handles == 0 and !has_file_in_flight and self.requests_in_flight == 0;
         if (is_done) {
             self.destroy();
         }
@@ -221,11 +236,11 @@ pub const Stream = struct {
         }
         stream_tls.close(self);
         if (self.kind == .file) {
-            self.flushOutputBeforeClose();
+            stream_file.flushOutputBeforeClose(self);
         }
         stream_file.failOutputWaiters(self, .Closed);
         self.is_closed = true;
-        self.releaseHostSlot();
+        stream_http.releaseHostSlot(self);
         if (self.handle_memory.len > 0) {
             self.stopReading();
             uv.uv_close(self.uvHandle(), HandleOwner.onClosed);
@@ -239,21 +254,10 @@ pub const Stream = struct {
             uv.uv_close(stream_tls.handshakeTimerHandle(self), HandleOwner.onClosed);
         }
         if (self.write_timer_memory.len > 0) {
-            self.stopWriteTimer();
-            uv.uv_close(self.writeTimerHandle(), HandleOwner.onClosed);
+            stream_write.stopWriteTimer(self);
+            uv.uv_close(stream_write.writeTimerHandle(self), HandleOwner.onClosed);
         }
         self.releaseIfDone();
-    }
-
-    pub fn holdHostSlot(self: *Self, key: []const u8) !void {
-        self.host_key = try self.allocator.dupe(u8, key);
-    }
-
-    pub fn releaseHostSlot(self: *Self) void {
-        const key = self.host_key orelse return;
-        self.host_key = null;
-        defer self.allocator.free(key);
-        self.event_loop.http.releaseHostSlot(self.event_loop, key);
     }
 
     pub fn bufferedBytes(self: *const Self) []const u8 {
@@ -279,6 +283,7 @@ pub const Stream = struct {
             .http_head => stream_http.headOutcome(self),
             .http_body => |read| stream_http.bodyOutcome(self, read),
             .http_whole_body => |cap| stream_http.wholeBodyOutcome(self, cap),
+            .ws_message => if (self.wsReader()) |reader| reader.messageOutcome(self) else stream_read.wsFailure(.Closed),
         };
     }
 
@@ -318,12 +323,7 @@ pub const Stream = struct {
 
     pub fn startReading(self: *Self) !void {
         switch (self.kind) {
-            .file => {
-                if (self.can_write_file) {
-                    return error.StreamReadFailed;
-                }
-                try stream_file.startChunk(self);
-            },
+            .file => try stream_file.startChunk(self),
             .closed_input => {},
             .tty, .pipe, .tcp => {
                 if (self.is_reading) return;
@@ -338,22 +338,6 @@ pub const Stream = struct {
     pub fn pauseReadingWhenIdle(self: *Self) void {
         if (self.waiter != null) return;
         self.stopReading();
-    }
-
-    pub fn setTerminalMode(self: *Self, is_raw: bool) error{ NotTerminal, Other }!void {
-        if (self.kind != .tty) {
-            return error.NotTerminal;
-        }
-        if (self.handle_memory.len == 0) {
-            return error.Other;
-        }
-        const mode: uv.TtyMode = if (is_raw) .raw else .normal;
-        if (uv.uv_tty_set_mode(self.uvHandle(), mode) != 0) {
-            return error.Other;
-        }
-        if (is_raw) {
-            self.event_loop.console.has_used_raw_mode = true;
-        }
     }
 
     pub fn stopReading(self: *Self) void {
@@ -377,6 +361,7 @@ pub const Stream = struct {
             .end => .{ .value = v.NULL_VALUE, .kind = .null },
             .failure => |failure| waiter.mode.wakeFailure(failure),
             .http_failure => |failure| stream_read.httpFailureResult(failure),
+            .ws_failure => |failure| stream_read.wsFailureResult(failure),
         };
         self.consume(outcome.consumed);
         self.waiter = null;
@@ -400,50 +385,11 @@ pub const Stream = struct {
     }
 
     pub fn write(self: *Self, task: *TaskState, data: []const u8) !WriteOutcome {
-        if (self.owns_file and !self.can_write_file) {
-            return .{ .failure = .Other };
-        }
-        if (data.len == 0) return .done;
-        if (self.kind == .file) {
-            return stream_file.write(self, task, data);
-        }
-        const is_unusable_handle = self.kind == .closed_input or self.handle_memory.len == 0 or ((self.kind == .pipe or self.kind == .tty) and !self.has_uv_file_ownership);
-        if (is_unusable_handle) {
-            return .{ .failure = .Other };
-        }
-        if (self.is_starting_tls) {
-            return .{ .failure = .Busy };
-        }
-        const layer = self.tls_layer orelse return self.sendBytes(task, data);
-        return stream_tls.write(self, layer, task, data);
+        return stream_write.write(self, task, data);
     }
 
-    pub fn sendBytes(self: *Self, task: ?*TaskState, data: []const u8) !WriteOutcome {
-        if (data.len == 0) return .done;
-        const try_len = @min(data.len, max_uv_chunk);
-        const buffers = [_]uv.Buffer{.{ .base = @constCast(data.ptr), .len = @intCast(try_len) }};
-        const status = uv.uv_try_write(self.uvHandle(), &buffers, 1);
-        const written: usize = if (status >= 0) @intCast(status) else 0;
-        if (written == data.len) return .done;
-        const is_waiting_for_room = status >= 0 or stream_read.isErrorNamed(status, "EAGAIN");
-        if (!is_waiting_for_room) {
-            return .{ .failure = stream_read.ioErrorFromStatus(status) };
-        }
-        const request = try WriteRequest.create(self, task, data[written..]);
-        const write_status = uv.uv_write(request.uvRequest(), self.uvHandle(), &request.buffers, 1, onWrite);
-        if (write_status != 0) {
-            request.destroy();
-            return .{ .failure = stream_read.ioErrorFromStatus(write_status) };
-        }
-        self.requests_in_flight += 1;
-        self.queued_writes += 1;
-        if (task != null) {
-            self.event_loop.pending_operations += 1;
-        }
-        if (!self.is_write_timer_running) {
-            self.startWriteTimer() catch {};
-        }
-        return .parked;
+    pub fn writeFireAndForget(self: *Self, data: []const u8) void {
+        stream_write.writeFireAndForget(self, data);
     }
 
     pub fn setReadTimeout(self: *Self, timeout_ms: ?u64) void {
@@ -460,46 +406,6 @@ pub const Stream = struct {
         };
     }
 
-    pub fn finishChunk(self: *Self, contents: ?[]u8, has_failed: bool) void {
-        stream_file.finishChunk(self, contents, has_failed);
-    }
-
-    pub fn flush(self: *Self, task: *TaskState) !WriteOutcome {
-        return stream_file.flush(self, task);
-    }
-
-    pub fn filePosition(self: *const Self) i64 {
-        return stream_file.filePosition(self);
-    }
-
-    pub fn seekFile(self: *Self, target: i64) ?IoError {
-        return stream_file.seekFile(self, target);
-    }
-
-    pub fn flushOutputBeforeClose(self: *Self) void {
-        stream_file.flushOutputBeforeClose(self);
-    }
-
-    pub fn finishOutput(self: *Self, written_bytes: usize, has_failed: bool) void {
-        stream_file.finishOutput(self, written_bytes, has_failed);
-    }
-
-    pub fn startHttpMessage(self: *Self, kind: MessageKind) !void {
-        return stream_http.startHttpMessage(self, kind);
-    }
-
-    pub fn isReusable(self: *const Self) bool {
-        return stream_http.isReusable(self);
-    }
-
-    pub fn enterPool(self: *Self, key: []const u8) !void {
-        return stream_http.enterPool(self, key);
-    }
-
-    pub fn leavePool(self: *Self) void {
-        stream_http.leavePool(self);
-    }
-
     pub fn isTls(self: *const Self) bool {
         return self.tls_layer != null;
     }
@@ -512,26 +418,6 @@ pub const Stream = struct {
     pub fn beginWaitingForTrustStore(self: *Self) void {
         self.is_starting_tls = true;
         self.stopReading();
-    }
-
-    pub fn startClientTls(self: *Self, task: *TaskState, config: *tls.Config, owns_config: bool, host: []const u8, timeout_ms: ?u64, is_tunneled: bool) !HandshakeWait {
-        return stream_tls.startClientTls(self, task, config, owns_config, host, timeout_ms, is_tunneled);
-    }
-
-    pub fn startServerTls(self: *Self, task: *TaskState, certificate: *ServerCertificate, timeout_ms: ?u64) !HandshakeWait {
-        return stream_tls.startServerTls(self, task, certificate, timeout_ms);
-    }
-
-    pub fn awaitHandshake(self: *Self, task: *TaskState, timeout_ms: ?u64) !HandshakeWait {
-        return stream_tls.awaitHandshake(self, task, timeout_ms);
-    }
-
-    pub fn useServerTls(self: *Self, certificate: *ServerCertificate) !void {
-        return stream_tls.useServerTls(self, certificate);
-    }
-
-    pub fn ensureHandshakeStarted(self: *Self) void {
-        stream_tls.ensureHandshakeStarted(self);
     }
 
     fn initHandle(self: *Self, loop: *uv.Loop, file: c_int) void {
@@ -580,104 +466,7 @@ pub const Stream = struct {
     fn timerHandle(self: *Self) *uv.Handle {
         return @ptrCast(self.timer_memory.ptr);
     }
-
-    fn startWriteTimer(self: *Self) !void {
-        const ms = self.write_timeout_ms orelse return;
-        try self.startTimerHandle(&self.write_timer_memory, &self.write_timer_owner, onWriteTimeout, ms);
-        self.is_write_timer_running = true;
-    }
-
-    fn finishQueuedWrite(self: *Self) void {
-        self.queued_writes -= 1;
-        self.stopWriteTimer();
-        const has_more_writes = self.queued_writes > 0 and !self.is_closed;
-        if (!has_more_writes) return;
-        self.startWriteTimer() catch {};
-    }
-
-    fn stopWriteTimer(self: *Self) void {
-        if (!self.is_write_timer_running) return;
-        _ = uv.uv_timer_stop(self.writeTimerHandle());
-        self.is_write_timer_running = false;
-    }
-
-    fn writeTimerHandle(self: *Self) *uv.Handle {
-        return @ptrCast(self.write_timer_memory.ptr);
-    }
 };
-
-pub const WriteOutcome = union(enum) {
-    done,
-    parked,
-    failure: IoError,
-};
-
-const WriteRequest = struct {
-    allocator: std.mem.Allocator,
-    stream: *Stream,
-    task: ?*TaskState,
-    bytes: []u8,
-    buffers: [1]uv.Buffer,
-    request_memory: []align(16) u8,
-
-    fn create(stream: *Stream, task: ?*TaskState, data: []const u8) !*WriteRequest {
-        const allocator = stream.allocator;
-        const request = try allocator.create(WriteRequest);
-        errdefer allocator.destroy(request);
-        const bytes = try allocator.dupe(u8, data);
-        errdefer allocator.free(bytes);
-        const memory = try allocator.alignedAlloc(u8, handle_alignment, uv.uv_req_size(.write));
-        request.* = .{
-            .allocator = allocator,
-            .stream = stream,
-            .task = task,
-            .bytes = bytes,
-            .buffers = .{.{ .base = bytes.ptr, .len = @intCast(bytes.len) }},
-            .request_memory = memory,
-        };
-        uv.uv_req_set_data(request.uvRequest(), request);
-        return request;
-    }
-
-    fn destroy(self: *WriteRequest) void {
-        const allocator = self.allocator;
-        allocator.free(self.request_memory);
-        allocator.free(self.bytes);
-        allocator.destroy(self);
-    }
-
-    fn uvRequest(self: *WriteRequest) *uv.Request {
-        return @ptrCast(self.request_memory.ptr);
-    }
-};
-
-fn onWrite(uv_request: *uv.Request, status: c_int) callconv(.c) void {
-    const request: *WriteRequest = @ptrCast(@alignCast(uv.uv_req_get_data(uv_request).?));
-    defer request.destroy();
-    const stream = request.stream;
-    stream.finishQueuedWrite();
-    const failure: IoError = if (stream.has_write_timed_out) .TimedOut else stream_read.ioErrorFromStatus(status);
-    if (request.task) |task| {
-        stream.event_loop.pending_operations -= 1;
-        const wake_result: WakeResult = if (status == 0) stream_read.doneResult() else stream_read.failureResult(failure);
-        stream.wakeTask(task, wake_result);
-    } else if (status != 0 and !stream.is_closed) {
-        stream.failure = failure;
-        if (stream.tls_layer) |layer| {
-            if (layer.handshake == .running) {
-                stream_tls.finishHandshake(stream, .failed);
-            }
-        }
-    }
-    stream.finishRequest();
-}
-
-fn onWriteTimeout(timer: *uv.Handle) callconv(.c) void {
-    const stream: *Stream = @alignCast(@fieldParentPtr("write_timer_owner", HandleOwner.of(timer)));
-    stream.is_write_timer_running = false;
-    stream.has_write_timed_out = true;
-    stream.event_loop.closeStream(stream.id);
-}
 
 fn streamOf(handle: *uv.Handle) *Stream {
     return @alignCast(@fieldParentPtr("owner", HandleOwner.of(handle)));

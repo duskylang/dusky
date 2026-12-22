@@ -7,6 +7,7 @@ const TaskState = @import("../../tasks/scheduler.zig").TaskState;
 const WakeResult = @import("../../tasks/scheduler.zig").WakeResult;
 const WakePayload = @import("../../tasks/scheduler.zig").WakePayload;
 const Stream = @import("../io/stream.zig").Stream;
+const stream_file = @import("../io/stream_file.zig");
 const IoError = @import("../io/stream.zig").IoError;
 const fs_ops = @import("fs_ops.zig");
 
@@ -217,20 +218,20 @@ fn onDone(work: *uv.Request, _: c_int) callconv(.c) void {
             if (job.kind == .file_size) {
                 stream.finishRequest();
             } else if (job.kind == .write_chunk) {
-                stream.finishOutput(job.written_bytes, job.failure != null);
+                stream_file.finishOutput(stream, job.written_bytes, job.failure != null);
             } else {
-                stream.finishChunk(job.takeContents(), job.failure != null);
+                stream_file.finishChunk(stream, job.takeContents(), job.failure != null);
             }
         }
         return;
     }
     if (job.stream) |stream| {
         if (job.kind == .write_chunk) {
-            stream.finishOutput(job.written_bytes, job.failure != null);
+            stream_file.finishOutput(stream, job.written_bytes, job.failure != null);
             return;
         }
         if (job.kind == .read_chunk) {
-            stream.finishChunk(job.takeContents(), job.failure != null);
+            stream_file.finishChunk(stream, job.takeContents(), job.failure != null);
             return;
         }
         stream.finishRequest();

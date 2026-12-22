@@ -27,6 +27,8 @@
 - `@()` without an expected type builds an empty anonymous struct, so it can be passed where any struct with no fields fits or to a generic parameter (`jwt::sign(@(), key, options)`), like `@(x = 1)` does for structs with fields
 - `@.Member` inside a struct, enum or error set reaches its variants, static fields and methods without repeating the type name (`return @.InvalidUrl(url)`, `@.Red then` in `when`, `@.START`, `@.wrap(item)`)
 - Breaking: `when` statements and expressions require `do` after the subject (`when n do`). This lets the first case start with a negative value like `-1`.
+- `std/ws` and `http::upgrade`: WebSocket client (`ws::connect` over `ws://` and `wss://`) and server upgrades (`ws::upgrade` inside `http::Server` handlers, built on `http::upgrade` for HTTP/1.1 `101 Switching Protocols` handoffs) with RFC 6455 framing (text/binary messages, fragmentation, masking, automatic Ping/Pong replies, Close handshake with status codes/reasons, subprotocols, origin checks, timeouts, and `max_message_size`), concurrent sending and reading, and RFC 7692 `permessage-deflate` compression (`NoContextTakeover`, `ContextTakeover`, `Disabled`)
+- `http::Request.version`: the HTTP version of a request (`"1.1"` or `"1.0"`)
 
 ### Fixes
 

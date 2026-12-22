@@ -7,6 +7,7 @@ const Scheduler = @import("../../tasks/scheduler.zig").Scheduler;
 const TaskState = @import("../../tasks/scheduler.zig").TaskState;
 const WakeResult = @import("../../tasks/scheduler.zig").WakeResult;
 const Stream = @import("../io/stream.zig").Stream;
+const stream_tls = @import("../io/stream_tls.zig");
 const IoError = @import("../io/stream.zig").IoError;
 const ServerCertificate = @import("tls_layer.zig").ServerCertificate;
 
@@ -317,13 +318,20 @@ fn onConnect(uv_request: *uv.Request, status: c_int) callconv(.c) void {
         return;
     }
     if (status == 0) {
-        attempt.stream.rememberPeer();
+        rememberPeer(attempt.stream);
         request.finish(idResult(attempt.stream_id));
         return;
     }
     request.event_loop.closeStream(@intCast(attempt.stream_id));
     request.last_failure = netErrorFromStatus(status);
     request.continueOpening();
+}
+
+fn rememberPeer(stream: *Stream) void {
+    var address: uv.SocketAddress = .{};
+    var length: c_int = @sizeOf(uv.SocketAddress);
+    if (uv.uv_tcp_getpeername(stream.uvHandle(), &address, &length) != 0) return;
+    stream.peer = address;
 }
 
 fn onOpenTimeout(timer: *uv.Handle) callconv(.c) void {
@@ -490,9 +498,9 @@ pub const Listener = struct {
 
     fn prepareAcceptedStream(self: *Self, stream_id: i64) !void {
         const stream = self.event_loop.streamAt(stream_id).?;
-        stream.rememberPeer();
+        rememberPeer(stream);
         const certificate = self.tls_certificate orelse return;
-        stream.useServerTls(certificate) catch {
+        stream_tls.useServerTls(stream, certificate) catch {
             self.event_loop.closeStream(stream_id);
             return error.AcceptFailed;
         };

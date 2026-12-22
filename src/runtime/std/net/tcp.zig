@@ -16,13 +16,6 @@ const max_ip_length = 64;
 const max_host_length = 255;
 const max_ready_connections = 64;
 
-fn rememberPeer(stream: *Stream) void {
-    var address: uv.SocketAddress = .{};
-    var length: c_int = @sizeOf(uv.SocketAddress);
-    if (uv.uv_tcp_getpeername(stream.uvHandle(), &address, &length) != 0) return;
-    stream.peer = address;
-}
-
 pub const NetError = enum {
     HostNotFound,
     ConnectionRefused,
@@ -332,6 +325,13 @@ fn onConnect(uv_request: *uv.Request, status: c_int) callconv(.c) void {
     request.event_loop.closeStream(@intCast(attempt.stream_id));
     request.last_failure = netErrorFromStatus(status);
     request.continueOpening();
+}
+
+fn rememberPeer(stream: *Stream) void {
+    var address: uv.SocketAddress = .{};
+    var length: c_int = @sizeOf(uv.SocketAddress);
+    if (uv.uv_tcp_getpeername(stream.uvHandle(), &address, &length) != 0) return;
+    stream.peer = address;
 }
 
 fn onOpenTimeout(timer: *uv.Handle) callconv(.c) void {

@@ -1949,6 +1949,7 @@ Here Ctrl+C lets the requests in flight finish, then `log.close()` writes what's
 | `query` | `?string` | The query as sent, without the `?`: `"full=1"`; `null` when there's none. |
 | `headers` | `Headers` | The request headers. |
 | `remote_address` | `net::Address` | The client's address. |
+| `version` | `string` | The HTTP version of the request: `"1.1"` or `"1.0"`. |
 | `query_param(name: string)` | `?string` | The first value of a query parameter, decoded, with `+` read as a space. |
 | `text(timeout: ?time::Duration = null)` | `HttpError!string` | The body as text (`InvalidUtf8` when it isn't valid UTF-8). With `null`, the whole body must arrive within the server's `body_timeout` (`TimedOut` otherwise). |
 | `bytes(timeout: ?time::Duration = null)` | `HttpError!buffer` | The body as bytes, with the same timeout. |
@@ -1971,6 +1972,7 @@ The body is read only when the handler asks for it. `text` and `bytes` fail with
 | `redirect(location: string, status: int = 302)` | an empty body with `Location` |
 | `stream(write: func(mut BodyWriter) -> io::IoError!void, content_type: string = ContentType.BINARY, status: int = 200, length: int = -1)` | a body written by `write` after the head is sent (see Streamed responses) |
 | `file(path: string, content_type: string, status: int = 200)` | the file's contents, sent in pieces with its size as `Content-Length`; fails with `fs::FsError` when the file can't be opened |
+| `upgrade(headers: Headers, on_upgrade: func(net::TcpConn) -> void)` | `101 Switching Protocols` with `headers`, then `on_upgrade` gets the connection to speak another protocol, and it's closed when `on_upgrade` returns. Requests that aren't HTTP/1.1 or have a body get a `400` instead. For WebSockets use [`ws::upgrade`](#stdws) |
 
 **Content types.** `content_type` is a string, so any type works (`"application/vnd.api+json"`). `http::ContentType` names the common ones: `HTML`, `CSS`, `JS`, `TEXT`, `CSV` (all with `; charset=utf-8`), `JSON`, `XML`, `SVG`, `PNG`, `JPEG`, `GIF`, `WEBP`, `ICO`, `WASM`, `PDF`, `EVENT_STREAM`, `FORM` and `BINARY` (`application/octet-stream`). `http::content_type_of(path: string)` picks one from a file name's extension, ignoring case: those types plus `.htm`, `.mjs`, `.map`, `.md`, `.avif`, fonts (`.woff`, `.woff2`, `.ttf`, `.otf`), `.mp4`, `.webm`, `.mp3`, `.ogg`, `.wav`, `.zip` and `.gz`. Anything else, including names without an extension and dotfiles like `.env`, gives `BINARY`.
 
@@ -2588,6 +2590,8 @@ end
 ### Client
 
 ```nim
+import "std/buffer"
+import "std/io"
 import "std/ws"
 
 let conn = try ws::connect("wss://example.com/ws", protocols = ["chat"])
@@ -2628,7 +2632,7 @@ server.serve(func(req: http::Request) -> http::Response
 end)
 ```
 
-When `origins` is `null` (the default), requests with an `Origin` header must match the request's `Host` (same-origin), while non-browser requests without `Origin` are allowed. Pass an explicit allowlist (such as `origins = ["https://app.example"]`) to allow specific cross-origin browser clients, or `origins = ["*"]` to opt in to unrestricted origins. Upgraded connections keep the HTTP server's `write_timeout` (30 s by default) unless `write_timeout` is passed; set `read_timeout` (or pass `timeout` to `recv` with periodic `ping` heartbeats) and `http::listen(..., max_connections = ...)` to bound idle connections.
+When `origins` is `null` (the default), requests with an `Origin` header must match the request's `Host` (same-origin), while non-browser requests without `Origin` are allowed. Pass an explicit allowlist (such as `origins = ["https://app.example"]`) to allow specific cross-origin browser clients, or `origins = ["*"]` to opt in to unrestricted origins. The default check compares host and port but can't tell `http` from `https` pages when both use their default port, so a site served over HTTPS (directly or behind a proxy) that trusts cookies should pass its `https://` origin explicitly. Upgraded connections keep the HTTP server's `write_timeout` (30 s by default) unless `write_timeout` is passed; set `read_timeout` (or pass `timeout` to `recv` with periodic `ping` heartbeats) and `http::listen(..., max_connections = ...)` to bound idle connections.
 
 `http::upgrade(headers, on_upgrade)` in `std/http` is the underlying `101 Switching Protocols` response builder that hands the detached `net::TcpConn` (with any pipelined bytes preserved) to `on_upgrade`.
 
@@ -2659,7 +2663,7 @@ When `origins` is `null` (the default), requests with an `Origin` header must ma
 | `close_reason()` | `string` | The peer's `Close` reason text, or `""` if none was received. |
 | `set_read_timeout(timeout: ?time::Duration)` | `void` | Sets the default read timeout for subsequent `recv` calls (`null` disables it). |
 | `set_write_timeout(timeout: ?time::Duration)` | `void` | Sets the write timeout for outgoing frames (`null` disables it). |
-| `set_max_message_size(max: int)` | `void` | Updates the maximum accepted message size in bytes. |
+| `set_max_message_size(max: int)` | `void` | Updates the maximum accepted message size in bytes (a negative value removes the limit). |
 
 ### Errors
 

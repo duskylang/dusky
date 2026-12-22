@@ -290,9 +290,6 @@ pub func upgrade(request: http::Request, on_open: func(Conn) -> void, protocols:
     end
     let host_raw = single_header(request.headers, "host") orelse ""
     let host_authority = parse_host_authority(host_raw) orelse return http::status(400)
-    if has_request_body(request.headers) then
-        return http::status(400)
-    end
     let is_upgrade = has_header_token(request.headers, "upgrade", "websocket") and has_header_token(request.headers, "connection", "upgrade")
     if !is_upgrade then
         return http::status(400)
@@ -450,18 +447,6 @@ func single_header(headers: http::Headers, name: string) -> ?string
         return null
     end
     return str::trim(values[0])
-end
-
-func has_request_body(headers: http::Headers) -> bool
-    if headers.has("transfer-encoding") then
-        return true
-    end
-    for headers.get_all("content-length"): value do
-        if str::trim(value) != "0" then
-            return true
-        end
-    end
-    return false
 end
 
 func has_header_token(headers: http::Headers, name: string, wanted: string) -> bool

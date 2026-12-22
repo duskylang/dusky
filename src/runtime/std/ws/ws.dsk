@@ -67,13 +67,13 @@ pub struct Conn
 
     pub func send_text(self: @, text: string) -> WsError!void
         ws_send_text(self.stream_id, text) catch e then
-            return from_io(e)
+            return error_from_io(e)
         end
     end
 
     pub func send_bytes(self: @, data: buffer) -> WsError!void
         ws_send_bytes(self.stream_id, data) catch e then
-            return from_io(e)
+            return error_from_io(e)
         end
     end
 
@@ -83,7 +83,7 @@ pub struct Conn
             return WsError.ProtocolError
         end
         ws_send_ping(self.stream_id, payload) catch e then
-            return from_io(e)
+            return error_from_io(e)
         end
     end
 
@@ -93,7 +93,7 @@ pub struct Conn
             return WsError.ProtocolError
         end
         ws_send_pong(self.stream_id, payload) catch e then
-            return from_io(e)
+            return error_from_io(e)
         end
     end
 
@@ -106,7 +106,7 @@ pub struct Conn
         end
         ws_send_close(self.stream_id, code, reason) catch e then
             self.conn.close()
-            return from_io(e)
+            return error_from_io(e)
         end
         self.conn.close()
     end
@@ -222,7 +222,7 @@ pub func connect(target: string, headers: ?map[string, string] = null, protocols
     stream_set_write_timeout(stream_id, write_wait)
     stream_write(stream_id, request_text) catch e then
         conn.close()
-        return from_io(e)
+        return error_from_io(e)
     end
     stream_set_write_timeout(stream_id, -1)
 
@@ -233,7 +233,7 @@ pub func connect(target: string, headers: ?map[string, string] = null, protocols
     end
     let head = stream_read_head(stream_id, false, read_wait) catch e then
         conn.close()
-        return from_http(e)
+        return error_from_http(e)
     end
     if head == null then
         conn.close()
@@ -242,7 +242,7 @@ pub func connect(target: string, headers: ?map[string, string] = null, protocols
     let received = head orelse return WsError.ConnectionReset
     let parts = parse_head(received, false) catch e then
         conn.close()
-        return from_http(e)
+        return error_from_http(e)
     end
     stream_detach_http(stream_id)
 
@@ -377,11 +377,11 @@ end
 func open_connection(host: string, port: int, is_tls: bool, ca: ?string, verify: bool, timeout: ?time::Duration) -> WsError!net::TcpConn
     if is_tls then
         return net::tls_connect(host, port, timeout = timeout, ca = ca, verify = verify) catch e then
-            return from_net(e)
+            return error_from_net(e)
         end
     end
     return net::tcp_connect(host, port, timeout = timeout) catch e then
-        return from_net(e)
+        return error_from_net(e)
     end
 end
 
@@ -731,7 +731,7 @@ func remaining_ms(started_ns: int, limit_ms: int) -> int
     return if left < 0 then 0 else left end
 end
 
-func from_net(failure: net::NetError) -> WsError
+func error_from_net(failure: net::NetError) -> WsError
     return when failure do
         net::NetError.HostNotFound then WsError.HostNotFound end
         net::NetError.ConnectionRefused then WsError.ConnectionRefused end
@@ -746,7 +746,7 @@ func from_net(failure: net::NetError) -> WsError
     end
 end
 
-func from_io(failure: io::IoError) -> WsError
+func error_from_io(failure: io::IoError) -> WsError
     return when failure do
         io::IoError.Closed then WsError.Closed end
         io::IoError.Busy then WsError.Busy end
@@ -759,7 +759,7 @@ func from_io(failure: io::IoError) -> WsError
     end
 end
 
-func from_http(failure: http::HttpError) -> WsError
+func error_from_http(failure: http::HttpError) -> WsError
     return when failure do
         http::HttpError.TimedOut then WsError.TimedOut end
         http::HttpError.ConnectionReset then WsError.ConnectionReset end
